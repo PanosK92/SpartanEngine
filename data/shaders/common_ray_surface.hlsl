@@ -261,14 +261,18 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
     if ((mat.flags & (1u << 27)) != 0)
         road_weather_zinc(hit_pos, geometric, footprint, albedo, roughness, metallic);
 
-    float3 decal_ortho      = tangent_world - geometric * dot(tangent_world, geometric);
-    float  decal_len_sq     = dot(decal_ortho, decal_ortho);
-    float3 decal_fallback   = normalize(cross(abs(geometric.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f), geometric));
-    float3 decal_tangent    = decal_len_sq > 1e-12f ? decal_ortho * rsqrt(decal_len_sq) : decal_fallback;
-    float3 decal_bitangent  = cross(geometric, decal_tangent);
-    apply_decals(uint2(geo.decal_offset, geo.decal_count), hit_pos, geometric, ray.Direction,
-        decal_tangent * footprint, decal_bitangent * footprint, albedo, normal_world,
-        roughness, metallic, occlusion, emission);
+    [branch]
+    if (geo.decal_count != 0u)
+    {
+        float3 decal_ortho      = tangent_world - geometric * dot(tangent_world, geometric);
+        float  decal_len_sq     = dot(decal_ortho, decal_ortho);
+        float3 decal_fallback   = normalize(cross(abs(geometric.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f), geometric));
+        float3 decal_tangent    = decal_len_sq > 1e-12f ? decal_ortho * rsqrt(decal_len_sq) : decal_fallback;
+        float3 decal_bitangent  = cross(geometric, decal_tangent);
+        apply_decals(uint2(geo.decal_offset, geo.decal_count), hit_pos, geometric, ray.Direction,
+            decal_tangent * footprint, decal_bitangent * footprint, albedo, normal_world,
+            roughness, metallic, occlusion, emission);
+    }
 
     // standing water and rain, the relief a ray hit can resolve is the terrain height, road ruts need raster uvs
     float relief       = terrain_shaded ? (0.5f - terrain.height) * 0.05f - 0.035f : (1.0f - occlusion) * 0.08f;
@@ -804,9 +808,10 @@ float3 ray_surface_shade_secondary(RaySurface s, float3 view_dir, Texture2D sky,
 
     if (light_count > 0u && any(diffuse > 0.0f))
     {
-        float3 direct = direct_confidence >= 0.85f
-            ? cell_direct
-            : ray_direct_light_diffuse(s.position, s.normal, pixel, light_count);
+        float3 direct = cell_direct;
+        [branch]
+        if (direct_confidence < 0.85f)
+            direct = ray_direct_light_diffuse(s.position, s.normal, pixel, light_count);
         radiance += diffuse * direct;
     }
 
@@ -852,7 +857,10 @@ float3 ray_surface_shade_secondary_gi(RaySurface s, float3 view_dir, Texture2D s
     float  cache_weight = saturate(confidence * 4.0f);
     if (cache_weight < 1.0f)
     {
-        float sky_vis = confidence > 0.05f ? cell_openness : ray_trace_sky_visibility(s.position, s.normal, s.normal);
+        float sky_vis = cell_openness;
+        [branch]
+        if (confidence <= 0.05f)
+            sky_vis = ray_trace_sky_visibility(s.position, s.normal, s.normal);
         open_sky     *= sky_vis;
     }
     float3 indirect     = lerp(open_sky, cached, cache_weight);

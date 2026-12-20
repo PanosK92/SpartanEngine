@@ -36,13 +36,22 @@ namespace spartan
                         physx::PxBaseTask* task;
                         {
                             std::unique_lock lock(mutex);
-                            available.wait(lock, [this] { return stopping || !tasks.empty(); });
+                            if (tasks.empty() && !stopping)
+                            {
+                                ++sleepers;
+                                available.wait(lock, [this] { return stopping || !tasks.empty(); });
+                                --sleepers;
+                            }
                             if (tasks.empty() && stopping) return;
                             task = tasks.front();
                             tasks.pop_front();
                             if (tasks.empty()) has_tasks.store(false, std::memory_order_relaxed);
                         }
                         Run(task);
+                        // A solver task often publishes its continuation within a few
+                        // microseconds. Avoid parking the worker between dependent jobs.
+                        for (uint32_t spin = 0; spin < 128 && !has_tasks.load(std::memory_order_relaxed); ++spin)
+                            _mm_pause();
                     }
                 });
         }
@@ -63,13 +72,15 @@ namespace spartan
 
         void submitTask(physx::PxBaseTask& task) override
         {
+            bool wake;
             {
                 std::lock_guard lock(mutex);
                 if (task.isHighPriority()) tasks.push_front(&task);
                 else tasks.push_back(&task);
                 if (tasks.size() == 1) has_tasks.store(true, std::memory_order_relaxed);
+                wake = sleepers != 0;
             }
-            available.notify_one();
+            if (wake) available.notify_one();
         }
 
         bool Assist()
@@ -107,6 +118,7 @@ namespace spartan
         std::deque<physx::PxBaseTask*> tasks;
         std::atomic<bool> has_tasks{false};
         std::vector<std::thread> workers;
+        uint32_t sleepers = 0;
         bool stopping = false;
     };
 }

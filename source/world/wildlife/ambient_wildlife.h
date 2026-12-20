@@ -15,8 +15,10 @@
 #include "../components/render.h"
 #include "../../rendering/materials/material.h"
 #include "../../physics/physics_world.h"
+#include "../../profiling/profiler.h"
 #include <array>
 #include <memory>
+#include <memory_resource>
 #include <random>
 #include <unordered_map>
 
@@ -82,6 +84,7 @@ namespace spartan::ambient_wildlife
     };
     inline std::vector<Animal> animals;
     inline std::vector<SurfaceInteractor> cars;
+    using LiveChildren = std::pmr::unordered_map<uint64_t, Entity*>;
     inline uint64_t root_id = 0;
     struct Track { uint64_t id = 0; Vector3 position; float age = 0; };
     inline std::vector<Track> tracks;
@@ -201,7 +204,14 @@ namespace spartan::ambient_wildlife
         return false;
     }
 
-    inline bool Ground(Terrain* terrain, Vector3& position, bool grazer = false)
+    // Only reuse a sample within the current movement or footprint query.
+    struct GroundSample
+    {
+        Vector3 normal, mask;
+        bool valid = false;
+    };
+
+    inline bool Ground(Terrain* terrain, Vector3& position, bool grazer = false, GroundSample* sample = nullptr)
     {
         Vector3 normal;
         if (!terrain->SampleHeight(position.x, position.z, position.y) ||
@@ -213,20 +223,20 @@ namespace spartan::ambient_wildlife
         Vector3 hit;
         if (PhysicsWorld::RaycastStatic(position + Vector3(0,8,0), Vector3::Down, 9.0f, hit) &&
             hit.y > position.y + .45f) return false;
+        if (sample) *sample = {normal, mask, true};
         return true;
     }
 
-    inline void LeaveTrack(Animal& animal, Terrain* terrain, Entity* root, const std::unordered_map<uint64_t, Entity*>& live)
+    inline void LeaveTrack(Animal& animal, Terrain* terrain, Entity* root, const LiveChildren& live)
     {
         // Only mammals leave these paired paw prints, on gentle, sparse ground
         // where they can be read. A fixed pool bounds entity and draw costs.
         if (animal.species != Squirrel && animal.species != Marten && animal.species != Dog && animal.species != Cat) return;
-        Vector3 normal;
+        GroundSample ground;
         Vector3 spot = animal.position + Vector3(-animal.heading.z,0,animal.heading.x)*(animal.left_foot ? .07f : -.07f);
         animal.left_foot = !animal.left_foot;
-        if (!Ground(terrain,spot) || !terrain->SampleNormal(spot.x,spot.z,normal) || normal.y < .94f) return;
-        const Vector3 mask = terrain->SamplePropMask(spot.x,spot.z);
-        if (mask.x > .8f) return;
+        if (!Ground(terrain,spot,false,&ground) || ground.normal.y < .94f || ground.mask.x > .8f) return;
+        const Vector3& normal = ground.normal;
         Entity* print = nullptr;
         if (tracks.size() < 96)
         {
@@ -350,14 +360,14 @@ namespace spartan::ambient_wildlife
         return false;
     }
 
-    inline bool GroundPath(const Animal& animal, Terrain* terrain, const Vector3& direction, float distance, Vector3& next)
+    inline bool GroundPath(const Animal& animal, Terrain* terrain, const Vector3& direction, float distance, Vector3& next, GroundSample* endpoint = nullptr)
     {
         Vector3 previous = animal.position;
         const int steps = std::max(1, static_cast<int>(ceilf(distance/.2f)));
         for (int step = 1; step <= steps; ++step)
         {
             Vector3 point = animal.position + direction*(distance*step/steps);
-            if (!Ground(terrain, point, animal.NeedsFlatGround()) || fabsf(point.y-previous.y) > .3f) return false;
+            if (!Ground(terrain, point, animal.NeedsFlatGround(), step == steps ? endpoint : nullptr) || fabsf(point.y-previous.y) > .3f) return false;
             const Vector3 segment = point-previous;
             const float length = segment.Length();
             Vector3 hit;
@@ -370,17 +380,23 @@ namespace spartan::ambient_wildlife
         return true;
     }
 
-    inline bool MoveOnGround(Animal& animal, Terrain* terrain, float dt, float speed)
+    inline bool MoveOnGround(Animal& animal, Terrain* terrain, float dt, float speed, GroundSample& ground)
     {
         Vector3 support = animal.position;
-        if (Ground(terrain, support)) animal.position.y = support.y;
+        if (Ground(terrain, support, false, &ground)) animal.position.y = support.y;
         Vector3 next = animal.position;
+        // A successful detour probe can change steering without committing a step.
+        GroundSample endpoint;
         const bool moved = AdvanceGround(animal.steering, dt, speed, [&](float yaw, float distance)
         {
-            return GroundPath(animal, terrain, {cosf(yaw), 0, sinf(yaw)}, distance, next);
+            return GroundPath(animal, terrain, {cosf(yaw), 0, sinf(yaw)}, distance, next, &endpoint);
         });
         animal.heading = Vector3(cosf(animal.steering.yaw),0,sinf(animal.steering.yaw));
-        if (moved) animal.position = next;
+        if (moved)
+        {
+            animal.position = next;
+            ground = endpoint;
+        }
         return moved;
     }
 
@@ -466,7 +482,7 @@ namespace spartan::ambient_wildlife
 
 namespace spartan::ambient_wildlife
 {
-    inline float UpdateRoutine(Animal& animal, Terrain* terrain, const Vector3& viewer, bool night, float rain, float dt)
+    inline float UpdateRoutine(Animal& animal, Terrain* terrain, const Vector3& viewer, bool night, float rain, float dt, GroundSample& ground)
     {
         float escape_speed = 0;
         if (!animal.IsGrazer() && !HasWings(animal) && EvadeCars(animal, terrain, dt, escape_speed))
@@ -572,7 +588,7 @@ namespace spartan::ambient_wildlife
             {
                 const float pace = animal.species == Horse ? 1.55f : .95f;
                 const float speed = animal.activity == Activity::Flee ? pace*3 : animal.activity == Activity::Roam ? pace : 0;
-                return MoveOnGround(animal,terrain,dt,speed) ? speed : 0;
+                return MoveOnGround(animal,terrain,dt,speed,ground) ? speed : 0;
             }
             float speed = GroundPace(animal);
             if (animal.species == Frog || animal.species == Hare)
@@ -586,13 +602,15 @@ namespace spartan::ambient_wildlife
                 animal.hop = speed > 0 ? 4*phase*(1-phase) : 0;
             }
             if (speed <= 0 && animal.UsesGroundGait()) return 0;
-            return MoveOnGround(animal,terrain,dt,speed) ? speed : 0;
+            return MoveOnGround(animal,terrain,dt,speed,ground) ? speed : 0;
         }
 
         const float speed = animal.species == Falcon ? 10.0f : animal.species == Bat ? 5.5f :
             animal.species == Gull ? 5.0f : animal.species == Butterfly ? .9f : 3.5f;
         Vector3 next = animal.position;
-        if (animal.activity == Activity::Landing)
+        float ground_height = 0.0f;
+        const bool landing = animal.activity == Activity::Landing;
+        if (landing)
         {
             Vector3 support = animal.destination;
             if (!Ground(terrain,support)) { BeginActivity(animal,Activity::Cruise,3); return 0; }
@@ -617,23 +635,24 @@ namespace spartan::ambient_wildlife
             animal.steering.yaw += std::clamp(turn,-2.5f*dt,2.5f*dt);
             animal.heading = Vector3(cosf(animal.steering.yaw),0,sinf(animal.steering.yaw));
             next += animal.heading*(speed*dt);
-            float floor;
-            if (!terrain->SampleHeight(next.x,next.z,floor)) return 0;
-            floor = std::max(floor,terrain->GetSeaLevel());
+            if (!terrain->SampleHeight(next.x,next.z,ground_height)) return 0;
+            const float floor = std::max(ground_height,terrain->GetSeaLevel());
             const float altitude = animal.species == Falcon ? 32.0f : animal.species == Bat ? 7.0f + sinf(animal.clock*2.5f) :
                 animal.species == Gull ? 12.0f : animal.species == Butterfly ? 1.1f : 6.0f;
             next.y += std::clamp(floor+altitude+sinf(animal.clock*1.7f)*altitude*.08f-next.y,-2.0f*dt,3.5f*dt);
         }
-        if (animal.activity == Activity::Landing)
+        if (landing)
         {
             animal.steering.yaw += std::clamp(AngleDelta(animal.steering.target_yaw,animal.steering.yaw),-2.5f*dt,2.5f*dt);
             animal.heading = Vector3(cosf(animal.steering.yaw),0,sinf(animal.steering.yaw));
         }
-        float floor;
         const Vector3 segment = next-animal.position;
         const float length = segment.Length();
         Vector3 hit;
-        if (!terrain->SampleHeight(next.x,next.z,floor) || next.y < floor+StandingHeight(animal)*.8f ||
+        // Cruising changes only altitude after sampling. Clearance uses the
+        // actual terrain height, including the seabed below the flight floor.
+        if ((landing && !terrain->SampleHeight(next.x,next.z,ground_height)) ||
+            next.y < ground_height+StandingHeight(animal)*.8f ||
             (length > .00001f && PhysicsWorld::RaycastStatic(animal.position,segment/length,length,hit)))
         {
             // A failed flight step also keeps its heading; choose another route at a bounded rate.
@@ -670,28 +689,6 @@ namespace spartan::ambient_wildlife
         }
     }
 
-    inline void AnimateSnake(const Animal& animal, Entity* body)
-    {
-        // Each link starts at the end of the previous one. Propagate the bend
-        // down the spine in proportion to travel so a basking snake stays still.
-        Vector3 pivot = Vector3::Zero;
-        float phase = animal.gait;
-        for (Entity* part : body->GetChildren())
-        {
-            if (part->GetObjectName() == "tongue")
-            {
-                const float flick = std::max(.01f, sinf(animal.clock*17));
-                part->SetScaleLocal(Vector3(1,1,fmodf(animal.clock,2.6f) < .5f ? flick : .01f));
-                continue;
-            }
-            const float bend = .64f*sinf(phase);
-            part->SetPositionLocal(pivot);
-            part->SetRotationLocal(Quaternion::FromEulerAngles(0,bend*rad_to_deg,0));
-            pivot -= Vector3(sinf(bend),0,cosf(bend))*.075f;
-            phase -= .78f;
-        }
-    }
-
     inline float StrideLength(Species species)
     {
         switch (species)
@@ -711,6 +708,7 @@ namespace spartan::ambient_wildlife
         if (!world_systems::GetConfig().ambient_wildlife || !World::GetCamera()) return;
         Terrain* terrain = Terrain::FindActive();
         if (!terrain || !terrain->HasHeightfield()) return;
+        SP_PROFILE_CPU_START("wildlife_gather");
         const Vector3 viewer = World::GetCamera()->GetEntity()->GetPosition();
         const float elapsed = std::max(0.0f,dt);
         viewer_speed = viewer_known && elapsed > .0001f ? (viewer-previous_viewer).Length()/elapsed : 0;
@@ -747,13 +745,17 @@ namespace spartan::ambient_wildlife
         const bool night = sky.sun.y < 0;
         const float rain = Environment::GetRain();
         // One world lookup, then a tiny local index; never scan the entire island per animal.
-        std::unordered_map<uint64_t, Entity*> live;
+        // Keep the node storage warm, but borrow child pointers only for this tick.
+        static std::pmr::unsynchronized_pool_resource live_pool;
+        LiveChildren live{&live_pool};
+        live.reserve(root->GetChildrenCount());
         for (Entity* child : root->GetChildren()) live.emplace(child->GetObjectId(), child);
         for (Track& track : tracks)
         {
             track.age += elapsed;
-            if (Entity* print = live.count(track.id) ? live.at(track.id) : nullptr)
+            if (const auto found = live.find(track.id); found != live.end())
             {
+                Entity* print = found->second;
                 const float fade = std::clamp((90-track.age)/15,0.0f,1.0f);
                 print->SetActive(fade > 0 && (track.position-viewer).LengthSquared() < 40*40);
                 print->SetScale(Vector3::One*std::max(.001f,fade));
@@ -773,6 +775,8 @@ namespace spartan::ambient_wildlife
             }
         }
         GatherCars(viewer);
+        SP_PROFILE_CPU_END();
+        ScopedTimeBlock update("wildlife_update");
         for (Animal& animal : animals)
         {
             const auto found = live.find(animal.id);
@@ -822,7 +826,8 @@ namespace spartan::ambient_wildlife
             entity->SetActive(true);
             if (animal.IsGrazer() && TickImpact(animal, entity, terrain, elapsed)) continue;
             const Vector3 previous_position = animal.position;
-            const float speed = UpdateRoutine(animal,terrain,viewer,night,rain,dt);
+            GroundSample ground;
+            const float speed = UpdateRoutine(animal,terrain,viewer,night,rain,dt,ground);
             if (!animal.placed)
             {
                 entity->SetActive(false);
@@ -837,8 +842,11 @@ namespace spartan::ambient_wildlife
                 LeaveTrack(animal,terrain,root,live);
             }
             const bool airborne = IsAirborne(animal);
-            static const char* activity_names[] = {"roam","forage","sniff","rest","cruise","landing","perched","takeoff","flee","watch"};
-            const std::string tag = std::string("wildlife_") + activity_names[static_cast<int>(animal.activity)];
+            static const std::string activity_tags[] = {
+                "wildlife_roam", "wildlife_forage", "wildlife_sniff", "wildlife_rest", "wildlife_cruise",
+                "wildlife_landing", "wildlife_perched", "wildlife_takeoff", "wildlife_flee", "wildlife_watch"
+            };
+            const std::string& tag = activity_tags[static_cast<int>(animal.activity)];
             if (tag != animal.activity_tag)
             {
                 if (!animal.activity_tag.empty()) entity->RemoveTag(animal.activity_tag);
@@ -852,8 +860,8 @@ namespace spartan::ambient_wildlife
                 rotation = rotation * Quaternion::FromEulerAngles(0,0,animal.bank);
             if (animal.UsesGroundGait())
             {
-                Vector3 up;
-                if (terrain->SampleNormal(position.x,position.z,up))
+                Vector3 up = ground.normal;
+                if (ground.valid || terrain->SampleNormal(position.x,position.z,up))
                     rotation = Quaternion::FromLookRotation(animal.heading - up*up.Dot(animal.heading),up);
                 const bool flee = animal.activity == Activity::Flee;
                 const float length = animal.NeedsFlatGround() ? (flee ? 2.5f : animal.species == Horse ? 1.65f : 1.3f) :
@@ -867,29 +875,40 @@ namespace spartan::ambient_wildlife
                     position.y += speed > 0 ? fabsf(sinf(animal.gait))*.012f : 0;
             }
             else if (!flying && speed > 0 && animal.species != Lizard) position.y += fabsf(sinf(animal.clock*12))*.014f;
-            entity->SetPositionAndRotation(position, rotation);
             // Gentle emergence and distance shrink prevent abrupt recycling at the perimeter.
             const float distance = (position-viewer).Length();
             const float fade = std::min(std::min(animal.age,1.0f),std::clamp((range-distance)/(animal.Small() ? 9.0f : 30.0f),0.0f,1.0f));
-            entity->SetScale(Vector3::One * std::max(.001f,fade));
-            if (animal.IsGrazer()) SyncHitBody(animal, entity);
-            if (animal.species == Snake)
+            Vector3 spine = Vector3::Zero;
+            float phase_snake = animal.gait;
+            entity->SetHierarchyPose(position, rotation, Vector3::One * std::max(.001f,fade),
+                [&](const Entity* part, Entity::LocalPose& pose)
             {
-                AnimateSnake(animal,entity);
-                continue;
-            }
-            for (Entity* part : entity->GetChildren())
-            {
+                if (animal.species == Snake)
+                {
+                    // Propagate the bend by travel so a basking snake stays still.
+                    if (part->GetObjectName() == "tongue")
+                    {
+                        const float flick = std::max(.01f, sinf(animal.clock*17));
+                        pose.scale = Vector3(1,1,fmodf(animal.clock,2.6f) < .5f ? flick : .01f);
+                        return;
+                    }
+                    const float bend = .64f*sinf(phase_snake);
+                    pose.position = spine;
+                    pose.rotation = Quaternion::FromEulerAngles(0,bend*rad_to_deg,0);
+                    spine -= Vector3(sinf(bend),0,cosf(bend))*.075f;
+                    phase_snake -= .78f;
+                    return;
+                }
                 const std::string& name = part->GetObjectName();
                 if (animal.IsGrazer())
                 {
                     if (name == "head")
                     {
                         const float dip = animal.grazing*((animal.species == Horse ? 92 : animal.species == Goat ? 88 : 80) + 2*sinf(animal.clock*4));
-                        part->SetRotationLocal(Quaternion::FromEulerAngles(dip,8*sinf(animal.clock*1.6f),0));
+                        pose.rotation = Quaternion::FromEulerAngles(dip,8*sinf(animal.clock*1.6f),0);
                     }
                     else if (name == "tail")
-                        part->SetRotationLocal(Quaternion::FromEulerAngles(0,0,20*sinf(animal.clock*3)));
+                        pose.rotation = Quaternion::FromEulerAngles(0,0,20*sinf(animal.clock*3));
                     else
                     {
                         // Four-beat walk, diagonal pairs when startled.
@@ -897,9 +916,9 @@ namespace spartan::ambient_wildlife
                         const bool trot = animal.activity == Activity::Flee;
                         const float phase = animal.gait + (pivot.x > 0 ? pi : 0) + (pivot.z > 0 ? (trot ? pi : pi*.5f) : 0);
                         const float swing = speed > 0 ? sinf(phase)*(trot ? 29 : animal.species == Horse ? 20 : 17) : 0;
-                        part->SetRotationLocal(Quaternion::FromEulerAngles(swing,0,0));
+                        pose.rotation = Quaternion::FromEulerAngles(swing,0,0);
                         const float lift = speed > 0 ? std::max(0.0f,-cosf(phase))*.085f : 0;
-                        part->SetScaleLocal(Vector3(1,(1-lift)/cosf(swing*deg_to_rad),1));
+                        pose.scale = Vector3(1,(1-lift)/cosf(swing*deg_to_rad),1);
                     }
                 }
                 else if (name == "wing_left" || name == "wing_right")
@@ -910,8 +929,8 @@ namespace spartan::ambient_wildlife
                         const bool bat = animal.species == Bat;
                         const float beat = bat ? animal.clock*58 : animal.clock*24;
                         const float flap = bat ? 48*sinf(beat) : sinf(animal.clock*1.3f) > .81f ? 28*sinf(beat) : 0;
-                        part->SetRotationLocal(Quaternion::FromEulerAngles(0,side*(bat ? 8*cosf(beat) : 0),side*(6+flap)));
-                        continue;
+                        pose.rotation = Quaternion::FromEulerAngles(0,side*(bat ? 8*cosf(beat) : 0),side*(6+flap));
+                        return;
                     }
                     const bool butterfly = animal.species == Butterfly;
                     const bool glide = !butterfly && animal.activity == Activity::Cruise && sinf(animal.clock*.65f) > .35f;
@@ -920,13 +939,13 @@ namespace spartan::ambient_wildlife
                     if (!airborne && !butterfly)
                     {
                         // Sweep primaries back along the flank when perched.
-                        part->SetScaleLocal(Vector3(.60f,1,.65f));
-                        part->SetRotationLocal(Quaternion::FromEulerAngles(0,side*78,0) * Quaternion::FromEulerAngles(0,0,-side*12));
+                        pose.scale = Vector3(.60f,1,.65f);
+                        pose.rotation = Quaternion::FromEulerAngles(0,side*78,0) * Quaternion::FromEulerAngles(0,0,-side*12);
                     }
                     else
                     {
-                        part->SetScaleLocal(Vector3::One);
-                        part->SetRotationLocal(Quaternion::FromEulerAngles(0,0,side*(airborne ? flap : 78)));
+                        pose.scale = Vector3::One;
+                        pose.rotation = Quaternion::FromEulerAngles(0,0,side*(airborne ? flap : 78));
                     }
                 }
                 else if (name == "head")
@@ -935,33 +954,34 @@ namespace spartan::ambient_wildlife
                     const float dip = animal.UsesGroundGait() ? animal.grazing*(animal.species == Hedgehog ? 16.0f : 23.0f) :
                         pecking && sinf(animal.clock*.65f) > 0 ? std::max(0.0f,sinf(animal.clock*4.5f))*35 : 0;
                     const float sniff = animal.activity == Activity::Sniff ? sinf(animal.clock*2)*28 : 0;
-                    part->SetRotationLocal(Quaternion::FromEulerAngles(dip,sniff,0));
+                    pose.rotation = Quaternion::FromEulerAngles(dip,sniff,0);
                 }
                 else if (name == "tail" && !flying)
                 {
                     const bool wag = animal.species == Dog && animal.activity == Activity::Watch;
                     const float yaw = wag ? 38*sinf(animal.clock*13) : 15*sinf(animal.clock*4);
-                    part->SetRotationLocal(Quaternion::FromEulerAngles(0,yaw,0));
+                    pose.rotation = Quaternion::FromEulerAngles(0,yaw,0);
                 }
                 else if (animal.species == Frog || animal.species == Hare)
                 {
                     const float swing = animal.hop*(animal.species == Frog ? 18 : 26);
-                    part->SetRotationLocal(Quaternion::FromEulerAngles(name.find("front") == 0 ? -swing : swing,0,0));
+                    pose.rotation = Quaternion::FromEulerAngles(name.find("front") == 0 ? -swing : swing,0,0);
                 }
                 else if (animal.UsesGroundGait())
                 {
                     const Vector3 pivot = part->GetPositionLocal();
                     const float stride = speed > 0 ? sinf(animal.gait)*(pivot.x*pivot.z > 0 ? 1 : -1) : 0;
                     const float angle = animal.species == Terrapin ? 10.0f : 25.0f;
-                    part->SetRotationLocal(Quaternion::FromEulerAngles(angle*stride,0,0));
+                    pose.rotation = Quaternion::FromEulerAngles(angle*stride,0,0);
                 }
                 else if (!flying)
                 {
                     const Vector3 pivot = part->GetPositionLocal();
                     const float stride = speed > 0 ? sinf(animal.clock*12)*(pivot.x*pivot.z > 0 ? 1 : -1) : 0;
-                    part->SetRotationLocal(Quaternion::FromEulerAngles(stride*26,animal.species == Lizard ? stride*18 : 0,0));
+                    pose.rotation = Quaternion::FromEulerAngles(stride*26,animal.species == Lizard ? stride*18 : 0,0);
                 }
-            }
+            });
+            if (animal.IsGrazer()) SyncHitBody(animal, entity);
         }
     }
 }

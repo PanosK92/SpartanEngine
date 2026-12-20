@@ -43,6 +43,7 @@ namespace spartan
     static const string prefix_control_point = "spline_point_";
     static const string prefix_instance      = "spline_instance_";
     static bool road_junctions_dirty = false;
+    static uint64_t road_activity_revision = 0;
     static uint64_t road_network_revision = 1;
     static set<Spline*> road_network_members;
     static set<Spline*> pending_road_regeneration;
@@ -1155,7 +1156,7 @@ namespace spartan
         m_road_width              = node.attribute("road_width").as_float(8.0f);
         m_curve_alpha             = clamp(node.attribute("curve_alpha").as_float(0.5f), 0.0f, 1.0f);
         m_needs_road_regeneration = node.attribute("has_road_mesh").as_bool(false);
-        m_mesh_enabled            = node.attribute("mesh_enabled").as_bool(m_needs_road_regeneration);
+        SetMeshEnabled(node.attribute("mesh_enabled").as_bool(m_needs_road_regeneration));
 
         // profile
         m_profile        = static_cast<SplineProfile>(node.attribute("profile").as_uint(static_cast<uint32_t>(SplineProfile::Road)));
@@ -1671,10 +1672,24 @@ namespace spartan
         return road_network_revision;
     }
 
+    void Spline::SetMeshEnabled(bool enabled)
+    {
+        if (m_mesh_enabled == enabled) return;
+        m_mesh_enabled = enabled;
+        // Only registered roads participate. A toggle need not change effective activity.
+        if (!m_base_road_frames.empty()) road_activity_revision = 0;
+    }
+
     void Spline::RebuildRoadJunctions()
     {
+        // Membership changes dirty junctions directly. Entity watches include inherited
+        // activation and fire once, so rearm every member before reading its state.
+        const uint64_t revision = Entity::GetWatchedTransformRevision();
+        if (!road_junctions_dirty && road_activity_revision == revision) return;
+        road_activity_revision = revision;
         for (Spline* spline : road_network_members)
         {
+            spline->m_entity_ptr->WatchTransform();
             const bool active = spline->m_entity_ptr->GetActive() && spline->m_mesh_enabled;
             if (active != spline->m_prev_junction_active)
             {

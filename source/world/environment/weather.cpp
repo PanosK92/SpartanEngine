@@ -98,14 +98,6 @@ namespace spartan
             grid.initialized    = true;
         }
 
-        void grid_trace(uint32_t slot, float top_y)
-        {
-            Vector3 origin((grid.cell_x[slot] + 0.5f) * cell_size, top_y, (grid.cell_z[slot] + 0.5f) * cell_size);
-            PhysicsRaycastHit hit;
-            grid.heights[slot] = PhysicsWorld::RaycastStatic(origin, Vector3::Down, ray_length, hit) ? hit.position.y : height_exposed;
-            grid.traced[slot]  = 1;
-        }
-
         // 1 under open sky, 0 below the topmost static surface, mirrors rain_exposure_at() in common_rain.hlsl for flat ground
         float grid_exposure(const Vector3& position)
         {
@@ -177,13 +169,25 @@ namespace spartan
             grid.origin_x = static_cast<int32_t>(floorf(camera_position.x / cell_size)) - static_cast<int32_t>(resolution / 2);
             grid.origin_z = static_cast<int32_t>(floorf(camera_position.z / cell_size)) - static_cast<int32_t>(resolution / 2);
 
-            // a slot holds whichever world cell of the window maps onto it, cells that just scrolled in start exposed
+            // Every row uses the same X addresses and every column the same Z.
+            // Once caught up, visit only incoming strips, still in slot order.
+            const bool backlog = pending.size() > ray_budget;
+            array<uint32_t, resolution> incoming_x;
+            uint32_t incoming_count = 0;
+            for (uint32_t sx = 0; sx < resolution; ++sx)
+            {
+                const int32_t cell_x = grid.origin_x + wrap(static_cast<int32_t>(sx) - grid.origin_x);
+                if (grid.cell_x[sx] != cell_x) incoming_x[incoming_count++] = sx;
+            }
             pending.clear();
             for (uint32_t sz = 0; sz < resolution; sz++)
             {
                 const int32_t cell_z = grid.origin_z + wrap(static_cast<int32_t>(sz) - grid.origin_z);
-                for (uint32_t sx = 0; sx < resolution; sx++)
+                const bool full_row = backlog || grid.cell_z[sz * resolution] != cell_z;
+                const uint32_t count = full_row ? resolution : incoming_count;
+                for (uint32_t i = 0; i < count; ++i)
                 {
+                    const uint32_t sx    = full_row ? i : incoming_x[i];
                     const int32_t cell_x = grid.origin_x + wrap(static_cast<int32_t>(sx) - grid.origin_x);
                     const uint32_t slot  = sz * resolution + sx;
                     if (grid.cell_x[slot] != cell_x || grid.cell_z[slot] != cell_z)
@@ -205,6 +209,15 @@ namespace spartan
 
             // new cells nearest the camera first, what is right in front of you matters most
             const float top_y = camera_position.y + ray_headroom;
+            array<uint32_t, ray_budget> slots;
+            array<Vector3, ray_budget> origins;
+            array<float, ray_budget> heights;
+            uint32_t rays = 0;
+            auto queue_ray = [&](uint32_t slot)
+            {
+                slots[rays] = slot;
+                origins[rays++] = Vector3((grid.cell_x[slot] + 0.5f) * cell_size, top_y, (grid.cell_z[slot] + 0.5f) * cell_size);
+            };
             uint32_t budget   = ray_budget;
             if (!pending.empty())
             {
@@ -215,7 +228,7 @@ namespace spartan
                 }
                 for (size_t i = 0; i < count; i++)
                 {
-                    grid_trace(pending[i].second, top_y);
+                    queue_ray(pending[i].second);
                 }
                 budget -= static_cast<uint32_t>(count);
             }
@@ -226,8 +239,15 @@ namespace spartan
             budget = min(budget, refresh_cap);
             for (uint32_t i = 0; i < budget; i++)
             {
-                grid_trace(grid.refresh_cursor, top_y);
+                queue_ray(grid.refresh_cursor);
                 grid.refresh_cursor = (grid.refresh_cursor + 1) % cell_count;
+            }
+
+            PhysicsWorld::RaycastStaticHeights(origins.data(), heights.data(), rays, ray_length, height_exposed);
+            for (uint32_t i = 0; i < rays; ++i)
+            {
+                grid.heights[slots[i]] = heights[i];
+                grid.traced[slots[i]]  = 1;
             }
         }
 

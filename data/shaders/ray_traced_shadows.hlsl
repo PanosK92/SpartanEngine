@@ -273,22 +273,21 @@ void ray_gen()
             const float sun_range = directional_ray_range(SHADOW_RAY_MAX_DISTANCE);
             float blocker = sun_range;
             bool blocked = false;
-            const uint sun_samples = 2u;
-            float3 disk_offset     = rt_sun_disk_offset(pixel, light_dir);
-            [unroll] for (uint i = 0; i < sun_samples; ++i)
+            const uint sun_samples = checkerboard && resolution.x < (uint)buffer_frame.resolution_render.x ? 1u : 2u;
+            float3 disk_offset     = rt_sun_disk_offset(pixel, light_dir, sun_samples == 2u);
+            [unroll(2)] for (uint i = 0; i < sun_samples; ++i)
             {
                 float3 sample_dir  = normalize(light_dir + (i == 0u ? disk_offset : -disk_offset));
                 float normal_sign  = thin_foliage && dot(sun_normal, sample_dir) < 0.0f ? -1.0f : 1.0f;
                 float sample_offset = max(base_offset, rt_lod_offset(camera_distance));
                 float3 origin      = shadow_ray_origin(pos_relative, sun_normal, sample_offset * normal_sign);
-                // Keep the ray queries inside distinct branches. A select may run all three.
+                // Nearby leaves and solid receivers can share a traversal. Only
+                // leaf receivers accumulate transmission along the way.
                 float2 vis;
-                [branch] if (camera_distance > 35.0f)
+                [branch] if (!thin_foliage && camera_distance > 35.0f)
                     vis = trace_fast_opaque_shadow(origin, sample_dir, sun_range);
-                else if (thin_foliage)
-                    vis = rt_trace_canopy_transmission(origin, sample_dir, sun_range);
                 else
-                    vis = trace_opaque_shadow(origin, sample_dir, sun_range);
+                    vis = rt_trace_canopy_transmission(origin, sample_dir, sun_range, thin_foliage);
                 vis = distant_shadow(vis, pos_ws, sample_dir, camera_distance, thin_foliage, SHADOW_RAY_MAX_DISTANCE);
                 float4 glass = float4(vis.x.xxx, -1.0f);
                 [branch] if (vis.x > 0.0f && camera_distance < 12.0f)

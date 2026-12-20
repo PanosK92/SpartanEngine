@@ -36,7 +36,16 @@ void main_cs(uint3 id : SV_DispatchThreadID)
         state = tex.Load(int3(previous, 0));
     }
 
-    float distance = length(world - pass_float2(pass_grass_interaction::track_center));
+    // Most of the field has neither old tracks nor a new contact. Still write
+    // the scrolled history for every texel, including the newly exposed border.
+    float2 offset = world - pass_float2(pass_grass_interaction::track_center);
+    bool in_contact = all(abs(offset) <= pass_float2(pass_grass_interaction::contact_extent));
+    if (!in_contact && state.z == 0.0f)
+    {
+        tex_uav[id.xy] = 0.0f;
+        return;
+    }
+    float distance = length(offset);
     float track_radius = pass_float(pass_grass_interaction::track_radius);
     float recovery = smoothstep(track_radius, track_radius + 3.0f, distance);
     state *= exp(-dt * pass_float(pass_grass_interaction::track_recovery) * recovery);
@@ -49,7 +58,7 @@ void main_cs(uint3 id : SV_DispatchThreadID)
         state *= boundary / max(state.z, 0.0001f);
     }
 
-    uint count = pass_uint(pass_grass_interaction::contact_count);
+    uint count = in_contact ? pass_uint(pass_grass_interaction::contact_count) : 0u;
     for (uint i = 0; i < count; ++i)
     {
         GrassWheelContact wheel = grass_wheel_contacts[i];

@@ -64,6 +64,7 @@ namespace spartan
     struct TireDeformationBatch
     {
         std::vector<std::function<void()>> skin, uploads;
+        std::unique_ptr<TireVisualState> pending;
     };
 
     namespace
@@ -84,6 +85,7 @@ namespace spartan
         struct Part
         {
             uint64_t entity_id;
+            uint64_t source_hash = 0;
             std::shared_ptr<Mesh> source, mesh;
             std::shared_ptr<const std::vector<RHI_Vertex_PosTexNorTan>> rest_vertices;
             uint32_t submesh;
@@ -505,7 +507,26 @@ namespace spartan
             }
             auto& state = car->VehicleState();
             car::Simulation* sim = state.vehicle_simulation.get();
-            if (!state.vehicle_simulation_active || state.vehicle_distance_paused || state.vehicle_sim_mode != VehicleSimMode::Full || !sim || !sim->get_body() || sim->dyno.mounted)
+            if (!state.vehicle_simulation_active || state.vehicle_distance_paused || !sim || !sim->get_body() || sim->dyno.mounted)
+            {
+                // The explicit, distance or dyno pause now owns reactivation.
+                state.vehicle_entity_paused = false;
+                continue;
+            }
+            // Disabled entities skip Tick, but custom multibody actors remain in the scene.
+            // Resolve inherited activity here before any car probes or applies forces.
+            if (state.vehicle_sim_mode == VehicleSimMode::Full && !car->GetEntity()->GetActive())
+            {
+                sim->set_simulation_enabled(false);
+                state.vehicle_entity_paused = true;
+                continue;
+            }
+            if (state.vehicle_entity_paused)
+            {
+                sim->set_simulation_enabled(true);
+                state.vehicle_entity_paused = false;
+            }
+            if (state.vehicle_sim_mode != VehicleSimMode::Full)
             {
                 continue;
             }
@@ -534,15 +555,26 @@ namespace spartan
                 sim->invalidate_precomputed_probes();
                 return true;
             });
-            if (!probe_sims.empty())
+            if (probe_sims.size() == 1)
             {
-                ThreadPool::ParallelLoop([scene, dt](uint32_t start, uint32_t end)
+                probe_sims.front()->precompute_suspension_probes(scene, dt);
+            }
+            else if (!probe_sims.empty())
+            {
+                // A wheel over a junction can cost much more than one on open road.
+                // Share those sweeps across the pool and join before applying any forces.
+                const bool per_wheel = probe_sims.size() >= 4;
+                const uint32_t jobs = static_cast<uint32_t>(probe_sims.size()) * (per_wheel ? car::wheel_count : 1);
+                ThreadPool::ParallelLoop([scene, dt, per_wheel](uint32_t start, uint32_t end)
                 {
                     for (uint32_t i = start; i < end; ++i)
                     {
-                        probe_sims[i]->precompute_suspension_probes(scene, dt);
+                        if (per_wheel)
+                            probe_sims[i / car::wheel_count]->precompute_suspension_probes(scene, dt, i % car::wheel_count);
+                        else
+                            probe_sims[i]->precompute_suspension_probes(scene, dt);
                     }
-                }, static_cast<uint32_t>(probe_sims.size()));
+                }, jobs);
             }
         }
 
@@ -557,7 +589,7 @@ namespace spartan
 
     void CarPhysics::TickVehicleSubstep(float dt)
     {
-        if (!VehicleState().vehicle_simulation_active || VehicleState().vehicle_distance_paused || !GetVehicleSimulation() || !GetVehicleSimulation()->get_body())
+        if (!VehicleState().vehicle_simulation_active || VehicleState().vehicle_distance_paused || VehicleState().vehicle_entity_paused || !GetVehicleSimulation() || !GetVehicleSimulation()->get_body())
         {
             return;
         }
@@ -1076,6 +1108,7 @@ namespace spartan
                     std::erase_if(pending_tires, [id](const PendingTire& tire) { return tire.wheel == id; });
                 }
                 VehicleState().tire_visuals[index].reset();
+                VehicleState().prepared_tires[index].reset();
                 VehicleState().cheap_wheel_rest_captured[index] = false;
             }
             VehicleState().wheel_entities[index] = entity;
@@ -2467,12 +2500,210 @@ namespace spartan
         defer_tire_deformation = true;
     }
 
+    // Capture the same ordered rubber and lettering surfaces at grid setup
+    // and first contact. Keep all scene reads on the owner thread.
+    static std::vector<Render*> tire_surfaces(Entity* wheel)
+    {
+        std::vector<Entity*> entities = {wheel};
+        wheel->GetDescendants(&entities);
+        std::vector<Render*> surfaces;
+        for (Entity* entity : entities)
+        {
+            Render* render = entity->GetComponent<Render>();
+            if (!render || !render->HasGeometry() || !render->GetMaterial()) continue;
+            const std::string& material = render->GetMaterial()->GetObjectName();
+            if (material.find("rubber") != std::string::npos || material.find("sidewall") != std::string::npos)
+                surfaces.push_back(render);
+        }
+        return surfaces;
+    }
+
+    static std::unique_ptr<TireVisualState> make_tire_parts(const std::vector<Render*>& surfaces)
+    {
+        if (surfaces.empty()) return {};
+        auto pending = std::make_unique<TireVisualState>();
+        pending->parts.reserve(surfaces.size());
+        for (Render* render : surfaces)
+        {
+            TireVisualState::Part part;
+            part.entity_id = render->GetEntity()->GetObjectId();
+            part.source = std::static_pointer_cast<Mesh>(render->GetMesh()->shared_from_this());
+            part.submesh = render->GetSubMeshIndex();
+            for (const auto& other : pending->parts)
+                if (other.source == part.source)
+                {
+                    part.mesh = other.mesh;
+                    break;
+                }
+            if (!part.mesh)
+            {
+                // A private resident mesh keeps cage indices independent of streaming.
+                part.mesh = std::make_shared<Mesh>();
+                part.mesh->SetDynamic(true);
+                part.mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessSkipCache), true);
+                part.mesh->ReserveSubMeshes(part.source->GetSubMeshCount());
+            }
+            pending->parts.push_back(std::move(part));
+        }
+        return pending;
+    }
+
+    static bool matches_prepared_tire(const TireVisualState& visual, const std::vector<Render*>& surfaces)
+    {
+        if (surfaces.size() != visual.parts.size()) return false;
+        for (size_t i = 0; i < surfaces.size(); ++i)
+        {
+            const auto& part = visual.parts[i];
+            const Render* render = surfaces[i];
+            if (part.entity_id != render->GetEntity()->GetObjectId() || part.source.get() != render->GetMesh() ||
+                part.submesh != render->GetSubMeshIndex() || part.mesh->GetSubMeshCount() != part.source->GetSubMeshCount() ||
+                part.source_hash != part.source->GetGeometryHash(part.submesh))
+                return false;
+        }
+        return true;
+    }
+
+    // Each wheel owns its destination meshes. Only the source geometry is
+    // shared, and ReadGeometry synchronizes access to its resident buffers.
+    static bool prepare_tire_geometry(TireVisualState& visual)
+    {
+        SP_PROFILE_CPU();
+        for (auto& part : visual.parts)
+        {
+            if (!part.rest_vertices)
+            {
+                // Preserve the original submesh IDs and insertion order. Rubber
+                // and lettering can share a mesh but rims keep their source.
+                std::vector<bool> copied(part.mesh->GetSubMeshCount(), false);
+                for (const auto& surface : visual.parts)
+                {
+                    if (surface.mesh != part.mesh) continue;
+                    const uint32_t i = surface.submesh;
+                    if (i >= copied.size()) return false;
+                    if (copied[i]) continue;
+                    std::vector<RHI_Vertex_PosTexNorTan> vertices;
+                    std::vector<uint32_t> indices;
+                    if (!part.source->ReadGeometry(i, &indices, &vertices)) return false;
+                    part.mesh->AddResidentGeometry(vertices, indices, i);
+                    copied[i] = true;
+                }
+                auto rest = std::make_shared<const std::vector<RHI_Vertex_PosTexNorTan>>(part.mesh->GetVertices());
+                for (auto& surface : visual.parts)
+                    if (surface.mesh == part.mesh) surface.rest_vertices = rest;
+            }
+
+            const auto& source_vertices = *part.rest_vertices;
+            const auto& surface = part.mesh->GetSubMesh(part.submesh).root;
+            constexpr uint32_t block_size = TireVisualState::Part::upload_block_size;
+            part.dirty_blocks.resize((source_vertices.size() + block_size - 1) / block_size);
+            part.vertices.reserve(surface.vertex_count);
+            for (uint32_t j = 0; j < surface.vertex_count; ++j)
+            {
+                const uint32_t index = surface.vertex_offset + j;
+                const auto& vertex = source_vertices[index];
+                const Vector3 p = vertex.get_position(), n = vertex.get_normal();
+                Vector3 t = vertex.get_tangent();
+                if (t.LengthSquared() < 0.1f) t = n.Cross(std::abs(n.y) < 0.9f ? Vector3::Up : Vector3::Right).Normalized();
+                const Vector3 b = n.Cross(t).Normalized();
+                auto& bound = part.vertices.emplace_back();
+                bound.vertex_index = index;
+                bound.position = p;
+                bound.tangent = t;
+                bound.bitangent = b;
+            }
+        }
+        return true;
+    }
+
+    void CarPhysics::PrewarmTireGeometry()
+    {
+        auto& state = VehicleState();
+        if (state.vehicle_sim_mode != VehicleSimMode::Full || !state.vehicle_simulation) return;
+        SP_PROFILE_CPU();
+        // No scene edits, GPU uploads or cage state until a loaded tire is in range.
+        std::vector<int> missing;
+        for (int i = 0; i < static_cast<int>(WheelIndex::Count); ++i)
+        {
+            if (!state.wheel_entities[i] || state.tire_visuals[i] || state.prepared_tires[i]) continue;
+            state.prepared_tires[i] = make_tire_parts(tire_surfaces(state.wheel_entities[i]));
+            if (state.prepared_tires[i]) missing.push_back(i);
+        }
+        if (missing.empty()) return;
+        ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
+        {
+            for (uint32_t i = first; i < last; ++i)
+            {
+                auto& tire = state.prepared_tires[missing[i]];
+                for (auto& part : tire->parts)
+                    part.source_hash = part.source->GetGeometryHash(part.submesh);
+                if (std::any_of(tire->parts.begin(), tire->parts.end(), [](const auto& part) { return !part.source_hash; }) ||
+                    !prepare_tire_geometry(*tire))
+                    tire.reset();
+            }
+        }, static_cast<uint32_t>(missing.size()));
+    }
+
+    static bool build_tire_bindings(TireVisualState& visual)
+    {
+        SP_PROFILE_CPU();
+        if (!visual.parts.front().rest_vertices && !prepare_tire_geometry(visual)) return false;
+        // The wheel frame is sampled at first contact exactly as for an unprepared tire.
+        for (auto& part : visual.parts)
+        {
+            constexpr uint32_t block_size = TireVisualState::Part::upload_block_size;
+            const Vector3 origin = part.to_wheel * Vector3::Zero;
+            std::vector<TireVisualState::BoundVertex> bindings;
+            bindings.swap(part.vertices);
+            for (auto& bound : bindings)
+            {
+                const Vector3 wheel_position = part.to_wheel * bound.position;
+                visual.cage.include_contact_vertex(wheel_position);
+                bound.weights = visual.cage.bind(wheel_position, part.to_wheel * bound.tangent - origin, part.to_wheel * bound.bitangent - origin);
+
+                const uint16_t cell = bound.weights.nodes[0];
+                ++part.cell_offsets[cell + 1];
+                // Source indices increase monotonically, including within each cell.
+                auto& blocks = part.cell_blocks[cell];
+                const uint32_t block = bound.vertex_index / block_size;
+                if (blocks.empty() || blocks.back() != block) blocks.push_back(block);
+            }
+
+            // Stable counting sort over the fixed cage cells. Move an index per
+            // vertex during grouping and copy the large derivative weights once.
+            for (size_t cell = 1; cell < part.cell_offsets.size(); ++cell)
+                part.cell_offsets[cell] += part.cell_offsets[cell - 1];
+            auto cursor = part.cell_offsets;
+            std::vector<uint32_t> order(bindings.size());
+            for (uint32_t j = 0; j < bindings.size(); ++j)
+                order[cursor[bindings[j].weights.nodes[0]]++] = j;
+            part.vertices.reserve(bindings.size());
+            for (uint32_t j : order) part.vertices.push_back(bindings[j]);
+        }
+        return true;
+    }
+
+    static void publish_tire_meshes(TireVisualState& visual)
+    {
+        SP_PROFILE_CPU();
+        for (auto& part : visual.parts)
+        {
+            part.mesh->CreateGpuBuffers();
+            part.mesh->SetResourceFilePath(part.source->GetResourceFilePath());
+            if (Entity* entity = World::GetEntityById(part.entity_id))
+                if (Render* render = entity->GetComponent<Render>())
+                {
+                    render->SetOwnedMesh(part.mesh, part.submesh);
+                    render->SetAllowBlasUpdate(true);
+                }
+        }
+    }
+
     void CarPhysics::FlushTireDeformationBatch()
     {
         defer_tire_deformation = false;
         if (pending_tires.empty()) return;
         SP_PROFILE_CPU_START("tire_deformation_all_wheels");
-        struct Work { CarPhysics* car; int index; bool parallel; TireDeformationBatch batch; };
+        struct Work { CarPhysics* car; int index; bool parallel; TireDeformationBatch batch; bool ready = false; };
         std::vector<Work> work;
         work.reserve(pending_tires.size());
         for (const PendingTire& pending : pending_tires)
@@ -2500,15 +2731,28 @@ namespace spartan
             return;
         }
         SP_PROFILE_CPU_START("tire_prepare_batch");
-        // Resource creation/rebinding stays on the main thread. Existing cages
-        // are private per wheel and prepare across all nearby cars together.
+        // Capture scene bindings on the main thread, then prepare cold wheels
+        // alongside existing cages. No GPU or scene publication on workers.
         for (auto& wheel : work)
             if (!wheel.parallel) wheel.car->UpdateTireDeformation(wheel.index, true, &wheel.batch);
         ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
         {
             for (uint32_t i = first; i < last; ++i)
-                if (work[i].parallel) work[i].car->UpdateTireDeformation(work[i].index, true, &work[i].batch);
+            {
+                auto& wheel = work[i];
+                if (wheel.parallel)
+                    wheel.car->UpdateTireDeformation(wheel.index, true, &wheel.batch);
+                else if (wheel.batch.pending)
+                    wheel.ready = build_tire_bindings(*wheel.batch.pending);
+            }
         }, static_cast<uint32_t>(work.size()));
+        for (auto& wheel : work)
+        {
+            if (!wheel.ready) continue;
+            publish_tire_meshes(*wheel.batch.pending);
+            wheel.car->VehicleState().tire_visuals[wheel.index] = std::move(wheel.batch.pending);
+            wheel.car->UpdateTireDeformation(wheel.index, true, &wheel.batch);
+        }
         SP_PROFILE_CPU_END();
         TireDeformationBatch batch;
         batch.skin.reserve(256);
@@ -2634,113 +2878,26 @@ namespace spartan
         if (!visual)
         {
             if (!grounded) return;
-            auto pending = std::make_unique<TireVisualState>();
+            const auto surfaces = tire_surfaces(wheel_entity);
+            auto pending = std::move(VehicleState().prepared_tires[wheel_index]);
+            if (!pending || !matches_prepared_tire(*pending, surfaces))
+                pending = make_tire_parts(surfaces);
+            if (!pending) return;
             pending->cage.initialize(radius, width);
-            std::vector<Entity*> entities = {wheel_entity};
-            wheel_entity->GetDescendants(&entities);
-            // Sidewall lettering follows the same cage as the rubber.
-            auto tire_surface = [](Entity* entity) -> Render*
+            const Matrix world_to_wheel = wheel_frame.Inverted();
+            for (size_t i = 0; i < surfaces.size(); ++i)
             {
-                Render* render = entity->GetComponent<Render>();
-                if (!render || !render->HasGeometry() || !render->GetMaterial()) return nullptr;
-                const std::string& material = render->GetMaterial()->GetObjectName();
-                return material.find("rubber") != std::string::npos || material.find("sidewall") != std::string::npos ? render : nullptr;
-            };
-            for (Entity* entity : entities)
-            {
-                Render* render = tire_surface(entity);
-                if (!render) continue;
-                TireVisualState::Part part;
-                part.entity_id = entity->GetObjectId();
-                part.source = std::static_pointer_cast<Mesh>(render->GetMesh()->shared_from_this());
-                part.submesh = render->GetSubMeshIndex();
-                for (const auto& other : pending->parts)
-                    if (other.source == part.source)
-                    {
-                        part.mesh = other.mesh;
-                        part.rest_vertices = other.rest_vertices;
-                        break;
-                    }
-                if (!part.mesh)
-                {
-                    // The cage binds the authored surface once. It keeps its active
-                    // vertices resident so a streamed page cannot change cage indices.
-                    part.mesh = std::make_shared<Mesh>();
-                    part.mesh->SetDynamic(true);
-                    part.mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessSkipCache), true);
-                    part.mesh->ReserveSubMeshes(part.source->GetSubMeshCount());
-                    // Only rubber and sidewall surfaces use the private dynamic
-                    // mesh. Rims, spokes, rotors and calipers keep the source.
-                    // Preserve submesh IDs for render and material bindings.
-                    std::vector<bool> copied(part.source->GetSubMeshCount(), false);
-                    for (Entity* candidate : entities)
-                    {
-                        Render* surface = tire_surface(candidate);
-                        if (!surface || surface->GetMesh() != part.source.get()) continue;
-                        const uint32_t i = surface->GetSubMeshIndex();
-                        if (i >= copied.size() || copied[i]) continue;
-                        std::vector<RHI_Vertex_PosTexNorTan> vertices;
-                        std::vector<uint32_t> indices;
-                        if (!part.source->ReadGeometry(i, &indices, &vertices)) return;
-                        part.mesh->AddResidentGeometry(vertices, indices, i);
-                        copied[i] = true;
-                    }
-                    part.mesh->CreateGpuBuffers();
-                    part.rest_vertices = std::make_shared<const std::vector<RHI_Vertex_PosTexNorTan>>(part.mesh->GetVertices());
-                }
-                part.mesh->SetResourceFilePath(part.source->GetResourceFilePath());
-                part.to_wheel = entity->GetMatrix() * wheel_frame.Inverted();
+                auto& part = pending->parts[i];
+                part.to_wheel = surfaces[i]->GetEntity()->GetMatrix() * world_to_wheel;
                 part.from_wheel = part.to_wheel.Inverted();
-                const auto& source_vertices = *part.rest_vertices;
-                const auto& surface = part.mesh->GetSubMesh(part.submesh).root;
-                {
-                    auto& bindings = part.vertices;
-                    bindings.reserve(surface.vertex_count);
-                    for (uint32_t j = 0; j < surface.vertex_count; ++j)
-                    {
-                        const auto& vertex = source_vertices[surface.vertex_offset + j];
-                        const Vector3 p = vertex.get_position(), n = vertex.get_normal();
-                        Vector3 t = vertex.get_tangent();
-                        if (t.LengthSquared() < 0.1f) t = n.Cross(std::abs(n.y) < 0.9f ? Vector3::Up : Vector3::Right).Normalized();
-                        const Vector3 b = n.Cross(t).Normalized();
-                        const Vector3 origin = part.to_wheel * Vector3::Zero;
-                        TireVisualState::BoundVertex bound;
-                        bound.vertex_index = surface.vertex_offset + j;
-                        bound.position = p;
-                        bound.tangent = t;
-                        bound.bitangent = b;
-                        pending->cage.include_contact_vertex(part.to_wheel * p);
-                        bound.weights = pending->cage.bind(part.to_wheel * p,
-                            part.to_wheel * t - origin, part.to_wheel * b - origin);
-                        bindings.push_back(bound);
-                    }
-                }
-                std::stable_sort(part.vertices.begin(), part.vertices.end(), [](const auto& a, const auto& b)
-                {
-                    return a.weights.nodes[0] < b.weights.nodes[0];
-                });
-                for (const auto& bound : part.vertices) ++part.cell_offsets[bound.weights.nodes[0] + 1];
-                for (size_t cell = 1; cell < part.cell_offsets.size(); ++cell)
-                    part.cell_offsets[cell] += part.cell_offsets[cell - 1];
-                part.dirty_blocks.resize((source_vertices.size() + TireVisualState::Part::upload_block_size - 1) /
-                    TireVisualState::Part::upload_block_size);
-                for (const auto& bound : part.vertices)
-                    part.cell_blocks[bound.weights.nodes[0]].push_back(bound.vertex_index / TireVisualState::Part::upload_block_size);
-                for (auto& blocks : part.cell_blocks)
-                {
-                    std::sort(blocks.begin(), blocks.end());
-                    blocks.erase(std::unique(blocks.begin(), blocks.end()), blocks.end());
-                }
-                pending->parts.push_back(std::move(part));
             }
-            if (pending->parts.empty()) return;
-            for (auto& part : pending->parts)
-                if (Entity* entity = World::GetEntityById(part.entity_id))
-                    if (Render* render = entity->GetComponent<Render>())
-                    {
-                        render->SetOwnedMesh(part.mesh, part.submesh);
-                        render->SetAllowBlasUpdate(true);
-                    }
+            if (batch)
+            {
+                batch->pending = std::move(pending);
+                return;
+            }
+            if (!build_tire_bindings(*pending)) return;
+            publish_tire_meshes(*pending);
             visual = std::move(pending);
         }
 

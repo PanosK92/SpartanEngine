@@ -40,8 +40,10 @@ namespace spartan::scripting
     {
         void register_audio_source(sol::state_view State)
         {
+            State.new_usertype<AudioSource::ClipHandle>("AudioClipHandle", sol::no_constructor);
             visual::usertype<AudioSource>(State, "AudioSource",
                 sol::base_classes,              sol::bases<Component>(),
+                "PreloadAudioClip",             &AudioSource::PreloadAudioClip,
                 "SetAudioClip",                 &AudioSource::SetAudioClip,
                 "IsPlaying",                    &AudioSource::IsPlaying,
                 "PlayClip",                     &AudioSource::PlayClip,

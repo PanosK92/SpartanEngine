@@ -35,7 +35,9 @@ void populate_cell(GrassCellContext cell, uint blade_index)
 }
 
 
-[numthreads(8, 8, 1)]
+// Each pair of lanes splits the original eight blades in a cell. Shorter
+// loops keep more lanes working when the road or canopy hides part of a tile.
+[numthreads(16, 8, 1)]
 void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
 {
     GrassPlacementParams params = grass_placement_params_from_pass();
@@ -52,8 +54,9 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
 
     // the cpu dispatches only the window of cells the view pyramid reaches, its origin follows the
     // slot lod entries (4 slots + 1 vehicle entry = base 5), so a cell keeps the same index and hash as on the full grid
-    uint2 cell_id    = dispatch_thread_id.xy + (uint2)grass_lod_parameters[5u + count_index].xy;
-    uint first_blade = dispatch_thread_id.z * grass_blades_per_thread;
+    uint2 cell_id    = uint2(dispatch_thread_id.x >> 1u, dispatch_thread_id.y) + (uint2)grass_lod_parameters[5u + count_index].xy;
+    const uint batch = grass_blades_per_slice / 2u;
+    uint first_blade = dispatch_thread_id.z * grass_blades_per_slice + (dispatch_thread_id.x & 1u) * batch;
 
     GrassCellContext cell;
     uint max_active_blades;
@@ -62,14 +65,12 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
         return;
     }
 
-    uint blade_count = min(grass_blades_per_thread, max_active_blades - first_blade);
+    uint blade_count = min(batch, max_active_blades - first_blade);
+    // The atomic reservation above bounds every write even if another wave
+    // fills this ring. Poll the shared counter once per cell batch, not blade.
     [loop]
     for (uint i = 0; i < blade_count; i++)
     {
-        if (grass_count[count_index] >= params.max_instances_per_lod)
-        {
-            break;
-        }
         populate_cell(cell, first_blade + i);
     }
 }

@@ -119,6 +119,20 @@ namespace spartan::scripting
                 }
                 return result;
             },
+            // Keep source order and include tagged events even outside the active radius.
+            "GetNearbyChildren", [](Entity* self, const Vector3& center, float radius, sol::optional<std::string> always_include) -> sol::table
+            {
+                sol::table result = get_state().create_table();
+                const float limit = radius * radius;
+                size_t count = 0;
+                for (Entity* child : self->GetChildren())
+                {
+                    if ((child->IsActive() && Vector3::DistanceSquared(child->GetPosition(), center) <= limit) ||
+                        (always_include && child->HasTag(*always_include)))
+                        result[++count] = child;
+                }
+                return result;
+            },
             "HasChildren",              &Entity::HasChildren,
             "SetParent",                &Entity::SetParent,
             "GetParent",                &Entity::GetParent,

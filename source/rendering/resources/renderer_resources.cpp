@@ -109,12 +109,15 @@ namespace spartan
 
         void create_draw_buffers(const uint32_t frame_slots)
         {
+            // Both tables are read-only SRVs partitioned by retired frame slot.
+            // Use the same directly writable VRAM as indirect draws when available.
+            const auto type = RHI_Device::Caps().gpu_upload_heap ? RHI_Buffer_Type::Instance : RHI_Buffer_Type::Storage;
             at(buffers, Renderer_Buffer::DrawData) = make_shared<RHI_Buffer>(
-                RHI_Buffer_Type::Storage, sizeof(Sb_DrawData), renderer_max_draw_calls * frame_slots, nullptr, true, "draw_data");
+                type, sizeof(Sb_DrawData), renderer_max_draw_calls * frame_slots, nullptr, true, "draw_data");
             // ImGui reads its projection here before the first scene upload.
             RHI_Device::UpdateBindlessDrawData(at(buffers, Renderer_Buffer::DrawData).get());
             at(buffers, Renderer_Buffer::AABBs) = make_shared<RHI_Buffer>(
-                RHI_Buffer_Type::Storage, sizeof(Sb_Aabb), renderer_max_aabbs * frame_slots, nullptr, true, "aabbs");
+                type, sizeof(Sb_Aabb), renderer_max_aabbs * frame_slots, nullptr, true, "aabbs");
         }
 
         // asset resources
@@ -1460,6 +1463,8 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::fog_sky_visibility) = make_shared<RHI_Texture>(
                 RHI_Texture_Type::Type3D, renderer_fog_sky_width, renderer_fog_sky_height, renderer_fog_sky_depth, 1,
                 RHI_Format::R8_Unorm, fog_flags, "fog_sky_visibility");
+            at(view_targets(), Renderer_RenderTarget::fog_sky_probe) = make_shared<RHI_Texture>(
+                RHI_Texture_Type::Type2D, 4, 1, 1, 1, RHI_Format::R32G32B32A32_Float, fog_flags, "fog_sky_probe");
             m_pass_state.fog_history.Reset();
         }
 
@@ -1725,6 +1730,7 @@ namespace spartan
             { Renderer_Shader::visibility_resolve_opaque_dry_c,       RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_DRY", true, false, nullptr, true },
             { Renderer_Shader::visibility_resolve_opaque_standard_dry_c, RHI_Shader_Type::Compute,    "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_BIN_STANDARD", true, false, "MATERIAL_DRY", true },
             { Renderer_Shader::visibility_resolve_opaque_terrain_c,   RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_BIN_TERRAIN", true, false, nullptr, true },
+            { Renderer_Shader::visibility_resolve_opaque_road_c,      RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_BIN_ROAD", true, false, nullptr, true },
             { Renderer_Shader::visibility_resolve_alpha_c,            RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "ALPHA_SPECIALIZED", true, false, nullptr, true },
             { Renderer_Shader::visibility_resolve_impostor_c,         RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "IMPOSTOR_SPECIALIZED", true, false, nullptr, true },
             { Renderer_Shader::meshlet_visualize_m,                   RHI_Shader_Type::MeshShader, "meshlet_mesh.hlsl", RHI_Vertex_Type::Max, "MESHLET_VISUALIZE", true, false, nullptr, true },
@@ -1797,6 +1803,8 @@ namespace spartan
             { Renderer_Shader::particle_simulate_c,                   RHI_Shader_Type::Compute, "particles.hlsl",                             RHI_Vertex_Type::Max, "SIMULATE"                       },
             { Renderer_Shader::particle_render_v,                     RHI_Shader_Type::Vertex,  "particles.hlsl",                             RHI_Vertex_Type::Max, "RENDER"                         },
             { Renderer_Shader::particle_render_p,                     RHI_Shader_Type::Pixel,   "particles.hlsl",                             RHI_Vertex_Type::Max, "RENDER"                         },
+            { Renderer_Shader::particle_vapor_p,                      RHI_Shader_Type::Pixel,   "particles.hlsl",                             RHI_Vertex_Type::Max, "RENDER", true, false, "LIT_VAPOR" },
+            { Renderer_Shader::particle_vapor_rate_c,                 RHI_Shader_Type::Compute, "variable_rate_shading.hlsl",                 RHI_Vertex_Type::Max, "VAPOR_RATE"                     },
             { Renderer_Shader::particle_volume_clear_c,                RHI_Shader_Type::Compute, "particles_volumetric.hlsl",                  RHI_Vertex_Type::Max, "VOLUME_CLEAR"                   },
             { Renderer_Shader::particle_volume_splat_c,                RHI_Shader_Type::Compute, "particles_volumetric.hlsl",                  RHI_Vertex_Type::Max, "VOLUME_SPLAT"                   },
             { Renderer_Shader::particle_volume_resolve_c,              RHI_Shader_Type::Compute, "particles_volumetric.hlsl",                  RHI_Vertex_Type::Max, "VOLUME_RESOLVE"                 },
@@ -1854,7 +1862,9 @@ namespace spartan
                 e.rt_only ||
                 e.id == Renderer_Shader::particle_simulate_c ||
                 e.id == Renderer_Shader::particle_fluid_advect_c ||
+                e.id == Renderer_Shader::particle_render_v ||
                 e.id == Renderer_Shader::particle_render_p ||
+                e.id == Renderer_Shader::particle_vapor_p ||
                 e.id == Renderer_Shader::particle_volume_composite_c ||
                 e.id == Renderer_Shader::fog_sky_visibility_c ||
                 e.id == Renderer_Shader::fog_inject_c ||

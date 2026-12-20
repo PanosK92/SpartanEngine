@@ -2051,6 +2051,7 @@ namespace spartan
         Entity* secondary_render_root_entity = nullptr;
         bool render_secondary_view = false;
         future<void> indirect_upload;
+        future<void> draw_upload;
 
         if (render_world)
         {
@@ -2129,9 +2130,10 @@ namespace spartan
 
             // This slot has retired and UpdateDrawCalls has finished sizing its buffers.
             // Copy only the mapped bytes while the main thread prepares lights and the TLAS.
-            if (m_indirect_draw_count && RHI_Device::GetApiType() == RHI_Api_Type::D3d12 &&
+            const bool overlap_uploads = RHI_Device::GetApiType() == RHI_Api_Type::D3d12 &&
                 RenderThread::IsEnabled() && ThreadPool::GetThreadCount() >= 4 &&
-                !Xr::IsSessionRunning() && !IsPathTracingActive() && !secondary_render_root_active)
+                !Xr::IsSessionRunning() && !IsPathTracingActive() && !secondary_render_root_active;
+            if (m_indirect_draw_count && overlap_uploads)
             {
                 RHI_Buffer* buffer = GetBuffer(Renderer_Buffer::IndirectDrawData);
                 const uint32_t bytes = buffer->GetStride() * m_indirect_draw_count;
@@ -2165,7 +2167,7 @@ namespace spartan
                     }
                 }
             }
-            TickUploadBindlessDependencies(indirect_upload.valid());
+            TickUploadBindlessDependencies(indirect_upload.valid(), overlap_uploads ? &draw_upload : nullptr);
 
             // Join before frame constants consume the TLAS candidate list.
             if (rt_candidates.valid())
@@ -2267,8 +2269,14 @@ namespace spartan
             }
         }
 
-        // Indirect draws are first consumed by the culling passes in ProduceFrame.
-        // Finish the copy before either execution path can record those commands.
+        // The culling passes in ProduceFrame are the first consumers of these
+        // mapped frame ranges. Finish both copies before recording culling.
+        if (draw_upload.valid())
+        {
+            SP_PROFILE_CPU_START("draw_upload_wait");
+            draw_upload.get();
+            SP_PROFILE_CPU_END();
+        }
         if (indirect_upload.valid())
         {
             SP_PROFILE_CPU_START("indirect_upload_wait");
@@ -2941,7 +2949,7 @@ namespace spartan
         }
     }
 
-    void Renderer::TickUploadBindlessDependencies(bool indirect_upload_pending)
+    void Renderer::TickUploadBindlessDependencies(bool indirect_upload_pending, future<void>* draw_upload)
     {
         SP_PROFILE_CPU();
         // run during loading so newly published entities pick up materials and lights as they arrive
@@ -3043,8 +3051,21 @@ namespace spartan
                 // Stream the scene's contiguous records in one copy instead of
                 // interleaving thousands of small write-combined GPU writes
                 // with pointer chasing and material sorting on the CPU.
-                ThreadPool::ParallelCopy(static_cast<char*>(mapped) + frame_byte_offset, m_draw_data_cpu.data(), upload_size);
-                buffer->MarkDirty(frame_byte_offset, upload_size);
+                char* destination = static_cast<char*>(mapped) + frame_byte_offset;
+                if (draw_upload && upload_size >= 1024u * 1024u)
+                {
+                    // D3D12 persistent maps need no dirty tracking. Only the
+                    // finalized scene prefix is copied, overlays append after it.
+                    *draw_upload = ThreadPool::AddTask([destination, source = m_draw_data_cpu.data(), upload_size]()
+                    {
+                        memcpy(destination, source, upload_size);
+                    });
+                }
+                else
+                {
+                    ThreadPool::ParallelCopy(destination, m_draw_data_cpu.data(), upload_size);
+                    buffer->MarkDirty(frame_byte_offset, upload_size);
+                }
             }
             else
             {
@@ -5354,7 +5375,7 @@ namespace spartan
 
             if (source != keys.data())
             {
-                memcpy(keys.data(), source, count * sizeof(pair<uint64_t, uint32_t>));
+                keys.swap(scratch);
             }
         }
 
@@ -5443,8 +5464,7 @@ namespace spartan
         }
         else
         {
-            // d3d12 storage buffers are not persistently mapped, scene draws are bulk-uploaded in
-            // TickUploadBindlessDependencies, imgui and editor overlays written after that must stage here
+            // Unmapped tables also need to stage overlays appended after the bulk upload.
             if (RHI_Device::IsRecording())
             {
                 RHI_CommandList::UpdateBuffer(buffer, global_index * sizeof(Sb_DrawData), sizeof(Sb_DrawData), &entry);
@@ -6285,17 +6305,6 @@ namespace spartan
         m_tessellated_gpu_culled    = false;
     }
 
-    namespace
-    {
-        // Classified alongside the CPU draw record while the render and material are hot.
-        struct DrawGeometry
-        {
-            uint32_t meshlets = 0;
-            bool tessellated  = false;
-        };
-        array<DrawGeometry, renderer_max_draw_calls> draw_geometry;
-    }
-
     void Renderer::UpdateDrawCalls_CollectAndSort()
     {
         SP_PROFILE_CPU();
@@ -6315,7 +6324,7 @@ namespace spartan
         const bool is_secondary_view = IsSecondaryViewActive();
         auto is_gpu_culled_tessellated = [tessellation_gpu_driven](const Material* material)
         {
-            return tessellation_gpu_driven && !material->IsTransparent() && material->IsTessellated();
+            return tessellation_gpu_driven && material->IsTessellated() && !material->IsTransparent();
         };
 
         // Candidates are classified on the workers, so the serial staging below reads one compact list.
@@ -6324,7 +6333,8 @@ namespace spartan
             candidate_drawn       = 1 << 0, // visible, or kept off screen for a shadow cascade or the gpu tessellation cull
             candidate_decals      = 1 << 1, // receiver data is staged even off screen, a reflection may still see it
             candidate_grouped     = 1 << 2, // shares one motion blur stencil value with its group (all wheel parts)
-            candidate_radial_blur = 1 << 3  // visible non-instanced grouped or moving render eligible for radial blur hubs
+            candidate_radial_blur = 1 << 3, // visible non-instanced grouped or moving render eligible for radial blur hubs
+            candidate_ocean_hull  = 1 << 4
         };
         struct Candidate
         {
@@ -6362,21 +6372,26 @@ namespace spartan
                 const RenderSceneData& data = *entries[i];
                 if (!data.active.load(memory_order_relaxed) || !data.mesh || !data.material) continue;
                 if (!show_text_3d && (data.flags & RenderFlags::IsText3D)) continue;
-                // Meshes published after this frame's geometry upload are drawn from the next frame.
-                if (!data.mesh->IsGpuResident()) continue;
-                Render* render = data.render;
                 const bool hide_primary   = !is_secondary_view && (data.flags & RenderFlags::ExcludeFromPrimaryCamera);
                 const bool camera_visible = data.is_visible && !hide_primary;
                 const bool drawn = camera_visible || needs_shadow_caster(data) ||
                     (!hide_primary && is_gpu_culled_tessellated(data.material));
                 if (!drawn && (!data.has_decals || !data.instances.empty())) continue;
-                Material* material = render->GetMaterial();
+                // Only touch the mesh for surviving draws. Meshes published after
+                // this frame's geometry upload remain deferred to the next frame.
+                if (!data.mesh->IsGpuResident()) continue;
+                Render* render = data.render;
+                Material* material = data.material;
                 uint8_t flags      = 0;
                 if (drawn)
                 {
                     flags |= candidate_drawn;
                 }
-                if (!render->GetDecals().empty() && !render->HasInstancing())
+                if (data.instances.empty() && (data.flags & RenderFlags::OceanHull))
+                {
+                    flags |= candidate_ocean_hull;
+                }
+                if (data.instances.empty() && data.has_decals)
                 {
                     flags |= candidate_decals;
                 }
@@ -6385,7 +6400,7 @@ namespace spartan
                     flags |= candidate_grouped;
                 }
                 if (camera_visible && data.instances.empty() &&
-                    ((flags & candidate_grouped) || &render->GetEntity()->GetMatrix() != &render->GetEntity()->GetMatrixPrevious()))
+                    ((flags & candidate_grouped) || &data.entity->GetMatrix() != &data.entity->GetMatrixPrevious()))
                 {
                     flags |= candidate_radial_blur;
                 }
@@ -6397,7 +6412,7 @@ namespace spartan
                     batch.water              |= is_water;
                     if (is_water)
                     {
-                        if (render->GetEntity() != ocean_entity)
+                        if (data.entity != ocean_entity)
                         {
                             batch.non_ocean_waters.push_back(render);
                         }
@@ -6526,7 +6541,7 @@ namespace spartan
 
                 // Match the pose used to draw the hull, including roll and pitch.
                 // Use the shell bounds alone so the cabin and propeller do not cut water.
-                if (render->HasFlag(RenderFlags::OceanHull) && frame.ocean_hull_count < OCEAN_HULL_COUNT && !render->HasInstancing())
+                if ((candidate.flags & candidate_ocean_hull) && frame.ocean_hull_count < OCEAN_HULL_COUNT)
                 {
                     const BoundingBox& bounds = render->GetBoundingBoxMesh();
                     const Vector3 half = bounds.GetExtents();
@@ -6597,21 +6612,33 @@ namespace spartan
         sort_keys.resize(m_draw_call_count);
         unsorted_draw_calls.resize(m_draw_call_count);
         const uint32_t frame_base = m_frame_resource_index * renderer_max_draw_calls;
-        auto classify_geometry = [frame_base](const Renderer_DrawCall& dc, const Material* material)
+        const bool cull_skinned = cvar_meshlet_cull_skinned.GetValueAs<bool>();
+        auto classify_geometry = [cull_skinned](Renderer_DrawCall& dc, const Material* material)
         {
-            DrawGeometry& geometry = draw_geometry[dc.draw_data_index - frame_base];
-            geometry = {};
+            dc.meshlets = 0;
+            dc.geometry_flags = 0;
+            dc.tessellated = false;
             if (!dc.camera_visible || dc.is_transparent)
                 return;
-            geometry.tessellated = material->IsTessellated();
-            if (!geometry.tessellated && dc.render->GetMesh() && dc.render->GetIndexCount())
-                geometry.meshlets = dc.render->GetMeshletCount();
+            dc.tessellated = material->IsTessellated();
+            if (dc.tessellated) return;
+
+            // GetMeshletCount validates the mesh, submesh and both root counts.
+            // Gather flags before sorting scatters the render and material reads.
+            const Render* render = dc.render;
+            dc.meshlets = render->GetMeshletCount();
+            if (!dc.meshlets) return;
+            if (render->HasBoundingBoxOverride() || (!cull_skinned && render->GetMesh()->IsSkinned())) dc.geometry_flags |= 1u;
+            if (render->HasInstancing()) dc.geometry_flags |= Renderer_DrawCall::instanced;
+            if (static_cast<RHI_CullMode>(material->GetProperty(MaterialProperty::CullMode)) != RHI_CullMode::Back) dc.geometry_flags |= 8u;
+            if (dc.is_alpha_tested) dc.geometry_flags |= 16u;
+            if (dc.recently_moved) dc.geometry_flags |= 32u;
         };
         for (uint32_t i = 0; i < draw_call_base; ++i)
         {
             const Renderer_DrawCall& dc = m_draw_calls[i];
             unsorted_draw_calls[i] = dc;
-            classify_geometry(dc, dc.render->GetMaterial());
+            classify_geometry(unsorted_draw_calls[i], dc.render->GetMaterial());
             sort_keys[i] = { draw_sort_key(dc.is_transparent, dc.render->GetMaterial()->GetIndex(), dc.distance_squared), i };
         }
         // Build once before the parallel draw fill. The primary ring slot is in bits
@@ -6636,7 +6663,8 @@ namespace spartan
                 const uint32_t motion = accepted_motion[i] != motion_id_ungrouped ? accepted_motion[i] : motion_group_count + 1 + i;
                 render->SetMotionBlurId(motion <= motion_id_max ? motion : 0);
 
-                fill_draw_data(m_draw_data_cpu[data_index], entity->GetMatrix(), matrix_previous_for_velocity(entity), material->GetIndex(), render);
+                const Matrix& world = entity->GetMatrix();
+                fill_draw_data(m_draw_data_cpu[data_index], world, matrix_previous_for_velocity(entity), material->GetIndex(), render);
                 if (!part_dirt.empty())
                 {
                     if (auto it = part_dirt.find(entity->GetObjectId()); it != part_dirt.end())
@@ -6645,15 +6673,13 @@ namespace spartan
 
                 Renderer_DrawCall& draw_call = unsorted_draw_calls[draw_call_base + i];
                 draw_call.render             = render;
-                draw_call.material_id        = material->GetObjectId();
                 draw_call.is_transparent     = material->IsTransparent();
                 // A trunk and its leaves must both run the depth pass coverage test during the fade.
                 draw_call.is_alpha_tested    = material->IsAlphaTested() || render->GetInstanceLodDistance() != 0.0f;
                 // Off-screen casters no longer receive a per-frame visibility tick.
                 draw_call.distance_squared   = Vector3::DistanceSquared(cull_camera_position,
                     render->GetBoundingBox().GetClosestPoint(cull_camera_position));
-                draw_call.time_since_last_transform = entity->GetTimeSinceLastTransform();
-                draw_call.world_matrix       = entity->GetMatrix();
+                draw_call.recently_moved     = entity->GetTimeSinceLastTransform() <= 0.1f;
                 draw_call.camera_visible     = render->IsVisible() && !(!is_secondary_view && render->HasFlag(RenderFlags::ExcludeFromPrimaryCamera));
                 draw_call.instance_index     = 0;
                 draw_call.instance_count     = render->GetInstanceCount();
@@ -6698,11 +6724,10 @@ namespace spartan
         // opaque draws have their own indirect records and bounds below.
         static vector<pair<uint64_t, uint32_t>> prepass_keys;
         prepass_keys.clear();
-        const uint32_t frame_base = m_frame_resource_index * renderer_max_draw_calls;
         for (uint32_t i = 0; i < m_draw_call_count; ++i)
         {
             const Renderer_DrawCall& dc = m_draw_calls[i];
-            if (draw_geometry[dc.draw_data_index - frame_base].tessellated)
+            if (dc.tessellated)
             {
                 uint32_t distance_bits = 0;
                 memcpy(&distance_bits, &dc.distance_squared, sizeof(distance_bits));
@@ -6753,13 +6778,15 @@ namespace spartan
         struct IndirectPlan
         {
             const Renderer_DrawCall* dc;
-            uint32_t meshlets_worst;
             uint32_t task_base;
-            bool expandable;
+            // Keep the serial budget pass off the per-draw cluster vectors unless needed.
+            bool has_requests = false;
+            bool has_levels   = false;
+            bool has_proxy    = false;
         };
         static vector<IndirectPlan> plans;
-        static vector<vector<float>> cluster_densities;
         static vector<ExpandedClusterPlan> expanded_plans;
+        static vector<ExpandedCommitSlot> commit_slots;
         SP_PROFILE_CPU_START("indirect_plan");
         // A plan's position is its resident root draw index. Keep the original
         // sorted order so a tight budget admits the same renders and refinements.
@@ -6771,24 +6798,26 @@ namespace spartan
         for (uint32_t i = 0; i < m_draw_call_count && plans.size() < indirect_draw_capacity; ++i)
         {
             const Renderer_DrawCall& dc = m_draw_calls[i];
-            const uint32_t meshlets = draw_geometry[dc.draw_data_index - frame_base].meshlets;
-            if (!meshlets)
+            if (!dc.meshlets)
                 continue;
 
-            plans.push_back({ &dc, meshlets, cull_task_total, false });
+            plans.push_back({ &dc, cull_task_total });
             // Refinements inherit their root's alpha classification. Only an
             // attached canopy adds an impostor, accounted for during expansion.
             m_has_alpha_indirect |= dc.is_alpha_tested;
-            expected_survivors_worst_case += static_cast<uint64_t>(dc.instance_count) * meshlets;
+            expected_survivors_worst_case += static_cast<uint64_t>(dc.instance_count) * dc.meshlets;
             expected_instances_worst_case += dc.instance_count;
             cull_task_total += (dc.instance_count + INSTANCE_CULL_BATCH_SIZE - 1) / INSTANCE_CULL_BATCH_SIZE;
         }
         m_indirect_draw_count   = static_cast<uint32_t>(plans.size());
         m_indirect_render_count = m_indirect_draw_count;
         m_cull_task_count       = cull_task_total;
-        cluster_densities.resize(plans.size());
-        expanded_plans.resize(plans.size());
-        // never shrunk, so steady frames reuse the storage without clearing it
+        // Keep the per-plan range and page storage as visibility fluctuates.
+        if (expanded_plans.size() < plans.size())
+        {
+            expanded_plans.resize(plans.size());
+            commit_slots.resize(plans.size());
+        }
         if (m_cull_tasks.size() < cull_task_total)
         {
             m_cull_tasks.resize(cull_task_total);
@@ -6801,20 +6830,33 @@ namespace spartan
         const Vector3 view_forward = camera ? camera->GetEntity()->GetForward() : Vector3::Zero;
         const float geometry_res_y = max(GetResolutionRender().y, GetResolutionOutput().y);
         const float focal_pixels = camera ? abs(camera->GetProjectionMatrix().m11) * geometry_res_y * 0.5f : 0.0f;
-        const bool cull_skinned = cvar_meshlet_cull_skinned.GetValueAs<bool>();
         auto fill_plans = [&](uint32_t first, uint32_t last)
         {
             for (uint32_t p = first; p < last; p++)
             {
+                // Sorting grouped materials but scattered their source records. Fetch
+                // the next scene and transform while this worker processes its run.
+                if (p + 4 < last)
+                {
+                    const auto& next = *plans[p + 4].dc;
+                    const char* source = reinterpret_cast<const char*>(&m_draw_data_cpu[next.draw_data_index - frame_base]);
+                    _mm_prefetch(source, _MM_HINT_T0);
+                    _mm_prefetch(source + 128, _MM_HINT_T0);
+                    _mm_prefetch(source + 256, _MM_HINT_T0);
+                    const char* scene = reinterpret_cast<const char*>(&next.render->GetSceneData());
+                    _mm_prefetch(scene, _MM_HINT_T0);
+                    _mm_prefetch(scene + 64, _MM_HINT_T0);
+                }
                 IndirectPlan& plan           = plans[p];
                 const Renderer_DrawCall& dc  = *plan.dc;
                 Render* render               = dc.render;
-                Mesh* mesh                   = render->GetMesh();
-                const bool instanced         = render->HasInstancing();
+                const auto& scene            = render->GetSceneData();
+                Mesh* mesh                   = scene.mesh;
+                const bool instanced         = (dc.geometry_flags & Renderer_DrawCall::instanced) != 0;
                 const uint32_t aabb_slot     = m_draw_calls_prepass_count + p;
                 if (aabb_slot < renderer_max_aabbs)
                 {
-                    const BoundingBox& aabb         = render->GetBoundingBox();
+                    const BoundingBox& aabb         = scene.bounding_box;
                     m_bindless_aabbs[aabb_slot].min = aabb.GetMin();
                     m_bindless_aabbs[aabb_slot].max = aabb.GetMax();
                 }
@@ -6823,21 +6865,17 @@ namespace spartan
                 draw = m_draw_data_cpu[dc.draw_data_index - frame_base];
                 m_indirect_renders[p] = render;
                 draw.aabb_index = aabb_frame_offset + aabb_slot;
-                if (render->HasBoundingBoxOverride() || (mesh->IsSkinned() && !cull_skinned)) draw.flags |= 1u;
-                if (instanced) draw.flags |= 2u;
-                if (static_cast<RHI_CullMode>(render->GetMaterial()->GetProperty(MaterialProperty::CullMode)) != RHI_CullMode::Back) draw.flags |= 8u;
-                if (dc.is_alpha_tested) draw.flags |= 16u;
-                if (dc.time_since_last_transform <= 0.1f) draw.flags |= 32u;
+                draw.flags |= dc.geometry_flags;
                 // Planning already verified a resident root. Reuse it for all
                 // offsets and bounds, including the current skinned vertex base.
-                const auto& sub_mesh = mesh->GetSubMesh(render->GetSubMeshIndex());
+                const auto& sub_mesh = mesh->GetSubMesh(scene.sub_mesh_index);
                 const auto& root = sub_mesh.root;
                 draw.geometry_first_index = mesh->GetGlobalIndexOffset() + root.index_offset;
                 draw.instance_offset = render->GetGlobalInstanceOffset();
                 draw.instance_index = 0;
                 draw.geometry_vertex_offset = mesh->GetRenderVertexOffset() + root.vertex_offset;
                 draw.geometry_meshlet_offset = mesh->GetGlobalMeshletOffset() + root.meshlet_offset;
-                draw.geometry_meshlet_count = plan.meshlets_worst;
+                draw.geometry_meshlet_count = dc.meshlets;
                 draw.meshlet_vertex_base = mesh->GetGlobalMeshletVertexOffset();
                 draw.meshlet_micro_base = mesh->GetGlobalMeshletMicroOffset();
                 const auto& bounds = root.aabb;
@@ -6846,95 +6884,98 @@ namespace spartan
                 draw.geometry_bounds_diag = draw.geometry_bounds_extent.Length();
                 draw.cluster_center = bounds.GetCenter();
                 draw.cluster_radius = draw.geometry_bounds_diag * 0.5f;
-                const float distance = render->GetMaxRenderDistance();
+                const float distance = scene.max_distance_render;
                 draw.max_render_distance_squared = distance > 0.0f && distance < numeric_limits<float>::max() * 0.5f ? distance * distance : 0.0f;
-                draw.instance_lod_distance = instanced ? render->GetInstanceLodDistance() : 0.0f;
-                const bool has_cluster_lod = sub_mesh.parent_page != nullptr || !sub_mesh.clusters.empty();
-                if (!has_cluster_lod || SelectObjectParent(render, draw, camera, view_position, view_forward, focal_pixels))
+                draw.instance_lod_distance = instanced ? scene.instance_lod_distance : 0.0f;
+                if (camera && (sub_mesh.has_refinements || (!instanced && sub_mesh.parent_page)))
                 {
-                    if (!cluster_densities[p].empty()) cluster_densities[p].clear();
-                    if (!expanded_plans[p].ranges.empty()) expanded_plans[p].ranges.clear();
-                    if (!expanded_plans[p].levels.empty()) expanded_plans[p].levels.clear();
-                    if (!expanded_plans[p].requests.empty()) expanded_plans[p].requests.clear();
+                    const auto scale = draw.transform.GetScale();
+                    const float projection = max({scale.x, scale.y, scale.z}) * focal_pixels;
+                    const float error_pixels = GeometryErrorPixels(render);
+                    const bool parent_selected = !instanced && sub_mesh.parent_page &&
+                        SelectObjectParent(render, draw, camera, view_position, view_forward, projection, error_pixels);
+                    if (!parent_selected && sub_mesh.has_refinements)
+                    {
+                        auto& expanded = expanded_plans[p];
+                        if (PrepareVisibleClusters(render, sub_mesh, camera, view_position, view_forward, draw.transform,
+                                                   projection / error_pixels, expanded))
+                        {
+                            plan.has_requests = !expanded.requests.empty();
+                            plan.has_levels = !expanded.levels.empty();
+                            expanded.error_pixels = error_pixels;
+                        }
+                    }
                 }
-                else
+                if (instanced || plan.has_levels)
                 {
-                    MeasureGeometryClusters(render, draw, camera, view_position, view_forward, focal_pixels, cluster_densities[p]);
-                    PrepareExpandedClusters(render, cluster_densities[p], expanded_plans[p]);
+                    auto& slot = commit_slots[p];
+                    slot = {};
+                    slot.instanced = instanced;
+                    if (instanced) PrepareExpandedProxy(render, slot);
+                    plan.has_proxy = slot.proxy != nullptr;
                 }
-                plan.expandable = instanced || !expanded_plans[p].levels.empty() || !expanded_plans[p].requests.empty();
-                Sb_CullTask* task = m_cull_tasks.data() + plan.task_base;
-                for (uint32_t inst = 0; inst < dc.instance_count; inst += INSTANCE_CULL_BATCH_SIZE, ++task)
-                {
-                    task->draw_index = p;
-                    task->canopy_draw = 0;
-                    task->last_instance = min(inst + INSTANCE_CULL_BATCH_SIZE, dc.instance_count) - 1u;
-                    task->refinement_draw         = 0;
-                }
+                // A proxy or refinement decides the final task fields after reservation.
+                // Write those batches once in the commit worker, including any fallback.
+                if (!plan.has_levels && !plan.has_proxy)
+                    WriteIndirectCullTasks(plan.task_base, p, dc.instance_count);
             }
         };
-        if (plans.size() >= 16)
+        // Trees sharing a material sort together and can expand into many more
+        // draws than their neighbours. Balance both phases in small batches.
+        auto run_batches = [](uint32_t count, uint32_t max_chunk, auto&& run)
         {
-            // Dynamic work-stealing across plans so dense instanced foliage meshes balance across cores.
+            if (count < 16)
+            {
+                run(0, count);
+                return;
+            }
             atomic<uint32_t> next_plan{ 0 };
-            const uint32_t plan_count = static_cast<uint32_t>(plans.size());
-            const uint32_t workers    = min(plan_count, max(ThreadPool::GetThreadCount(), 1u));
-            const uint32_t chunk      = clamp(plan_count / (workers * 16u), 4u, 32u);
+            const uint32_t workers = min(count, max(ThreadPool::GetThreadCount(), 1u));
+            const uint32_t chunk   = clamp(count / (workers * 16u), 1u, max_chunk);
             ThreadPool::ParallelLoop([&](uint32_t, uint32_t)
             {
                 while (true)
                 {
                     const uint32_t p = next_plan.fetch_add(chunk, memory_order_relaxed);
-                    if (p >= plan_count)
+                    if (p >= count)
                     {
                         break;
                     }
-                    fill_plans(p, min(p + chunk, plan_count));
+                    run(p, min(p + chunk, count));
                 }
             }, workers);
-        }
-        else
-        {
-            fill_plans(0, static_cast<uint32_t>(plans.size()));
-        }
+        };
+        run_batches(static_cast<uint32_t>(plans.size()), 32u, fill_plans);
         SP_PROFILE_CPU_END();
 
         SP_PROFILE_CPU_START("indirect_expand");
         if (!plans.empty())
         {
-            static vector<ExpandedCommitSlot> commit_slots;
             static vector<uint32_t> active_expand_plans;
-            commit_slots.resize(plans.size());
             active_expand_plans.clear();
             for (uint32_t p = 0; p < plans.size(); ++p)
             {
                 const IndirectPlan& plan = plans[p];
-                if (!plan.expandable)
-                    continue;
-                const ExpandedClusterPlan& expanded = expanded_plans[p];
-                if (!expanded.requests.empty())
+                if (plan.has_requests)
                 {
-                    GeometryBuffer::MergePageRequests(expanded.requests);
+                    auto& requests = expanded_plans[p].requests;
+                    GeometryBuffer::MergePageRequests(requests);
+                    // Slots beyond next frame's visible count must not retain page ownership.
+                    requests.clear();
                 }
-                if (expanded.levels.empty() && !plan.dc->render->HasInstancing())
-                {
-                    commit_slots[p] = {};
+                if (!plan.has_levels && !plan.has_proxy)
                     continue;
-                }
-                PlanExpandedCommit(plan.dc->render, p, plan.task_base, plan.dc->instance_count,
-                    indirect_draw_capacity, expected_instances_worst_case, expected_survivors_worst_case,
-                    expanded, commit_slots[p]);
+                ExpandedCommitSlot& slot = commit_slots[p];
+                PlanExpandedCommit(plan.dc->instance_count, indirect_draw_capacity, expected_instances_worst_case,
+                    expected_survivors_worst_case, plan.has_levels ? &expanded_plans[p] : nullptr, slot);
                 // Only a canopy's first range can emit its proxy. Extra ranges suppress it
                 // and the late cull skips crossfades already emitted in the early pass.
-                if (commit_slots[p].canopy)
+                if (slot.proxy_draw != UINT32_MAX && slot.canopy)
                 {
                     m_has_impostor_indirect = true;
                     expected_impostors_worst_case += plan.dc->instance_count;
                 }
-                if (commit_slots[p].commit_clusters || commit_slots[p].attach_proxy)
-                {
-                    active_expand_plans.push_back(static_cast<uint32_t>(p));
-                }
+                active_expand_plans.push_back(p);
             }
             if (m_cull_tasks.size() < m_cull_task_count)
             {
@@ -6944,9 +6985,8 @@ namespace spartan
             const uint32_t active_count = static_cast<uint32_t>(active_expand_plans.size());
             if (active_count > 0)
             {
-                // Reservations above fix draw order. Claim contiguous ranges in the
-                // pool, avoiding a second atomic queue for individual expand jobs.
-                ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
+                // Reservations above fix draw order regardless of worker scheduling.
+                run_batches(active_count, 8u, [&](uint32_t first, uint32_t last)
                 {
                     for (uint32_t idx = first; idx < last; ++idx)
                     {
@@ -6955,7 +6995,7 @@ namespace spartan
                         CommitPlanWithProxyAt(plan.dc->render, p, plan.task_base, plan.dc->instance_count,
                             expanded_plans[p], commit_slots[p], diameter_pixels);
                     }
-                }, active_count);
+                });
             }
         }
         SP_PROFILE_CPU_END();
@@ -7277,6 +7317,13 @@ namespace spartan
         vector<RHI_AccelerationStructureInstance> instances;
         vector<Sb_GeometryInfo> geometry_infos;
         vector<uint32_t> source_indices;
+
+        void ClearOutputs()
+        {
+            instances.clear();
+            geometry_infos.clear();
+            source_indices.clear();
+        }
     };
     static vector<InstancedTlasCache> instanced_tlas_caches;
 
@@ -7301,6 +7348,60 @@ namespace spartan
     static vector<uint32_t> tlas_output_counts;
     static bool tlas_layout_valid = false;
 
+    static bool upload_tlas_geometry(RHI_Buffer* buffer)
+    {
+        // Hit shaders always read this table at offset zero. A failed upload
+        // must force a fresh layout next frame even in a stationary scene.
+        buffer->ResetOffset();
+        const uint64_t bytes = tlas_geometry_infos.size() * sizeof(Sb_GeometryInfo);
+#if defined(API_GRAPHICS_D3D12)
+        if (!buffer->GetMappedData())
+        {
+            const RHI_CommandList::BufferUpdate region{0, bytes, tlas_geometry_infos.data()};
+            return RHI_CommandList::UpdateBufferRegions(buffer, &region, 1);
+        }
+#endif
+        buffer->Update(tlas_geometry_infos.data(), static_cast<uint32_t>(bytes));
+        return true;
+    }
+
+#if defined(API_GRAPHICS_D3D12)
+    static bool upload_sparse_tlas_geometry(RHI_Buffer* buffer, vector<uint32_t>& slots)
+    {
+        // Moving vehicles can dirty hundreds of slots in a few contiguous runs.
+        // Bound both transfer size and copy count before recording any writes.
+        if (slots.size() > tlas_geometry_infos.size() / 2)
+            return false;
+        if (!is_sorted(slots.begin(), slots.end()))
+            sort(slots.begin(), slots.end());
+
+        constexpr uint64_t stride = sizeof(Sb_GeometryInfo);
+        array<RHI_CommandList::BufferUpdate, 256> regions;
+        uint32_t count = 0;
+        for (const uint32_t slot : slots)
+        {
+            if (slot >= tlas_geometry_infos.size())
+                return false;
+            const uint64_t offset = slot * stride;
+            if (count)
+            {
+                auto& previous = regions[count - 1];
+                if (offset < previous.offset + previous.size)
+                    continue; // duplicate slot, same final geometry
+                if (offset == previous.offset + previous.size)
+                {
+                    previous.size += stride;
+                    continue;
+                }
+            }
+            if (count == regions.size())
+                return false;
+            regions[count++] = {offset, stride, &tlas_geometry_infos[slot]};
+        }
+        return RHI_CommandList::UpdateBufferRegions(buffer, regions.data(), count);
+    }
+#endif
+
 
     // scatter beyond its shadow distance casts nothing in either path, the margin lets the
     // camera travel before the set has to be rebuilt
@@ -7318,7 +7419,7 @@ namespace spartan
         vector<uint32_t> source_indices;
     };
 
-    enum class TlasRefresh : uint8_t { Current, Clear, Required, Distance };
+    enum class TlasRefresh : uint8_t { Current, Clear, Required, Distance, DistanceLimit };
 
     static TlasRefresh check_instanced_tlas(InstancedTlasCache& cache, Render* render, const Vector3& camera_position, bool full_transport, float& radius)
     {
@@ -7352,7 +7453,7 @@ namespace spartan
             return TlasRefresh::Current;
 
         const bool required = drift_sq >= (hysteresis * 1.5f) * (hysteresis * 1.5f);
-        const TlasRefresh refresh = required ? TlasRefresh::Required : TlasRefresh::Distance;
+        const TlasRefresh refresh = required ? TlasRefresh::DistanceLimit : TlasRefresh::Distance;
         if (!cache.instances.empty())
             return refresh;
 
@@ -7384,9 +7485,6 @@ namespace spartan
         cache.mask           = tlas_instance_mask(render, material);
         cache.instance_count = render->GetInstanceCount();
         cache.group_count    = static_cast<uint32_t>(render->GetInstanceBoundsGroups().size());
-        cache.instances.clear();
-        cache.geometry_infos.clear();
-        cache.source_indices.clear();
     }
 
     static void build_instanced_tlas_group(InstancedTlasGroupWork& work, const InstancedTlasCache& cache)
@@ -7527,12 +7625,11 @@ namespace spartan
             // Bound both scratch memory and time spent queuing work before the editor can
             // process input again. Compaction can retire a full batch on the next pass.
             const uint32_t blas_builds_per_frame    = large_backlog ? 2048u : 4u;
-            const uint64_t blas_triangles_per_frame = large_backlog ? 5000000ull : 30000ull;
+            const uint64_t blas_triangles_per_frame = large_backlog ? 5000000ull : 60000ull;
             const double blas_cpu_budget_ms         = large_backlog ? 18.0 : 0.4;
             const auto blas_start                 = chrono::steady_clock::now();
             uint64_t blas_triangles               = 0;
 
-            static bool blas_was_backlogged                         = false;
             static chrono::steady_clock::time_point burst_start     = {};
             static uint32_t burst_built_total                       = 0;
             static uint32_t burst_frames                            = 0;
@@ -7542,7 +7639,11 @@ namespace spartan
             uint32_t blas_remaining = 0;
             const uint32_t blas_total = frame_blas_total;
 
-            RHI_Buffer* vertex_buffer = GeometryBuffer::GetVertexBuffer();
+            // A failed in-place copy leaves the allocation resident but its
+            // geometry stale. Retry builds and keep refits pending until the
+            // upload pass has submitted those edits successfully.
+            const bool deferred_mesh = GeometryBuffer::HasDeferredMeshUploads();
+            RHI_Buffer* vertex_buffer = deferred_mesh ? nullptr : GeometryBuffer::GetVertexBuffer();
             RHI_Buffer* index_buffer  = GeometryBuffer::GetIndexBuffer();
             const uint64_t vb_address = vertex_buffer ? RHI_Device::GetBufferDeviceAddress(vertex_buffer->GetRhiResource()) : 0;
             const uint32_t vb_stride  = vertex_buffer ? vertex_buffer->GetStride() : 0;
@@ -7624,21 +7725,24 @@ namespace spartan
             }
 
             // refit blas for deformable meshes (cloth, skinned, etc.)
-            for (Render* render : ray_tracing_build_work)
             {
-                if (render->NeedsBlasRefit() && render->HasAccelerationStructure())
+#if defined(API_GRAPHICS_D3D12)
+                RHI_AccelerationStructure::RefitBatch batch;
+#endif
+                for (Render* render : ray_tracing_build_work)
                 {
-                    render->RefitAccelerationStructure();
-                    render->SetNeedsBlasRefit(false);
-                    blas_refit_done = true;
-                    frame_blas_refit++;
+                    if (!deferred_mesh && render->NeedsBlasRefit() && render->HasAccelerationStructure())
+                    {
+                        if (!blas_refit_done) RHI_CommandList::BeginPass("blas_refit");
+                        render->RefitAccelerationStructure();
+                        render->SetNeedsBlasRefit(false);
+                        blas_refit_done = true;
+                        frame_blas_refit++;
+                    }
                 }
             }
 
-            if (blas_remaining > 0)
-            {
-                blas_was_backlogged = true;
-            }
+            if (blas_refit_done) RHI_CommandList::EndPass();
 
             frame_blas_built     = blas_built;
             frame_blas_remaining = blas_remaining;
@@ -7651,19 +7755,17 @@ namespace spartan
             // to trace this frame, with still-unbuilt meshes omitted below.
             m_pass_state.skip_rt_trace = !m_tlas && (blas_built_this_frame || !blas_burst_done);
 
-            // free the shared static scratch only once the burst fully completes
-            // freeing mid-burst would force a reallocation on next frame
+            // Reserve the small streaming arena between terrain chunks.
+            // Avoid synchronous file logging for each few meshes streamed.
             if (blas_burst_done && blas_built > 0)
             {
-                RHI_AccelerationStructure::FreeSharedBlasScratch();
-                // runtime additions (streamed terrain detail, spawned props) build in a frame or two, only a backlog is news
-                if (blas_was_backlogged || burst_built_total >= 128)
+                RHI_AccelerationStructure::TrimSharedBlasScratch();
+                if (burst_built_total >= 128)
                 {
                     const double burst_ms = chrono::duration<double, milli>(chrono::steady_clock::now() - burst_start).count();
                     SP_LOG_INFO("Ray tracing: BLAS build burst complete (%u BLAS built in %.1f ms across %u frames, last frame %u, total %u)",
                         burst_built_total, burst_ms, burst_frames, blas_built, blas_total);
                 }
-                blas_was_backlogged = false;
                 burst_built_total   = 0;
                 burst_frames        = 0;
             }
@@ -7715,7 +7817,11 @@ namespace spartan
 
         // every path below rebuilds or drops the tlas, so it never keeps pointing at pre-compaction storage
         RHI_CommandList::BeginMarker("blas_compact");
-        const bool blas_compacted = RHI_AccelerationStructure::CompactBottomLevels(compact_budget);
+        // A D3D12 compaction changes BLAS addresses and forces a full TLAS build.
+        // Group small streaming bursts, still draining retired memory every frame.
+        const bool defer_compact = RHI_Device::GetApiType() == RHI_Api_Type::D3d12 && m_tlas &&
+            !World::IsWarmingUp() && frame_blas_remaining && RHI_AccelerationStructure::GetCompactionPendingCount() < 128u;
+        const bool blas_compacted = RHI_AccelerationStructure::CompactBottomLevels(defer_compact ? 0u : compact_budget);
         RHI_CommandList::EndMarker();
         publish_blas_status();
 
@@ -7759,7 +7865,11 @@ namespace spartan
                 instanced_tlas_caches.resize(ray_tracing_instanced_renders.size());
                 static vector<pair<float, const Render::InstanceBoundsGroup*>> candidate_groups;
                 uint32_t group_work_count = 0;
-                uint32_t distance_refresh_budget = 3;
+                // Several nearby streams drift together. Share one TLAS
+                // rebuild across them, bounding the optional CPU work by
+                // candidate count. Hard limits and edits are always serviced.
+                uint32_t distance_refreshes = 0;
+                size_t distance_candidates = 0;
                 const float cull_margin   = instanced_tlas_hysteresis;
                 // Check independent headers in parallel, then spend the drift budget in scene order.
                 struct Refresh { TlasRefresh reason; float radius; };
@@ -7794,9 +7904,11 @@ namespace spartan
 
                     if (reason == TlasRefresh::Distance)
                     {
-                        if (!distance_refresh_budget)
+                        // Always make the original three refreshes, including
+                        // when a single dense stream fills the soft budget.
+                        if (distance_refreshes >= 16 || (distance_refreshes >= 3 && distance_candidates >= 8192))
                             continue;
-                        --distance_refresh_budget;
+                        ++distance_refreshes;
                     }
                     Render* render = ray_tracing_instanced_renders[i];
                     Material* material = render->GetMaterial();
@@ -7818,12 +7930,19 @@ namespace spartan
                         candidate_instance_count += group.count;
                     }
 
+                    if (reason == TlasRefresh::Distance)
+                        distance_candidates += candidate_instance_count;
+
                     // The header is up to date. A refresh that stays empty
                     // changes no TLAS slots, even after a material edit.
-                    if (empty_before && candidate_groups.empty())
+                    if (candidate_groups.empty())
+                    {
+                        if (empty_before) continue;
+                        cache.ClearOutputs();
+                        structural_tlas_rebuild = true;
+                        tlas_scene_changed      = true;
                         continue;
-                    structural_tlas_rebuild = true;
-                    tlas_scene_changed      = true;
+                    }
 
                     // bound per-render collection to the tlas geometry table capacity, keeping the nearest groups first
                     if (geometry_capacity > 0 && candidate_instance_count > geometry_capacity)
@@ -7872,15 +7991,45 @@ namespace spartan
                         build_groups(0, group_work_count);
                     }
 
-                    // work items are in cache then group order, so appending keeps the serial layout
-                    for (uint32_t w = 0; w < group_work_count; ++w)
+                    // Camera drift can select the same instances even when the candidate
+                    // groups change. Compare the final clipped sequence, including slot
+                    // identities for ReSTIR and hit data such as per-render UV overrides.
+                    auto unchanged = [&](const InstancedTlasCache& cache, uint32_t first, uint32_t end)
                     {
-                        InstancedTlasGroupWork& work = group_work[w];
-                        InstancedTlasCache& cache    = instanced_tlas_caches[work.cache_index];
-                        const size_t remaining       = geometry_capacity > cache.instances.size() ? geometry_capacity - cache.instances.size() : 0;
-                        const size_t take            = min(work.instances.size(), remaining);
-                        if (take > 0)
+                        size_t offset = 0;
+                        for (uint32_t w = first; w < end && offset < geometry_capacity; ++w)
                         {
+                            const auto& work = group_work[w];
+                            const size_t take = min(work.instances.size(), geometry_capacity - offset);
+                            if (!take) continue;
+                            if (offset + take > cache.instances.size() ||
+                                memcmp(cache.source_indices.data() + offset, work.source_indices.data(), take * sizeof(uint32_t)) ||
+                                memcmp(cache.instances.data() + offset, work.instances.data(), take * sizeof(RHI_AccelerationStructureInstance)) ||
+                                memcmp(cache.geometry_infos.data() + offset, work.geometry_infos.data(), take * sizeof(Sb_GeometryInfo)))
+                                return false;
+                            offset += take;
+                        }
+                        return offset == cache.instances.size();
+                    };
+
+                    // Work items are in cache then group order, preserving the serial layout.
+                    for (uint32_t first = 0, end; first < group_work_count; first = end)
+                    {
+                        const uint32_t index = group_work[first].cache_index;
+                        InstancedTlasCache& cache = instanced_tlas_caches[index];
+                        end = first + 1;
+                        while (end < group_work_count && group_work[end].cache_index == index) ++end;
+                        if (!structural_tlas_rebuild && refresh[index].reason != TlasRefresh::Required && unchanged(cache, first, end))
+                            continue;
+
+                        structural_tlas_rebuild = true;
+                        tlas_scene_changed      = true;
+                        cache.ClearOutputs();
+                        for (uint32_t w = first; w < end && cache.instances.size() < geometry_capacity; ++w)
+                        {
+                            const auto& work = group_work[w];
+                            const size_t take = min(work.instances.size(), geometry_capacity - cache.instances.size());
+                            if (!take) continue;
                             cache.instances.insert(cache.instances.end(), work.instances.begin(), work.instances.begin() + take);
                             cache.geometry_infos.insert(cache.geometry_infos.end(), work.geometry_infos.begin(), work.geometry_infos.begin() + take);
                             cache.source_indices.insert(cache.source_indices.end(), work.source_indices.begin(), work.source_indices.begin() + take);
@@ -8065,6 +8214,9 @@ namespace spartan
                                 );
                             }
                         }
+#if defined(API_GRAPHICS_D3D12)
+                        else if (!upload_sparse_tlas_geometry(geometry_info_buffer, dirty_geometry_slots))
+#else
                         else if (dirty_geometry_slots.size() <= 128)
                         {
                             // default-heap storage buffer: coalesce contiguous dirty slots and upload only what changed
@@ -8086,19 +8238,17 @@ namespace spartan
                             }
                         }
                         else
+#endif
                         {
-                            geometry_info_buffer->ResetOffset();
-                            geometry_info_buffer->Update(tlas_geometry_infos.data(), static_cast<uint32_t>(tlas_geometry_infos.size() * sizeof(Sb_GeometryInfo)));
+                            tlas_layout_valid = upload_tlas_geometry(geometry_info_buffer);
                         }
                     }
 
                     if (!dirty_instance_slots.empty() || blas_refit_done)
                     {
-                        RHI_CommandList::BeginMarker("tlas_build");
-                        SP_PROFILE_CPU_START("rt_tlas_build");
+                        RHI_CommandList::BeginPass("rt_tlas_update");
                         m_tlas->UpdateTopLevel(tlas_instances, dirty_instance_slots);
-                        SP_PROFILE_CPU_END();
-                        RHI_CommandList::EndMarker();
+                        RHI_CommandList::EndPass();
                     }
 
                     if (tlas_scene_changed || !dirty_instance_slots.empty() || !dirty_geometry_slots.empty())
@@ -8221,12 +8371,13 @@ namespace spartan
             vector<uint32_t>& output_offsets = tlas_output_offsets;
             vector<uint32_t>& output_counts  = tlas_output_counts;
             static vector<uint32_t> instanced_slots;
+            static vector<uint32_t> instanced_indices;
             output_offsets.assign(render_count, 0);
             output_counts.assign(render_count, 0);
             instanced_slots.resize(render_count);
+            instanced_indices.clear();
             uint32_t output_count    = 0;
             size_t total_geometries  = 0;
-            uint32_t instanced_index = 0;
             // primary hit history and reconnection vertices both cache tlas slots, one identity per slot lets
             // the temporal pass follow an instance to its new slot when streaming or culling compacts the list
             // moving transforms preserve identity, geometry replacement does not
@@ -8247,6 +8398,8 @@ namespace spartan
                 const SingleTlasCache& cache = single_tlas_caches[i];
                 if (cache.instanced)
                 {
+                    instanced_slots[i] = static_cast<uint32_t>(instanced_indices.size());
+                    instanced_indices.push_back(i);
                     continue;
                 }
                 if (cache.valid)
@@ -8271,15 +8424,9 @@ namespace spartan
                     }
                 }
             }
-            for (uint32_t i = 0; i < render_count; ++i)
+            for (uint32_t i : instanced_indices)
             {
-                const SingleTlasCache& cache = single_tlas_caches[i];
-                if (!cache.instanced)
-                {
-                    continue;
-                }
-                instanced_slots[i] = instanced_index;
-                const InstancedTlasCache& instances_cache = instanced_tlas_caches[instanced_index++];
+                const InstancedTlasCache& instances_cache = instanced_tlas_caches[instanced_slots[i]];
                 const size_t cache_size = instances_cache.instances.size();
                 total_geometries += cache_size;
                 const uint32_t remaining = geometry_capacity > output_count ? static_cast<uint32_t>(geometry_capacity - output_count) : 0;
@@ -8478,23 +8625,17 @@ namespace spartan
                 }
                 last_instance_count = static_cast<uint32_t>(instances.size());
                 SP_PROFILE_CPU_END();
-                SP_PROFILE_CPU_START("rt_tlas_build");
+                RHI_CommandList::BeginPass("rt_tlas_build");
                 m_tlas->BuildTopLevel(instances);
-                SP_PROFILE_CPU_END();
+                RHI_CommandList::EndPass();
                 SP_PROFILE_CPU_START("rt_geometry_upload");
                 if (tlas_scene_changed)
                 {
                     ++m_pass_state.path_tracing.scene_revision;
                 }
 
-                // this is a full overwrite of the table, not a ring push, and the hit shaders read it at
-                // the offset it was bound with. without the rewind every rebuild walked the offset one
-                // stride further until the write ran off the end of the buffer, and in the meantime the
-                // passes bound at zero and read whatever an earlier rebuild had left there
-                geometry_info_buffer->ResetOffset();
-                geometry_info_buffer->Update(geometry_infos.data(), static_cast<uint32_t>(geometry_infos.size() * sizeof(Sb_GeometryInfo)));
+                tlas_layout_valid            = upload_tlas_geometry(geometry_info_buffer);
                 ray_tracing_membership_dirty = false;
-                tlas_layout_valid            = true;
             }
             else if (last_instance_count != 0)
             {
@@ -10520,6 +10661,25 @@ namespace spartan
             }
         }
 
+        // Water fog needs the current waves and TLAS, but no G-buffer.
+        // Queue it after scatter so the opaque pass only waits for grass.
+        // The surface fence covers ocean wake writes and prior graphics.
+        const bool fog_after_scatter = water_visible && ocean_prepared_async && !secondary_render_root_active &&
+            !IsRestirActive() && !IsStereoView() && !exposure.history_reset && surface.timeline &&
+            RHI_Device::GetApiType() == RHI_Api_Type::D3d12 && RHI_Device::IsAsyncComputeConcurrent();
+        RHI_Work ocean_fog;
+        if (fog_after_scatter)
+        {
+            RHI_CommandList* commands = RHI_Device::GetQueue(RHI_Queue_Type::Compute)->NextCommandList();
+            commands->Begin();
+            RHI_Device::Bind(commands);
+            Pass_Ocean();
+            Pass_Fog(0);
+            commands->Submit(nullptr, false, nullptr, surface.timeline.get(), surface.value);
+            ocean_fog = commands->GetWork();
+            m_ocean_async_in_flight = true;
+        }
+
         RHI_Device::Bind(RHI_Frame_List::Graphics);
 
         if (has_early_camera)
@@ -10556,7 +10716,8 @@ namespace spartan
             if (concurrent_d3d12)
             {
                 for (Renderer_RenderTarget target : { Renderer_RenderTarget::gbuffer_color, Renderer_RenderTarget::gbuffer_normal,
-                    Renderer_RenderTarget::gbuffer_material, Renderer_RenderTarget::gbuffer_velocity, Renderer_RenderTarget::gbuffer_emissive })
+                    Renderer_RenderTarget::gbuffer_material, Renderer_RenderTarget::gbuffer_velocity, Renderer_RenderTarget::gbuffer_emissive,
+                    Renderer_RenderTarget::gbuffer_depth })
                     RHI_CommandList::PrepareTextureForCompute(GetRenderTarget(target));
             }
 
@@ -10590,14 +10751,30 @@ namespace spartan
             // graphics signal between them, then overlap independent shadow rays with GI.
             const bool gi_after_reflections = rt_gi_async && !water_visible && fog_prepared_async &&
                 cvar_ray_traced_reflections.GetValueAs<bool>();
-            const bool trace_shadows_on_graphics = concurrent_d3d12 && gi_after_reflections;
+            // With water in view the reflections wait for refraction. The
+            // independent shadow rays can still run alongside opaque GI.
+            const bool trace_shadows_on_graphics = concurrent_d3d12 && rt_gi_async && fog_prepared_async &&
+                (gi_after_reflections || water_visible);
 
             // Keep ComputeB from binding ocean textures while Graphics runs Pass_Ocean concurrently with it.
-            const bool ocean_overlap_graphics = !secondary_render_root_active && ocean_prepared_async && water_visible;
+            const bool ocean_overlap_graphics = !secondary_render_root_active && ocean_prepared_async && water_visible && !fog_after_scatter;
             m_ocean_async_in_flight = ocean_overlap_graphics;
             RHI_Device::Bind(RHI_Frame_List::ComputeB);
-            bool denoise_shadows = Pass_ComputeBatchB(!restir_async, trace_shadows_on_graphics);
-            if (concurrent_d3d12 && cvar_ssao.GetValueAs<bool>() && !IsRestirActive() && !xr_stereo)
+            // Water defers reflections until after refraction. Start probes
+            // behind the much shorter cloud pass instead of waiting for AO.
+            const bool overlap_probes = trace_shadows_on_graphics && water_visible && cvar_ssao.GetValueAs<bool>() && !secondary_render_root_active;
+            bool clouds_prepared_early = false;
+            bool denoise_shadows = false;
+            if (overlap_probes)
+            {
+                m_pcb_pass_cpu.eye_index = 0;
+                clouds_prepared_early = Pass_Clouds_Prepare(rhi_all_mips);
+            }
+            else
+            {
+                denoise_shadows = Pass_ComputeBatchB(!restir_async, trace_shadows_on_graphics);
+            }
+            if (!overlap_probes && concurrent_d3d12 && cvar_ssao.GetValueAs<bool>() && !IsRestirActive() && !xr_stereo)
                 RHI_CommandList::PrepareTextureForCompute(GetRenderTarget(Renderer_RenderTarget::ssao));
             RHI_Work batch_b = RHI_Device::Submit(
                 RHI_Frame_List::ComputeB,
@@ -10631,8 +10808,6 @@ namespace spartan
                 Pass_GraphicsPhase2_ShadowsAndRT();
             }
 
-            // Keep clouds, particles and ocean work on graphics so ComputeB can start after phase 1.
-            bool clouds_prepared_early = false;
             RHI_Work rt_gi_work;
             const bool gi_after_clouds = rt_gi_async && !gi_after_reflections;
             auto submit_gi = [&](const RHI_Work& dependency)
@@ -10640,7 +10815,21 @@ namespace spartan
                 RHI_CommandList* commands = RHI_Device::GetQueue(RHI_Queue_Type::Compute)->NextCommandList();
                 commands->Begin();
                 RHI_Device::Bind(commands);
-                Pass_RayTracedGI();
+                if (overlap_probes)
+                {
+                    Pass_RayTracedGI([&commands]()
+                    {
+                        // Ordered behind the cloud pass on the same queue.
+                        commands->Submit(nullptr, false);
+                        commands = RHI_Device::GetQueue(RHI_Queue_Type::Compute)->NextCommandList();
+                        commands->Begin();
+                        RHI_Device::Bind(commands);
+                    });
+                }
+                else
+                {
+                    Pass_RayTracedGI();
+                }
                 commands->Submit(nullptr, false, nullptr, dependency.timeline.get(), dependency.value);
                 rt_gi_work = commands->GetWork();
                 RHI_Device::Bind(RHI_Frame_List::Graphics);
@@ -10651,8 +10840,21 @@ namespace spartan
             if (early_work_recorded && !gi_after_reflections)
             {
                 m_pcb_pass_cpu.eye_index = 0;
-                clouds_prepared_early    = Pass_Clouds_Prepare(rhi_all_mips);
-                if (clouds_prepared_early && sky_work.timeline)
+                if (overlap_probes)
+                {
+                    Pass_ScreenSpaceAmbientOcclusion();
+                    Pass_ScreenSpaceShadows();
+                    RHI_CommandList::PrepareTextureForCompute(GetRenderTarget(Renderer_RenderTarget::ssao));
+                }
+                else
+                {
+                    clouds_prepared_early = Pass_Clouds_Prepare(rhi_all_mips);
+                }
+                // ComputeB follows ocean_fog on the same queue. The first
+                // graphics batch that can bind ocean resources waits here.
+                if (ocean_fog.timeline)
+                    cloud_dependency = &ocean_fog;
+                else if (clouds_prepared_early && sky_work.timeline)
                     cloud_dependency = &sky_work;
                 if (gi_after_clouds)
                 {
@@ -10696,7 +10898,7 @@ namespace spartan
                 m_pcb_pass_cpu.eye_index = 0;
             bool reflections_shaded_early = false;
             bool overlap_post_sky         = false;
-            if (fog_prepared_async && !fog_with_sky)
+            if (fog_prepared_async && !fog_with_sky && !fog_after_scatter)
             {
                 Pass_Fog(0);
                 overlap_post_sky = true;

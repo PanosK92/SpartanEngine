@@ -315,6 +315,7 @@ namespace spartan
         void SetCleanCapture(bool enabled);
         // Bypass checkerboard sampling during playback without changing the saved preference.
         void SetForceFullRateReflections(bool enabled);
+        void SetGiProbeSpacingOverride(uint32_t pixels);
         // sequencer overlay over the final image and screenshots: fade 0..1 towards a color, letterbox bars
         // for an aspect ratio (0 is off), set every frame it should show and cleared with zeros
         void SetCinematicOverlay(float fade, const math::Vector3& fade_color, float letterbox_aspect);
@@ -551,7 +552,7 @@ namespace spartan
         void Pass_Reflections_Apply(uint32_t eye_layer = rhi_all_mips);
         bool Pass_RayTracedShadows();
         void Pass_Denoise_RayTracedShadows();
-        void Pass_RayTracedGI();
+        void Pass_RayTracedGI(const std::function<void()>& before_integrate = {});
         void Pass_ReSTIR_PathTracing();
         void Pass_ReSTIR_TraceInitial(RHI_AccelerationStructure* tlas, RHI_Texture* tex_gi, RHI_Texture* tex_skysphere, RHI_Texture* const* reservoirs, uint32_t width, uint32_t height);
         void Pass_ReSTIR_Temporal(RHI_AccelerationStructure* tlas, RHI_Texture* tex_gi, RHI_Texture* const* reservoirs, RHI_Texture* const* reservoirs_prev, uint32_t dispatch_x, uint32_t dispatch_y);
@@ -668,7 +669,7 @@ namespace spartan
         void TickUpdateHiZSuppressionState();
         // must run before UpdateDrawCalls, it assigns the material indices the draw data carries
         void TickUploadMaterials();
-        void TickUploadBindlessDependencies(bool indirect_upload_pending = false);
+        void TickUploadBindlessDependencies(bool indirect_upload_pending = false, std::future<void>* draw_upload = nullptr);
         void TickAdvanceFrameConstantBufferRing();
         void TickLogClusterOverflowRateLimited();
         void Pass_Screenshot(RHI_Texture* tex_pre_tonemap);

@@ -490,6 +490,7 @@ namespace spartan
         src_spec.format        = SDL_AUDIO_F32;
         src_spec.channels      = 2;
         m_stream = SDL_CreateAudioStream(&src_spec, &audio_device::spec);
+        m_mixer_gain = 1.0f;
         if (!m_stream)
         {
             SP_LOG_ERROR("%s", SDL_GetError());
@@ -796,7 +797,8 @@ namespace spartan
         }
         ApplyMixer();
         // Refill enough frames even at low rendering frame rates, with a bounded queue.
-        for (int i = 0; i < 4 && m_is_playing; ++i) FeedAudioChunk();
+        for (int i = 0; i < 4; ++i)
+            if (!FeedAudioChunk()) break;
     }
 
     AudioGroup AudioSource::GetResolvedGroup() const
@@ -824,7 +826,9 @@ namespace spartan
         }
 
         // the stream gain is applied at mix time, so a fader move is heard without waiting for queued audio
-        SDL_SetAudioStreamGain(m_stream, AudioMixer::GetGain(group));
+        const float gain = AudioMixer::GetGain(group);
+        if (gain != m_mixer_gain && SDL_SetAudioStreamGain(m_stream, gain))
+            m_mixer_gain = gain;
         const float pitch = AudioMixer::GetPitch(group);
         if (pitch != m_mixer_pitch)
         {
@@ -900,6 +904,11 @@ namespace spartan
         SetAudioClip(m_file_path);
     }
 
+    AudioSource::ClipHandle AudioSource::PreloadAudioClip(const string& file_path, bool stereo)
+    {
+        return { audio_clip_cache::Get(file_path, stereo) };
+    }
+
     void AudioSource::SetAudioClip(const string& file_path)
     {
         const bool was_playing = m_is_playing;
@@ -934,6 +943,7 @@ namespace spartan
         src_spec.format        = SDL_AUDIO_F32;
         src_spec.channels      = 2;
         m_stream = SDL_CreateAudioStream(&src_spec, &audio_device::spec);
+        m_mixer_gain = 1.0f;
         if (!m_stream)
         {
             SP_LOG_ERROR("%s", SDL_GetError());
@@ -1031,18 +1041,18 @@ namespace spartan
         m_reverb_wet = clamp(wet, 0.0f, 1.0f);
     }
 
-    void AudioSource::FeedAudioChunk()
+    bool AudioSource::FeedAudioChunk()
     {
         if (!m_stream || !m_is_playing)
         {
-            return;
+            return false;
         }
 
         int queued               = SDL_GetAudioStreamQueued(m_stream);
         const int low_water_mark = 16384;
         if (queued >= low_water_mark)
         {
-            return;
+            return false;
         }
 
         const uint32_t target_mono_samples = 2048;
@@ -1064,7 +1074,7 @@ namespace spartan
             else
             {
                 StopClip();
-                return;
+                return false;
             }
         }
 
@@ -1162,5 +1172,6 @@ namespace spartan
             SP_LOG_ERROR("%s", SDL_GetError());
         }
         m_position += bytes_to_add;
+        return true;
     }
 }

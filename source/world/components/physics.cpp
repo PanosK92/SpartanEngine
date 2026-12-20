@@ -759,7 +759,7 @@ namespace spartan
         {
             return;
         }
-        World::InvalidateNonRenderEntityViews();
+        World::InvalidatePhysicsViews(GetEntity(), true);
         m_distance_streaming = enabled;
         if (enabled) World::NotifyCollisionChanged(GetEntity());
         m_activation_valid   = false;
@@ -1498,11 +1498,23 @@ namespace spartan
             count = min(count, render->GetInstanceCount());
         }
 
+        // Moving participants often invalidate the camera cache for a whole town.
+        // For one active, non-instanced actor the box is the exact sleep test.
+        // Leave the old revision stale so a later move still gets a fresh test.
+        const uint64_t interest_revision = PhysicsWorld::GetCollisionInterestRevision();
+        if (!instanced && count == 1 && m_actors_active[0] && !m_needs_activation_retry &&
+            !m_activation_index && m_activation_collision_revision != interest_revision &&
+            (box_distance_squared <= distance_deactivate_squared ||
+             PhysicsWorld::IsCollisionRelevant(bounds, distance_deactivate - distance_activate)))
+        {
+            CountWorldWork(WorldWork::physics_activation_box_skips);
+            return;
+        }
+
         const Matrix& world = GetEntity()->GetMatrix();
         // Distance to a fixed point (or box) changes by at most the camera's
         // displacement. Until that displacement reaches the closest hysteresis
         // boundary, no actor can change state. Edits invalidate the proof.
-        const uint64_t interest_revision = PhysicsWorld::GetCollisionInterestRevision();
         const uint64_t instance_revision = render->GetInstanceRevision();
         const bool same_geometry = m_activation_valid && world == m_activation_world &&
             instance_revision == m_activation_instance_revision && bounds == m_activation_bounds;
@@ -2031,7 +2043,11 @@ namespace spartan
             return;
         }
 
-        World::InvalidateNonRenderEntityViews();
+        // Controller parents determine the default camera during world resolution.
+        if (m_body_type == BodyType::Controller || type == BodyType::Controller)
+            World::InvalidateNonRenderEntityViews();
+        else
+            World::InvalidatePhysicsViews(GetEntity());
         m_body_type = type;
 
         // Procedural roads and sidewalks set their type during the main-thread
@@ -2366,7 +2382,7 @@ namespace spartan
         }
 
         // update static state
-        World::InvalidateNonRenderEntityViews();
+        World::InvalidatePhysicsViews(GetEntity());
         m_is_static    = is_static;
         m_is_kinematic = false; // statics can't be kinematic
 
@@ -2392,7 +2408,7 @@ namespace spartan
 
         // update kinematic state
         m_is_kinematic = is_kinematic;
-        World::InvalidateNonRenderEntityViews();
+        World::InvalidatePhysicsViews(GetEntity());
         m_is_static    = false; // kinematics require dynamic (non-static) bodies
 
         Create(); // recreate body to apply changes
@@ -3187,6 +3203,136 @@ namespace spartan
         cache.reset();
     }
 
+    static void prepare_collision_geometry(const vector<RHI_Vertex_PosTexNorTan>& vertices, const Vector3& scale,
+                                           vector<uint32_t>& indices, vector<PxVec3>& px_vertices)
+    {
+        // convert vertices to physx format
+        px_vertices.reserve(vertices.size());
+        for (const auto& vertex : vertices)
+        {
+            px_vertices.emplace_back(vertex.pos[0] * scale.x, vertex.pos[1] * scale.y, vertex.pos[2] * scale.z);
+        }
+
+        // remove degenerate triangles (zero/near-zero area) that would cause physx cooking to fail
+        {
+            const float area_epsilon = 1e-6f;
+            vector<uint32_t> valid_indices;
+            valid_indices.reserve(indices.size());
+
+            for (size_t i = 0; i < indices.size(); i += 3)
+            {
+                const PxVec3& v0 = px_vertices[indices[i]];
+                const PxVec3& v1 = px_vertices[indices[i + 1]];
+                const PxVec3& v2 = px_vertices[indices[i + 2]];
+
+                // compute triangle area via cross product
+                PxVec3 edge1 = v1 - v0;
+                PxVec3 edge2 = v2 - v0;
+                float area   = edge1.cross(edge2).magnitude() * 0.5f;
+
+                if (area > area_epsilon)
+                {
+                    valid_indices.push_back(indices[i]);
+                    valid_indices.push_back(indices[i + 1]);
+                    valid_indices.push_back(indices[i + 2]);
+                }
+            }
+
+            indices = move(valid_indices);
+        }
+    }
+
+    static PxCookingParams mesh_cooking_params(const Vector3& gravity, bool is_terrain_detail, float weld_tolerance)
+    {
+        // cooking parameters
+        PxTolerancesScale _scale;
+        _scale.length                          = 1.0f;                         // 1 unit = 1 meter
+        _scale.speed                           = sqrtf(gravity.x * gravity.x + gravity.y * gravity.y + gravity.z * gravity.z); // magnitude of gravity vector
+        PxCookingParams params(_scale);
+        params.areaTestEpsilon                 = 0.06f * _scale.length * _scale.length;
+        params.planeTolerance                  = 0.0007f;
+        params.convexMeshCookingType           = PxConvexMeshCookingType::eQUICKHULL;
+        params.suppressTriangleMeshRemapTable  = true;
+        params.buildTriangleAdjacencies        = false;
+        params.buildGPUData                    = false;
+        params.midphaseDesc.mBVH34Desc.numPrimsPerLeaf = 8;
+        // Procedural terrain detail chunks are already clean regular grids and cook at runtime while driving.
+        if (is_terrain_detail)
+        {
+            params.meshPreprocessParams       |= PxMeshPreprocessingFlag::eDISABLE_CLEAN_MESH;
+            params.meshPreprocessParams       |= PxMeshPreprocessingFlag::eDISABLE_ACTIVE_EDGES_PRECOMPUTE;
+            params.midphaseDesc.mBVH34Desc.quantized = false;
+        }
+        else
+        {
+            params.meshPreprocessParams       |= PxMeshPreprocessingFlag::eWELD_VERTICES;
+            params.meshWeldTolerance           = weld_tolerance;
+        }
+        params.meshAreaMinLimit                = 0.0f;
+        params.meshEdgeLengthMaxLimit          = 500.0f;
+        params.gaussMapLimit                   = 32;
+        params.maxWeightRatioInTet             = FLT_MAX;
+        return params;
+    }
+
+    static PxTriangleMeshDesc triangle_mesh_desc(const vector<PxVec3>& px_vertices, const vector<uint32_t>& indices)
+    {
+        PxTriangleMeshDesc mesh_desc;
+        mesh_desc.points.count     = static_cast<PxU32>(px_vertices.size());
+        mesh_desc.points.stride    = sizeof(PxVec3);
+        mesh_desc.points.data      = px_vertices.data();
+        mesh_desc.triangles.count  = static_cast<PxU32>(indices.size() / 3);
+        mesh_desc.triangles.stride = 3 * sizeof(PxU32);
+        mesh_desc.triangles.data   = indices.data();
+        return mesh_desc;
+    }
+
+    struct TerrainDetailCook
+    {
+        uint64_t entity_id;
+        Vector3 scale, gravity;
+        vector<RHI_Vertex_PosTexNorTan> vertices;
+        vector<uint32_t> indices;
+        vector<uint8_t> cooked;
+        atomic<bool> ready{false};
+    };
+
+    shared_ptr<const TerrainDetailCook> Physics::PrefetchTerrainDetail(Entity* child)
+    {
+        Render* render = child->GetComponent<Render>();
+        if (!render || !render->HasFlag(RenderFlags::PreserveCollisionGeometry)) return nullptr;
+        auto pending = make_shared<TerrainDetailCook>();
+        pending->entity_id = child->GetObjectId();
+        pending->scale = child->GetScale();
+        pending->gravity = PhysicsWorld::GetGravity();
+        render->GetGeometry(&pending->indices, &pending->vertices);
+        if (pending->vertices.empty() || pending->indices.empty()) return nullptr;
+
+        // Queued work expires with the terrain's slot. An in-flight cook owns
+        // just its snapshot and bytes, never a scene object or PhysX mesh.
+        ThreadPool::AddTask([request = weak_ptr<TerrainDetailCook>(pending)]()
+        {
+            auto job = request.lock();
+            if (!job) return;
+            if (job->indices.size() % 3 || any_of(job->indices.begin(), job->indices.end(),
+                [&](uint32_t index) { return index >= job->vertices.size(); })) return;
+            vector<PxVec3> points;
+            vector<uint32_t> triangles = job->indices;
+            prepare_collision_geometry(job->vertices, job->scale, triangles, points);
+            if (triangles.empty()) return;
+            const auto params = mesh_cooking_params(job->gravity, true, 0.001f);
+            const auto desc = triangle_mesh_desc(points, triangles);
+            PxDefaultMemoryOutputStream output;
+            PxTriangleMeshCookingResult::Enum condition = PxTriangleMeshCookingResult::eFAILURE;
+            if (PxCookTriangleMesh(params, desc, output, &condition) && condition == PxTriangleMeshCookingResult::eSUCCESS && output.getSize())
+            {
+                job->cooked.assign(output.getData(), output.getData() + output.getSize());
+                job->ready.store(true, memory_order_release);
+            }
+        });
+        return pending;
+    }
+
     void* Physics::BuildCollisionMesh(bool& out_is_convex, CollisionPrewarm* cache)
     {
         const bool cook_convex  = m_use_convex_hull || !(IsStatic() || IsKinematic());
@@ -3303,6 +3449,26 @@ namespace spartan
             return nullptr;
         }
 
+        // Compare the current inputs, not just the chunk ID. Edits, recycled meshes
+        // and scale changes must all fall back to the live cook, without waiting.
+        if (is_terrain_detail && preserve_geometry && !cook_convex && !use_disk_cache && GetEntity()->GetParent())
+        {
+            Terrain* terrain = GetEntity()->GetParent()->GetComponent<Terrain>();
+            const auto job = terrain ? terrain->GetDetailCook() : nullptr;
+            if (job && job->entity_id == GetEntity()->GetObjectId() && job->ready.load(memory_order_acquire) &&
+                job->scale == GetEntity()->GetScale() && job->gravity == PhysicsWorld::GetGravity() &&
+                job->vertices.size() == vertices.size() && job->indices == indices &&
+                memcmp(job->vertices.data(), vertices.data(), vertices.size() * sizeof(vertices[0])) == 0)
+            {
+                PxDefaultMemoryInputData input(job->cooked.data(), job->cooked.size());
+                auto* px = static_cast<PxPhysics*>(PhysicsWorld::GetPhysics());
+                SP_PROFILE_CPU_START("detail_chunk_prefetch_load");
+                auto* prepared = px->createTriangleMesh(input);
+                SP_PROFILE_CPU_END();
+                if (prepared) return prepared;
+            }
+        }
+
         if (is_transient && cook_convex)
         {
             const Vector3 scale = GetEntity()->GetScale();
@@ -3357,42 +3523,8 @@ namespace spartan
                 SP_LOG_WARNING("Mesh '%s' was simplified to %zu indices. It's still complex and may impact physics performance.", render->GetEntity()->GetObjectName().c_str(), target_index_count);
             }
 
-            // convert vertices to physx format
             vector<PxVec3> px_vertices;
-            px_vertices.reserve(vertices.size());
-            Vector3 scale = GetEntity()->GetScale();
-            for (const auto& vertex : vertices)
-            {
-                px_vertices.emplace_back(vertex.pos[0] * scale.x, vertex.pos[1] * scale.y, vertex.pos[2] * scale.z);
-            }
-
-            // remove degenerate triangles (zero/near-zero area) that would cause physx cooking to fail
-            {
-                const float area_epsilon = 1e-6f;
-                vector<uint32_t> valid_indices;
-                valid_indices.reserve(indices.size());
-
-                for (size_t i = 0; i < indices.size(); i += 3)
-                {
-                    const PxVec3& v0 = px_vertices[indices[i]];
-                    const PxVec3& v1 = px_vertices[indices[i + 1]];
-                    const PxVec3& v2 = px_vertices[indices[i + 2]];
-
-                    // compute triangle area via cross product
-                    PxVec3 edge1 = v1 - v0;
-                    PxVec3 edge2 = v2 - v0;
-                    float area   = edge1.cross(edge2).magnitude() * 0.5f;
-
-                    if (area > area_epsilon)
-                    {
-                        valid_indices.push_back(indices[i]);
-                        valid_indices.push_back(indices[i + 1]);
-                        valid_indices.push_back(indices[i + 2]);
-                    }
-                }
-
-                indices = move(valid_indices);
-            }
+            prepare_collision_geometry(vertices, GetEntity()->GetScale(), indices, px_vertices);
 
             if (indices.empty())
             {
@@ -3400,47 +3532,13 @@ namespace spartan
                 return nullptr;
             }
 
-            // cooking parameters
-            PxTolerancesScale _scale;
-            _scale.length                          = 1.0f;                         // 1 unit = 1 meter
-            Vector3 gravity                        = PhysicsWorld::GetGravity();
-            _scale.speed                           = sqrtf(gravity.x * gravity.x + gravity.y * gravity.y + gravity.z * gravity.z); // magnitude of gravity vector
-            PxCookingParams params(_scale);
-            params.areaTestEpsilon                 = 0.06f * _scale.length * _scale.length;
-            params.planeTolerance                  = 0.0007f;
-            params.convexMeshCookingType           = PxConvexMeshCookingType::eQUICKHULL;
-            params.suppressTriangleMeshRemapTable  = true;
-            params.buildTriangleAdjacencies        = false;
-            params.buildGPUData                    = false;
-            params.midphaseDesc.mBVH34Desc.numPrimsPerLeaf = 8;
-            // Procedural terrain detail chunks are already clean regular grids and cook at runtime while driving.
-            if (is_terrain_detail)
-            {
-                params.meshPreprocessParams       |= PxMeshPreprocessingFlag::eDISABLE_CLEAN_MESH;
-                params.meshPreprocessParams       |= PxMeshPreprocessingFlag::eDISABLE_ACTIVE_EDGES_PRECOMPUTE;
-                params.midphaseDesc.mBVH34Desc.quantized = false;
-            }
-            else
-            {
-                params.meshPreprocessParams       |= PxMeshPreprocessingFlag::eWELD_VERTICES;
-                params.meshWeldTolerance           = weld_tolerance;
-            }
-            params.meshAreaMinLimit                = 0.0f;
-            params.meshEdgeLengthMaxLimit          = 500.0f;
-            params.gaussMapLimit                   = 32;
-            params.maxWeightRatioInTet             = FLT_MAX;
+            const auto params = mesh_cooking_params(PhysicsWorld::GetGravity(), is_terrain_detail, weld_tolerance);
 
             // triangle mesh for exact collision, hull when the caller asked for one or the body
             // is dynamic, physx cannot simulate a dynamic triangle mesh
             if (!cook_convex)
             {
-                PxTriangleMeshDesc mesh_desc;
-                mesh_desc.points.count     = static_cast<PxU32>(px_vertices.size());
-                mesh_desc.points.stride    = sizeof(PxVec3);
-                mesh_desc.points.data      = px_vertices.data();
-                mesh_desc.triangles.count  = static_cast<PxU32>(indices.size() / 3);
-                mesh_desc.triangles.stride = 3 * sizeof(PxU32);
-                mesh_desc.triangles.data   = indices.data();
+                const auto mesh_desc = triangle_mesh_desc(px_vertices, indices);
 
                 // create
                 PxTriangleMeshCookingResult::Enum condition = PxTriangleMeshCookingResult::eFAILURE;
@@ -5723,7 +5821,10 @@ namespace spartan
         m_friction = settings.friction;
         m_friction_rolling = settings.friction_rolling;
         m_restitution = settings.restitution;
-        World::InvalidateNonRenderEntityViews();
+        if (m_body_type == BodyType::Controller || settings.body_type == BodyType::Controller)
+            World::InvalidateNonRenderEntityViews();
+        else
+            World::InvalidatePhysicsViews(GetEntity());
         m_is_static = settings.is_static;
         m_is_kinematic = settings.is_kinematic;
         m_position_lock = settings.position_lock;

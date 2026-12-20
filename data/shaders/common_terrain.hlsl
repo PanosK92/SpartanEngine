@@ -497,7 +497,8 @@ TerrainLayerPick terrain_pick_layers(
     float3             position_world,
     float3             normal_world,
     float              slope_radians,
-    float              clearing
+    float              clearing,
+    bool               winner_only = false
 )
 {
     TerrainLayerPick pick;
@@ -516,7 +517,7 @@ TerrainLayerPick terrain_pick_layers(
         return pick;
     }
 
-    uint  keep   = clamp(surface.terrain_layer_quality(), 1u, terrain_layer_pick_max);
+    uint  keep   = winner_only ? 1u : clamp(surface.terrain_layer_quality(), 1u, terrain_layer_pick_max);
     float jitter = terrain_jitter(position_world, 0.0f);
     // Separate the patches visible at boot scale before choosing the
     // parallax pair. The same patches then drive relief, colour and normals.
@@ -565,6 +566,12 @@ TerrainLayerPick terrain_pick_layers(
             else if ((layer.terrain_flags & 64u) == 0u)
                 score *= 1.0f - clearing * terrain_clearing_takeover;
         }
+
+        // A distant single-layer hit needs only the winner. Outside the patch
+        // range, breakup can amplify an unpainted layer by at most 1.45.
+        if (winner_only && patch_weight == 0.0f && (layer.terrain_flags & (1u << 18)) == 0u &&
+            score * 1.451f < pick.weight[0])
+            continue;
 
         // per layer noise so the isoline grows fingers instead of tracing a slope contour
         if (score > 0.0f)
@@ -1594,7 +1601,7 @@ TerrainSurface terrain_shade_lod(
 
     TerrainAnalysis analysis = terrain_sample_analysis(surface, position_world, min(lod, 4.0f));
     float slope_radians      = acos(saturate(dot(geometric_normal, float3(0.0f, 1.0f, 0.0f))));
-    TerrainLayerPick pick    = terrain_pick_layers(surface, analysis, position_world, geometric_normal, slope_radians);
+    TerrainLayerPick pick    = terrain_pick_layers(surface, analysis, position_world, geometric_normal, slope_radians, 0.0f, true);
 
     MaterialParameters layer = material_parameters[NonUniformResourceIndex(pick.index[0])];
     float2 layer_uv          = uv * layer.terrain_tiling_scale;

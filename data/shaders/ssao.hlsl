@@ -49,12 +49,6 @@ float4 ssao_unproject_terms()
     return float4(2.0f * inv_x, -2.0f * inv_y, (-1.0f - p.z) * inv_x, (1.0f - p.w) * inv_y);
 }
 
-float3 ssao_view_position(float2 uv, float view_z, float4 unproj)
-{
-    float2 ray = uv * unproj.xy + unproj.zw;
-    return float3(ray * view_z, view_z);
-}
-
 uint2 ssao_texture_size()
 {
     uint2 size;
@@ -650,6 +644,20 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
 
 #elif defined(SSAO_DENOISE)
 
+float2 ssao_view_ray(int2 pixel, float2 inv_size, float4 unproj)
+{
+    const float2 uv = (float2(pixel) + 0.5f) * inv_size;
+    return uv * unproj.xy + unproj.zw;
+}
+
+// Each filter footprint uses only three coordinates per axis. Pick the
+// components of the clamped rays before applying the tap's own depth.
+float2 ssao_tap_ray(int2 offset, float2 lo, float2 center, float2 hi)
+{
+    return float2(offset.x < 0 ? lo.x : (offset.x > 0 ? hi.x : center.x),
+                  offset.y < 0 ? lo.y : (offset.y > 0 ? hi.y : center.y));
+}
+
 // The bilateral filter rejects stems and stones as depth discontinuities.
 // Their height above the soil still matters for the receiver's visibility.
 // Reuse the filter taps, rejecting silhouettes beyond a few centimetres.
@@ -774,8 +782,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
 
     const float2 inv_size   = 1.0f / float2(out_size);
     const float4 unproj     = ssao_unproject_terms();
-    const float2 uv_c       = (float2(c) + 0.5f) * inv_size;
-    const float3 pos_v_c    = ssao_view_position(uv_c, z_c, unproj);
+    const float2 ray_lo     = ssao_view_ray(max(c - int(reach), int2(0, 0)), inv_size, unproj);
+    const float2 ray_c      = ssao_view_ray(c, inv_size, unproj);
+    const float2 ray_hi     = ssao_view_ray(min(c + int(reach), max_coord), inv_size, unproj);
+    const float3 pos_v_c    = float3(ray_c * z_c, z_c);
 
     // adaptive plane-distance tolerance scales with world pixel footprint * wavelet step, immune to grazing slopes
     const float noisy           = saturate(1.0f - age_norm);
@@ -830,9 +840,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
             }
 
             const float4 ao_q    = g_lds_ao[p_idx];
-            const int2   q       = clamp(c + off, int2(0, 0), max_coord);
-            const float2 uv_q    = (float2(q) + 0.5f) * inv_size;
-            const float3 pos_v_q = ssao_view_position(uv_q, n_z.w, unproj);
+            const float2 ray_q   = ssao_tap_ray(off, ray_lo, ray_c, ray_hi);
+            const float3 pos_v_q = float3(ray_q * n_z.w, n_z.w);
             const float  height  = dot(pos_v_q - pos_v_c, nv_c);
             const float  plane_d = abs(height);
             if (soil)
@@ -858,7 +867,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
         for (int j = 0; j < 4; ++j)
         {
             const int2  off = step == 2 ? offsets_axial[j] : offsets_diagonal[j];
-            const int2  q   = clamp(c + off, int2(0, 0), max_coord);
             const int p_idx = center + off.y * DENOISE_LDS_W + off.x;
             const float4 n_z = g_lds_normal_depth[p_idx];
             if (n_z.w >= g_ssao_sky_threshold)
@@ -867,8 +875,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_thread_id : SV_G
             }
 
             const float4 ao_q    = g_lds_ao[p_idx];
-            const float2 uv_q    = (float2(q) + 0.5f) * inv_size;
-            const float3 pos_v_q = ssao_view_position(uv_q, n_z.w, unproj);
+            const float2 ray_q   = ssao_tap_ray(off, ray_lo, ray_c, ray_hi);
+            const float3 pos_v_q = float3(ray_q * n_z.w, n_z.w);
             const float  height  = dot(pos_v_q - pos_v_c, nv_c);
             const float  plane_d = abs(height);
             if (soil)

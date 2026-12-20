@@ -105,6 +105,13 @@ float3 random_in_cone(uint seed, float3 axis, float cone_angle)
     return safe_normalize(axis * cos_theta + (tangent * cos(phi) + bitan * sin(phi)) * sin_theta, axis);
 }
 
+// The wheel vortex and ground rollup are captured at birth and survive
+// throttle lift, changes to the source and demotion to billboard rendering.
+bool is_tread_smoke(Particle p, uint mode)
+{
+    return mode <= 1u && p.wake_axis.w > 0.0 && p.birth_effect.z > 0.0;
+}
+
 // Leaves (render modes 2 and 5) reuse the smoke wake fields for their rigid body state:
 // wake_axis    = plate normal, w > 0.5 while resting
 // wake_origin  = angular velocity, w = seconds spent slow in contact
@@ -196,7 +203,7 @@ float3 canopy_leaf_color(EmitterParams emitter, uint seed)
 [numthreads(256, 1, 1)]
 void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
 {
-    uint emitter_index    = pass_uint(pass_particles::emitter_index);
+    uint emitter_index    = pass_uint(pass_particles::emitter_index) + dispatch_thread_id.y;
     EmitterParams emitter = particle_emitter[emitter_index];
     if (emitter.emitter_count == 0 || emitter.range_count == 0)
     {
@@ -1768,9 +1775,64 @@ struct ps_input
     float4 clip_current   : TEXCOORD11;
     float4 clip_previous  : TEXCOORD12;
     nointerpolation float2 emissive_shape : TEXCOORD13; // short flame, small spark
-    nointerpolation float2 nature_shape : TEXCOORD14; // render mode, age in seconds
-    nointerpolation float3 contact_normal : TEXCOORD15;
+    nointerpolation float4 nature_shape : TEXCOORD14; // render mode, age in seconds, center light range
+    // Blades use xyz for their face normal. Center-lit puffs use xyz for
+    // ambient illumination and w for cloud transmission (negative if uncached).
+    nointerpolation float4 surface_data : TEXCOORD15;
 };
+
+float3 particle_ambient_light()
+{
+    float3 sky = particle_sky_radiance(get_sky_fill_radiance() * particle_sky_fill * INV_PI);
+    float3 night = night_sky_radiance(0.35) + night_airglow_rad * 0.8;
+    return night + sky;
+}
+
+uint2 particle_light_range(float3 position_world)
+{
+    // Both eyes use the light grid built from the left view.
+    float4 hp_left = mul(float4(position_world, 1.0), buffer_frame.view_projection);
+    if (hp_left.w <= 0.0)
+        return uint2(0u, 0u);
+
+    float2 ndc = hp_left.xy / hp_left.w;
+    float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    float view_z = mul(float4(position_world, 1.0), buffer_frame.view).z;
+    return cluster_light_grid[cluster_flat(cluster_id_from_screen(uv, view_z))];
+}
+
+#ifdef RAY_TRACING_ENABLED
+float particle_visibility(float3 origin, float3 direction, float t_max)
+{
+    RayDesc ray;
+    ray.Origin    = origin;
+    ray.Direction = direction;
+    ray.TMin      = 0.001;
+    ray.TMax      = max(t_max, 0.001);
+    RayQuery<RT_TRIANGLE_FLAGS | RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
+    query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x11, ray);
+    query.Proceed();
+    return query.CommittedStatus() == COMMITTED_NOTHING ? 1.0 : 0.0;
+}
+
+// A vapor quad has a single world position. Its curved shading normal
+// moves the shadow origin only within a 5-7.5 mm bias radius. Check the
+// center and corners of that footprint and keep per-pixel rays at edges.
+float vapor_sun_visibility(float3 center, float3 sun, float distance_camera)
+{
+    float bias = 0.005 + distance_camera * 0.0001;
+    float3 x = normalize(cross(sun, abs(sun.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0)));
+    float3 y = cross(sun, x);
+    float visibility = particle_visibility(center + sun * bias, sun, 120.0);
+    [unroll] for (uint i = 0; i < 4; ++i)
+    {
+        float3 offset = ((i & 1u) ? x : -x) + ((i & 2u) ? y : -y);
+        if (particle_visibility(center + offset * bias, sun, 120.0) != visibility)
+            return -1.0;
+    }
+    return visibility;
+}
+#endif
 
 ps_input main_vs(uint vertex_id : SV_VertexID)
 {
@@ -1797,8 +1859,8 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
     o.churn     = 0.0;
     o.clip_current = o.clip_previous = float4(0, 0, 0, 1);
     o.emissive_shape = 0.0;
-    o.nature_shape = float2((float)emitter.render_mode, 0.0);
-    o.contact_normal = 0.0;
+    o.nature_shape = float4((float)emitter.render_mode, 0.0, 0.0, 0.0);
+    o.surface_data = float4(0.0, 0.0, 0.0, -1.0);
 
     Particle p = particle_buffer_a[index];
     bool leaf = is_leaf_mode(emitter.render_mode);
@@ -1856,6 +1918,7 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
         float2(-1.0,  1.0), float2(1.0, -1.0), float2( 1.0, 1.0)
     };
     float2 c = quad[corner];
+    float age_t = 1.0 - saturate(p.lifetime / p.max_lifetime);
     bool luminous = emitter.lighting_mode == particle_lighting_emissive && emitter.blend_mode == particle_blend_additive;
     float taper = p.end_size / max(p.start_size, 0.001);
     bool flame = !leaf && !clipping && luminous && p.max_lifetime < 0.30 && taper > 0.10 && taper < 0.6;
@@ -1876,7 +1939,7 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
         world = p.position + clipping_rotate(p.wake_axis, local) * p.size;
         previous_world = p.previous_position + clipping_rotate(p.wake_origin, local) * p.previous_size;
         float3 normal = clipping_rotate(p.wake_axis, float3(0, 0, 1));
-        o.contact_normal = dot(normal, get_camera_position() - p.position) < 0.0 ? -normal : normal;
+        o.surface_data.xyz = dot(normal, get_camera_position() - p.position) < 0.0 ? -normal : normal;
     }
     else if (leaf)
     {
@@ -1887,7 +1950,7 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
         float3 leaf_offset = (tangent * c.x + cross(normal, tangent) * c.y) * p.size * 0.5;
         world            = p.position + leaf_offset;
         previous_world   = p.previous_position + leaf_offset;
-        o.contact_normal = dot(normal, get_camera_position() - p.position) < 0.0 ? -normal : normal;
+        o.surface_data.xyz = dot(normal, get_camera_position() - p.position) < 0.0 ? -normal : normal;
     }
     else
     {
@@ -1951,6 +2014,18 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
             // over its projected trail instead of shading the entire streak as solid.
             float travel = length(cross(trail, to_camera));
             streak_share *= smoothstep(0.5, 2.0, camera_distance) * clamp(4.0 * p.size / max(travel, 1e-5), 0.1, 1.0);
+
+            // The untextured streak's alpha is bounded by peak * (1 - r^2).
+            // Fit the quad to that disc before rasterization. Keep a margin
+            // below the pixel cutoff for interpolation and subpixel rounding.
+            if (emitter.render_mode <= 1u && !luminous && use_texture == 0.0 && !is_tread_smoke(p, emitter.render_mode))
+            {
+                float peak = p.color.a * saturate(age_t / 0.2) * streak_share;
+                if (peak < 0.00598)
+                    return o;
+                if (depth > half_size_x + half_size_y + 0.1)
+                    c *= min(1.0, sqrt(1.0 - 0.00598 / peak) + 0.01);
+            }
         }
         float longitudinal = c.x + (flame ? 1.0 : 0.0);
         world = streak_center + right * longitudinal * half_size_x + up * c.y * half_size_y;
@@ -1979,7 +2054,6 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
     float4 clip = mul(float4(world, 1.0), buffer_frame.view_projection);
 
     // age driven fade in, rotation and spin, matches the old compute look
-    float age_t    = 1.0 - saturate(p.lifetime / p.max_lifetime);
     o.nature_shape.y = max(p.max_lifetime - p.lifetime, 0.0);
     // negative marks a leaf drawn in its own plane, minus two when the camera sees its underside
     if (leaf) o.nature_shape.y = dot(p.wake_axis.xyz, get_camera_position() - p.position) < 0.0 ? -2.0 : -1.0;
@@ -2002,7 +2076,7 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
             alpha *= emitter.render_mode == 5u ? 1.0 - smoothstep(50.0, 60.0, camera_distance) : 1.0 - smoothstep(140.0, 160.0, camera_distance);
         }
     }
-    if (alpha <= 0.0)
+    if (alpha <= 0.0 || (emitter.render_mode == 6u && use_texture == 0.0 && !luminous && alpha < 0.000499))
     {
         return o;
     }
@@ -2032,6 +2106,38 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
     o.use_tex   = use_texture;
     o.position_world = p.position;
     if (leaf || clipping || emitter.rain_occluded != 0u) o.position_world = world;
+    // Smoke and vapor shade at one world position. The curved normal,
+    // light response and fog sample stay at each covered pixel.
+    [branch] if ((emitter.render_mode <= 1u || emitter.render_mode == 6u) &&
+        emitter.rain_occluded == 0u && emitter.lighting_mode == particle_lighting_lit &&
+        buffer_frame.cluster_light_count > 0u)
+    {
+        Light primary;
+        primary.Load(0u);
+        o.surface_data.xyz = particle_ambient_light();
+        o.surface_data.w = 1.0;
+        if (primary.is_directional())
+        {
+            o.surface_data.w = cloud_shadow_sample(tex6, GET_SAMPLER(sampler_bilinear_clamp), p.position,
+                normalize(-primary.forward), get_camera_position());
+#ifdef RAY_TRACING_ENABLED
+            if (emitter.render_mode == 6u && primary.has_shadows() && camera_distance <= 25.0 &&
+                (is_ray_traced_shadows_enabled() || is_restir_pt_enabled()))
+            {
+                float visibility = vapor_sun_visibility(p.position, normalize(-primary.forward), camera_distance);
+                if (visibility >= 0.0)
+                {
+                    o.surface_data.w *= visibility;
+                    o.nature_shape.y = -1.0; // vapor uses age_t, leaving this lane for shadow validity
+                }
+            }
+#endif
+        }
+        // The cluster list has fewer than 2^24 entries. Both integers are
+        // exactly representable in the unused lanes of this flat varying.
+        if (buffer_frame.cluster_light_count > 1u)
+            o.nature_shape.zw = float2(particle_light_range(p.position));
+    }
     o.age_t     = age_t;
     o.render_params = float4((float)emitter.blend_mode, (float)emitter.lighting_mode, p.birth_effect.w, emitter.soft_depth_scale);
     if (leaf) o.render_params.w = 1000.0;
@@ -2138,16 +2244,7 @@ float trace_particle_shadow_ray(Light light, Surface surface)
         return 1.0;
     }
 
-    // Fast hardware-only opaque traversal for particles (skips software foliage alpha-test loop).
-    RayDesc ray;
-    ray.Origin    = origin;
-    ray.Direction = direction;
-    ray.TMin      = 0.001;
-    ray.TMax      = max(t_max, 0.001);
-    RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
-    query.TraceRayInline(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0x11, ray);
-    query.Proceed();
-    return query.CommittedStatus() == COMMITTED_NOTHING ? 1.0 : 0.0;
+    return particle_visibility(origin, direction, t_max);
 }
 #endif
 
@@ -2156,7 +2253,7 @@ float trace_particle_shadow_ray(Light light, Surface surface)
 // the local lights stay unshadowed, the atlas is not rendered with ray traced shadows
 // translucency > 0 marks a solid blade (a leaf): its bent_normal is the geometric face, its normal
 // carries the fold and veins, it gets a waxy specular lobe, and a light behind it shines through
-float3 evaluate_particle_light(uint light_index, uint2 pixel, Surface surface, bool allow_ray_traced_shadow, float translucency)
+float3 evaluate_particle_light(uint light_index, Surface surface, bool allow_ray_traced_shadow, float translucency, float cloud_transmission)
 {
     Light light;
     light.Build(light_index, surface);
@@ -2171,6 +2268,11 @@ float3 evaluate_particle_light(uint light_index, uint2 pixel, Surface surface, b
     {
         light.Build(light_index, shadow_surface);
     }
+
+    // A shadow can only attenuate the light. Test the final side of the
+    // leaf first, before tracing a ray or sampling either shadow texture.
+    [branch] if (!any(light.radiance > 0.0))
+        return 0.0;
 
     if (light.has_shadows())
     {
@@ -2193,7 +2295,11 @@ float3 evaluate_particle_light(uint light_index, uint2 pixel, Surface surface, b
     }
 
     if (light.is_directional())
-        light.radiance *= cloud_shadow_sample(tex6, GET_SAMPLER(sampler_bilinear_clamp), surface.position, normalize(-light.forward), get_camera_position());
+    {
+        [branch] if (cloud_transmission < 0.0)
+            cloud_transmission = cloud_shadow_sample(tex6, GET_SAMPLER(sampler_bilinear_clamp), surface.position, normalize(-light.forward), get_camera_position());
+        light.radiance *= cloud_transmission;
+    }
 
     // light through a thin blade is filtered twice by its pigment, so it comes out deeper and warmer
     if (transmitted)
@@ -2218,20 +2324,18 @@ float3 evaluate_particle_light(uint light_index, uint2 pixel, Surface surface, b
     return BRDF_Diffuse(surface, angular_info) * light.radiance;
 }
 
-float3 evaluate_particle_lighting(uint2 pixel, Surface surface, float translucency, bool litter)
+float3 evaluate_particle_lighting(Surface surface, float translucency, bool litter, float4 surface_data, float2 center_range, bool shadow_cached)
 {
-    // skylight, the flat eight percent term had no illuminant at all so the warm sun was the only
-    // thing with a hue and smoke read brown, the divide by pi keeps it in the same units as the
-    // diffuse lobe below
-    // the floor is the night sky the clouds and skysphere use, a fixed one outshines a moonlit scene
-    // by two orders of magnitude and auto exposure then shows every particle at full daylight
-    float3 sky     = particle_sky_radiance(get_sky_fill_radiance() * particle_sky_fill * INV_PI);
-    float3 night   = night_sky_radiance(0.35) + night_airglow_rad * 0.8;
-    float3 ambient = surface.albedo * (night + sky);
+    const bool center_lit = surface_data.w >= 0.0;
+    float3 ambient;
 
     // a leaf is an opaque surface, not a puff of scattering medium, so it takes the skylight the
     // ground around it takes, more from above than from the ground bounce below
-    if (litter)
+    [branch] if (center_lit)
+    {
+        ambient = surface.albedo * surface_data.xyz;
+    }
+    else if (litter)
     {
         // Match the road's sky irradiance, including dry overcast weather.
         float3 sky_sh[9];
@@ -2243,37 +2347,33 @@ float3 evaluate_particle_lighting(uint2 pixel, Surface surface, float translucen
         float hemisphere = surface.occlusion * (0.55 + 0.45 * surface.normal.y);
         ambient = surface.albedo * (night_sky_radiance(surface.normal.y) + night_airglow_rad + particle_sky_radiance(get_sky_fill_radiance() * leaf_sky_fill * INV_PI)) * hemisphere;
     }
+    else
+    {
+        ambient = surface.albedo * particle_ambient_light();
+    }
 
     float3 result  = ambient;
     uint total_lights = buffer_frame.cluster_light_count;
 
     if (total_lights > 0u)
     {
-        result += evaluate_particle_light(0u, pixel, surface, true, translucency);
+        result += evaluate_particle_light(0u, surface, !shadow_cached, translucency, surface_data.w);
     }
 
     if (total_lights > 1u)
     {
-        float4 hp_left = mul(float4(surface.position, 1.0), buffer_frame.view_projection);
-        if (hp_left.w > 0.0)
+        uint2 range;
+        [branch] if (center_lit)
+            range = uint2(center_range);
+        else
+            range = particle_light_range(surface.position);
+
+        const uint max_local_lights = 6u;
+        uint light_count = min(range.y, max_local_lights);
+        for (uint k = 0u; k < light_count; k++)
         {
-            float3 ndc_left  = hp_left.xyz / hp_left.w;
-            float2 uv_lookup = float2(ndc_left.x * 0.5 + 0.5, 0.5 - ndc_left.y * 0.5);
-            float  view_z    = mul(float4(surface.position, 1.0), buffer_frame.view).z;
-            uint3  cid       = cluster_id_from_screen(uv_lookup, view_z);
-            uint   flat_id   = cluster_flat(cid);
-            uint2  range     = cluster_light_grid[flat_id];
-
-            // a dense city cluster holds dozens of lights, each one costs a shadow lookup on every
-            // overlapping smoke pixel, the nearest few carry the look so the tail is dropped
-            const uint max_local_lights = 6u;
-            uint light_count = min(range.y, max_local_lights);
-
-            for (uint k = 0u; k < light_count; k++)
-            {
-                uint light_index = cluster_light_indices[range.x + k];
-                result += evaluate_particle_light(light_index, pixel, surface, false, translucency);
-            }
+            uint light_index = cluster_light_indices[range.x + k];
+            result += evaluate_particle_light(light_index, surface, false, translucency, -1.0);
         }
     }
 
@@ -2309,7 +2409,16 @@ float leaf_noise(float2 p)
 
 particle_output main_ps(ps_input input)
 {
+#ifdef LIT_VAPOR
+    // Fixed by the emitter selection. This strips the leaf, texture, jet and
+    // emissive paths while sharing soft depth, density, lighting and motion.
+    input.nature_shape.x = 6.0;
+    input.use_tex = 0.0;
+    input.emissive_shape = 0.0;
+    input.render_params.xy = float2(particle_blend_alpha, particle_lighting_lit);
+#endif
     uint nature = (uint)round(input.nature_shape.x);
+    float alpha_cutoff = nature == 6u ? 0.0005 : 0.006;
     // radial disc, discard outside the unit circle so the quad never reads as a square
     float dist = length(input.local);
     if (dist > 1.0 && nature != particle_grass_clipping)
@@ -2371,9 +2480,20 @@ particle_output main_ps(ps_input input)
     }
     else if (nature == 6u)
     {
+        // Noise can only attenuate this outer feather. Skip both noise
+        // evaluations if even a fully dense untextured puff would be discarded.
+        float feather = 1.0 - smoothstep(0.76, 1.0, dist);
+        float age = input.age_t;
+        float displacement = 0.24 + age * 0.52;
+        float densest = 1.0 - smoothstep(0.0, 0.98, dist - 0.5 * displacement);
+        [branch] if (!textured && input.alpha * soft_factor * feather * densest < 0.000499)
+        {
+            discard;
+            return (particle_output)0;
+        }
+
         // Keep the density field attached to the puff. Shear its outer layers
         // around the core as it expands, without screen-space or frame jitter.
-        float age = input.age_t;
         float seed = input.flipbook.w;
         float angle = seed * 6.2831853 + (seed - 0.5) * age * (2.0 + 5.0 * dist);
         float2 q = float2(dot(input.local, float2(cos(angle), -sin(angle))),
@@ -2382,9 +2502,9 @@ particle_output main_ps(ps_input input)
         float billow = leaf_noise(flow);
         float fold = leaf_noise(flow * 2.1 + float2(billow, -age));
         float density = lerp(billow, fold, 0.26);
-        float radius = dist + (0.5 - density) * (0.24 + age * 0.52);
+        float radius = dist + (0.5 - density) * displacement;
         falloff = 1.0 - smoothstep(0.0, 0.98, radius);
-        falloff *= 1.0 - smoothstep(0.76, 1.0, dist);
+        falloff *= feather;
         alpha_mask = lerp(1.0, smoothstep(0.12, 0.72, density), smoothstep(0.05, 0.85, age));
     }
     else if (nature >= 2u)
@@ -2536,29 +2656,44 @@ particle_output main_ps(ps_input input)
         // Procedural multi-octave wispy erosion for distant/demoted smoke & dust billboards so they never look like repeating cotton sprites
         if (input.churn > 0.0)
         {
+            // Erosion multiplies alpha by a number in [0, 1]. Transparent
+            // texels on the smoke atlas cannot become visible here.
+            if (nature <= 1u && alpha_mask * input.alpha * soft_factor * falloff <= alpha_cutoff)
+                discard;
             float2 wuv   = tex_uv * 3.8 + float2(input.flipbook.w * 29.3, input.age_t * 1.4);
             float  wisp  = leaf_noise(wuv) * 0.65 + leaf_noise(wuv * 2.4 + 4.1) * 0.35;
             alpha_mask  *= smoothstep(0.16 + input.age_t * 0.18, 0.78, wisp);
         }
     }
 
-    // the blade's relief bends the normal through screen derivatives (mikkelsen 2010), so a quad
-    // needs no tangent frame and the fold survives whatever orientation the leaf tumbles into,
-    // evaluated outside any branch so the derivatives stay defined
-    float3 dpdx        = ddx(input.position_world);
-    float3 dpdy        = ddy(input.position_world);
-    float local_rate   = length(ddx(input.local)) + length(ddy(input.local));
-    float relief       = leaf_height * (length(dpdx) + length(dpdy)) / max(local_rate, 1e-6);
-    float relief_dx    = ddx(relief);
-    float relief_dy    = ddy(relief);
+    // Only blades use relief. The flat emitter mode is uniform across each
+    // primitive, so these derivatives still run together before alpha discard.
+    float3 dpdx = 0.0, dpdy = 0.0;
+    float relief_dx = 0.0, relief_dy = 0.0;
+    [branch] if (is_leaf_mode(nature) || nature == particle_grass_clipping)
+    {
+        dpdx = ddx(input.position_world);
+        dpdy = ddy(input.position_world);
+        float local_rate = length(ddx(input.local)) + length(ddy(input.local));
+        float relief = leaf_height * (length(dpdx) + length(dpdy)) / max(local_rate, 1e-6);
+        relief_dx = ddx(relief);
+        relief_dy = ddy(relief);
+    }
 
     // Discard near-transparent quad margin pixels AFTER screen derivatives and BEFORE lighting / RT shadow rays.
     float alpha = saturate(alpha_mask * input.alpha * soft_factor * falloff);
-    if (alpha <= (nature == 6u ? 0.0005 : 0.006))
+    if (alpha <= alpha_cutoff)
     {
         discard;
+        return (particle_output)0;
     }
 
+#if defined(API_D3D12) && !defined(API_METAL) && defined(RAY_TRACING_ENABLED)
+    // Derivatives are complete. Thin rain streaks leave many helper lanes
+    // which can now skip lighting, shadow traversal and fog.
+    if (IsHelperLane())
+        return (particle_output)0;
+#endif
     uint lighting_mode = (uint)round(input.render_params.y);
     float3 lit_color = base_color;
     if (lighting_mode == particle_lighting_lit)
@@ -2573,10 +2708,10 @@ particle_output main_ps(ps_input input)
             surface.roughness = 0.23;
             surface.roughness_alpha = surface.roughness * surface.roughness;
         }
-        if (dot(input.contact_normal, input.contact_normal) > 0.5)
+        if (input.surface_data.w < 0.0 && dot(input.surface_data.xyz, input.surface_data.xyz) > 0.5)
         {
-            surface.normal = input.contact_normal;
-            surface.bent_normal = input.contact_normal;
+            surface.normal = input.surface_data.xyz;
+            surface.bent_normal = input.surface_data.xyz;
         }
         float translucency = 0.0;
         if (leaf_blade)
@@ -2593,7 +2728,8 @@ particle_output main_ps(ps_input input)
             surface.occlusion       = lerp(0.3, 1.0, saturate(input.render_params.z)); // open sky fraction, a covered leaf still gets the bounce
             translucency            = leaf_translucency;
         }
-        lit_color = evaluate_particle_lighting(uint2(pixel), surface, translucency, nature == 5u);
+        bool shadow_cached = nature == 6u && input.nature_shape.y < 0.0;
+        lit_color = evaluate_particle_lighting(surface, translucency, nature == 5u, input.surface_data, input.nature_shape.zw, shadow_cached);
         if (nature == 6u)
         {
             // Thin vapor scatters a fraction of the incident light. Roll off

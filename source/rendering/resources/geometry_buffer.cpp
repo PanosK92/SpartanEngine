@@ -184,27 +184,50 @@ namespace spartan
         template<typename T>
         struct StagedWrites
         {
-            using Ranges = map<uint32_t, vector<T>>;
+            // Keep the size as well as the allocation. Recreating a pose with
+            // resize() after clear() would zero every vertex before copying it.
+            struct Range
+            {
+                vector<T> data;
+                bool active = false;
+#if defined(API_GRAPHICS_D3D12)
+                bool retry = false;
+                bool deferred = false;
+                shared_ptr<RHI_CommandList::BufferUpload> upload;
+                uint64_t start = 0, bytes = 0;
+#endif
+            };
+            using Ranges = map<uint32_t, Range>;
             Ranges ranges;
             vector<typename Ranges::iterator> active;
             size_t retained = 0;
+#if defined(API_GRAPHICS_D3D12)
+            bool has_deferred = false;
+#endif
 
-            vector<T>& operator[](uint32_t offset)
+            Range& begin_write(uint32_t offset)
             {
                 auto it = ranges.try_emplace(offset).first;
-                if (it->second.empty())
+                if (!it->second.active)
                 {
                     active.push_back(it);
-                    retained -= it->second.capacity() * sizeof(T);
+                    it->second.active = true;
+                    retained -= it->second.data.capacity() * sizeof(T);
                 }
+#if defined(API_GRAPHICS_D3D12)
+                it->second.upload.reset();
+                it->second.deferred = false;
+#endif
                 return it->second;
             }
+
+            vector<T>& operator[](uint32_t offset) { return begin_write(offset).data; }
 
             bool empty() const { return active.empty(); }
             uint64_t capacity_bytes() const
             {
                 uint64_t bytes = retained + active.capacity() * sizeof(typename Ranges::iterator);
-                for (auto it : active) bytes += it->second.capacity() * sizeof(T);
+                for (auto it : active) bytes += it->second.data.capacity() * sizeof(T);
                 return bytes;
             }
 
@@ -213,6 +236,9 @@ namespace spartan
                 active.clear();
                 ranges.clear();
                 retained = 0;
+#if defined(API_GRAPHICS_D3D12)
+                has_deferred = false;
+#endif
             }
         };
         StagedWrites<RHI_Vertex_PosTexNorTan> vertex_writes;
@@ -285,22 +311,71 @@ namespace spartan
         }
 
         template<typename T>
-        void flush_staged(StagedWrites<T>& staged, RHI_Buffer* buffer, const uint32_t committed)
+        void upload_staged(StagedWrites<T>& staged, RHI_Buffer* buffer, const uint32_t committed)
         {
-            if (staged.empty())
+            sort(staged.active.begin(), staged.active.end(), [](const auto& a, const auto& b) { return a->first < b->first; });
+
+#if defined(API_GRAPHICS_D3D12)
+            // Record old edits first even if a newer write starts at a lower
+            // address. A fresh write to the same key already replaced its data.
+            if (staged.has_deferred)
             {
+                stable_partition(staged.active.begin(), staged.active.end(), [](const auto& it) { return it->second.deferred; });
+                staged.has_deferred = false;
+            }
+            // Gather disjoint edits straight into one upload allocation. Overlapping
+            // writes need a new batch to preserve the original copy ordering.
+            if (RHI_Device::IsRecording())
+            {
+                array<RHI_CommandList::BufferUpdate, 128> batch;
+                uint32_t count = 0;
+                uint64_t bytes = 0;
+                uint64_t source_start = 0;
+                RHI_CommandList::BufferUpload* source = nullptr;
+                auto submit = [&]()
+                {
+                    if (source)
+                        RHI_CommandList::UploadBufferRegions(buffer, batch.data(), count, *source, source_start);
+                    else if (!RHI_CommandList::UpdateBufferRegions(buffer, batch.data(), count))
+                    {
+                        // CPU ranges are keyed by their first element. Retain only
+                        // this batch, never re-submit an in-flight pose allocation.
+                        for (uint32_t i = 0; i < count; ++i)
+                            staged.ranges.at(static_cast<uint32_t>(batch[i].offset / sizeof(T))).retry = true;
+                    }
+                };
+                for (auto it : staged.active)
+                {
+                    const auto& [offset, range] = *it;
+                    const auto& data = range.data;
+                    const uint64_t start = static_cast<uint64_t>(offset) * sizeof(T);
+                    const uint64_t size = range.upload ? range.bytes : data.size() * sizeof(T);
+                    if (!size || start + size > static_cast<uint64_t>(committed) * sizeof(T)) continue;
+                    if (count && (count == batch.size() || bytes + size > upload_chunk_bytes ||
+                        source != range.upload.get() || (source && source_start + bytes != range.start) ||
+                        start < batch[count - 1].offset + batch[count - 1].size))
+                    {
+                        submit();
+                        count = 0;
+                        bytes = 0;
+                    }
+                    if (!count)
+                    {
+                        source = range.upload.get();
+                        source_start = range.start;
+                    }
+                    // An upload's source bytes are contiguous within this batch.
+                    if (source && count && start == batch[count - 1].offset + batch[count - 1].size)
+                        batch[count - 1].size += size;
+                    else
+                        batch[count++] = {start, size, source ? nullptr : data.data()};
+                    bytes += size;
+                }
+                if (count) submit();
                 return;
             }
+#endif
 
-            if (!buffer)
-            {
-                staged.clear();
-                return;
-            }
-
-            // Reuse each range's storage on the next animation frame. Moving
-            // vectors out and erasing this map forced fresh large allocations for
-            // every current/previous pose on every frame.
             vector<T>* merged = nullptr;
             uint32_t merged_offset = 0;
             auto submit = [&]()
@@ -308,12 +383,16 @@ namespace spartan
                 if (merged && !merged->empty())
                     upload(buffer, merged->data(), static_cast<uint64_t>(merged_offset) * sizeof(T), merged->size() * sizeof(T));
             };
-            sort(staged.active.begin(), staged.active.end(), [](const auto& a, const auto& b) { return a->first < b->first; });
             for (auto it : staged.active)
             {
-                auto& [offset, data] = *it;
+                auto& [offset, range] = *it;
+                auto& data = range.data;
                 if (data.empty() || offset + data.size() > committed) continue;
-                if (merged && offset == merged_offset + merged->size())
+                // Coalesce small edits. Large animated sections already fill a transfer
+                // on their own, so avoid copying them through another CPU vector.
+                constexpr size_t merge_limit = 64u * 1024u;
+                if (merged && offset == merged_offset + merged->size() &&
+                    (merged->size() + data.size()) * sizeof(T) <= merge_limit)
                 {
                     merged->insert(merged->end(), data.begin(), data.end());
                     continue;
@@ -323,12 +402,63 @@ namespace spartan
                 merged = &data;
             }
             submit();
+        }
+
+        template<typename T>
+        void flush_staged(StagedWrites<T>& staged, RHI_Buffer* buffer, const uint32_t committed)
+        {
+            if (staged.empty()) return;
+            if (!buffer)
+            {
+                staged.clear();
+                return;
+            }
+
+            upload_staged(staged, buffer, committed);
+
             // Loading can stage an entire island. Bound reusable scratch memory
             // instead of retaining those one-off uploads for the rest of the session.
             constexpr size_t budget = 64ull * 1024 * 1024;
-            for (auto it : staged.active)
+#if defined(API_GRAPHICS_D3D12)
+            vector<pair<uint32_t, vector<T>>> retry;
+#endif
+            for (size_t index = 0; index < staged.active.size(); ++index)
             {
-                const size_t bytes = it->second.capacity() * sizeof(T);
+                auto it = staged.active[index];
+#if defined(API_GRAPHICS_D3D12)
+                if (it->second.retry)
+                {
+                    it->second.retry = false;
+                    // A later batch may have replaced part of this failed edit.
+                    // Replay only the gaps, including any suffix after an overlap.
+                    auto& data = it->second.data;
+                    const uint32_t end = it->first + static_cast<uint32_t>(data.size());
+                    uint32_t first = it->first;
+                    auto keep = [&](uint32_t stop)
+                    {
+                        if (first >= stop) return;
+                        if (first == it->first && stop == end)
+                            retry.emplace_back(first, std::move(data));
+                        else
+                            retry.emplace_back(first, vector<T>(data.begin() + (first - it->first), data.begin() + (stop - it->first)));
+                    };
+                    for (size_t j = index + 1; j < staged.active.size(); ++j)
+                    {
+                        auto next = staged.active[j];
+                        const auto& range = next->second;
+                        if (range.deferred) continue; // retained gaps are disjoint
+                        if (next->first >= end) break;
+                        const size_t length = range.upload ? range.bytes / sizeof(T) : range.data.size();
+                        if (!length || next->first + length > committed) continue;
+                        keep(next->first);
+                        first = max(first, next->first + static_cast<uint32_t>(length));
+                        if (first >= end) break;
+                    }
+                    keep(end);
+                }
+                it->second.upload.reset();
+#endif
+                const size_t bytes = it->second.data.capacity() * sizeof(T);
                 if (bytes > 16ull * 1024 * 1024 || staged.retained + bytes > budget)
                 {
                     staged.ranges.erase(it);
@@ -336,10 +466,18 @@ namespace spartan
                 else
                 {
                     staged.retained += bytes;
-                    it->second.clear();
+                    it->second.active = false;
                 }
             }
             staged.active.clear();
+#if defined(API_GRAPHICS_D3D12)
+            for (auto& [offset, data] : retry)
+            {
+                staged[offset] = std::move(data);
+                staged.ranges.at(offset).deferred = true;
+            }
+            staged.has_deferred = !retry.empty();
+#endif
         }
 
         template<typename T>
@@ -510,10 +648,8 @@ namespace spartan
         return true;
     }
 
-    void GeometryBuffer::UpdateVertices(const RHI_Vertex_PosTexNorTan* data, uint32_t offset, uint32_t count, bool track_motion)
+    static void prepare_vertex_write(const RHI_Vertex_PosTexNorTan* data, uint32_t offset, uint32_t count, bool track_motion)
     {
-        lock_guard<mutex> lock(buffer_mutex);
-
         SP_ASSERT(offset + count <= vertices.size());
         if (track_motion && count > 0)
         {
@@ -566,9 +702,98 @@ namespace spartan
                 history.pose.assign(data, data + count);
             }
         }
+    }
 
-        // queued, the frame flush coalesces every deformable mesh into a few copies
+    void GeometryBuffer::UpdateVertices(const RHI_Vertex_PosTexNorTan* data, uint32_t offset, uint32_t count, bool track_motion)
+    {
+        lock_guard<mutex> lock(buffer_mutex);
+        prepare_vertex_write(data, offset, count, track_motion);
         write(vertices, &vertex_writes, vertex_buffer.get(), data, offset, count);
+    }
+
+    void GeometryBuffer::UpdateVertexRanges(span<const VertexUpdate> ranges)
+    {
+        lock_guard<mutex> lock(buffer_mutex);
+
+        // Skin sections can arrive in material order. Lay out both motion history
+        // and the upload in address order so adjacent sections share a GPU copy.
+        // Keep the original write order whenever two sections touch the same vertex.
+        using Vertex = RHI_Vertex_PosTexNorTan;
+        constexpr uint32_t chunk_vertices = 512u * 1024u / sizeof(Vertex);
+        struct Copy { Vertex* dst; const Vertex* src; uint32_t count; };
+        array<Copy, 128> copies;
+        uint64_t total = 0, end = 0;
+        bool ordered = true;
+        for (const auto& range : ranges)
+        {
+            if (range.offset < end) ordered = false;
+            end = max(end, static_cast<uint64_t>(range.offset) + range.count);
+            total += range.count;
+        }
+        array<VertexUpdate, 128> sorted;
+        if (!ordered && ranges.size() <= sorted.size())
+        {
+            auto last = copy(ranges.begin(), ranges.end(), sorted.begin());
+            sort(sorted.begin(), last, [](const auto& a, const auto& b) { return a.offset < b.offset; });
+            ordered = adjacent_find(sorted.begin(), last, [](const auto& a, const auto& b)
+            {
+                return static_cast<uint64_t>(a.offset) + a.count > b.offset;
+            }) == last;
+            if (ordered) ranges = {sorted.data(), ranges.size()};
+        }
+        const bool parallel = ordered && end <= vertices.committed && total * sizeof(Vertex) >= 512u * 1024u &&
+            ranges.size() + total / chunk_vertices <= copies.size();
+#if defined(API_GRAPHICS_D3D12)
+        // On large poses skip a complete extra read and write of the skinned
+        // vertices. A subsequent write at the same offset supersedes this one.
+        shared_ptr<RHI_CommandList::BufferUpload> upload;
+        uint64_t cursor = 0;
+        if (parallel && vertex_buffer && !RHI_Device::IsDeviceLost())
+        {
+            upload = make_shared<RHI_CommandList::BufferUpload>(total * sizeof(Vertex));
+            if (!upload->mapped) upload.reset();
+        }
+#endif
+        uint32_t count = 0;
+        for (const auto& range : ranges)
+        {
+            if (!range.count) continue;
+            prepare_vertex_write(range.data, range.offset, range.count, true);
+            if (!parallel)
+            {
+                write(vertices, &vertex_writes, vertex_buffer.get(), range.data, range.offset, range.count);
+                continue;
+            }
+            auto& output = vertex_writes.begin_write(range.offset);
+            Vertex* dst;
+#if defined(API_GRAPHICS_D3D12)
+            if (upload)
+            {
+                output.upload = upload;
+                output.start = cursor;
+                output.bytes = range.count * sizeof(Vertex);
+                dst = reinterpret_cast<Vertex*>(static_cast<uint8_t*>(upload->mapped) + cursor);
+                cursor += output.bytes;
+            }
+            else
+#endif
+            {
+                output.data.resize(range.count);
+                dst = output.data.data();
+            }
+            for (uint32_t i = 0; i < range.count; i += chunk_vertices)
+                copies[count++] = {dst + i, range.data + i, min(chunk_vertices, range.count - i)};
+        }
+        // All history and vector changes are complete. Workers only copy vertex
+        // bytes, and the caller keeps the source pose alive until they finish.
+        if (count)
+        {
+            ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
+            {
+                for (uint32_t i = first; i < last; ++i)
+                    memcpy(copies[i].dst, copies[i].src, copies[i].count * sizeof(Vertex));
+            }, count);
+        }
     }
 
     uint32_t GeometryBuffer::GetPreviousVertexOffset(uint32_t offset)
@@ -1279,19 +1504,33 @@ namespace spartan
             {
                 if (vertex_buffer)
                 {
+                    // Sections sharing contiguous source and history storage need
+                    // just one GPU copy and one set of transfer barriers.
+                    VertexHistoryCopy pending;
+                    auto submit = [&]()
+                    {
+                        if (!pending.count) return;
+                        constexpr uint64_t stride = sizeof(RHI_Vertex_PosTexNorTan);
+                        RHI_CommandList::CopyBufferRegion(
+                            vertex_buffer.get(), pending.src_offset * stride,
+                            vertex_buffer.get(), pending.dst_offset * stride, pending.count * stride);
+                    };
                     for (const auto& [src_key, copy] : vertex_history_copies)
                     {
-                        if (copy.count > 0 && copy.src_offset + copy.count <= vertices.committed && copy.dst_offset + copy.count <= vertices.committed)
+                        const uint64_t src_end = static_cast<uint64_t>(copy.src_offset) + copy.count;
+                        const uint64_t dst_end = static_cast<uint64_t>(copy.dst_offset) + copy.count;
+                        if (!copy.count || src_end > vertices.committed || dst_end > vertices.committed) continue;
+                        if (pending.count && pending.src_offset + pending.count == copy.src_offset &&
+                            pending.dst_offset + pending.count == copy.dst_offset &&
+                            (src_end <= pending.dst_offset || dst_end <= pending.src_offset))
                         {
-                            RHI_CommandList::CopyBufferRegion(
-                                vertex_buffer.get(),
-                                static_cast<uint64_t>(copy.src_offset) * sizeof(RHI_Vertex_PosTexNorTan),
-                                vertex_buffer.get(),
-                                static_cast<uint64_t>(copy.dst_offset) * sizeof(RHI_Vertex_PosTexNorTan),
-                                static_cast<uint64_t>(copy.count) * sizeof(RHI_Vertex_PosTexNorTan)
-                            );
+                            pending.count += copy.count;
+                            continue;
                         }
+                        submit();
+                        pending = copy;
                     }
+                    submit();
                 }
                 vertex_history_copies.clear();
             }
@@ -1558,6 +1797,16 @@ namespace spartan
     bool GeometryBuffer::IsResident(uint32_t vertex_end, uint32_t index_end)
     {
         return vertex_end <= resident_vertices.load(memory_order_acquire) && index_end <= resident_indices.load(memory_order_acquire);
+    }
+
+    bool GeometryBuffer::HasDeferredMeshUploads()
+    {
+#if defined(API_GRAPHICS_D3D12)
+        lock_guard<mutex> lock(buffer_mutex);
+        return vertex_writes.has_deferred || index_writes.has_deferred;
+#else
+        return false;
+#endif
     }
 
     uint64_t GeometryBuffer::GetPendingUploadBytes()

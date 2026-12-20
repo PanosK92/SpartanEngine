@@ -132,6 +132,7 @@ namespace spartan
         bool HasGeometry() const { return root.vertex_count && root.index_count; }
         std::vector<GeometryCluster> clusters;
         bool has_refinements = false; // computed at upload for the per-frame BLAS check
+        float max_refinement_error = 0.0f; // upper bound on the root error of refinable clusters
         bool HasResidentRootOnly() const
         {
             return clusters.size() == 1 && clusters.front().refinements.empty();
@@ -139,6 +140,7 @@ namespace spartan
         void SetResidentRoot()
         {
             has_refinements = false;
+            max_refinement_error = 0.0f;
             clusters.resize(1);
             clusters.front() = {0, root.meshlet_count, root.index_count, root.aabb, 0, {}};
         }
@@ -181,9 +183,11 @@ namespace spartan
         void AddGeometry(std::vector<RHI_Vertex_PosTexNorTan>& vertices, std::vector<uint32_t>& indices, uint32_t* sub_mesh_index = nullptr);
         // writes into a pre-reserved slot, the auto-allocating overload races on size() when ParseMesh runs in parallel
         void AddGeometry(std::vector<RHI_Vertex_PosTexNorTan>& vertices, std::vector<uint32_t>& indices, const uint32_t sub_mesh_index_in);
+        // With exchange_buffers, successful replacement returns the old CPU arrays to the caller for reuse.
         bool UpdateGeometry(
             std::vector<RHI_Vertex_PosTexNorTan>& vertices,
-            std::vector<uint32_t>& indices
+            std::vector<uint32_t>& indices,
+            bool exchange_buffers = false
         );
         // Resident geometry deformation with unchanged vertex ordering and triangle topology.
         // a refittable blas (cloth) passes false and refits it instead of paying for a rebuild every frame
@@ -198,6 +202,7 @@ namespace spartan
         std::vector<uint32_t>& GetIndices()                    { RestoreCpuGeometry(); return m_indices; }
         const SubMesh& GetSubMesh(const uint32_t index) const  { return m_sub_meshes[index]; }
         const std::vector<Sb_MeshletBounds>& GetMeshlets() const { RestoreCpuGeometry(); return m_meshlets; }
+        const std::vector<uint32_t>& GetMeshletVertices() const { RestoreCpuGeometry(); return m_meshlet_vertices; }
 
         // once uploaded the gpu holds the geometry, a mesh with a source can drop its cpu copy and refill it
         // from the source (prepared bytes, see SerializePrepared) the next time a cpu reader asks for it
@@ -234,6 +239,8 @@ namespace spartan
         // global geometry buffer offsets
         uint32_t GetGlobalVertexOffset() const           { return m_global_vertex_offset; }
         uint32_t GetGlobalIndexOffset() const            { return m_global_index_offset; }
+        uint32_t GetGlobalVertexCapacity() const         { return m_global_vertex_capacity; }
+        uint32_t GetGlobalIndexCapacity() const          { return m_global_index_capacity; }
         uint32_t GetGlobalMeshletOffset() const          { return m_global_meshlet_offset; }
         uint32_t GetGlobalMeshletVertexOffset() const    { return m_global_meshlet_vertex_offset; }
         uint32_t GetGlobalMeshletMicroOffset() const     { return m_global_meshlet_micro_offset; }

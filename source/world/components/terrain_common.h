@@ -13,6 +13,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include <cstring>
 #include <limits>
 #include <vector>
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
 #include "terrain.h"
 #include "../entity.h"
 #include "../../rhi/texture.h"
@@ -21,6 +24,66 @@ Commercial use requires written permission and negotiated payment terms.
 // oriented box and pad math shared by the terrain translation units
 namespace spartan::terrain_common
 {
+    // Detail pages have a common Z for each row. Keep the original global sample
+    // coordinates and operation order for the edge test and the full cut/fill.
+    template<bool edge, typename Job>
+    inline void constrain_detail_row(const Job& job, size_t s, const float* xs, float z, uint32_t count,
+                                     float plateau, float band, float* highest, float* lowest)
+    {
+        const auto& a = job.points[s];
+        const auto& b = job.points[s + 1];
+        const float dx = b.x - a.x, dz = b.z - a.z, dy = b.y - a.y;
+        const float len = dx * dx + dz * dz;
+        const float half_a = job.half_widths[s], dh = job.half_widths[s + 1] - half_a;
+        const float dot_z = (z - a.z) * dz;
+        uint32_t i = 0;
+#if defined(__AVX2__)
+        const auto broadcast = [](float x) { return _mm256_set1_ps(x); };
+        const __m256 zero = _mm256_setzero_ps();
+        for (; i + 8 <= count; i += 8)
+        {
+            const __m256 x = _mm256_loadu_ps(xs + i);
+            __m256 t = zero;
+            if (len > 1e-8f)
+            {
+                const __m256 dot_x = _mm256_mul_ps(_mm256_sub_ps(x, broadcast(a.x)), broadcast(dx));
+                t = _mm256_div_ps(_mm256_add_ps(dot_x, broadcast(dot_z)), broadcast(len));
+                t = _mm256_min_ps(_mm256_max_ps(zero, t), broadcast(1.0f));
+            }
+            const auto interpolate = [t, broadcast](float base, float delta)
+            {
+                return _mm256_add_ps(broadcast(base), _mm256_mul_ps(broadcast(delta), t));
+            };
+            const __m256 ox = _mm256_sub_ps(x, interpolate(a.x, dx));
+            const __m256 oz = _mm256_sub_ps(broadcast(z), interpolate(a.z, dz));
+            const __m256 distance = _mm256_sqrt_ps(_mm256_add_ps(_mm256_mul_ps(ox, ox), _mm256_mul_ps(oz, oz)));
+            const __m256 half = interpolate(half_a, dh);
+            const __m256 over = _mm256_sub_ps(distance, half);
+            const __m256 inside = edge ? _mm256_cmp_ps(over, broadcast(band), _CMP_LE_OQ)
+                                       : _mm256_cmp_ps(distance, _mm256_add_ps(half, broadcast(band)), _CMP_LE_OQ);
+            if (!_mm256_movemask_ps(inside)) continue;
+            const __m256 bed = _mm256_sub_ps(interpolate(a.y, dy), broadcast(job.bed_drop));
+            const __m256 fill = _mm256_sub_ps(bed, _mm256_mul_ps(_mm256_max_ps(zero, over), broadcast(job.fill_slope)));
+            const __m256 cut = _mm256_add_ps(bed, _mm256_mul_ps(_mm256_max_ps(zero, _mm256_sub_ps(over, broadcast(plateau))), broadcast(job.cut_slope)));
+            const __m256 high = _mm256_loadu_ps(highest + i), low = _mm256_loadu_ps(lowest + i);
+            _mm256_storeu_ps(highest + i, _mm256_blendv_ps(high, _mm256_max_ps(fill, high), inside));
+            _mm256_storeu_ps(lowest + i, _mm256_blendv_ps(low, _mm256_min_ps(cut, low), inside));
+        }
+#endif
+        for (; i < count; ++i)
+        {
+            const float t = len > 1e-8f ? std::clamp(((xs[i] - a.x) * dx + dot_z) / len, 0.0f, 1.0f) : 0.0f;
+            const float ox = xs[i] - (a.x + dx * t), oz = z - (a.z + dz * t);
+            const float distance = sqrtf(ox * ox + oz * oz);
+            const float half = half_a + dh * t;
+            const float over = distance - half;
+            if (edge ? over > band : distance > half + band) continue;
+            const float bed = a.y + dy * t - job.bed_drop;
+            highest[i] = std::max(highest[i], bed - std::max(0.0f, over) * job.fill_slope);
+            lowest[i]  = std::min(lowest[i], bed + std::max(0.0f, over - plateau) * job.cut_slope);
+        }
+    }
+
     inline float obb_outside_distance(
         float x,
         float z,

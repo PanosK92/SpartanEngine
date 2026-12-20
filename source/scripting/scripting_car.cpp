@@ -98,6 +98,18 @@ namespace spartan::scripting
         type["GetWheelAngularVelocity"] = vehicle_method(&CarPhysics::GetWheelAngularVelocity);
         type["GetWheelRPM"] = vehicle_method(&CarPhysics::GetWheelRPM);
         type["GetWheelTemperature"] = vehicle_method(&CarPhysics::GetWheelTemperature);
+        // Grounded load (N) and water depth (m) let effects reject a contact
+        // before computing tread temperature and allocating vectors in Lua.
+        type["GetWheelContactState"] = [](Physics& self, WheelIndex wheel) -> std::tuple<float, float>
+        {
+            const CarPhysics& car_physics = CarPhysics::Get(self);
+            const auto* simulation = car_physics.GetVehicleSimulation();
+            const int i = static_cast<int>(wheel);
+            if (!simulation || i < 0 || i >= ::car::wheel_count || !car_physics.IsWheelGrounded(wheel))
+                return {};
+
+            return { car_physics.GetWheelTireLoad(wheel), simulation->get_wheel_state(i).water_depth };
+        };
         // Sample the same loaded radius, friction work (W) and tread sector (C) as the tire solver.
         // A locked wheel can cook one patch while the rest of the belt stays cold.
         type["GetWheelTreadState"] = [](Physics& self, WheelIndex wheel)

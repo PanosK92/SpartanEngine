@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "../error_handling/crash_handler.h"
 #include "physics_world.h"
+#include "../core/thread_pool.h"
 #include "progress_tracker.h"
 #include "../profiling/profiler.h"
 #include "../rendering/renderer.h"
@@ -776,9 +777,12 @@ namespace spartan
         // no threads in the browser, the fetch loop runs every task on the caller through Assist
         const uint32_t physics_workers = 0;
 #else
-        // The dedicated simulation thread executes ready work too. A single
-        // helper avoids fanning each fixed substep out across sleeping workers.
-        const uint32_t physics_workers = 1;
+        // The simulation thread also consumes work. Make independent suspension
+        // assemblies eligible for separate solver tasks on larger machines.
+        const uint32_t threads = thread::hardware_concurrency();
+        const uint32_t physics_workers = threads >= 24 ? 4u : threads >= 16 ? 3u : 1u;
+        if (physics_workers > 1)
+            scene_desc.solverBatchSize = 40;
 #endif
         scene_desc.cpuDispatcher           = new PhysicsDispatcher(physics_workers);
         scene_desc.filterShader            = collision_filter_shader;
@@ -1134,6 +1138,34 @@ namespace spartan
         step_callbacks.erase(remove_if(step_callbacks.begin(), step_callbacks.end(), [owner](const StepCallback& entry) { return entry.owner == owner; }), step_callbacks.end());
     }
 
+    void PhysicsWorld::RaycastStaticHeights(const Vector3* origins, float* heights, uint32_t count, float max_distance, float miss_height)
+    {
+        // Keep one scene and origin for the entire batch. Workers only read the
+        // scene and write separate output ranges while the caller holds the lock.
+        lock_guard<recursive_mutex> lock(physx_mutex);
+        const PxVec3 offset = scene_origin.offset;
+        auto trace = [&](uint32_t first, uint32_t last)
+        {
+            const PxQueryFilterData filter(PxQueryFlag::eSTATIC);
+            for (uint32_t i = first; i < last; ++i)
+            {
+                const Vector3& p = origins[i];
+                PxRaycastBuffer hit;
+                const bool blocked = scene && scene->raycast(PxVec3(p.x, p.y, p.z) - offset, PxVec3(0, -1, 0),
+                    max_distance, hit, PxHitFlag::eDEFAULT, filter) && hit.hasBlock;
+                heights[i] = blocked ? hit.block.position.y + offset.y : miss_height;
+            }
+        };
+
+        if (count < 64)
+            trace(0, count);
+        else
+            ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
+            {
+                trace(first * 16, min(count, last * 16));
+            }, (count + 15) / 16);
+    }
+
     bool PhysicsWorld::RaycastStatic(const Vector3& origin, const Vector3& direction, float max_distance, Vector3& hit_position)
     {
         Entity* unused = nullptr;
@@ -1222,13 +1254,13 @@ namespace spartan
             Entity* m_ignored_entity = nullptr;
         };
 
-        PxQueryFilterData filter_data(
-            PxQueryFlag::eSTATIC |
-            PxQueryFlag::ePREFILTER
-        );
+        // Without an excluded subtree every static hit blocks. Leave those
+        // rays on PhysX's built-in closest-hit path, including the weather grid.
+        PxQueryFilterData filter_data(PxQueryFlag::eSTATIC);
+        if (ignored_entity)
+            filter_data.flags |= PxQueryFlag::ePREFILTER;
         QueryFilter filter(ignored_entity);
 
-        lock_guard<recursive_mutex> lock(physx_mutex);
         if (
             scene->raycast(
                 px_origin,
@@ -1237,7 +1269,7 @@ namespace spartan
                 hit,
                 PxHitFlag::eDEFAULT,
                 filter_data,
-                &filter
+                ignored_entity ? &filter : nullptr
             ) &&
             hit.hasBlock
         )

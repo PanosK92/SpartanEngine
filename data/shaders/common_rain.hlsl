@@ -189,6 +189,10 @@ float3 rain_lift(float2 delta, uint axis, float3 n)
 void rain_drop_shade(float3 o, float3 lean, float3 e1, float3 e2, float seed, float resolved, inout float coverage, inout float3 slope, inout float rim,
     float pixel_width = 0.0f, float speed = 0.0f)
 {
+    // A drop can cover at most its resolved fraction. Ties keep the first drop.
+    if (resolved <= coverage)
+        return;
+
     float lean_len = length(lean);
     float3 along_d = lean_len > 1e-4f ? lean / lean_len : 0.0f;
     lean_len       = min(lean_len, 1.5f);
@@ -444,7 +448,7 @@ float rain_drops(float3 p, float3 n, float density, float footprint, float time,
             float cell_size = layer == 0 ? 0.005f : (layer == 1 ? 0.012f : 0.024f);
             // a drop needs a few pixels across before it reads as a drop rather than noise
             float resolved  = 1.0f - saturate(footprint / cell_size * 4.0f - 1.0f);
-            if (resolved <= 0.0f)
+            if (resolved <= coverage)
                 continue;
 
             float deform        = layer == 0 ? 0.2f : (layer == 1 ? 0.3f : 0.6f);
@@ -617,9 +621,11 @@ bool rain_car(float3 offset, float3 geometric_normal, float footprint, out float
         if (drop.radius <= 0.0f)
             continue;
 
+        float resolved  = 1.0f - saturate(footprint / drop.radius * 0.35f - 0.5f);
+        if (resolved <= coverage)
+            continue;
         float3 rel      = rain_lift((atlas - drop.uv) * s, axis, n);
         float3 lean     = drop.lean - n * dot(drop.lean, n);
-        float resolved  = 1.0f - saturate(footprint / drop.radius * 0.35f - 0.5f);
         rain_drop_shade(rel / drop.radius, lean, e1, e2, drop.seed, resolved, coverage, slope, rim, footprint / drop.radius, drop.speed);
     }
 

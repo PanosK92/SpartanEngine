@@ -25,6 +25,15 @@ static const float fill_normal_power     = 8.0f;    // sharpness of the normal w
 static const float fill_weight_epsilon   = 1e-4f;
 static const float fill_shadow_ray_max   = 200.0f;
 
+// Match ray_gen's jitter removal and camera-relative reconstruction for both
+// plane weights and edge rays, including receivers far from the world origin.
+float3 fill_receiver_relative(float2 uv, float depth)
+{
+    float2 ndc  = uv_to_ndc(render_uv_to_screen_uv(uv)) - buffer_frame.taa_jitter_current;
+    float4 view = mul(float4(ndc, depth, 1.0f), get_projection_inverted());
+    return mul(view.xyz / view.w, (float3x3)get_view_inverted());
+}
+
 float2 fill_trace_fast_opaque_shadow(float3 origin, float3 direction, float t_max)
 {
     RayDesc ray;
@@ -43,9 +52,10 @@ float2 fill_trace_fast_opaque_shadow(float3 origin, float3 direction, float t_ma
 }
 
 // Inline exact sun shadow ray for the ~1-2% boundary/silhouette pixels where the 4 checkerboard neighbours disagree
-float4 fill_trace_sun_edge(uint2 pixel, float2 uv, float3 pos_ws, float3 normal_ws, float3 light_dir, bool thin_foliage, bool grass)
+float4 fill_trace_sun_edge(uint2 pixel, float2 uv, float3 pos_relative, float3 normal_ws, float3 light_dir, bool thin_foliage, bool grass)
 {
-    float3 to_camera      = get_camera_position() - pos_ws;
+    float3 pos_ws         = get_camera_position() + pos_relative;
+    float3 to_camera      = -pos_relative;
     float camera_distance = length(to_camera);
     float base_offset     = 0.01f + camera_distance * 0.0001f;
     float3 offset_normal  = get_geometric_normal(uv);
@@ -60,33 +70,30 @@ float4 fill_trace_sun_edge(uint2 pixel, float2 uv, float3 pos_ws, float3 normal_
 
     if (grass)
         offset_normal = light_dir;
-    const uint sun_samples = 2u;
-    float3 disk_offset     = rt_sun_disk_offset(pixel, light_dir);
+    uint width, height;
+    tex_uav.GetDimensions(width, height);
+    const uint sun_samples = width < (uint)buffer_frame.resolution_render.x ? 1u : 2u;
+    float3 disk_offset     = rt_sun_disk_offset(pixel, light_dir, sun_samples == 2u);
     float  sample_off      = max(base_offset, rt_lod_offset(camera_distance));
 
     float3 transmission = 0.0f;
     float  sun_range    = directional_ray_range(fill_shadow_ray_max);
     float  blocker      = sun_range;
     bool   blocked      = false;
-    [unroll] for (uint i = 0; i < sun_samples; ++i)
+    [unroll(2)] for (uint i = 0; i < sun_samples; ++i)
     {
         float3 sample_dir = normalize(light_dir + (i == 0u ? disk_offset : -disk_offset));
         float normal_sign = thin_foliage && dot(offset_normal, sample_dir) < 0.0f ? -1.0f : 1.0f;
-        float3 origin     = pos_ws + offset_normal * (sample_off * normal_sign);
+        precise float3 origin = get_camera_position() + (pos_relative + offset_normal * (sample_off * normal_sign));
 
         float2 vis;
-        if (camera_distance > 35.0f)
+        [branch] if (!thin_foliage && camera_distance > 35.0f)
         {
             vis = fill_trace_fast_opaque_shadow(origin, sample_dir, sun_range);
         }
-        else if (thin_foliage)
-        {
-            vis = rt_trace_canopy_transmission(origin, sample_dir, sun_range);
-        }
         else
         {
-            float hit_d = rt_trace_foliage_shadow(origin, sample_dir, sun_range);
-            vis         = hit_d >= 0.0f ? float2(0.0f, hit_d) : float2(1.0f, 0.0f);
+            vis = rt_trace_canopy_transmission(origin, sample_dir, sun_range, thin_foliage);
         }
 
         vis = distant_shadow(vis, pos_ws, sample_dir, camera_distance, thin_foliage, fill_shadow_ray_max);
@@ -114,12 +121,13 @@ float4 fill_trace_sun_edge(uint2 pixel, float2 uv, float3 pos_ws, float3 normal_
 }
 
 // Inline exact local point/spot shadow ray for boundary pixels where traced neighbours disagree
-float4 fill_trace_local_edge(LightParameters light, float2 uv, float3 pos_ws, float3 normal_ws)
+float4 fill_trace_local_edge(LightParameters light, float2 uv, float3 pos_relative, float3 normal_ws)
 {
     MaterialParameters material = material_parameters[get_material_index(uv)];
     bool has_scattering = material.subsurface_scattering > 0.0f;
     bool thin_foliage   = has_scattering && material.is_foliage();
 
+    float3 pos_ws        = get_camera_position() + pos_relative;
     float3 to_light      = light.position - pos_ws;
     float  dist_to_light = length(to_light);
     if (dist_to_light < 0.001f || dist_to_light >= light.range)
@@ -132,7 +140,7 @@ float4 fill_trace_local_edge(LightParameters light, float2 uv, float3 pos_ws, fl
         return shadow_mask_pack(0.0f, 0.0f);
     }
 
-    float3 to_camera      = get_camera_position() - pos_ws;
+    float3 to_camera      = -pos_relative;
     float camera_distance = length(to_camera);
     float3 offset_normal  = get_geometric_normal(uv);
     if (dot(offset_normal, offset_normal) == 0.0f)
@@ -144,10 +152,10 @@ float4 fill_trace_local_edge(LightParameters light, float2 uv, float3 pos_ws, fl
         offset_normal = -offset_normal;
     }
 
-    float3 light_dir   = to_light / dist_to_light;
+    float3 light_dir   = normalize(to_light);
     float local_offset = max(0.001f + min(camera_distance * 0.00001f, 0.002f), rt_lod_offset(camera_distance));
     float normal_sign  = thin_foliage && dot(offset_normal, light_dir) < 0.0f ? -1.0f : 1.0f;
-    float3 origin      = pos_ws + offset_normal * (local_offset * normal_sign);
+    precise float3 origin = get_camera_position() + (pos_relative + offset_normal * (local_offset * normal_sign));
 
     float3 to_target = light.position - origin;
     float  distance  = length(to_target);
@@ -230,7 +238,7 @@ float4 fill_signal(float4 samples[4], float4 weights, float tie_threshold)
 
 // Local lights still use the same reconstruction weights when the sun has a
 // constant mask. Reject those sun pixels before fetching any traced neighbours.
-float4 fill_sun_mask(uint2 pixel, float2 uv, float3 pos_ws, float3 normal, float depth,
+float4 fill_sun_mask(uint2 pixel, float2 uv, float3 pos_relative, float3 normal, float depth,
     uint2 neighbours[4], int2 first, int2 last, int2 lower, int2 upper,
     float4 weights, float raw_weight_sum, float tie_threshold)
 {
@@ -308,7 +316,7 @@ float4 fill_sun_mask(uint2 pixel, float2 uv, float3 pos_ws, float3 normal, float
     }
 
     if (need_edge_trace && depth < fill_shadow_ray_max)
-        return fill_trace_sun_edge(pixel, uv, pos_ws, normal, light_dir, has_scattering && material.is_foliage(),
+        return fill_trace_sun_edge(pixel, uv, pos_relative, normal, light_dir, has_scattering && material.is_foliage(),
                                    (material.flags & (1u << 11)) != 0u);
 
     return fill_signal(samples, weights, tie_threshold);
@@ -321,9 +329,16 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     tex_uav.GetDimensions(resolution.x, resolution.y);
     uint2 active_resolution = max(uint2(floor(float2(resolution) * buffer_frame.resolution_scale)), uint2(1u, 1u));
 
-    uint2 pixel = thread_id.xy;
     uint2 phase = min(uint2(buffer_frame.frame & 1u, (buffer_frame.frame >> 1u) & 1u), active_resolution - 1u);
-    if (any(pixel >= active_resolution) || all((pixel & 1u) == phase))
+    // Each group of four output rows contains two untraced rows and two
+    // half-rows. Pack the latter together so every lane has a receiver.
+    uint x   = thread_id.x;
+    uint row = thread_id.y % 3u;
+    uint y   = thread_id.y / 3u * 4u;
+    uint2 pixel = (row == 1u)
+        ? uint2((x & ~1u) + (phase.x ^ 1u), y + 2u * (x & 1u) + phase.y)
+        : uint2(x, y + row + (phase.y ^ 1u));
+    if (any(pixel >= active_resolution))
     {
         return;
     }
@@ -336,8 +351,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
     uint slices = min(layers, (uint)nrd_local_shadow_max);
 
-    float depth = get_linear_depth(pixel);
-    if (tex_depth[pixel].r <= 0.0f)
+    // The checkerboard and noise use mask coordinates. Resolve each receiver
+    // against the allocated G-buffer size just as the trace and SIGMA do.
+    float2 uv       = rt_shadow_receiver_uv(pixel, float2(resolution));
+    float raw_depth = tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0).r;
+    if (raw_depth <= 0.0f)
     {
         tex_uav[pixel] = shadow_mask_pack(1.0f, 0.0f);
         for (uint slice = 0; slice < slices; slice++)
@@ -348,10 +366,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         return;
     }
 
-    float3 normal = get_normal(pixel);
-    float2 uv     = (float2(pixel) + 0.5f) / float2(resolution);
-    float3 pos_ws = get_position(tex_depth[pixel].r, render_uv_to_screen_uv(uv));
-    float  plane_scale = max(depth * 0.015f, 0.02f);
+    float  depth        = linearize_depth(raw_depth);
+    float3 normal       = get_normal(uv);
+    float3 pos_relative = fill_receiver_relative(uv, raw_depth);
+    float  plane_scale  = max(depth * 0.015f, 0.02f);
 
     // Read only traced texels. Clamp on the sample lattice so odd dimensions
     // and screen edges never read values another fill thread is writing.
@@ -368,13 +386,13 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     {
         int2 neighbour    = int2((i & 1u) ? upper.x : lower.x, (i & 2u) ? upper.y : lower.y);
         neighbours[i]     = uint2(clamp(neighbour, first, last));
-        float d_raw       = tex_depth[neighbours[i]].r;
+        float2 uv_n       = rt_shadow_receiver_uv(neighbours[i], float2(resolution));
+        float d_raw       = tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv_n, 0).r;
         depths[i]         = linearize_depth(d_raw);
-        float3 n_neigh    = get_normal(neighbours[i]);
+        float3 n_neigh    = get_normal(uv_n);
         normal_weights[i] = pow(saturate(dot(normal, n_neigh)), fill_normal_power);
-        float2 uv_n       = (float2(neighbours[i]) + 0.5f) / float2(resolution);
-        float3 pos_n      = d_raw > 0.0f ? get_position(d_raw, render_uv_to_screen_uv(uv_n)) : pos_ws;
-        float  plane_err  = abs(dot(pos_n - pos_ws, normal));
+        float3 pos_n      = d_raw > 0.0f ? fill_receiver_relative(uv_n, d_raw) : pos_relative;
+        float  plane_err  = abs(dot(pos_n - pos_relative, normal));
         plane_weights[i]  = d_raw > 0.0f ? exp2(-plane_err / plane_scale) : 0.0f;
     }
 
@@ -402,7 +420,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
     float tie_threshold = lerp(0.48f, 0.52f, noise_blue(float2(pixel), false));
 
-    tex_uav[pixel] = fill_sun_mask(pixel, uv, pos_ws, normal, depth, neighbours, first, last, lower, upper,
+    tex_uav[pixel] = fill_sun_mask(pixel, uv, pos_relative, normal, depth, neighbours, first, last, lower, upper,
                                     weights, raw_weight_sum, tie_threshold);
 
     float4 samples[4];
@@ -450,7 +468,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         bool local_edge = (local_lit && local_blocked) || local_partial || (raw_weight_sum <= 0.05f);
         if (local_edge && depth < fill_shadow_ray_max)
         {
-            tex_uav_rt_shadows_local[uint3(pixel, slice)] = fill_trace_local_edge(light, uv, pos_ws, normal);
+            tex_uav_rt_shadows_local[uint3(pixel, slice)] = fill_trace_local_edge(light, uv, pos_relative, normal);
         }
         else
         {

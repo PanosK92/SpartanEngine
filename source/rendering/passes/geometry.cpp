@@ -63,7 +63,7 @@ namespace spartan
             ranges.clear();
             const auto& sub = mesh.GetSubMesh(sub_index);
             const auto& clusters = sub.clusters;
-            if (clusters.empty() || sub.HasResidentRootOnly()) return false;
+            if (!sub.has_refinements) return false;
             const Vector3 scale = transform.GetScale();
             const float max_scale = max({scale.x, scale.y, scale.z});
             uint32_t first = mesh.GetGlobalIndexOffset() + sub.root.index_offset;
@@ -111,7 +111,7 @@ namespace spartan
             const auto& packet    = Renderer::m_frame_packet;
             const bool use_packet = packet.valid;
             const bool has_cam    = use_packet ? packet.has_camera : (camera != nullptr);
-            if (!has_cam || sub.clusters.empty() || sub.HasResidentRootOnly() || render->HasBoundingBoxOverride()) return false;
+            if (!has_cam || !sub.has_refinements || render->HasBoundingBoxOverride()) return false;
             const float focal = abs((use_packet ? packet.camera_projection.m11 : camera->GetProjectionMatrix().m11)) * height * 0.5f;
             const bool is_persp = use_packet ? packet.camera_is_perspective : (camera->GetProjectionType() == Projection_Perspective);
             const Vector3 cam_pos = use_packet ? packet.camera_position : camera->GetEntity()->GetPosition();
@@ -130,7 +130,8 @@ namespace spartan
             for (uint32_t j = 0; j < draw.instance_count; ++j)
             {
                 const uint32_t instance = draw.instance_index + j;
-                Matrix transform = use_packet ? draw.world_matrix : render->GetEntity()->GetMatrix();
+                // The CPU snapshot holds just this frame's slice of the GPU draw buffer.
+                Matrix transform = use_packet ? Renderer::m_draw_data_cpu[draw.draw_data_index % renderer_max_draw_calls].transform : render->GetEntity()->GetMatrix();
                 if (render->HasInstancing()) transform = render->GetSceneData().instances[instance].GetMatrix() * transform;
                 const uint32_t first_instance = render->GetGlobalInstanceOffset() + instance;
                 if (cluster_draw_ranges(render, transform, density, ranges))
@@ -354,8 +355,8 @@ namespace spartan
 
         // has to match GRASS_FILL_MARGIN in grass_populate.hlsl
         const float gpu_scatter_fill_margin = 0.85f;
-        // has to match grass_blades_per_thread in grass_placement.hlsl
-        const uint32_t gpu_scatter_blades_per_thread = 8;
+        // Match grass_blades_per_slice in grass_placement.hlsl.
+        const uint32_t gpu_scatter_blades_per_slice = 8;
 
         // has to match grass_patch_max_boost in grass_populate.hlsl
         const float gpu_scatter_patch_max_boost = 4.0f;
@@ -927,6 +928,8 @@ namespace spartan
         pass.DepthTarget(Renderer_RenderTarget::shadow_atlas, 0.0f);
         pass.Transparent(false);
 
+        vector<uint32_t> visible_instances;
+        vector<ClusterDrawRange> run_ranges;
         for (ShadowSlice& slice : slices)
         {
             Light* light = slice.light;
@@ -977,10 +980,12 @@ namespace spartan
                 pass.DrawIndex(draw_call.draw_data_index);
                 pass.MaterialIndex(material->GetIndex());
                 pass.CullMode(static_cast<RHI_CullMode>(material->GetProperty(MaterialProperty::CullMode)));
-                RHI_Buffer* instance_buffer = GeometryBuffer::GetInstanceBuffer() ? GeometryBuffer::GetInstanceBuffer() : GetBuffer(Renderer_Buffer::DummyInstance);
-                pass.VertexBuffer(render->GetVertexBuffer(), instance_buffer);
+                pass.VertexBuffer(render->GetVertexBuffer());
                 pass.IndexBuffer(render->GetIndexBuffer());
 
+                // The vertex layout has no instance attributes. Pass the global base explicitly
+                // so SV_InstanceID is draw-local even on backends that include firstInstance.
+                const uint32_t base = render->GetGlobalInstanceOffset();
                 if (render->HasInstancing() && !render->HasBoundingBoxOverride())
                 {
                     // A tile may contain thousands of trees outside this
@@ -992,14 +997,24 @@ namespace spartan
                     const uint32_t end = draw_call.instance_index + draw_call.instance_count;
                     uint32_t run_start = draw_call.instance_index;
                     uint32_t run_count = 0;
+                    run_ranges.clear();
                     const auto flush_run = [&]()
                     {
                         if (run_count == 0) return;
-                        pass.DrawIndexed(render->GetIndexCount(), render->GetIndexOffset(),
-                            render->GetVertexOffset(), render->GetGlobalInstanceOffset() + run_start, run_count);
+                        pass.Set(pass_depth_light::instance_base, base + run_start);
+                        if (run_ranges.empty())
+                        {
+                            pass.DrawIndexed(render->GetIndexCount(), render->GetIndexOffset(),
+                                render->GetVertexOffset(), 0, run_count);
+                        }
+                        else
+                        {
+                            for (const auto& range : run_ranges)
+                                pass.DrawIndexed(range.index_count, range.first_index, range.vertex_offset, 0, run_count);
+                        }
                         run_count = 0;
                     };
-                    vector<uint32_t> visible_instances;
+                    visible_instances.clear();
                     for (const Render::InstanceBoundsGroup& group : render->GetInstanceBoundsGroups())
                     {
                         if (Vector3::DistanceSquared(camera, group.bounds.GetClosestPoint(camera)) > max_distance * max_distance ||
@@ -1025,23 +1040,28 @@ namespace spartan
                             }
                         }
                     }
-                    // Preserve the original submission order and contiguous instance runs.
+                    // Select the LOD per tree. Adjacent instances can share a depth draw
+                    // only when every selected index range and vertex page matches.
                     sort(visible_instances.begin(), visible_instances.end());
+                    const auto& sub = render->GetMesh()->GetSubMesh(render->GetSubMeshIndex());
+                    const bool can_refine = sub.has_refinements;
+                    const auto same_geometry = [](const ClusterDrawRange& a, const ClusterDrawRange& b)
+                    {
+                        return a.first_index == b.first_index && a.index_count == b.index_count && a.vertex_offset == b.vertex_offset;
+                    };
                     for (const uint32_t instance : visible_instances)
                     {
-                        const auto& sub = render->GetMesh()->GetSubMesh(render->GetSubMeshIndex());
-                        if (!sub.clusters.empty() && !sub.HasResidentRootOnly() &&
-                            cluster_draw_ranges(render, render->GetSceneData().instances[instance].GetMatrix() *
-                                render->GetEntity()->GetMatrix(),
-                                [&](const BoundingBox& box) { return shadow_texel_density(light, slice.array_index, box); }, cluster_ranges))
-                        {
-                            flush_run();
-                            for (const auto& range : cluster_ranges)
-                                pass.DrawIndexed(range.index_count, range.first_index, range.vertex_offset,
-                                    render->GetGlobalInstanceOffset() + instance, 1);
-                            continue;
-                        }
                         if (run_count && instance != run_start + run_count) flush_run();
+                        if (can_refine)
+                        {
+                            const Matrix world = render->GetSceneData().instances[instance].GetMatrix() * render->GetEntity()->GetMatrix();
+                            if (!cluster_draw_ranges(render, world,
+                                [&](const BoundingBox& box) { return shadow_texel_density(light, slice.array_index, box); }, cluster_ranges))
+                                cluster_ranges.clear(); // use the resident root
+                            if (run_count && !std::equal(run_ranges.begin(), run_ranges.end(), cluster_ranges.begin(), cluster_ranges.end(), same_geometry))
+                                flush_run();
+                            if (!run_count) run_ranges.swap(cluster_ranges);
+                        }
                         if (!run_count) run_start = instance;
                         ++run_count;
                     }
@@ -1049,13 +1069,14 @@ namespace spartan
                 }
                 else
                 {
+                    pass.Set(pass_depth_light::instance_base, base + draw_call.instance_index);
                     if (cluster_shadow_ranges(render, [&](const BoundingBox& bounds) { return shadow_texel_density(light, slice.array_index, bounds); }, cluster_ranges))
                     {
                         for (const auto& range : cluster_ranges)
                             pass.DrawIndexed(range.index_count, range.first_index, range.vertex_offset);
                         return;
                     }
-                    pass.DrawIndexed(render->GetIndexCount(), render->GetIndexOffset(), render->GetVertexOffset(), render->GetGlobalInstanceOffset() + draw_call.instance_index, draw_call.instance_count);
+                    pass.DrawIndexed(render->GetIndexCount(), render->GetIndexOffset(), render->GetVertexOffset(), 0, draw_call.instance_count);
                 }
             };
 
@@ -1212,7 +1233,7 @@ namespace spartan
                 };
                 bool refined = false;
                 const auto& sub = render->GetMesh()->GetSubMesh(render->GetSubMeshIndex());
-                if (per_instance && !sub.clusters.empty() && !sub.HasResidentRootOnly())
+                if (per_instance && sub.has_refinements)
                 {
                     // The shadow pass needs an upper bound. This cached scale
                     // also bounds a draw that covers only part of the instance list.
@@ -1492,7 +1513,7 @@ namespace spartan
                     draw.bounds_max = range.bounds.GetMax();
                     const float distance = render->GetMaxRenderDistance();
                     draw.max_distance_squared = distance < sqrtf(FLT_MAX) ? distance * distance : 0.0f;
-                    draw.flags = (m_frame_packet.valid ? draw_call.time_since_last_transform : render->GetEntity()->GetTimeSinceLastTransform()) <= 0.1f ? tessellated_flag_skip_hiz : 0u;
+                    draw.flags = (m_frame_packet.valid ? draw_call.recently_moved : render->GetEntity()->GetTimeSinceLastTransform() <= 0.1f) ? tessellated_flag_skip_hiz : 0u;
                     draw.index_count = range.index_count;
                     draw.first_index = range.first_index;
                     draw.vertex_offset = range.vertex_offset;
@@ -1507,7 +1528,7 @@ namespace spartan
             draw.bounds_max           = bounds.GetMax();
             const float max_distance  = render->GetMaxRenderDistance();
             draw.max_distance_squared = (max_distance > 0.0f && max_distance < numeric_limits<float>::max() * 0.5f) ? max_distance * max_distance : 0.0f;
-            draw.flags                = (m_frame_packet.valid ? draw_call.time_since_last_transform <= 0.1f : (render->GetEntity() && render->GetEntity()->GetTimeSinceLastTransform() <= 0.1f)) ? tessellated_flag_skip_hiz : 0u;
+            draw.flags                = (m_frame_packet.valid ? draw_call.recently_moved : (render->GetEntity() && render->GetEntity()->GetTimeSinceLastTransform() <= 0.1f)) ? tessellated_flag_skip_hiz : 0u;
             draw.index_count          = render->GetIndexCount();
             draw.first_index          = render->GetIndexOffset();
             draw.vertex_offset        = render->GetVertexOffset();
@@ -2008,7 +2029,7 @@ namespace spartan
         static_assert(MESH_GRID_MAX_GROUPS == VIS_MESHLET_MASK + 1u);
         static_assert(renderer_max_instance_cull_entries <= VIS_IMPOSTOR_MASK + 1u);
         static_assert(MESHLET_MAX_TRIANGLES <= VIS_TRI_MASK + 1u);
-        static_assert(VIS_CATEGORY_COUNT < VIS_SECOND_BLOCK_TAG);
+        static_assert(VIS_CATEGORY_OPAQUE_ROAD == VIS_CATEGORY_COUNT - 1u && VIS_CATEGORY_COUNT == VIS_SECOND_BLOCK_TAG);
         static_assert(VIS_SECOND_BLOCK_TAG + 1u < (1u << (32u - VIS_CATEGORY_SHIFT)));
 
         if (!use_visibility_buffer())
@@ -2041,6 +2062,7 @@ namespace spartan
             { 0u, 1u, 1u },
             { 0u, 1u, 1u },
             { 0u, 1u, 1u },
+            { 0u, 1u, 1u },
             { 0u, 1u, 1u }
         };
         RHI_CommandList::UpdateBuffer(buf_tile_args, 0, sizeof(zero_args), zero_args, false);
@@ -2048,7 +2070,7 @@ namespace spartan
         const uint32_t meshlet_half_cap = GetBuffer(Renderer_Buffer::MeshletInstances)->GetElementCount() >> 1u;
         RenderPass outer_pass("material_resolve");
 
-        // 1) Classify 8x8 tiles into opaque / opaque standard / opaque terrain / alpha / impostor compact lists, mask scatter_first pixels,
+        // 1) Classify 8x8 tiles into material lists, mask scatter_first pixels,
         //    and clear sky/empty G-buffer pixels when no earlier pass cleared them.
         {
             RenderPass pass("visibility_classify", Renderer_Shader::visibility_classify_c);
@@ -2077,13 +2099,15 @@ namespace spartan
             RHI_Shader* shader = dry ? GetShader(dry_variant) : nullptr;
             return shader && shader->IsCompiled() ? dry_variant : regular;
         };
+        RHI_Shader* road = GetShader(Renderer_Shader::visibility_resolve_opaque_road_c);
         const Renderer_Shader resolve_shaders[VIS_CATEGORY_COUNT] =
         {
             opaque_shader(Renderer_Shader::visibility_resolve_opaque_c, Renderer_Shader::visibility_resolve_opaque_dry_c),
             Renderer_Shader::visibility_resolve_alpha_c,
             Renderer_Shader::visibility_resolve_impostor_c,
             opaque_shader(Renderer_Shader::visibility_resolve_opaque_standard_c, Renderer_Shader::visibility_resolve_opaque_standard_dry_c),
-            Renderer_Shader::visibility_resolve_opaque_terrain_c
+            Renderer_Shader::visibility_resolve_opaque_terrain_c,
+            road && road->IsCompiled() ? Renderer_Shader::visibility_resolve_opaque_road_c : Renderer_Shader::visibility_resolve_opaque_c
         };
         const char* resolve_names[VIS_CATEGORY_COUNT] =
         {
@@ -2091,13 +2115,15 @@ namespace spartan
             "material_resolve_alpha",
             "material_resolve_impostor",
             "material_resolve_opaque_standard",
-            "material_resolve_opaque_terrain"
+            "material_resolve_opaque_terrain",
+            "material_resolve_road"
         };
         const bool category_active[VIS_CATEGORY_COUNT] =
         {
             m_indirect_draw_count > 0,
             m_has_alpha_indirect,
             m_has_impostor_indirect,
+            m_indirect_draw_count > 0,
             m_indirect_draw_count > 0,
             m_indirect_draw_count > 0
         };
@@ -2621,7 +2647,8 @@ namespace spartan
             {
                 if (Mesh* mesh = render->GetMesh(); mesh && !mesh->GetSubMesh(render->GetSubMeshIndex()).HasResidentRootOnly() && !mesh->GetSubMesh(render->GetSubMeshIndex()).clusters.empty())
                 {
-                    has_clusters = cluster_draw_ranges(*mesh, render->GetSubMeshIndex(), m_frame_packet.valid ? draw_call.world_matrix : render->GetEntity()->GetMatrix(),
+                    const Matrix& transform = m_frame_packet.valid ? m_draw_data_cpu[draw_call.draw_data_index % renderer_max_draw_calls].transform : render->GetEntity()->GetMatrix();
+                    has_clusters = cluster_draw_ranges(*mesh, render->GetSubMeshIndex(), transform,
                         [&](const BoundingBox& world)
                         {
                             const float depth = is_persp
@@ -3239,8 +3266,7 @@ namespace spartan
                     pass.Set(pass_grass_populate::root_radius, bounds.GetCenter().Length() + bounds.GetExtents().Length() + 0.001f);
                 }
 
-                // one cell per thread, dispatch z carries the instance index inside the cell, the
-                // shader recomputes instances_per_cell so both formulas must match
+                // Each group covers 8x8 cells. Dispatch Z divides the candidates in each cell.
                 const uint32_t cells_per_axis =
                     2u *
                     static_cast<uint32_t>(
@@ -3270,7 +3296,7 @@ namespace spartan
                     1u,
                     static_cast<uint32_t>(std::ceil(per_cell))
                 );
-                pass.Dispatch(groups_x, groups_z, (blades_per_cell + gpu_scatter_blades_per_thread - 1) / gpu_scatter_blades_per_thread);
+                pass.Dispatch(groups_x, groups_z, (blades_per_cell + gpu_scatter_blades_per_slice - 1) / gpu_scatter_blades_per_slice);
             }
         }
 
@@ -3383,6 +3409,7 @@ namespace spartan
         const float frame_dt = static_cast<float>(Timer::GetDeltaTimeSec());
         const float dt = paused ? 0.0f : min(frame_dt, 0.1f);
         array<GrassWheelContact, surface_contact_max> contacts{};
+        Vector2 contact_extent(0.0f, 0.0f);
         uint32_t count = 0;
         for (uint32_t i = 0; i < surface_contact_max; ++i)
         {
@@ -3414,6 +3441,12 @@ namespace spartan
             contact.end_length         = Vector4(position.x, position.y, position.z, 0.22f);
             contact.direction_pressure = Vector4(direction.x, direction.z, sample.pressure, sample.is_foot ? sample.side : 0.0f);
             contact.normal             = Vector4(normal.x, normal.y, normal.z, sample.is_foot ? sample.push : 0.0f);
+            // Bound the entire swept ellipse (or the rotated 0.34 x 0.22 m foot)
+            // relative to the field center. Degenerate headings must test the whole field.
+            const float radius = direction.x * direction.x + direction.z * direction.z < 1.0e-6f
+                ? grass_interaction_size : max(0.5f, width * 0.5f + cell) + cell;
+            contact_extent.x = max(contact_extent.x, max(abs(start.x - center.x), abs(position.x - center.x)) + radius);
+            contact_extent.y = max(contact_extent.y, max(abs(start.z - center.z), abs(position.z - center.z)) + radius);
             history.wheel_positions[i] = position;
             history.wheel_valid[i]     = !sample.is_foot;
         }
@@ -3436,6 +3469,7 @@ namespace spartan
             pass.Set(pass_grass_interaction::history_valid, history.valid);
             pass.Set(pass_grass_interaction::origin_previous, history.origins[previous]);
             pass.Set(pass_grass_interaction::contact_count, count);
+            pass.Set(pass_grass_interaction::contact_extent, contact_extent);
             pass.Set(pass_grass_interaction::delta_time, dt);
             pass.Set(pass_grass_interaction::track_center, Vector2(center.x, center.z));
             pass.Set(pass_grass_interaction::track_radius, clamp(cvar_grass_track_radius.GetValue(), 1.0f, grass_interaction_size * 0.5f - 12.0f));

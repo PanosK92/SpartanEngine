@@ -3990,10 +3990,9 @@ namespace spartan
     void Terrain::ApplyRoadHeightConstraints(
         vector<Vector3>& positions, uint32_t stride, const TerrainGridMapping& mapping,
         int32_t rect_x0, int32_t rect_z0, int32_t rect_x1, int32_t rect_z1,
-        float plateau, vector<float>* deltas, const vector<pair<const RoadCarveJob*, uint32_t>>* segments) const
+        float plateau, vector<float>* deltas) const
     {
         if (rect_x1 < rect_x0 || rect_z1 < rect_z0 || m_road_carve_jobs.empty()) return;
-        if (segments && segments->empty()) return;
         const uint32_t rect_width = static_cast<uint32_t>(rect_x1 - rect_x0 + 1);
         const uint32_t rect_height = static_cast<uint32_t>(rect_z1 - rect_z0 + 1);
         // Cached job bounds use the dense grid, including when constraining a finer patch.
@@ -4006,8 +4005,8 @@ namespace spartan
         // the cut cone holds a flat plateau one grid cell wide around every road point, which is what
         // guarantees the carved surface can never interpolate up through the deck between vertices
         const size_t scratch_count = static_cast<size_t>(rect_width) * rect_height;
-        std::vector<float> raise_to(scratch_count, -numeric_limits<float>::max());
-        std::vector<float> lower_to(scratch_count,  numeric_limits<float>::max());
+        vector<float> raise_to(scratch_count, -numeric_limits<float>::max());
+        vector<float> lower_to(scratch_count,  numeric_limits<float>::max());
 
         auto apply_segment = [&](const RoadCarveJob& job, size_t s)
         {
@@ -4077,27 +4076,17 @@ namespace spartan
             }
         };
 
-        if (segments)
+        for (const auto& [id, job] : m_road_carve_jobs)
         {
-            for (const auto& [job, s] : *segments)
+            if (job.bounds[1] < dense_x0 || job.bounds[0] > dense_x1 ||
+                job.bounds[3] < dense_z0 || job.bounds[2] > dense_z1)
             {
-                apply_segment(*job, s);
+                continue;
             }
-        }
-        else
-        {
-            for (const auto& [id, job] : m_road_carve_jobs)
-            {
-                if (job.bounds[1] < dense_x0 || job.bounds[0] > dense_x1 ||
-                    job.bounds[3] < dense_z0 || job.bounds[2] > dense_z1)
-                {
-                    continue;
-                }
 
-                for (size_t s = 0; s + 1 < job.points.size(); s++)
-                {
-                    apply_segment(job, s);
-                }
+            for (size_t s = 0; s + 1 < job.points.size(); s++)
+            {
+                apply_segment(job, s);
             }
         }
 
@@ -5175,17 +5164,46 @@ namespace spartan
         if (u < 0.0f || v < 0.0f || u > 1.0f || v > 1.0f) return false;
         const uint32_t width = static_cast<uint32_t>(m_road_exclusions[1].x);
         const uint32_t height = static_cast<uint32_t>(m_road_exclusions[1].y);
-        const uint32_t x = min(static_cast<uint32_t>(u * width), width - 1);
-        const uint32_t z = min(static_cast<uint32_t>(v * height), height - 1);
+        const float grid_x = u * width, grid_z = v * height;
+        const uint32_t x = min(static_cast<uint32_t>(grid_x), width - 1);
+        const uint32_t z = min(static_cast<uint32_t>(grid_z), height - 1);
         const Vector4& range = m_road_exclusions[2 + z * width + x];
-        for (uint32_t i = 0; i < static_cast<uint32_t>(range.y); ++i)
+        const uint32_t count = static_cast<uint32_t>(range.y);
+        if (!count) return false;
+        const Vector4* triangles = m_road_exclusions.data() + static_cast<uint32_t>(range.x);
+        auto overlaps = [&](uint32_t first, uint32_t end)
         {
-            const Vector4& ab = m_road_exclusions[static_cast<uint32_t>(range.x) + i * 2];
-            const Vector4& c = m_road_exclusions[static_cast<uint32_t>(range.x) + i * 2 + 1];
-            const float e0 = (ab.z - ab.x) * (world_z - ab.y) - (ab.w - ab.y) * (world_x - ab.x);
-            const float e1 = (c.x - ab.z) * (world_z - ab.w) - (c.y - ab.w) * (world_x - ab.z);
-            const float e2 = (ab.x - c.x) * (world_z - c.y) - (ab.y - c.y) * (world_x - c.x);
-            if ((e0 >= -1e-4f && e1 >= -1e-4f && e2 >= -1e-4f) || (e0 <= 1e-4f && e1 <= 1e-4f && e2 <= 1e-4f)) return true;
+            for (uint32_t i = first; i < end; ++i)
+            {
+                const Vector4& ab = triangles[i * 2];
+                const Vector4& c = triangles[i * 2 + 1];
+                const float e0 = (ab.z - ab.x) * (world_z - ab.y) - (ab.w - ab.y) * (world_x - ab.x);
+                const float e1 = (c.x - ab.z) * (world_z - ab.w) - (c.y - ab.w) * (world_x - ab.z);
+                const float e2 = (ab.x - c.x) * (world_z - c.y) - (ab.y - c.y) * (world_x - c.x);
+                if ((e0 >= -1e-4f && e1 >= -1e-4f && e2 >= -1e-4f) || (e0 <= 1e-4f && e1 <= 1e-4f && e2 <= 1e-4f)) return true;
+            }
+            return false;
+        };
+        if (range.z == 0) return overlaps(0, count);
+
+        // build_road_masks includes projection roundoff and both winding tolerances.
+        // These are the original CPU blocks, before GPU palette packing splits them.
+        const uint32_t side = count > 512 ? 16u : 8u;
+        const uint32_t block = static_cast<uint32_t>(range.w);
+        const uint32_t words = count > 512 ? (count + 127) / 128 : 1;
+        const uint32_t tx = min(static_cast<uint32_t>((grid_x - x) * side), side - 1);
+        const uint32_t tz = min(static_cast<uint32_t>((grid_z - z) * side), side - 1);
+        const uint32_t start = (tz * side + tx) * words;
+        const auto* masks = reinterpret_cast<const uint8_t*>(m_road_exclusions.data() + static_cast<uint32_t>(range.z));
+        for (uint32_t w = 0; w < words; ++w)
+        {
+            uint32_t mask;
+            memcpy(&mask, masks + (start + w) * sizeof(mask), sizeof(mask));
+            for (; mask; mask &= mask - 1)
+            {
+                const uint32_t first = (w * 32 + countr_zero(mask)) * block;
+                if (overlaps(first, min(first + block, count))) return true;
+            }
         }
         return false;
     }
@@ -5250,6 +5268,63 @@ namespace spartan
         output[header] = {table, count};
         output[header + 1] = {0, 3}; // 64x64 tile ranges of four 16-bit palette indices
         return true;
+    }
+
+    // A single bit in a baked 8x8 tile can select sixteen triangles. Split
+    // those blocks into pairs at upload, retaining the original triangle order.
+    static void pack_road_pairs(vector<RoadPair>& output, const vector<Vector4>& source, uint32_t cell)
+    {
+        const Vector4& mapping = source[0];
+        const Vector4& range = source[2 + cell];
+        const uint32_t width = static_cast<uint32_t>(source[1].x);
+        const uint32_t count = static_cast<uint32_t>(range.y);
+        const uint32_t words = (count + 63) / 64;
+        const uint32_t block = (count + 31) / 32;
+        const float dx = 1.0f / (mapping.z * width * 8);
+        const float dz = 1.0f / (mapping.w * source[1].y * 8);
+        const float x0 = mapping.x + (cell % width) * 8 * dx;
+        const float z0 = mapping.y + (cell / width) * 8 * dz;
+        const float guard = road_projection_guard(mapping);
+        const Vector4* triangles = source.data() + static_cast<uint32_t>(range.x);
+        uint32_t masks[64];
+        memcpy(masks, source.data() + static_cast<uint32_t>(range.z), sizeof(masks));
+        const size_t base = output.size();
+        output.resize(base + 32 * words);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const Vector4& ab = triangles[2 * i];
+            const Vector4& c = triangles[2 * i + 1];
+            const float left = min({ab.x, ab.z, c.x}), right = max({ab.x, ab.z, c.x});
+            const float low  = min({ab.y, ab.w, c.y}), high  = max({ab.y, ab.w, c.y});
+            const float sx = right - left, sz = high - low;
+
+            // The shader accepts either winding with a signed-edge tolerance.
+            // Bound rounding over the whole cell. For a nondegenerate triangle,
+            // each barycentric weight can be at most tolerance / area below zero.
+            const float rx = max(abs(x0 - right), abs(x0 + 8 * dx - left)) + guard;
+            const float rz = max(abs(z0 - high), abs(z0 + 8 * dz - low)) + guard;
+            const float tolerance = 1e-4f + 16 * numeric_limits<float>::epsilon() * (sx * rz + sz * rx);
+            const double area = abs((double(ab.z) - ab.x) * (double(c.y) - ab.y) - (double(ab.w) - ab.y) * (double(c.x) - ab.x));
+            const bool bounded = area > 3 * tolerance;
+            const float margin = bounded ? static_cast<float>(2 * tolerance / area) : 0.0f;
+            const float half_x = 0.5f * dx + guard;
+            const float half_z = 0.5f * dz + guard;
+            for (uint32_t z = 0; z < 8; ++z)
+            {
+                const float pz = z0 + (z + 0.5f) * dz;
+                if (bounded && (pz < low - margin * sz - half_z || pz > high + margin * sz + half_z)) continue;
+                for (uint32_t x = 0; x < 8; ++x)
+                {
+                    const uint32_t tile = z * 8 + x;
+                    if (!(masks[tile] & (1u << (i / block)))) continue;
+                    const float px = x0 + (x + 0.5f) * dx;
+                    if (bounded && (px < left - margin * sx - half_x || px > right + margin * sx + half_x)) continue;
+                    if (!road_overlaps_tile(ab, c, px, pz, half_x, half_z)) continue;
+                    const uint32_t word = tile * words + i / 64;
+                    output[base + word / 2][word & 1u] |= 1u << ((i / 2) & 31u);
+                }
+            }
+        }
     }
 
     static vector<RoadPair> pack_road_exclusions(const vector<Vector4>& source)
@@ -5336,6 +5411,11 @@ namespace spartan
             {
                 const uint32_t start = static_cast<uint32_t>(output.size());
                 output[header + 1][0] = start;
+                if (count > 64 && count <= 512)
+                {
+                    pack_road_pairs(output, source, cell);
+                    continue;
+                }
                 output.resize(start + 2 * road_mask_records(count));
                 memcpy(output.data() + start, source.data() + static_cast<uint32_t>(range.z), road_mask_records(count) * sizeof(Vector4));
             }

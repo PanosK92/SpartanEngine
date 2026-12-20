@@ -1905,7 +1905,8 @@ namespace spartan
 
     bool Mesh::UpdateGeometry(
         vector<RHI_Vertex_PosTexNorTan>& vertices,
-        vector<uint32_t>& indices
+        vector<uint32_t>& indices,
+        const bool exchange_buffers
     )
     {
         // A growing terrain chunk may need a new allocation. Reject it
@@ -1913,9 +1914,17 @@ namespace spartan
         if (vertices.size() > m_global_vertex_capacity || indices.size() > m_global_index_capacity)
             return false;
 
-        vector<Sb_MeshletBounds> meshlets;
-        vector<uint32_t> unique_vertices;
-        vector<uint32_t> micro_indices;
+        // Terrain streams one chunk at a time. Reuse the previous chunk's CPU
+        // allocations, but leave the live mesh intact until the new data fits.
+        struct Staging
+        {
+            vector<Sb_MeshletBounds> meshlets;
+            vector<uint32_t> remaps, micro;
+        };
+        static thread_local Staging spare;
+        Staging local;
+        const bool recycle = exchange_buffers && m_global_index_capacity <= 512u * 1024u;
+        auto& [meshlets, unique_vertices, micro_indices] = recycle ? spare : local;
         BoundingBox aabb;
         geometry_processing::build_meshlets(
             vertices,
@@ -1989,11 +1998,19 @@ namespace spartan
         {
             lock_guard lock(m_mutex);
             m_cpu_geometry_released = false;
-            m_vertices              = vertices;
-            m_indices               = indices;
-            m_meshlets              = move(meshlets);
-            m_meshlet_vertices      = move(unique_vertices);
-            m_meshlet_micro_indices = move(micro_indices);
+            if (exchange_buffers)
+            {
+                m_vertices.swap(vertices);
+                m_indices.swap(indices);
+            }
+            else
+            {
+                m_vertices = vertices;
+                m_indices = indices;
+            }
+            m_meshlets.swap(meshlets);
+            m_meshlet_vertices.swap(unique_vertices);
+            m_meshlet_micro_indices.swap(micro_indices);
 
             m_sub_meshes[0].parent_page.reset();
             GeometryRange& range      = m_sub_meshes[0].root;
@@ -2044,17 +2061,21 @@ namespace spartan
 
         // The index and meshlet topology has not changed. Refit conservative
         // spheres from each cluster's referenced vertices instead of clustering again.
+        static_assert(offsetof(RHI_Vertex_PosTexNorTan, pos) + 4 * sizeof(float) <= sizeof(RHI_Vertex_PosTexNorTan));
         for (Sb_MeshletBounds& bounds : m_meshlets)
         {
             const uint32_t first = bounds.first_vertex_vert_count & MESHLET_FIRST_VERTEX_MASK;
             const uint32_t count = bounds.first_vertex_vert_count >> MESHLET_VERT_COUNT_SHIFT;
-            BoundingBox cluster;
+            __m128 lo = Vector3::Infinity.Simd();
+            __m128 hi = Vector3::InfinityNeg.Simd();
             for (uint32_t i = 0; i < count; ++i)
             {
-                const auto& vertex = m_vertices[m_meshlet_vertices[first + i]];
-                const Vector3 point(vertex.pos[0], vertex.pos[1], vertex.pos[2]);
-                cluster.Merge(BoundingBox(point, point));
+                // Same operand order as BoundingBox::Merge. Drop the UV lane once per meshlet.
+                const __m128 point = _mm_loadu_ps(m_vertices[m_meshlet_vertices[first + i]].pos);
+                lo = _mm_min_ps(point, lo);
+                hi = _mm_max_ps(point, hi);
             }
+            const BoundingBox cluster{Vector3(lo), Vector3(hi)};
             const Vector3 center = cluster.GetCenter();
             const uint32_t cx = unorm16((center.x - minimum.x) / safe_extent.x);
             const uint32_t cy = unorm16((center.y - minimum.y) / safe_extent.y);
@@ -2094,8 +2115,9 @@ namespace spartan
         const function<bool(RHI_Vertex_PosTexNorTan&)>& edit)
     {
         lock_guard lock(m_mutex);
+        auto& sub = m_sub_meshes[sub_mesh_index];
         vector<GeometryCluster*> affected;
-        for (auto& cluster : m_sub_meshes[sub_mesh_index].clusters)
+        for (auto& cluster : sub.clusters)
         {
             if (!cluster.refinements.empty() && cluster.bounds.Intersects(region) != Intersection::Outside)
                 affected.push_back(&cluster);
@@ -2104,13 +2126,16 @@ namespace spartan
         auto edit_cluster = [&](GeometryCluster& cluster, GeometryPageReader& reader)
         {
             vector<GeometryRefinement> levels;
+            levels.reserve(cluster.refinements.size());
+            vector<uint8_t> bytes;
             BoundingBox bounds;
             float displacement = 0.0f;
             for (const auto& level : cluster.refinements)
             {
-                vector<uint8_t> bytes;
                 GeometryPage page;
-                if (!reader.Read(*level.page, bytes) || !page.Decode(bytes))
+                const auto& resident = level.page->bytes;
+                if ((!resident.empty() && !page.Decode(resident)) ||
+                    (resident.empty() && (!reader.Read(*level.page, bytes) || !page.Decode(bytes))))
                 {
                     cluster.refinements.clear();
                     cluster.error = 0;
@@ -2146,8 +2171,10 @@ namespace spartan
             return true;
         };
         // Workers own disjoint clusters and read consecutive pages from the same file handle.
-        constexpr uint32_t batch_size = 16;
         const uint32_t count = static_cast<uint32_t>(affected.size());
+        // Even a narrow strip of terrain can need several expensive refits.
+        // Share small edits between workers, retaining locality for big edits.
+        const uint32_t batch_size = min(16u, (count + 3u) / 4u);
         atomic<bool> changed{false};
         ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
         {
@@ -2157,8 +2184,22 @@ namespace spartan
                 edited |= edit_cluster(*affected[i], reader);
             if (edited) changed.store(true, memory_order_relaxed);
         }, (count + batch_size - 1) / batch_size);
-        if (changed.load(memory_order_relaxed)) InvalidateBlas(sub_mesh_index);
-        return changed.load(memory_order_relaxed);
+        if (!changed.load(memory_order_relaxed)) return false;
+        // Edits can increase the error. A discarded page only makes the bound looser.
+        for (const auto* cluster : affected)
+            sub.max_refinement_error = max(sub.max_refinement_error, cluster->error);
+        // Page edits invalidate the fine geometry. The resident root keeps
+        // its indices and Terrain::PatchTilesInRegion queues its vertex refit.
+        if (CanRefitBlas(sub_mesh_index) &&
+            (sub_mesh_index >= m_reference_geometry.size() || !m_reference_geometry[sub_mesh_index].built))
+        {
+            if (sub_mesh_index < m_reference_geometry.size()) m_reference_geometry[sub_mesh_index] = {};
+        }
+        else
+        {
+            InvalidateBlas(sub_mesh_index);
+        }
+        return true;
     }
 
     void Mesh::RefreshGeometryBounds(uint32_t sub_mesh_index)
@@ -3155,8 +3196,16 @@ namespace spartan
         // A surface split into multiple clusters can still be fully resident. Only a
         // cluster with actual finer pages needs a separate highest-detail surface.
         for (SubMesh& sub : m_sub_meshes)
-            sub.has_refinements = any_of(sub.clusters.begin(), sub.clusters.end(),
-                [](const GeometryCluster& cluster) { return !cluster.refinements.empty(); });
+        {
+            sub.has_refinements = false;
+            sub.max_refinement_error = 0.0f;
+            for (const auto& cluster : sub.clusters)
+            {
+                if (cluster.refinements.empty()) continue;
+                sub.has_refinements = true;
+                sub.max_refinement_error = max(sub.max_refinement_error, cluster.error);
+            }
+        }
         BuildParentPages();
 
         auto get_dynamic_capacity = [](const size_t count)
@@ -3509,7 +3558,7 @@ namespace spartan
             RHI_AccelerationStructureGeometry geo;
             geo.transparent           = false;
             geo.vertex_format         = RHI_Format::R32G32B32_Float; // positions
-            geo.vertex_buffer_address = RHI_Device::GetBufferDeviceAddress(vertex_buffer->GetRhiResource()) + global_vertex_offset * vertex_buffer->GetStride();
+            geo.vertex_buffer_address = RHI_Device::GetBufferDeviceAddress(vertex_buffer->GetRhiResource()) + static_cast<uint64_t>(global_vertex_offset) * vertex_buffer->GetStride();
             geo.vertex_stride         = vertex_buffer->GetStride();
             geo.max_vertex            = range.vertex_count - 1;
             geo.index_format          = RHI_Format::R32_Uint;
@@ -3690,7 +3739,7 @@ namespace spartan
         RHI_AccelerationStructureGeometry geo;
         geo.transparent           = false;
         geo.vertex_format         = RHI_Format::R32G32B32_Float;
-        geo.vertex_buffer_address = RHI_Device::GetBufferDeviceAddress(vertex_buffer->GetRhiResource()) + global_vertex_offset * vertex_buffer->GetStride();
+        geo.vertex_buffer_address = RHI_Device::GetBufferDeviceAddress(vertex_buffer->GetRhiResource()) + static_cast<uint64_t>(global_vertex_offset) * vertex_buffer->GetStride();
         geo.vertex_stride         = vertex_buffer->GetStride();
         geo.max_vertex            = range.vertex_count - 1;
         geo.index_format          = RHI_Format::R32_Uint;

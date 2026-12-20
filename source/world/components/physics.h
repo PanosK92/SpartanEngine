@@ -26,6 +26,7 @@ namespace spartan
     class Mesh;
     class PhysicsWorld;
     struct CollisionPrewarm;
+    struct TerrainDetailCook;
     namespace math { class Quaternion; }
 
     enum class PhysicsForce
@@ -123,6 +124,7 @@ namespace spartan
         static void TickKinematics(uint32_t step_index, uint32_t step_count);
         static void ShiftOrigin(const math::Vector3& shift);
         static void PrefetchTerrainHeightfields(const class Terrain* terrain);
+        static std::shared_ptr<const TerrainDetailCook> PrefetchTerrainDetail(Entity* child);
         static void ClearPrefetchedHeightfields();
         static void PrewarmMeshes(const std::vector<Physics*>& bodies, std::shared_ptr<CollisionPrewarm>& cache);
         static void FinishPrewarm(std::shared_ptr<CollisionPrewarm>& cache);

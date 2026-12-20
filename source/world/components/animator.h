@@ -333,6 +333,7 @@ namespace spartan
             std::vector<ClothVertexBinding> vertex_bindings;
             std::vector<ClothInfluence> influences;
             std::vector<uint32_t> particle_rep_vertex;
+            std::vector<uint32_t> free_particles;
             std::vector<math::Vector3> positions;
             std::vector<math::Vector3> prev_positions;
             std::vector<math::Vector3> skinned_positions;
@@ -472,6 +473,8 @@ namespace spartan
         void StepProceduralEyes(Mesh* mesh, const Skeleton& skeleton, float delta_time);
         void ResetProceduralEyes();
         void UpdateActiveSections(Mesh* mesh, const SkeletalMeshBinding& binding);
+        void RestoreSkippedSections(Mesh* mesh, const SkeletalMeshBinding& binding);
+        void PublishSkinnedVertices(Mesh* mesh);
         bool IsSubMeshActive(const SkeletalMeshBinding& binding, uint32_t sub_mesh_index) const;
         bool ResolveJointGlobal(const std::string& name, math::Matrix& out_global);
         int32_t FindJointIndex(const Skeleton& skeleton, const std::string& name) const;
@@ -482,6 +485,7 @@ namespace spartan
 
         Mesh* m_mesh = nullptr;
         std::vector<RHI_Vertex_PosTexNorTan> m_bind_vertices;
+        std::vector<animation_evaluate::SkinBindSection> m_skin_bind_cache;
         std::vector<RHI_Vertex_PosTexNorTan> m_skinned_vertices;
         std::vector<math::Matrix> m_global_matrices;
         std::vector<math::Matrix> m_skin_matrices;
@@ -546,7 +550,6 @@ namespace spartan
         ProceduralEyeState m_eye_state;
         bool m_procedural_eyes_enabled = true;
         std::vector<uint8_t> m_active_sections;
-        std::vector<math::Matrix> m_last_skinned_global_matrices;
         std::vector<math::Matrix> m_last_excluded_global_matrices;
         std::vector<uint8_t> m_last_skinned_sections;
         Mesh* m_last_skinned_mesh = nullptr;

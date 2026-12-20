@@ -129,6 +129,7 @@ namespace spartan
         // cast a ray against static geometry and return the closest hit position + the entity that was hit
         static bool RaycastStatic(const math::Vector3& origin, const math::Vector3& direction, float max_distance, math::Vector3& hit_position, Entity*& hit_entity);
         static bool RaycastStatic(const math::Vector3& origin, const math::Vector3& direction, float max_distance, PhysicsRaycastHit& hit, Entity* ignored_entity = nullptr);
+        static void RaycastStaticHeights(const math::Vector3* origins, float* heights, uint32_t count, float max_distance, float miss_height);
         // Sweep a road-aligned body corridor; unlike sparse rays this detects thin obstacles between the flanks.
         static bool BoxCastStatic(const math::Vector3& origin, const math::Vector3& direction, const math::Vector3& half_extents, float max_distance, PhysicsRaycastHit& hit);
 

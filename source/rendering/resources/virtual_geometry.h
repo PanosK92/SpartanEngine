@@ -16,6 +16,8 @@ Licensed under the Spartan Engine License. See license.md in the repository root
 namespace spartan::Renderer
 {
     inline TConsoleVar<float> geometry_error_pixels("r.geometry_error_pixels", 2.5f, "Maximum projected geometric error in output pixels");
+    // Register before the first world loads so its canopy setting can be applied and restored.
+    inline TConsoleVar<float> canopy_pixels("r.geometry_canopy_pixels", 180.0f, "Maximum projected canopy diameter in output pixels for the baked virtual parent page");
 
     inline float GeometryErrorPixels(Render* render)
     {
@@ -41,17 +43,14 @@ namespace spartan::Renderer
     }
 
     inline bool SelectObjectParent(Render* render, Sb_DrawData& draw, Camera* camera,
-        const math::Vector3& position, const math::Vector3& forward, float focal_pixels)
+        const math::Vector3& position, const math::Vector3& forward, float projection, float error_pixels)
     {
-        if (!camera || render->HasInstancing()) return false;
         const auto& first = render->GetMesh()->GetSubMesh(render->GetSubMeshIndex()).parent_page;
-        if (!first || (render->GetMesh()->GetFlags() & static_cast<uint32_t>(MeshFlags::FoliageCardClusters))) return false;
+        if (render->GetMesh()->GetFlags() & static_cast<uint32_t>(MeshFlags::FoliageCardClusters)) return false;
         const auto& box = render->GetBoundingBox();
         const float depth = camera->GetProjectionType() == Projection_Perspective ?
             std::max(camera->GetNearPlane(), math::Vector3::Dot(box.GetCenter() - position, forward) - box.GetExtents().Length()) : 1.0f;
-        const auto scale = draw.transform.GetScale();
-        const float projection = std::max({scale.x, scale.y, scale.z}) * focal_pixels;
-        const float max_error = depth * GeometryErrorPixels(render);
+        const float max_error = depth * error_pixels;
         const GeometryParentPage* page = nullptr;
         uint32_t vertices = 0;
         for (auto* candidate = first.get(); candidate; candidate = candidate->coarser.get())
@@ -78,82 +77,6 @@ namespace spartan::Renderer
         return true;
     }
 
-    inline void MeasureGeometryClusters(Render* render, const Sb_DrawData& base, Camera* camera,
-        const math::Vector3& camera_position, const math::Vector3& forward, float focal_pixels, std::vector<float>& densities)
-    {
-        Mesh* mesh = render->GetMesh();
-        const auto& sub = mesh->GetSubMesh(render->GetSubMeshIndex());
-        const auto& clusters = sub.clusters;
-        densities.clear();
-        if (clusters.empty() || sub.HasResidentRootOnly() || !camera)
-            return;
-
-        const auto scale = base.transform.GetScale();
-        const float pixel_scale = std::max({scale.x, scale.y, scale.z}) * focal_pixels / GeometryErrorPixels(render);
-        const math::Vector3 axis(std::abs(forward.x), std::abs(forward.y), std::abs(forward.z));
-        const auto nearest_depth = [&](const math::BoundingBox& world)
-        {
-            return camera->GetProjectionType() == Projection_Perspective ?
-                std::max(camera->GetNearPlane(), math::Vector3::Dot(world.GetCenter() - camera_position, forward) -
-                    math::Vector3::Dot(axis, world.GetExtents())) : 1.0f;
-        };
-        const bool instanced = render->HasInstancing();
-        if (instanced)
-        {
-            // Only bound the finest page the batch could use. The GPU walks the
-            // resident pages for each instance at its own depth.
-            const float scale_bound = render->GetInstanceScaleBound() * pixel_scale;
-            float depth = nearest_depth(render->GetBoundingBox());
-            const auto& groups = render->GetInstanceBoundsGroups();
-            if (depth == camera->GetNearPlane() && !groups.empty())
-            {
-                // A forest tile can surround the camera even when its nearest visible
-                // stand is across the road. Each group already includes wind padding.
-                depth = std::numeric_limits<float>::max();
-                for (const auto& group : groups)
-                {
-                    const float group_depth = nearest_depth(group.bounds);
-                    if (group_depth < depth && camera->IsInViewFrustum(group.bounds))
-                        depth = group_depth;
-                    if (depth == camera->GetNearPlane()) break;
-                }
-            }
-            const float inst_density = scale_bound / depth;
-            bool any_needs_refinement = false;
-            for (const auto& cluster : clusters)
-            {
-                if (!cluster.refinements.empty() && cluster.error * inst_density > 1.0f)
-                {
-                    any_needs_refinement = true;
-                    break;
-                }
-            }
-            if (any_needs_refinement)
-            {
-                densities.push_back(inst_density);
-            }
-            return;
-        }
-        densities.resize(clusters.size());
-        bool any_needs_refinement = false;
-        for (size_t i = 0; i < clusters.size(); ++i)
-        {
-            densities[i] = 0.0f;
-            if (clusters[i].refinements.empty()) continue;
-            const auto world = clusters[i].bounds * base.transform;
-            const float density = pixel_scale / nearest_depth(world);
-            if (clusters[i].error * density > 1.0f && camera->IsInViewFrustum(world))
-            {
-                densities[i] = density;
-                any_needs_refinement = true;
-            }
-        }
-        if (!any_needs_refinement)
-        {
-            densities.clear();
-        }
-    }
-
     struct ExpandedClusterPlan
     {
         struct Range
@@ -173,20 +96,22 @@ namespace spartan::Renderer
         std::vector<Level> levels;
         std::vector<GeometryBuffer::GeometryPageRequest> requests;
         uint64_t extra_meshlets = 0;
+        float error_pixels = 0.0f;
+
+        void Clear()
+        {
+            ranges.clear();
+            levels.clear();
+            requests.clear();
+            extra_meshlets = 0;
+        }
     };
 
-    inline void PrepareExpandedClusters(Render* render, const std::vector<float>& densities, ExpandedClusterPlan& out)
+    template<typename Measure>
+    inline void PrepareExpandedClusters(const std::vector<GeometryCluster>& clusters, bool instanced,
+        Measure&& needs_refinement, ExpandedClusterPlan& out)
     {
-        out.ranges.clear();
-        out.levels.clear();
-        out.requests.clear();
-        out.extra_meshlets = 0;
-        if (densities.empty())
-        {
-            return;
-        }
-        const auto& clusters = render->GetMesh()->GetSubMesh(render->GetSubMeshIndex()).clusters;
-        const bool instanced = render->HasInstancing();
+        out.Clear();
         // Native directories validate at most 16 refinements. A generated
         // page starts with 512 triangles and halves at each level.
         ResidentGeometryPage pages[16];
@@ -194,9 +119,9 @@ namespace spartan::Renderer
         for (size_t i = 0; i < clusters.size(); ++i)
         {
             const auto& cluster = clusters[i];
-            const float density = instanced ? densities.front() : densities[i];
+            float density = 0.0f;
             uint32_t count = 0;
-            if (!cluster.refinements.empty() && cluster.error * density > 1.0f)
+            if (!cluster.refinements.empty() && needs_refinement(i, density))
             {
                 if (instanced)
                 {
@@ -246,62 +171,138 @@ namespace spartan::Renderer
         }
     }
 
+    // A false return leaves scratch untouched. Only read the plan when a cluster
+    // directory was actually visited for this draw.
+    inline bool PrepareVisibleClusters(Render* render, const SubMesh& sub, Camera* camera,
+        const math::Vector3& camera_position, const math::Vector3& forward, const math::Matrix& transform,
+        float pixel_scale, ExpandedClusterPlan& out)
+    {
+        const math::Vector3 axis(std::abs(forward.x), std::abs(forward.y), std::abs(forward.z));
+        const bool perspective = camera->GetProjectionType() == Projection_Perspective;
+        const float near_plane = camera->GetNearPlane();
+        const auto nearest_depth = [&](const math::Vector3& center, const math::Vector3& extent)
+        {
+            return perspective ?
+                std::max(near_plane, math::Vector3::Dot(center - camera_position, forward) - math::Vector3::Dot(axis, extent)) : 1.0f;
+        };
+        // Match Camera::IsInViewFrustum, reusing the box already projected for depth.
+        const auto visible = [&](const math::BoundingBox& box, const math::Vector3& center, const math::Vector3& extent)
+        {
+            return box.IsInfinite() || (!center.IsNaN() && !extent.IsNaN() && camera->GetFrustum().IsVisible(center, extent));
+        };
+        if (render->HasInstancing())
+        {
+            // Only bound the finest page the batch could use. The GPU walks the
+            // resident pages for each instance at its own depth.
+            const float scale_bound = render->GetInstanceScaleBound() * pixel_scale;
+            const auto& bounds = render->GetBoundingBox();
+            float depth = nearest_depth(bounds.GetCenter(), bounds.GetExtents());
+            const auto& groups = render->GetInstanceBoundsGroups();
+            if (depth == near_plane && !groups.empty())
+            {
+                // A forest tile can surround the camera even when its nearest visible
+                // stand is across the road. Each group already includes wind padding.
+                depth = std::numeric_limits<float>::max();
+                for (const auto& group : groups)
+                {
+                    const auto center = group.bounds.GetCenter();
+                    const auto extent = group.bounds.GetExtents();
+                    const float group_depth = nearest_depth(center, extent);
+                    if (group_depth < depth && visible(group.bounds, center, extent))
+                        depth = group_depth;
+                    if (depth == near_plane) break;
+                }
+            }
+            const float inst_density = scale_bound / depth;
+            // All clusters in this batch use the same density and threshold.
+            if (sub.max_refinement_error * inst_density <= 1.0f)
+                return false;
+            PrepareExpandedClusters(sub.clusters, true, [&](size_t i, float& density)
+            {
+                density = inst_density;
+                return sub.clusters[i].error * density > 1.0f;
+            }, out);
+            return true;
+        }
+        PrepareExpandedClusters(sub.clusters, false, [&](size_t i, float& density)
+        {
+            const auto& cluster = sub.clusters[i];
+            const auto world = cluster.bounds * transform;
+            const auto center = world.GetCenter();
+            const auto extent = world.GetExtents();
+            density = pixel_scale / nearest_depth(center, extent);
+            return cluster.error * density > 1.0f && visible(world, center, extent);
+        }, out);
+        return true;
+    }
+
     struct ExpandedCommitSlot
     {
+        const GeometryParentPage* proxy = nullptr;
+        uint32_t proxy_vertices      = 0;
         uint32_t cluster_draw_base   = 0;
         uint32_t cluster_task_base   = 0;
-        uint32_t cluster_extra_tasks = 0;
         uint32_t proxy_draw          = UINT32_MAX;
         bool     commit_clusters     = false;
-        bool     attach_proxy        = false;
+        bool     instanced           = false;
+        bool     tree                = false;
+        bool     bark                = false;
         bool     canopy              = false;
     };
 
-    inline void PlanExpandedCommit(Render* render, uint32_t first_draw, uint32_t first_task,
-        uint32_t instance_count, uint32_t capacity, uint64_t& instance_budget, uint64_t& meshlet_budget,
-        const ExpandedClusterPlan& plan, ExpandedCommitSlot& slot)
+    // Resolve the proxy on the root worker while the mesh is hot. Like the
+    // cluster references above, its page belongs to the mesh for this frame.
+    inline void PrepareExpandedProxy(Render* render, ExpandedCommitSlot& slot)
     {
-        slot = {};
-        const bool instanced = render->HasInstancing();
-        const uint32_t batches = (instance_count + INSTANCE_CULL_BATCH_SIZE - 1) / INSTANCE_CULL_BATCH_SIZE;
-        if (!plan.levels.empty())
+        Mesh* mesh = render->GetMesh();
+        const uint32_t impostor_sub = mesh->GetImpostorSubMesh();
+        const uint32_t canopy_sub = impostor_sub < mesh->GetSubMeshCount() ? impostor_sub : 1u;
+        const uint32_t sub = render->GetSubMeshIndex();
+        slot.tree = (mesh->GetFlags() & static_cast<uint32_t>(MeshFlags::FoliageCardClusters)) != 0;
+        slot.bark = slot.tree && sub != canopy_sub && canopy_sub < mesh->GetSubMeshCount() &&
+            mesh->GetSubMesh(canopy_sub).parent_page && mesh->GetSubMesh(canopy_sub).parent_page->baked_rgba;
+        const auto& proxy = mesh->GetSubMesh(slot.bark ? canopy_sub : sub).parent_page;
+        if (!proxy) return;
+        const uint32_t vertices = proxy->uses_root_vertices ? render->GetVertexOffset() : proxy->vertices;
+        if (slot.bark || GeometryBuffer::IsResident(vertices + proxy->vertex_count, proxy->indices + proxy->index_count))
         {
-            const uint32_t extra_draws = static_cast<uint32_t>((plan.ranges.size() - 1) + (instanced ? plan.levels.size() : 0));
-            const uint64_t extra_tasks = (plan.ranges.size() - 1) * uint64_t(batches);
+            slot.proxy = proxy.get();
+            slot.proxy_vertices = vertices;
+            slot.canopy = slot.tree && sub == canopy_sub;
+        }
+    }
+
+    inline void PlanExpandedCommit(uint32_t instance_count, uint32_t capacity, uint64_t& instance_budget, uint64_t& meshlet_budget,
+        const ExpandedClusterPlan* plan, ExpandedCommitSlot& slot)
+    {
+        if (plan)
+        {
+            const uint32_t batches = (instance_count + INSTANCE_CULL_BATCH_SIZE - 1) / INSTANCE_CULL_BATCH_SIZE;
+            const uint32_t extra_draws = static_cast<uint32_t>((plan->ranges.size() - 1) + (slot.instanced ? plan->levels.size() : 0));
+            const uint64_t extra_tasks = (plan->ranges.size() - 1) * uint64_t(batches);
             if (extra_draws <= capacity - m_indirect_draw_count && extra_tasks + m_cull_task_count <= renderer_max_cull_tasks)
             {
                 slot.commit_clusters     = true;
                 slot.cluster_draw_base   = m_indirect_draw_count;
                 slot.cluster_task_base   = m_cull_task_count;
-                slot.cluster_extra_tasks = static_cast<uint32_t>(extra_tasks);
                 m_indirect_draw_count   += extra_draws;
                 m_cull_task_count       += static_cast<uint32_t>(extra_tasks);
-                instance_budget         += uint64_t(plan.ranges.size() - 1) * instance_count;
-                meshlet_budget += uint64_t(instance_count) * plan.extra_meshlets;
+                instance_budget         += uint64_t(plan->ranges.size() - 1) * instance_count;
+                meshlet_budget += uint64_t(instance_count) * plan->extra_meshlets;
             }
         }
-        if (instanced && m_indirect_draw_count < capacity)
+        if (slot.proxy && m_indirect_draw_count < capacity)
         {
-            Mesh* mesh = render->GetMesh();
-            const uint32_t impostor_sub = mesh->GetImpostorSubMesh();
-            const bool tree = (mesh->GetFlags() & static_cast<uint32_t>(MeshFlags::FoliageCardClusters)) != 0;
-            const uint32_t canopy_sub = impostor_sub < mesh->GetSubMeshCount() ? impostor_sub : 1u;
-            const bool bark_covered_by_impostor = tree && render->GetSubMeshIndex() != canopy_sub &&
-                canopy_sub < mesh->GetSubMeshCount() && mesh->GetSubMesh(canopy_sub).parent_page && mesh->GetSubMesh(canopy_sub).parent_page->baked_rgba;
-            const auto& proxy = bark_covered_by_impostor ? mesh->GetSubMesh(canopy_sub).parent_page : mesh->GetSubMesh(render->GetSubMeshIndex()).parent_page;
-            if (proxy)
-            {
-                const uint32_t vertices = proxy->uses_root_vertices ? render->GetVertexOffset() : proxy->vertices;
-                if (bark_covered_by_impostor || GeometryBuffer::IsResident(vertices + proxy->vertex_count, proxy->indices + proxy->index_count))
-                {
-                    slot.attach_proxy = true;
-                    slot.proxy_draw   = m_indirect_draw_count++;
-                    slot.canopy       = tree && render->GetSubMeshIndex() == canopy_sub;
-                }
-            }
+            slot.proxy_draw = m_indirect_draw_count++;
         }
-        (void)first_draw;
-        (void)first_task;
+    }
+
+    inline void WriteIndirectCullTasks(uint32_t task_offset, uint32_t draw, uint32_t instances,
+        uint32_t canopy_draw = 0u, uint32_t refinement = 0u)
+    {
+        Sb_CullTask* task = m_cull_tasks.data() + task_offset;
+        for (uint32_t i = 0; i < instances; i += INSTANCE_CULL_BATCH_SIZE, ++task)
+            *task = { draw, canopy_draw, std::min(i + INSTANCE_CULL_BATCH_SIZE, instances) - 1u, refinement };
     }
 
     inline void CommitExpandedClustersAt(Render* render, uint32_t first_draw, uint32_t first_task,
@@ -311,12 +312,14 @@ namespace spartan::Renderer
     {
         if (!slot.commit_clusters)
         {
+            // Draw or task budget exhausted. The root is still resident and reserved.
+            WriteIndirectCullTasks(first_task, first_draw, instance_count);
             return;
         }
         const auto base = m_indirect_draw_data[first_draw];
-        const bool instanced = render->HasInstancing();
+        const bool instanced = slot.instanced;
         const uint32_t batches = (instance_count + INSTANCE_CULL_BATCH_SIZE - 1) / INSTANCE_CULL_BATCH_SIZE;
-        const float error_pixels = GeometryErrorPixels(render);
+        const float error_pixels = plan.error_pixels;
         uint32_t draw_cursor = slot.cluster_draw_base;
         uint32_t task_cursor = slot.cluster_task_base;
         for (size_t c = 0; c < plan.ranges.size(); ++c)
@@ -333,7 +336,8 @@ namespace spartan::Renderer
             coarse.geometry_meshlet_offset += cluster.first_meshlet;
             coarse.geometry_meshlet_count = range.meshlet_count;
             coarse.cluster_center = range.bounds.GetCenter();
-            coarse.cluster_radius = range.bounds.GetExtents().Length();
+            const auto extent = range.bounds.GetSize();
+            coarse.cluster_radius = (extent * 0.5f).Length();
             coarse.cluster_error = cluster.error / error_pixels;
             coarse.previous_vertex_offset = 0;
             if (canopy_proxy)
@@ -344,6 +348,8 @@ namespace spartan::Renderer
             }
 
             const uint32_t first_level = draw_cursor;
+            // A refined range is always one cluster. All its levels share that box.
+            const float diagonal = range.page_count ? extent.Length() : 0.0f;
             for (uint32_t j = 0; j < range.page_count; ++j)
             {
                 const auto& level = plan.levels[range.page_offset + j];
@@ -355,9 +361,9 @@ namespace spartan::Renderer
                     selected = coarse;
                 }
                 selected.cluster_error = level.error / error_pixels;
-                selected.geometry_bounds_min = cluster.bounds.GetMin();
-                selected.geometry_bounds_extent = cluster.bounds.GetSize();
-                selected.geometry_bounds_diag = selected.geometry_bounds_extent.Length();
+                selected.geometry_bounds_min = range.bounds.GetMin();
+                selected.geometry_bounds_extent = extent;
+                selected.geometry_bounds_diag = diagonal;
                 selected.geometry_first_index = fine.indices;
                 selected.geometry_vertex_offset = fine.vertices;
                 selected.geometry_meshlet_offset = fine.meshlets;
@@ -371,37 +377,22 @@ namespace spartan::Renderer
             const uint32_t task_canopy = c == 0 ? base_canopy_draw : extra_canopy_draw;
             const uint32_t refinement = instanced && range.page_count ? (CULL_TASK_CLUSTER_REFINEMENT |
                 ((range.page_count - 1) << CULL_TASK_LEVEL_SHIFT) | first_level) : 0u;
-            Sb_CullTask* tasks_dst = m_cull_tasks.data() + task_offset;
-            for (uint32_t t = 0; t < batches; ++t)
-            {
-                auto& task = tasks_dst[t];
-                task.draw_index = draw;
-                task.canopy_draw = task_canopy;
-                task.last_instance = std::min((t + 1u) * INSTANCE_CULL_BATCH_SIZE, instance_count) - 1u;
-                task.refinement_draw = refinement;
-            }
+            WriteIndirectCullTasks(task_offset, draw, instance_count, task_canopy, refinement);
         }
     }
 
     inline void CommitPlanWithProxyAt(Render* render, uint32_t first_draw, uint32_t first_task, uint32_t instances,
         const ExpandedClusterPlan& plan, const ExpandedCommitSlot& slot, float diameter_pixels)
     {
-        if (!slot.attach_proxy)
+        if (slot.proxy_draw == UINT32_MAX)
         {
             CommitExpandedClustersAt(render, first_draw, first_task, instances, plan, slot);
             return;
         }
-        Mesh* mesh = render->GetMesh();
-        const uint32_t impostor_sub = mesh->GetImpostorSubMesh();
-        const bool tree = (mesh->GetFlags() & static_cast<uint32_t>(MeshFlags::FoliageCardClusters)) != 0;
-        const uint32_t canopy_sub = impostor_sub < mesh->GetSubMeshCount() ? impostor_sub : 1u;
+        const auto* proxy = slot.proxy;
         const bool canopy = slot.canopy;
-        const bool bark_covered_by_impostor = tree && render->GetSubMeshIndex() != canopy_sub &&
-            canopy_sub < mesh->GetSubMeshCount() && mesh->GetSubMesh(canopy_sub).parent_page && mesh->GetSubMesh(canopy_sub).parent_page->baked_rgba;
-        const auto& proxy = bark_covered_by_impostor ? mesh->GetSubMesh(canopy_sub).parent_page : mesh->GetSubMesh(render->GetSubMeshIndex()).parent_page;
-        const uint32_t vertices = proxy->uses_root_vertices ? render->GetVertexOffset() : proxy->vertices;
         const uint32_t index = slot.proxy_draw;
-        const uint32_t base_canopy_draw  = bark_covered_by_impostor ? ((index + 1) | 0x80000000u) : (index + 1);
+        const uint32_t base_canopy_draw  = slot.bark ? ((index + 1) | 0x80000000u) : (index + 1);
         const uint32_t extra_canopy_draw = (index + 1) | 0x80000000u;
 
         // Snapshot first_draw BEFORE CommitExpandedClustersAt mutates it for the proxy draw.
@@ -410,7 +401,7 @@ namespace spartan::Renderer
         if (slot.commit_clusters)
         {
             CommitExpandedClustersAt(render, first_draw, first_task, instances, plan, slot,
-                base_canopy_draw, extra_canopy_draw, canopy ? proxy.get() : nullptr, diameter_pixels);
+                base_canopy_draw, extra_canopy_draw, canopy ? proxy : nullptr, diameter_pixels);
         }
         else
         {
@@ -421,11 +412,7 @@ namespace spartan::Renderer
                 target.impostor_radius     = proxy->radius;
                 target.impostor_uv_scale.x = diameter_pixels;
             }
-            const uint32_t batches = (instances + INSTANCE_CULL_BATCH_SIZE - 1) / INSTANCE_CULL_BATCH_SIZE;
-            for (uint32_t i = first_task; i < first_task + batches; ++i)
-            {
-                m_cull_tasks[i].canopy_draw = base_canopy_draw;
-            }
+            WriteIndirectCullTasks(first_task, first_draw, instances, base_canopy_draw);
         }
         if (canopy)
         {
@@ -442,14 +429,14 @@ namespace spartan::Renderer
         }
         draw.cluster_center = proxy->center;
         draw.cluster_radius = proxy->radius;
-        draw.cluster_error = (canopy || bark_covered_by_impostor) ? diameter_pixels :
-            (tree ? std::min(diameter_pixels, 4.0f * proxy->radius / std::max(proxy->error, 1e-5f))
+        draw.cluster_error = (canopy || slot.bark) ? diameter_pixels :
+            (slot.tree ? std::min(diameter_pixels, 4.0f * proxy->radius / std::max(proxy->error, 1e-5f))
                   : 2.0f * GeometryErrorPixels(render) * proxy->radius / std::max(proxy->error, 1e-5f));
         draw.geometry_bounds_min = proxy->bounds.GetMin();
         draw.geometry_bounds_extent = proxy->bounds.GetSize();
         draw.geometry_bounds_diag = draw.geometry_bounds_extent.Length();
         draw.geometry_first_index = proxy->indices;
-        draw.geometry_vertex_offset = vertices;
+        draw.geometry_vertex_offset = slot.proxy_vertices;
         draw.geometry_meshlet_offset = proxy->meshlet;
         draw.geometry_meshlet_count = proxy->meshlet_count;
         draw.meshlet_vertex_base = proxy->remaps;
@@ -460,17 +447,16 @@ namespace spartan::Renderer
 
     inline float GetTreeProxyCanopyPixels()
     {
-        static TConsoleVar<float> canopy_pixels("r.geometry_canopy_pixels", 180.0f, "Maximum projected canopy diameter in output pixels for the baked virtual parent page");
-        static bool migrated = false;
-        if (!migrated)
+        static const bool migrated = []()
         {
-            migrated = true;
             const float value = canopy_pixels.GetValue();
             if (value == 420.0f || value == 120.0f || value == 110.0f || value == 35.0f)
             {
                 canopy_pixels.SetValue(180.0f);
             }
-        }
+            return true;
+        }();
+        (void)migrated;
         return canopy_pixels.GetValue();
     }
 
@@ -563,7 +549,14 @@ namespace spartan::Renderer
         const std::vector<float>& densities)
     {
         static ExpandedClusterPlan plan;
-        PrepareExpandedClusters(render, densities, plan);
+        if (densities.empty()) return;
+        const auto& clusters = render->GetMesh()->GetSubMesh(render->GetSubMeshIndex()).clusters;
+        const bool instanced = render->HasInstancing();
+        PrepareExpandedClusters(clusters, instanced, [&](size_t i, float& density)
+        {
+            density = instanced ? densities.front() : densities[i];
+            return clusters[i].error * density > 1.0f;
+        }, plan);
         if (!plan.requests.empty())
         {
             GeometryBuffer::MergePageRequests(plan.requests);

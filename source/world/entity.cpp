@@ -240,6 +240,7 @@ namespace spartan
         if (!tag.empty() && !HasTag(tag))
         {
             m_tags.push_back(tag);
+            World::NotifyTagChanged(tag);
             if (tag == "terrain_canopy" || tag == "terrain_scrub") World::InvalidateEntityViews();
             if (m_parent) ++m_parent->m_child_data_revision;
         }
@@ -248,7 +249,11 @@ namespace spartan
     void Entity::RemoveTag(const string& tag)
     {
         if (tag == "terrain_canopy" || tag == "terrain_scrub") World::InvalidateEntityViews();
-        m_tags.erase(remove(m_tags.begin(), m_tags.end(), tag), m_tags.end());
+        if (auto it = find(m_tags.begin(), m_tags.end(), tag); it != m_tags.end())
+        {
+            World::NotifyTagChanged(*it);
+            m_tags.erase(it);
+        }
         if (m_parent) ++m_parent->m_child_data_revision;
     }
 
@@ -274,6 +279,7 @@ namespace spartan
     void Entity::SetTagsString(const string& comma_separated)
     {
         if (HasTag("terrain_canopy") || HasTag("terrain_scrub")) World::InvalidateEntityViews();
+        for (const auto& tag : m_tags) World::NotifyTagChanged(tag);
         m_tags.clear();
         if (m_parent) ++m_parent->m_child_data_revision;
         if (comma_separated.empty()) return;

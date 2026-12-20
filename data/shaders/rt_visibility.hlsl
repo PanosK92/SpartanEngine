@@ -171,12 +171,12 @@ float rt_trace_foliage_shadow(float3 origin, float3 direction, float t_max)
 // Solid occluders (terrain, mountains, buildings, tree trunks, non-foliage cutouts) still block 100%,
 // while intervening translucent leaf cards attenuate light smoothly instead of turning shaded crowns pitch black.
 // Returns float2(transmission, blocker_distance).
-float2 rt_trace_canopy_transmission(float3 origin, float3 direction, float t_max)
+float2 rt_trace_canopy_transmission(float3 origin, float3 direction, float t_max, bool thin_foliage)
 {
     RayDesc ray;
     ray.Origin    = origin;
     ray.Direction = direction;
-    ray.TMin      = 0.002f;
+    ray.TMin      = thin_foliage ? 0.002f : 0.001f;
     ray.TMax      = max(t_max, ray.TMin);
 
     float optical_depth     = 0.0f;
@@ -197,7 +197,7 @@ float2 rt_trace_canopy_transmission(float3 origin, float3 direction, float t_max
         float3 position = origin + direction * distance;
         GeometryInfo geo = geometry_infos[instance];
         MaterialParameters material = material_parameters[geo.material_index];
-        if (material.is_foliage() && material.subsurface_scattering > 0.0f)
+        if (thin_foliage && material.is_foliage() && material.subsurface_scattering > 0.0f)
         {
             // A filtered cutout at the edge of a leaf covers only part of the solar disc.
             // Keep the authored cutoff as the midpoint. Broaden the transition as the

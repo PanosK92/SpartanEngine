@@ -54,6 +54,7 @@ namespace spartan
         bool     metalfx                                  = false;
         bool     ray_tracing                              = false;
         bool     ray_tracing_clusters                     = false;
+        bool     gpu_upload_heap                          = false;
         bool     mesh_shaders                             = false;
         bool     tessellation                             = true;
         // whether a vertex shader can recover firstInstance from an indirect draw
@@ -166,7 +167,11 @@ namespace spartan
         static uint64_t MemoryGetTotalMb();
 
         // staging buffer pool - avoids per-upload allocation churn
+#if defined(API_GRAPHICS_D3D12)
+        static void* StagingBufferAcquire(uint64_t size, bool vertex_upload = false);
+#else
         static void* StagingBufferAcquire(uint64_t size);
+#endif
         static void StagingBufferRelease(void* buffer);
         static void StagingBufferPoolDestroy();
 

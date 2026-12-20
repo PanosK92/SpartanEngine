@@ -380,8 +380,9 @@ namespace pass_meshlet_visualize
 
 namespace pass_depth_light
 {
-    static const SHARED_UINT light_index = 0; // uint
-    static const SHARED_UINT array_index = 1; // uint
+    static const SHARED_UINT light_index   = 0; // uint
+    static const SHARED_UINT array_index   = 1; // uint
+    static const SHARED_UINT instance_base = 2; // first global instance of a direct draw, zero for identity
 }
 
 // g_buffer.hlsl and common_vertex_processing.hlsl, grass scatter draws
@@ -438,6 +439,7 @@ namespace pass_grass_interaction
     static const SHARED_UINT track_center    = 8;  // float2
     static const SHARED_UINT track_radius    = 10; // float
     static const SHARED_UINT track_recovery  = 11; // float
+    static const SHARED_UINT contact_extent  = 12; // float2
 }
 
 namespace pass_vegetation_interaction
@@ -604,7 +606,7 @@ namespace pass_rt_gi
     static const SHARED_UINT debug_mode           = 7; // uint, r.ray_traced_gi_debug
     static const SHARED_UINT phase                = 8; // uint, sub-pass phase (0 = uniform place, 1 = adaptive place, etc.)
     static const SHARED_UINT history_valid        = 9; // bool, temporal history initialized
-    static const SHARED_UINT tile_size            = 10; // uint, uniform probe spacing in pixels (16 or 32)
+    static const SHARED_UINT tile_size            = 10; // uint, uniform probe spacing in pixels
 }
 
 namespace pass_bend_sss
@@ -850,6 +852,12 @@ namespace pass_blur
     static const SHARED_UINT gaussian   = 0;
     static const SHARED_UINT downsample = 1;
     static const SHARED_UINT composite  = 2;
+}
+
+namespace pass_vapor_rate
+{
+    static const SHARED_UINT tile_width  = 0;
+    static const SHARED_UINT tile_height = 1;
 }
 
 namespace pass_particles
@@ -1301,7 +1309,8 @@ struct SurvivingInstance
 #define IMPOSTOR_ARGS_SLOT              8u
 #define IMPOSTOR_GRID_ARGS_SLOT         10u
 
-// A visibility ID stores (category + 1) in the top three bits. Zero is sky.
+// Tags 1-5 store category + 1. Tag zero with a nonzero payload is a road.
+// ID zero remains sky, so meshlet zero always uses a conventional tag.
 // Meshlet payloads use 22 bits relative to the dispatch-sized block and 7 for the triangle.
 // Tags 6 and 7 address the second block in the full opaque and alpha resolve kernels.
 // Impostors use all 29 payload bits for the quad index.
@@ -1318,12 +1327,14 @@ struct SurvivingInstance
 #define VIS_CATEGORY_IMPOSTOR           2u
 #define VIS_CATEGORY_OPAQUE_STANDARD    3u
 #define VIS_CATEGORY_OPAQUE_TERRAIN     4u
-#define VIS_CATEGORY_COUNT              5u
+#define VIS_CATEGORY_OPAQUE_ROAD        5u
+#define VIS_CATEGORY_COUNT              6u
 #define VIS_SECOND_BLOCK_TAG            6u
 
 inline SHARED_UINT visibility_category(SHARED_UINT id)
 {
     const SHARED_UINT tag = id >> VIS_CATEGORY_SHIFT;
+    if (tag == 0u && id != 0u) return VIS_CATEGORY_OPAQUE_ROAD;
     return tag >= VIS_SECOND_BLOCK_TAG ? tag - VIS_SECOND_BLOCK_TAG : tag - 1u;
 }
 
@@ -1335,6 +1346,11 @@ inline SHARED_UINT visibility_meshlet(SHARED_UINT id)
 // material flags behind the heavy g-buffer paths
 #define VIS_MATERIAL_FLAG_HEIGHT        (1u << 0)
 #define VIS_MATERIAL_FLAG_TERRAIN       (1u << 8)
+// Only the road surface with ordinary texture, colour-space and shoulder
+// flags qualifies. Mixed materials keep the general opaque kernel.
+#define VIS_ROAD_SURFACE                (1u << 22)
+#define VIS_ROAD_MATERIAL_FLAGS         (0xFFu | (1u << 17) | (1u << 18) | VIS_ROAD_SURFACE | (1u << 29))
+#define VIS_ROAD_EXCLUDED_DRAW_FLAGS    ((1u << 7) | (1u << 14) | (16383u << 16))
 // water, road, road paint, car paint, these always need the full resolve
 #define VIS_MATERIAL_FULL_FLAGS         ((1u << 13) | (1u << 22) | (1u << 23) | (1u << 25))
 // Statistics and the exact early/late survivor counts are never dispatched.

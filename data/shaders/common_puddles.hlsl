@@ -100,7 +100,8 @@ float puddle_apply(
     float2 wind_dir   = wind_speed > 0.001f ? buffer_frame.wind.xz / wind_speed : float2(1.0f, 0.0f);
     float  chop       = 0.02f * saturate(wind_speed / 8.0f) * resolved;
     float3 water_normal = geometric_normal;
-    if (chop > 0.0f)
+    [branch]
+    if (water > 0.0f && chop > 0.0f)
     {
         float2 p   = xz * 2.7f - wind_dir * (float)buffer_frame.time * 0.35f;
         float  n   = road_noise(p);

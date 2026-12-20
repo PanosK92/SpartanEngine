@@ -24,6 +24,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/components/traffic.h"
 #include <array>
 #include <charconv>
+#include <optional>
 #include <span>
 
 namespace spartan::world_map
@@ -117,6 +118,22 @@ namespace spartan::world_map
             float radius;
         };
 
+        struct RoadSource
+        {
+            Entity* entity;
+            uint64_t id, transform, frames;
+            float width;
+            bool main;
+        };
+
+        // Each worker writes its own range. Keep the allocations between scans.
+        struct alignas(64) FeatureBatch
+        {
+            vector<Footprint> buildings;
+            vector<RoadSource> roads;
+            optional<uint64_t> traffic;
+        };
+
         struct Atlas
         {
             double next_scan = 0;
@@ -125,7 +142,10 @@ namespace spartan::world_map
             uint64_t traffic_id = 0;
             bool roads_edited = false;
             vector<Road> roads;
-            vector<Footprint> buildings;
+            array<FeatureBatch, 16> batches;
+            vector<Footprint> nearby_buildings;
+            Vector2 building_center;
+            float building_extent = 0;
             unique_ptr<road_traffic::Network> edited_network;
         } atlas;
 
@@ -143,20 +163,26 @@ namespace spartan::world_map
         void add_building(Entity* e, vector<Footprint>& buildings)
         {
             Render* render = e->GetComponent<Render>();
-            Physics* body = e->GetComponent<Physics>();
-            if (!render || !render->GetMesh() || render->HasInstancing() ||
-                (body && (!body->IsStatic() || body->GetBodyType() == BodyType::Heightfield || body->GetBodyType() == BodyType::Plane)) ||
-                (e->GetParent() && e->GetParent()->GetComponent<Spline>()))
-                return;
+            if (!render || !render->GetMesh() || render->HasInstancing()) return;
+            const auto is_roof = [render]()
+            {
+                const Material* material = render->GetMaterial();
+                return material && material->GetObjectName().ends_with("_roof");
+            };
+            // Most decorative meshes have no body. Only roofs need their bounds.
+            const Physics* body = e->GetComponent<Physics>();
+            if (!body && !is_roof()) return;
 
             const auto& bounds = render->GetBoundingBoxMesh();
             const Vector3 size = bounds.GetSize() * e->GetScale();
             if (!size.IsFinite() || size.x < 3 || size.z < 3 || max(size.x, size.z) > 250)
                 return;
-            const Material* material = render->GetMaterial();
-            if ((!body || size.y < 2) && !(material && material->GetObjectName().ends_with("_roof")) &&
-                !(body && min(size.x, size.z) >= 10 && size.y > 0.15f))
-                return;
+            if (body)
+            {
+                if (!body->IsStatic() || body->GetBodyType() == BodyType::Heightfield || body->GetBodyType() == BodyType::Plane) return;
+                if (size.y < 2 && !(min(size.x, size.z) >= 10 && size.y > 0.15f) && !is_roof()) return;
+            }
+            if (e->GetParent() && e->GetParent()->GetComponent<Spline>()) return;
             buildings.push_back({xz(e->GetMatrix() * bounds.GetCenter()), xz(e->GetRight()) * (size.x * 0.5f),
                 xz(e->GetForward()) * (size.z * 0.5f), max(size.x, size.z)});
         }
@@ -173,82 +199,84 @@ namespace spartan::world_map
             SP_PROFILE_CPU();
             atlas.next_scan = now + 1.0;
             atlas.revision = revision;
-            atlas.buildings.clear();
+            atlas.building_extent = 0;
 
-            // The island has tens of thousands of entities. Scan stable ranges in
-            // parallel, then merge in world order for stable road hashes.
-            struct Batch
-            {
-                vector<Entity*> features;
-                vector<Footprint> buildings;
-            };
+            // Collect the hash inputs on the workers while entity data is hot.
+            // Keep footprints in world order without copying the whole island.
             const auto& entities = World::GetEntities();
-            array<Batch, 16> batches;
+            auto& batches = atlas.batches;
             ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
             {
-                Batch& batch = batches[first];
-                const size_t end = entities.size() * last / batches.size();
-                for (size_t i = entities.size() * first / batches.size(); i < end; ++i)
+                for (uint32_t b = first; b < last; ++b)
                 {
-                    Entity* e = entities[i];
-                    if (!e->GetActive()) continue;
-                    const bool spline = e->GetComponent<Spline>() != nullptr;
-                    if (spline || e->GetComponent<Traffic>())
-                        batch.features.push_back(e);
-                    if (!spline && !e->IsTransient()) add_building(e, batch.buildings);
+                    FeatureBatch& batch = batches[b];
+                    batch.buildings.clear();
+                    batch.traffic.reset();
+                    const size_t end = entities.size() * (b + 1) / batches.size();
+                    for (size_t i = entities.size() * b / batches.size(); i < end; ++i)
+                    {
+                        Entity* e = entities[i];
+                        if (!e->GetActive()) continue;
+                        if (const Spline* spline = e->GetComponent<Spline>())
+                        {
+                            // The road profile also grades broad patches of ground such as airfields.
+                            if (spline->GetMeshEnabled() && !spline->IsAttached() && spline->GetProfile() == SplineProfile::Road &&
+                                spline->GetRoadFrames().size() >= 2 && spline->GetRoadWidth() <= 80.0f)
+                            {
+                                batch.roads.push_back({e, e->GetObjectId(), e->GetTransformRevision(),
+                                    spline->GetRoadFramesRevision(), spline->GetRoadWidth(), e->HasTag("main")});
+                            }
+                            continue;
+                        }
+                        if (e->GetComponent<Traffic>()) batch.traffic = e->GetObjectId();
+                        if (!e->IsTransient()) add_building(e, batch.buildings);
+                    }
                 }
             }, static_cast<uint32_t>(batches.size()));
 
             uint64_t traffic_id = 0;
-            vector<Entity*> splines;
             generated_cache::Hash key;
             key.Add(revision);
-            for (const Batch& batch : batches)
-                atlas.buildings.insert(atlas.buildings.end(), batch.buildings.begin(), batch.buildings.end());
-            for (const Batch& batch : batches)
-            for (Entity* e : batch.features)
+            for (const FeatureBatch& batch : batches)
             {
-                if (Spline* spline = e->GetComponent<Spline>())
+                if (batch.traffic) traffic_id = *batch.traffic;
+                for (const RoadSource& road : batch.roads)
                 {
-                    // The road profile also grades broad patches of ground such as airfields.
-                    if (spline->GetMeshEnabled() && !spline->IsAttached() && spline->GetProfile() == SplineProfile::Road &&
-                        spline->GetRoadFrames().size() >= 2 && spline->GetRoadWidth() <= 80.0f)
-                    {
-                        key.Add(e->GetObjectId());
-                        key.Add(e->GetTransformRevision());
-                        key.Add(spline->GetRoadFramesRevision());
-                        key.Add(spline->GetRoadWidth());
-                        key.Add(e->HasTag("main"));
-                        splines.push_back(e);
-                    }
-                    continue;
+                    key.Add(road.id);
+                    key.Add(road.transform);
+                    key.Add(road.frames);
+                    key.Add(road.width);
+                    key.Add(road.main);
                 }
-                if (e->GetComponent<Traffic>()) traffic_id = e->GetObjectId();
             }
 
-            if (key.value == atlas.roads_key && traffic_id == atlas.traffic_id) return;
             // A moved or disabled road can change the map without changing the traffic component.
-            atlas.traffic_id = traffic_id;
-            atlas.roads_edited = atlas.roads_key != 0;
-            atlas.roads_key = key.value;
-            atlas.edited_network.reset();
-            atlas.roads.clear();
-            target.next_check = 0;
-            for (Entity* e : splines)
+            if (key.value != atlas.roads_key || traffic_id != atlas.traffic_id)
             {
-                Spline* spline = e->GetComponent<Spline>();
-                const auto& frames = spline->GetRoadFrames();
-                Road& road = atlas.roads.emplace_back();
-                road.id = e->GetObjectId();
-                road.width = spline->GetRoadWidth() * fabsf(e->GetScale().x);
-                road.main = e->HasTag("main");
-                road.points.reserve(frames.size());
-                road.heights.reserve(frames.size());
-                road.min = road.max = xz(e->GetMatrix() * frames.front().position);
-                for (const auto& frame : frames)
-                    road.AddPoint(e->GetMatrix() * frame.position);
-                road.section_ends.push_back(road.points.size() - 1);
+                atlas.traffic_id = traffic_id;
+                atlas.roads_edited = atlas.roads_key != 0;
+                atlas.roads_key = key.value;
+                atlas.edited_network.reset();
+                atlas.roads.clear();
+                target.next_check = 0;
+                for (const FeatureBatch& batch : batches)
+                for (const RoadSource& source : batch.roads)
+                {
+                    Entity* e = source.entity;
+                    const auto& frames = e->GetComponent<Spline>()->GetRoadFrames();
+                    Road& road = atlas.roads.emplace_back();
+                    road.id = source.id;
+                    road.width = source.width * fabsf(e->GetScale().x);
+                    road.main = source.main;
+                    road.points.reserve(frames.size());
+                    road.heights.reserve(frames.size());
+                    road.min = road.max = xz(e->GetMatrix() * frames.front().position);
+                    for (const auto& frame : frames)
+                        road.AddPoint(e->GetMatrix() * frame.position);
+                    road.section_ends.push_back(road.points.size() - 1);
+                }
             }
+            for (FeatureBatch& batch : batches) batch.roads.clear();
         }
 
         void update_route(Vector2 position, Vector2 destination, float arrival_radius)
@@ -358,7 +386,25 @@ namespace spartan::world_map
 
             if (view.scale > 0.09f)
             {
-                for (const Footprint& house : atlas.buildings)
+                // A rotating minimap stays within a square of half its diagonal.
+                // Keep a margin so normal driving can reuse candidates between scans.
+                const float radius = (view.max - view.min).Length() * (0.5f / view.scale);
+                const Vector2 moved = view.center - atlas.building_center;
+                if (max(abs(moved.x), abs(moved.y)) + radius >= atlas.building_extent)
+                {
+                    atlas.building_center = view.center;
+                    atlas.building_extent = radius + 64.0f;
+                    atlas.nearby_buildings.clear();
+                    for (const FeatureBatch& batch : atlas.batches)
+                    for (const Footprint& house : batch.buildings)
+                    {
+                        const Vector2 d = house.point - view.center;
+                        // Inside() pads both screen axes. Cover their rotated corners too.
+                        if (max(abs(d.x), abs(d.y)) <= atlas.building_extent + 1.415f * house.radius)
+                            atlas.nearby_buildings.push_back(house);
+                    }
+                }
+                for (const Footprint& house : atlas.nearby_buildings)
                 {
                     if (house.radius * view.scale < 1.5f || !view.Inside(view.Screen(house.point), -house.radius * view.scale)) continue;
                     const auto a = pixel(view.Screen(house.point - house.side + house.front));

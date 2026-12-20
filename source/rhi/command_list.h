@@ -344,6 +344,31 @@ namespace spartan
         static void EndMarker();
         static void WriteGpuBreadcrumb(RHI_Buffer* buffer, uint32_t slot, uint32_t value);
         static void UpdateBuffer(RHI_Buffer* buffer, const uint64_t offset, const uint64_t size, const void* data, const bool use_mapped_memory = true);
+#if defined(API_GRAPHICS_D3D12)
+        // Sorted, disjoint byte ranges in one device-local buffer.
+        struct BufferUpdate
+        {
+            uint64_t offset;
+            uint64_t size;
+            const void* data;
+        };
+        [[nodiscard]] static bool UpdateBufferRegions(RHI_Buffer* buffer, const BufferUpdate* regions, uint32_t count);
+        // Pose evaluation completes before the frame list is available. Write
+        // its ranges directly into an upload allocation, then record them in
+        // normal geometry order after the previous pose has been preserved.
+        struct BufferUpload
+        {
+            explicit BufferUpload(uint64_t bytes);
+            ~BufferUpload();
+            BufferUpload(const BufferUpload&) = delete;
+            BufferUpload& operator=(const BufferUpload&) = delete;
+            void* mapped = nullptr;
+            void* resource = nullptr;
+            bool submitted = false;
+            uint64_t size;
+        };
+        static void UploadBufferRegions(RHI_Buffer* buffer, const BufferUpdate* regions, uint32_t count, BufferUpload& upload, uint64_t start);
+#endif
         static void RenderPassEnd();
         static void RestoreAfterExternalPass();
         static void CopyTextureToBuffer(RHI_Texture* source, RHI_Buffer* destination);
@@ -353,6 +378,10 @@ namespace spartan
         static void CopyBufferRegion(RHI_Buffer* source, uint64_t source_offset, RHI_Buffer* destination, uint64_t destination_offset, uint64_t size);
 
     private:
+#if defined(API_GRAPHICS_D3D12)
+        bool update_buffer_regions(RHI_Buffer* buffer, const BufferUpdate* regions, uint32_t count);
+        void copy_buffer_regions(RHI_Buffer* buffer, const BufferUpdate* regions, uint32_t count, void* source, uint64_t src_offset);
+#endif
         friend class RHI_Texture;
         friend class RHI_VendorTechnology;
         friend class RHI_FrameGeneration;

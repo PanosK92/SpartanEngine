@@ -831,6 +831,7 @@ namespace spartan
 
         // resolve the agility sdk version actually in use plus the d3d12 only capability tiers
         caps::detect();
+        m_caps.gpu_upload_heap = caps::gpu_upload_heap;
 
         // decides between enhanced and legacy barrier submission, needs the caps above, logged below
         d3d12_barriers::Initialize();
@@ -2072,15 +2073,18 @@ namespace spartan
             ID3D12Resource* buffer = nullptr;
             uint64_t size          = 0;
             bool in_use            = false;
+            bool vertex_upload     = false;
+            uint64_t last_release  = 0;
         };
         constexpr uint64_t max_pooled_buffer_size = 16ull * 1024ull * 1024ull;
         constexpr uint64_t max_pooled_total_bytes = 128ull * 1024ull * 1024ull;
         vector<Entry> pool;
         uint64_t free_bytes = 0;
+        uint64_t release_order = 0;
         mutex mutex_pool;
     }
 
-    void* RHI_Device::StagingBufferAcquire(uint64_t size)
+    void* RHI_Device::StagingBufferAcquire(uint64_t size, bool vertex_upload)
     {
         unique_lock<mutex> lock(staging::mutex_pool);
 
@@ -2091,7 +2095,9 @@ namespace spartan
         for (size_t i = 0; i < staging::pool.size(); i++)
         {
             const auto& entry = staging::pool[i];
-            if (!entry.in_use && entry.size >= size && entry.size <= max_fit && entry.size < best_size)
+            // Keep streaming and acceleration structure uploads from borrowing
+            // next frame's pose allocation. Both share the same eviction budget.
+            if (!entry.in_use && entry.vertex_upload == vertex_upload && entry.size >= size && entry.size <= max_fit && entry.size < best_size)
             {
                 best_index = i;
                 best_size  = entry.size;
@@ -2138,7 +2144,7 @@ namespace spartan
         d3d12_state::SetSubresourceCount(upload_buffer, 1);
         d3d12_gpu_memory::register_resource(upload_buffer, GpuMemoryKind::Upload, "staging");
         lock.lock();
-        staging::pool.push_back({ upload_buffer, size, true });
+        staging::pool.push_back({ upload_buffer, size, true, vertex_upload });
         return upload_buffer;
     }
 
@@ -2155,13 +2161,7 @@ namespace spartan
             auto& entry = staging::pool[i];
             if (entry.buffer == buffer)
             {
-                // release large one-shot upload buffers (e.g. world geometry loads) immediately so they do not stay pinned in gpu memory
-                if (entry.size <= staging::max_pooled_buffer_size && staging::free_bytes + entry.size <= staging::max_pooled_total_bytes)
-                {
-                    entry.in_use = false;
-                    staging::free_bytes += entry.size;
-                }
-                else
+                if (entry.size > staging::max_pooled_buffer_size)
                 {
                     ID3D12Resource* retired = entry.buffer;
                     staging::pool[i] = staging::pool.back();
@@ -2170,6 +2170,39 @@ namespace spartan
                     d3d12_state::RemoveState(retired);
                     GpuMemory::Unregister(retired);
                     retired->Release();
+                    return;
+                }
+
+                // Loading can fill the pool with texture sizes never used in play.
+                // Keep the latest retirements so recurring pose and TLAS uploads
+                // do not allocate committed resources every frame. Sort only on
+                // overflow, with the oldest completed buffers at the back.
+                SP_ASSERT(entry.in_use);
+                entry.in_use = false;
+                entry.last_release = ++staging::release_order;
+                staging::free_bytes += entry.size;
+                if (staging::free_bytes <= staging::max_pooled_total_bytes)
+                    return;
+
+                sort(staging::pool.begin(), staging::pool.end(), [](const staging::Entry& a, const staging::Entry& b)
+                {
+                    return a.in_use != b.in_use ? a.in_use : a.last_release > b.last_release;
+                });
+                vector<ID3D12Resource*> retired;
+                while (staging::free_bytes > staging::max_pooled_total_bytes)
+                {
+                    const auto& oldest = staging::pool.back();
+                    SP_ASSERT(!oldest.in_use);
+                    staging::free_bytes -= oldest.size;
+                    retired.push_back(oldest.buffer);
+                    staging::pool.pop_back();
+                }
+                lock.unlock();
+                for (ID3D12Resource* resource : retired)
+                {
+                    d3d12_state::RemoveState(resource);
+                    GpuMemory::Unregister(resource);
+                    resource->Release();
                 }
                 return;
             }
@@ -2190,6 +2223,7 @@ namespace spartan
         }
         staging::pool.clear();
         staging::free_bytes = 0;
+        staging::release_order = 0;
     }
 
     void RHI_Device::GetOrCreatePipeline(RHI_PipelineState& pso, RHI_Pipeline*& pipeline)

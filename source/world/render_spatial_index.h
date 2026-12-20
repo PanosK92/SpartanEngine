@@ -9,6 +9,7 @@ Licensed under the Spartan Engine License. See license.md in the repository root
 #include "entity.h"
 #include "../core/thread_pool.h"
 #include <algorithm>
+#include <atomic>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -56,6 +57,12 @@ namespace spartan
         std::vector<size_t> scratch_skipped;
         std::unordered_set<const RenderSceneData*> scratch_seen;
         std::vector<const RenderSceneData*> scratch_next_moving;
+        struct alignas(64) QueryBatch
+        {
+            uint32_t root;
+            std::vector<const RenderSceneData*> hits;
+        };
+        std::vector<QueryBatch> query_batches;
 
         static math::BoundingBox Bounds(const RenderSceneData& data)
         {
@@ -158,6 +165,21 @@ namespace spartan
                 for (uint32_t i = node.begin; i < node.end; ++i)
                     if (entries[i]) result.push_back(entries[i]);
         }
+        // Cull the upper levels once. Each surviving subtree has a contiguous
+        // output range, so merging in traversal order preserves the serial result.
+        void CollectSubtrees(uint32_t id, Camera* camera, uint32_t& count)
+        {
+            const Node& node = nodes[id];
+            if (node.end - node.begin <= 1024)
+            {
+                if (count == query_batches.size()) query_batches.emplace_back();
+                query_batches[count++].root = id;
+                return;
+            }
+            if (!camera->IsInViewFrustum(node.bounds)) return;
+            CollectSubtrees(node.left, camera, count);
+            CollectSubtrees(node.right, camera, count);
+        }
         bool CanRetainTree() const
         {
             return tombstones + loose_entries.size() <= std::max<size_t>(256, entries.size() / 4);
@@ -237,9 +259,27 @@ namespace spartan
             // Static collision streaming frequently republishes the same render list.
             // Compare contiguous snapshots before chasing pointers across the scene.
             // As below, only moving entries need their classification checked again.
-            if (moving.size() < 512 && source == previous && ids == previous_ids &&
-                std::all_of(moving.begin(), moving.end(), [](const RenderSceneData* data) { return data->entity->IsDynamic(); }))
-                return CanRetainTree();
+            if (source == previous && ids == previous_ids)
+            {
+                // A handful of vehicles can own thousands of moving parts.
+                // Recheck their current parent chains without walking static entries.
+                std::atomic<bool> unchanged{true};
+                auto check = [&](uint32_t begin, uint32_t end)
+                {
+                    for (uint32_t i = begin; i < end; ++i)
+                    {
+                        if (!moving[i]->entity->IsDynamic())
+                        {
+                            unchanged.store(false, std::memory_order_relaxed);
+                            break;
+                        }
+                    }
+                };
+                const auto size = static_cast<uint32_t>(moving.size());
+                if (size >= 512) ThreadPool::ParallelLoop(check, size);
+                else check(0, size);
+                if (unchanged.load(std::memory_order_relaxed)) return CanRetainTree();
+            }
 
             // the world keeps entity order, removals close up and additions append, so the two lists match
             // in step except where something changed, only those entries pay for a lookup
@@ -350,10 +390,35 @@ namespace spartan
                 bounds.Merge(nodes[nodes[id].right].bounds);
             }
         }
-        void Query(Camera* camera, std::vector<const RenderSceneData*>& result) const
+        void Query(Camera* camera, std::vector<const RenderSceneData*>& result)
         {
             result.clear();
-            if (!nodes.empty()) QueryNode(0, camera, result);
+            if (camera && entries.size() >= 16384 && ThreadPool::GetThreadCount() > 1)
+            {
+                uint32_t count = 0;
+                CollectSubtrees(0, camera, count);
+                if (count >= 4)
+                {
+                    ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
+                    {
+                        for (uint32_t i = begin; i < end; ++i)
+                        {
+                            auto& batch = query_batches[i];
+                            batch.hits.clear();
+                            QueryNode(batch.root, camera, batch.hits);
+                        }
+                    }, count);
+                    for (uint32_t i = 0; i < count; ++i)
+                    {
+                        const auto& hits = query_batches[i].hits;
+                        result.insert(result.end(), hits.begin(), hits.end());
+                    }
+                }
+                else
+                    for (uint32_t i = 0; i < count; ++i) QueryNode(query_batches[i].root, camera, result);
+            }
+            else if (!nodes.empty())
+                QueryNode(0, camera, result);
             for (auto* data : loose_entries)
             {
                 if (!camera || camera->IsInViewFrustum(Bounds(*data))) result.push_back(data);

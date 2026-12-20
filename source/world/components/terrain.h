@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES =========================
 #include "component.h"
+#include "../../core/portability.h"
 #include "../../core/progress_tracker.h"
 #include <atomic>
 #include <algorithm>
@@ -37,6 +38,7 @@ namespace spartan
     class Mesh;
     class RHI_Buffer;
     class Material;
+    struct TerrainDetailCook;
     namespace math
     {
         class Vector3;
@@ -356,6 +358,7 @@ namespace spartan
         // PhysX heightfield sample indices in deterministic grid traversal order.
         std::vector<uint32_t> CollectHeightfieldHoles(uint32_t x_start, uint32_t z_start, uint32_t x_count, uint32_t z_count) const;
         uint32_t GetDetailSubdivisions() const;
+        std::shared_ptr<const TerrainDetailCook> GetDetailCook() const { return m_detail_cook.load(); }
         // entity local height of the pages at a local xz, false where the coarse grid is the surface
         bool SampleDetailLocal(float local_x, float local_z, float& height_out) const;
         // the rendered surface at a local xz, the pages where there are any, the coarse grid elsewhere
@@ -623,12 +626,13 @@ namespace spartan
         void MarkDetailDirtyCells(int32_t x0, int32_t z0, int32_t x1, int32_t z1, bool cook_physics);
         void FlushDetail();
         // true when a page or a coarse drop changed
-        bool RebuildDetailRegion(int32_t x0, int32_t z0, int32_t x1, int32_t z1, bool cook_physics);
-        void RebuildDetailChunk(uint32_t chunk_x, uint32_t chunk_z, bool cook_physics);
+        bool RebuildDetailRegion(int32_t x0, int32_t z0, int32_t x1, int32_t z1, bool cook_physics, uint64_t prefetch_key = UINT64_MAX);
+        void RebuildDetailChunk(uint32_t chunk_x, uint32_t chunk_z, bool cook_physics, const TerrainDirtyRect& affected);
         // chunk collision is only cooked once the camera comes close enough to touch it
+        std::shared_ptr<const TerrainDetailCook> TakeDetailCook(uint64_t key);
         void CookDetailChunk(uint64_t key);
         // one pending chunk per call, only the given one when a key is passed
-        void CookNearbyDetailChunks(uint64_t only = UINT64_MAX);
+        void CookNearbyDetailChunks(uint64_t only = UINT64_MAX, bool prefetch_only = false);
         void DestroyDetail();
         // pack every page into the chunk table and atlas the shaders read, grass and blending follow the pads
         void UploadDetailTextures();
@@ -641,12 +645,9 @@ namespace spartan
         void PadCellRect(const TerrainPlatform& pad, int32_t& x0, int32_t& z0, int32_t& x1, int32_t& z1) const;
         // metres the coarse render mesh sinks at a grid vertex so it stays under the pages
         float GetDetailDrop(uint32_t vertex_index) const;
-        struct RoadCarveJob;
-        // segments, when given, are the only (job, segment index) pairs considered, otherwise every job is scanned
         void ApplyRoadHeightConstraints(
             std::vector<math::Vector3>& positions, uint32_t stride, const TerrainGridMapping& mapping,
-            int32_t x0, int32_t z0, int32_t x1, int32_t z1, float plateau, std::vector<float>* deltas,
-            const std::vector<std::pair<const RoadCarveJob*, uint32_t>>* segments = nullptr) const;
+            int32_t x0, int32_t z0, int32_t x1, int32_t z1, float plateau, std::vector<float>* deltas) const;
         void RebuildCommittedRefines();
         void RestampPropsForPad(const TerrainPlatform& pad, bool restore, bool update_instances = true);
         const TerrainScatterLayer* SurfacePropLayer(Entity* entity) const;
@@ -827,7 +828,14 @@ namespace spartan
         std::unordered_map<uint64_t, std::shared_ptr<Mesh>> m_detail_meshes;
         std::vector<std::shared_ptr<Mesh>> m_detail_mesh_pool;
         std::vector<uint64_t> m_detail_entity_pool;
-        std::unordered_map<uint64_t, std::vector<uint32_t>> m_detail_topology;
+        struct DetailMeshLayout
+        {
+            std::vector<uint32_t> topology;
+            TerrainGridMapping mapping;
+            // One-based vertex starts for pages whose normals use only detail heights.
+            std::array<uint32_t, 64> page_starts = {};
+        };
+        std::unordered_map<uint64_t, DetailMeshLayout> m_detail_topology;
         std::vector<std::array<int32_t, 4>> m_detail_dirty;
         bool m_detail_dirty_cook = false;
         std::shared_ptr<RHI_Texture> m_detail_table_gpu;
@@ -840,10 +848,21 @@ namespace spartan
         int32_t m_detail_window_z = INT32_MIN;
         // chunks the window entered or left, rebuilt a few per frame so a shift never lands in one frame
         std::deque<uint64_t> m_detail_window_queue;
+        struct DetailPageJob;
+        std::shared_ptr<DetailPageJob> m_detail_next_pages;
         bool m_detail_stream_cooldown = false;
         std::unordered_set<uint64_t> m_detail_window_queued;
         // chunks whose collision waits for the camera to come near
         std::unordered_set<uint64_t> m_detail_cook_pending;
+        struct DetailCookSlot
+        {
+            uint64_t key = UINT64_MAX;
+            std::shared_ptr<const TerrainDetailCook> job;
+        };
+        std::array<DetailCookSlot, 4> m_detail_cooks;
+        uint64_t m_detail_prefetch_epoch = UINT64_MAX;
+        // Physics sees only the selected chunk during synchronous scene insertion.
+        atomic_shared_ptr<const TerrainDetailCook> m_detail_cook;
         bool m_detail_textures_stale = false;
         // The global table points into a camera-relative ring of detail blocks.
         std::vector<float> m_detail_table_cpu;

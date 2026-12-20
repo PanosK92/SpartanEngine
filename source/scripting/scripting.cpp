@@ -233,6 +233,8 @@ namespace spartan::scripting
                 return ConsoleRegistry::Get().SetValueFromString("r.antialiasing_upsampling", to_string(id));
             };
             graphics["IsAetherSupported"] = &supports_aether;
+            // A temporary gameplay override. Zero restores the world's grid.
+            graphics["SetAetherProbeSpacing"] = &Renderer::SetGiProbeSpacingOverride;
             graphics["GetAether"] = []()
             {
                 return supports_aether() && cvar_ray_traced_gi.GetValueAs<bool>() &&

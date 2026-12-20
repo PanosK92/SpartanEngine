@@ -42,6 +42,7 @@ namespace spartan
         TConsoleVar<float> grade_contrast  ("r.grade.contrast",   0.0f, "Midtone contrast around 18 percent grey");
         TConsoleVar<float> grade_highlights("r.grade.highlights", 0.0f, "Highlight brightness above middle grey before tone mapping");
         TConsoleVar<float> grade_saturation("r.grade.saturation", 1.0f, "Colour saturation, 0 for greyscale");
+        TConsoleVar<bool> vapor_vrs("r.vapor_vrs", true, "Share shading for nearby translucent mist away from depth edges");
 
         // The render thread can fall back after the main thread selects a method.
         atomic<Renderer_AntiAliasing_Upsampling> active_upscaler{Renderer_AntiAliasing_Upsampling::AA_Off_Upscale_Linear};
@@ -1788,7 +1789,8 @@ namespace spartan
             // smoke left standing in the fluid is still there to draw after the last particle is gone
             volume_present = volume_present || fluid_running;
 
-            // emit, one dispatch per emitter so each spawns from its own position and rate
+            // Small emitters own disjoint ranges and counters. Give each a row
+            // of one dispatch so their tiny bursts can run concurrently.
             constexpr float billboard_cull_distance = 85.0f;
             {
                 RenderPass pass("particle_emit", shader_emit);
@@ -1797,15 +1799,26 @@ namespace spartan
                 pass.Bind(Renderer_BindingsUav::particle_buffer_a, buf_a);
                 pass.Bind(Renderer_BindingsUav::particle_counter,  buf_counter);
                 pass.Bind(Renderer_BindingsUav::particle_emitter,  buf_emitter);
-                for (uint32_t i = 0; i < emitter_count; i++)
+                for (uint32_t i = 0; i < emitter_count;)
                 {
                     if (emit_counts[i] == 0 || range_counts[i] == 0 || emitter_distance[i] > billboard_cull_distance)
                     {
+                        ++i;
                         continue;
                     }
 
-                    pass.Set(pass_particles::emitter_index, i);
-                    pass.Dispatch((emit_counts[i] + thread_group - 1) / thread_group, 1, 1);
+                    const uint32_t first = i++;
+                    const uint32_t groups = (emit_counts[first] + thread_group - 1) / thread_group;
+                    if (groups == 1)
+                    {
+                        // Zero-count rows return immediately. Stop at larger
+                        // bursts or distant emitters with births to suppress.
+                        while (i < emitter_count && (emit_counts[i] == 0 ||
+                            (emit_counts[i] <= thread_group && emitter_distance[i] <= billboard_cull_distance)))
+                            ++i;
+                    }
+                    pass.Set(pass_particles::emitter_index, first);
+                    pass.Dispatch(groups, i - first, 1);
                 }
             }
 
@@ -1984,7 +1997,44 @@ namespace spartan
                 return emitter_distance[a] < emitter_distance[b];
             });
 
+            RHI_Shader* vapor_shader = GetShader(Renderer_Shader::particle_vapor_p);
+            const auto is_vapor = [&](uint32_t i)
+            {
+                return !snapshots[i].texture && snapshots[i].render_mode == ParticleRenderMode::Vapor &&
+                    snapshots[i].blend_mode == ParticleBlendMode::Alpha && emitter_params[i].rain_occluded == 0u &&
+                    emitter_params[i].lighting_mode == static_cast<uint32_t>(ParticleLightingMode::Lit);
+            };
+
+            // Only borrow the rate image when the general VRS pass is off.
+            // Unsupported devices and distant spray use full-rate shading.
+            RHI_Texture* rate = nullptr;
+            RHI_Shader* rate_shader = GetShader(Renderer_Shader::particle_vapor_rate_c);
+            constexpr float near_vapor = 18.0f;
+            const auto can_share_vapor = [&](uint32_t i)
+            {
+                return emitter_distance[i] < near_vapor && emitter_params[i].soft_depth_scale <= 5.0f && is_vapor(i);
+            };
+            if (vapor_vrs.GetValue() && RHI_Device::Caps().vrs && !cvar_variable_rate_shading.GetValueAs<bool>() &&
+                !IsSecondaryViewActive() && !cvar_restir_pt.GetValueAs<bool>() && rate_shader && rate_shader->IsCompiled() &&
+                any_of(draw_order.begin(), draw_order.end(), can_share_vapor))
+            {
+                rate = GetRenderTarget(Renderer_RenderTarget::shading_rate);
+                if (rate)
+                {
+                    RenderPass classify("vapor_rate", rate_shader);
+                    classify.Set(pass_vapor_rate::tile_width,  RHI_Device::Caps().max_shading_rate_texel_size_x);
+                    classify.Set(pass_vapor_rate::tile_height, RHI_Device::Caps().max_shading_rate_texel_size_y);
+                    classify.Bind(Renderer_BindingsSrv::gbuffer_depth, Renderer_RenderTarget::gbuffer_depth);
+                    classify.Bind(Renderer_BindingsUav::tex_uint, rate);
+                    classify.Dispatch(rate->GetWidth(), rate->GetHeight(), 1);
+                    if (!classify.Ready())
+                        rate = nullptr;
+                }
+            }
+
             RenderPass pass("particle_render");
+            RHI_Texture* last_rate = nullptr;
+            RHI_Shader* last_shader  = nullptr;
             bool state_bound                   = false;
             RHI_BlendMode last_blend           = RHI_BlendMode::Max;
             RHI_Texture* last_particle_texture = nullptr;
@@ -1996,14 +2046,40 @@ namespace spartan
                 RHI_Texture* bound_texture = has_texture ? tex_particle : tex_white;
                 RHI_BlendMode blend        = to_blend_mode(snapshots[i].blend_mode);
 
+                // Dense spray covers the same pixels many times. Specialize the
+                // existing shader without changing the alpha draw order.
+                const bool vapor = is_vapor(i);
+                RHI_Texture* draw_rate = rate && can_share_vapor(i) ? rate : nullptr;
+                if (draw_rate != last_rate)
+                {
+                    pass.Vrs(draw_rate);
+                    last_rate = draw_rate;
+                }
+                RHI_Shader* shader = vapor && vapor_shader && vapor_shader->IsCompiled() ? vapor_shader : shader_render_p;
+                if (shader != last_shader)
+                {
+                    pass.Shaders(shader_render_v, shader);
+                    last_shader = shader;
+                }
                 if (!state_bound)
                 {
-                    pass.Shaders(shader_render_v, shader_render_p);
                     pass.ColorTargets(tex_render,
                         GetRenderTarget(m_pass_state.cloud_history.valid && !IsSecondaryViewActive() ? Renderer_RenderTarget::cloud_velocity : Renderer_RenderTarget::gbuffer_velocity),
                         GetRenderTarget(get_reactivity_target(m_pass_state.reactivity_history.Write())));
                     m_pass_state.cleared_reactivity = false;
                     pass.ResolutionScale(true);
+
+                    // At native resolution the opaque depth copy is an exact
+                    // match. Reject hidden spray before shading, keeping the
+                    // original depth SRV for soft edges and water.
+                    RHI_Texture* opaque_depth = GetRenderTarget(Renderer_RenderTarget::gbuffer_depth_opaque_output);
+                    if (opaque_depth && GetResolutionScale() == 1.0f && !IsSecondaryViewActive() && !IsStereoView() &&
+                        !cvar_restir_pt.GetValueAs<bool>() && opaque_depth->GetWidth() == tex_render->GetWidth() &&
+                        opaque_depth->GetHeight() == tex_render->GetHeight())
+                    {
+                        pass.Depth(RHI_DepthMode::ReadGreaterEqual);
+                        pass.DepthTarget(Renderer_RenderTarget::gbuffer_depth_opaque_output);
+                    }
 
                     pass.Bind("tex_fog_extinction",    Renderer_RenderTarget::fog_extinction);
                     pass.Bind("tex_fog_air_source",    m_pass_state.fog_source);

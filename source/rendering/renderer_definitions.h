@@ -549,6 +549,7 @@ namespace spartan
         visibility_resolve_opaque_dry_c,
         visibility_resolve_opaque_standard_dry_c,
         visibility_resolve_opaque_terrain_c,
+        visibility_resolve_opaque_road_c,
         visibility_resolve_alpha_c,
         visibility_resolve_impostor_c,
         meshlet_visualize_m,
@@ -560,6 +561,8 @@ namespace spartan
         particle_simulate_c,
         particle_render_v,
         particle_render_p,
+        particle_vapor_p,
+        particle_vapor_rate_c,
         particle_volume_clear_c,
         particle_volume_splat_c,
         particle_volume_resolve_c,
@@ -629,6 +632,7 @@ namespace spartan
         fog_water_history,
         fog_transmittance,
         fog_sky_visibility,
+        fog_sky_probe,
         particle_volume,
         particle_volume_history,
         particle_volume_age,
@@ -922,16 +926,19 @@ namespace spartan
     struct Renderer_DrawCall
     {
         Render* render                 = nullptr;
-        uint64_t material_id           = 0;
         uint32_t instance_index        = 0;
         uint32_t instance_count        = 0;
         uint32_t draw_data_index       = 0; // index into the bindless draw data buffer
         float distance_squared         = 0.0f;
-        float time_since_last_transform = 1.0f;
-        math::Matrix world_matrix      = math::Matrix::Identity;
-        bool camera_visible            = false;
-        bool is_transparent            = false;
-        bool is_alpha_tested           = false;
+        uint32_t meshlets              = 0;
+        uint8_t geometry_flags         = 0;
+        bool camera_visible : 1        = false;
+        bool is_transparent : 1        = false;
+        bool is_alpha_tested : 1       = false;
+        bool tessellated : 1           = false;
+        bool recently_moved : 1        = false;
+        static constexpr uint8_t instanced = 2u;
     };
+    static_assert(sizeof(Renderer_DrawCall) <= 32);
 
 }

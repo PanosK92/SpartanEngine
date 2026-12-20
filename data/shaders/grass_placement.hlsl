@@ -72,7 +72,7 @@ bool grass_excluded_by_road(float2 position, uint slot, uint seed, inout float w
         if (range.y == 0u) return false;
     }
 
-    // Match build_road_masks. Each set bit selects a contiguous block that
+    // Match build_road_masks and pack_road_pairs. Each set bit selects a contiguous block that
     // may overlap the tile. Test the original edges only for those blocks.
     uint mask = 1u;
     uint block_size = range.y;
@@ -83,10 +83,10 @@ bool grass_excluded_by_road(float2 position, uint slot, uint seed, inout float w
     {
         const uint side = range.y > 512u ? 16u : 8u;
         const uint2 tile = min(uint2((grid - cell) * side), side - 1u);
-        words = range.y > 512u ? (range.y + 127u) / 128u : 1u;
+        words = range.y > 512u ? (range.y + 127u) / 128u : (range.y + 63u) / 64u;
         start = (tile.y * side + tile.x) * words;
         mask = terrain_road_exclusions[range.z + start / 2u][start & 1u];
-        block_size = range.y > 512u ? 4u : (range.y + 31u) / 32u;
+        block_size = range.y > 512u ? 4u : min((range.y + 31u) / 32u, 2u);
     }
     while (mask != 0u || word + 1u < words)
     {
@@ -174,8 +174,8 @@ static const float grass_cull_radius      = 1.5f;
 
 // squares without overflowing, a band that never ends
 static const float grass_band_unbounded = 1e18f;
-// candidates of one cell a blade ring thread walks, has to match gpu_scatter_blades_per_thread
-static const uint  grass_blades_per_thread = 8u;
+// Candidates per cell per dispatch Z slice. Matches gpu_scatter_blades_per_slice.
+static const uint grass_blades_per_slice = 8u;
 
 // gpu scatter placement (ghost of tsushima style), slot 0 is grass and the higher slots are micro
 // detail, pebbles and chips, the same ring machinery with a different mesh and a tighter reach
@@ -311,12 +311,13 @@ GrassTerrainSample sample_terrain_height(float2 world_xz, float2 height_size, fl
     float2 f      = saturate(grid - base);
 
     float2 rcp_size = 1.0f / max(height_size, 1.0f);
-    // Both terrain triangles share the diagonal. Fetch only the third corner
-    // of the triangle containing the blade, keeping the same plane arithmetic.
+    // Gather at the intersection of the four texels. The unfiltered footprint
+    // is (h01, h11, h10, h00), preserving the terrain's triangle planes.
+    float4 heights = tex.GatherRed(samplers[sampler_point_clamp], (base + 1.0f) * rcp_size);
     bool lower = f.x + f.y <= 1.0f;
-    float corner = tex.SampleLevel(samplers[sampler_point_clamp], (base + (lower ? 0.5f : 1.5f)) * rcp_size, 0).r;
-    float h10 = tex.SampleLevel(samplers[sampler_point_clamp], (base + float2(1.5f, 0.5f)) * rcp_size, 0).r;
-    float h01 = tex.SampleLevel(samplers[sampler_point_clamp], (base + float2(0.5f, 1.5f)) * rcp_size, 0).r;
+    float corner = lower ? heights.w : heights.y;
+    float h10 = heights.z;
+    float h01 = heights.x;
 
     terrain.local_y = lower
         ? corner + f.x * (h10 - corner) + f.y * (h01 - corner)
@@ -678,7 +679,7 @@ bool grass_place_candidate(GrassPlacementParams params, uint2 cell_id, uint blad
         // The chase camera varies FOV with speed; it must not move existing roots.
         float maximum_boost = min(patch_boost / 0.18f, grass_max_boost);
         uint capacity = max(1u, (uint)ceil(float(max_instances_per_lod) * GRASS_FILL_MARGIN * maximum_boost / max(cells_in_ring, 1.0f)));
-        cell_position = grass_stratified_position(blade_index, capacity, cell_position, seed, cell_size, sc);
+        cell_position = grass_stratified_position(blade_index, grass_subdivision(capacity, seed, cell_size), cell_position, sc);
     }
     float2 cell_origin_xz = cell_min;
     float2 world_xz       = cell_origin_xz + cell_position * cell_size;
@@ -978,8 +979,7 @@ struct GrassCellContext
     uint   mask_channel;
     uint   count_index;
     uint   blades_per_cell;
-    uint   slot0_capacity;
-    uint   slot0_seed;
+    GrassSubdivision subdivision;
     uint   habitat;
     int    world_cell_x;
     int    world_cell_z;
@@ -1141,9 +1141,9 @@ bool grass_prepare_cell(
     float hiz_max_mip = float(hiz_mips - 1u);
 
     // When each thread evaluates multiple blades in a cell, reject the whole cell with a single
-    // heightmap + Hi-Z tap upfront. When grass_blades_per_thread == 1, skip the extra cell-center
+    // heightmap + Hi-Z tap upfront. When each lane handles one blade, skip the extra cell-center
     // tap so each thread pays only 1 heightmap + 1 Hi-Z tap on the blade itself.
-    if (grass_blades_per_thread > 1u)
+    if (grass_blades_per_slice / 2u > 1u)
     {
         float2 cell_center_xz = cell_min + cell_size * 0.5f;
         GrassTerrainSample terrain = sample_terrain_height(cell_center_xz, height_size, params.terrain_mapping);
@@ -1209,8 +1209,9 @@ bool grass_prepare_cell(
     if (slot_index == 0u)
     {
         float maximum_boost = min(patch_boost / 0.18f, grass_max_boost);
-        cell.slot0_capacity = max(1u, (uint)ceil(float(params.max_instances_per_lod) * GRASS_FILL_MARGIN * maximum_boost / max(cells_in_ring, 1.0f)));
-        cell.slot0_seed     = hash_u32((uint)world_cell_x, (uint)world_cell_z, lod_index * 2654435761u);
+        uint capacity = max(1u, (uint)ceil(float(params.max_instances_per_lod) * GRASS_FILL_MARGIN * maximum_boost / max(cells_in_ring, 1.0f)));
+        uint seed     = hash_u32((uint)world_cell_x, (uint)world_cell_z, lod_index * 2654435761u);
+        cell.subdivision = grass_subdivision(capacity, seed, cell_size);
     }
     return true;
 }
@@ -1228,6 +1229,12 @@ bool grass_place_candidate_in_cell(
         (uint)cell.world_cell_z,
         cell.lod_index * 2654435761u + blade_index * 0x9e3779b9u + cell.slot_index * 0x85ebca6bu
     );
+    // This gate depends only on the seed, before the jitter and subdivision walk.
+    float lod_random = hash_unit(hash_mix(h0 ^ 0xa511e9b3u));
+    if (lod_random > cell.cell_keep)
+    {
+        return false;
+    }
     uint h1 = hash_mix(h0 ^ 0x9e3779b9u);
     uint h2 = hash_mix(h1 ^ 0x85ebca6bu);
     uint h3 = hash_mix(h2 ^ 0xc2b2ae35u);
@@ -1240,19 +1247,12 @@ bool grass_place_candidate_in_cell(
     float2 cell_position = float2(jx, jz);
     if (cell.slot_index == 0u)
     {
-        cell_position = grass_stratified_position(blade_index, cell.slot0_capacity, cell_position, cell.slot0_seed, cell.params.cell_size, sc);
+        cell_position = grass_stratified_position(blade_index, cell.subdivision, cell_position, sc);
     }
     float2 world_xz  = cell.cell_min + cell_position * cell.params.cell_size;
     float2 to_camera = world_xz - cell.camera_xz_anchor;
     float  dist2     = dot(to_camera, to_camera);
     if (dist2 < cell.inner_start * cell.inner_start || dist2 > cell.reject_outer * cell.reject_outer)
-    {
-        return false;
-    }
-
-    // Reject by probability, distance and ring fade before any texture fetches.
-    float lod_random = hash_unit(hash_mix(h0 ^ 0xa511e9b3u));
-    if (lod_random > cell.cell_keep)
     {
         return false;
     }
@@ -1268,31 +1268,7 @@ bool grass_place_candidate_in_cell(
         }
     }
 
-    float distance_to_camera = sqrt(dist2);
-    const bool need_in_fade  = cell.params.inner_radius > 0.0f && distance_to_camera < (cell.params.inner_radius + cell.inner_transition * 0.55f);
-    const bool need_out_fade = distance_to_camera > (cell.outer_start - cell.outer_transition * 0.55f);
-    float fade_in  = 1.0f;
-    float fade_out = 1.0f;
-    if (need_in_fade || need_out_fade)
-    {
-        float warp_n = grass_value_noise(world_xz * (1.0f / 34.0f), 91u) * 0.7f
-                     + grass_value_noise(world_xz * (1.0f / 13.0f), 53u) * 0.3f;
-        if (need_in_fade)
-        {
-            fade_in = smoothstep(cell.inner_start, cell.params.inner_radius, distance_to_camera + warp_n * cell.inner_transition * 0.55f);
-        }
-        if (need_out_fade)
-        {
-            fade_out = 1.0f - smoothstep(cell.outer_start, cell.params.ring_radius, distance_to_camera + warp_n * cell.outer_transition * 0.55f);
-        }
-    }
-    float fade_weight = fade_in * fade_out * cell.cell_keep;
-    if (lod_random > fade_weight)
-    {
-        return false;
-    }
-
-    // Reject unsuitable ground before evaluating the warped patch noise.
+    // Reject unsuitable ground before either ring warp or patch noise.
     float biome_min    = cell.params.biome_min;
     float biome_ground = 1.0f;
     if (biome_min >= 0.0f || cell.params.ground_mask != 0u)
@@ -1319,14 +1295,45 @@ bool grass_place_candidate_in_cell(
                 return false;
             }
             biome_ground = saturate((grass_w - biome_min) / grass_biome_gain);
-            if (cell.slot_index == 0u && cell.mask_channel == 0u)
-                biome_ground *= grass_understory(world_xz, mask.g);
             float biome_roll = hash_unit(hash_mix(h0 ^ 0x27d4eb2du));
             if (biome_roll > biome_ground)
             {
                 return false;
             }
+            // Below the shelter threshold the understory multiplier is
+            // exactly one. Clear meadows need neither of its noise fields.
+            [branch]
+            if (cell.slot_index == 0u && cell.mask_channel == 0u && mask.g > 0.54f)
+            {
+                biome_ground *= grass_understory(world_xz, mask.g);
+                if (biome_roll > biome_ground)
+                    return false;
+            }
         }
+    }
+
+    float distance_to_camera = sqrt(dist2);
+    const bool need_in_fade  = cell.params.inner_radius > 0.0f && distance_to_camera < (cell.params.inner_radius + cell.inner_transition * 0.55f);
+    const bool need_out_fade = distance_to_camera > (cell.outer_start - cell.outer_transition * 0.55f);
+    float fade_in  = 1.0f;
+    float fade_out = 1.0f;
+    if (need_in_fade || need_out_fade)
+    {
+        float warp_n = grass_value_noise(world_xz * (1.0f / 34.0f), 91u) * 0.7f
+                     + grass_value_noise(world_xz * (1.0f / 13.0f), 53u) * 0.3f;
+        if (need_in_fade)
+        {
+            fade_in = smoothstep(cell.inner_start, cell.params.inner_radius, distance_to_camera + warp_n * cell.inner_transition * 0.55f);
+        }
+        if (need_out_fade)
+        {
+            fade_out = 1.0f - smoothstep(cell.outer_start, cell.params.ring_radius, distance_to_camera + warp_n * cell.outer_transition * 0.55f);
+        }
+    }
+    float fade_weight = fade_in * fade_out * cell.cell_keep;
+    if (lod_random > fade_weight)
+    {
+        return false;
     }
 
     float patch      = grass_patch_weight(world_xz, cell.patch_size, cell.patch_coverage, cell.patch_edge, cell.patch_invert, cell.slot_index == 0u);

@@ -646,6 +646,8 @@ namespace car
     }
 
 
+    static constexpr float brake_slip_floor = 0.01f;
+
     void Simulation::update_assist_controller(bool traction_requested, bool braking_requested, float dt)
     {
             assisted_actuators = assist_command();
@@ -716,15 +718,20 @@ namespace car
                     abs_releasing[i] = false;
                     continue;
                 }
-                float load_factor = PxClamp(wheels[i].tire_load / PxMax(spec.load_reference, 1000.0f), 0.6f, 1.6f);
-                float threshold = spec.abs_slip_threshold * (1.0f - spec.abs_load_sensitivity * (load_factor - 1.0f));
-                // Low settings tolerate a short excursion past peak grip.
-                // Stronger settings keep more lateral capacity for steering.
                 const float strength = spec.assists.abs_level;
-                const float lateral = PxClamp(fabsf(wheels[i].lateral_force) / PxMax(wheels[i].peak_force_lat, 1.0f), 0.0f, 1.0f);
-                const float reserve = 1.0f - 0.45f * strength * lateral * lateral;
-                threshold = PxMax(PxMin(threshold, get_peak_slip_ratio(i, true)) * lerp(1.2f, 0.8f, strength) * reserve, 0.01f);
-                const float over = slip / threshold - 1.0f;
+                // At or below the minimum threshold every tire curve selects pressure rebuild.
+                float over = 0.0f;
+                if (slip > brake_slip_floor)
+                {
+                    const float load_factor = PxClamp(wheels[i].tire_load / PxMax(spec.load_reference, 1000.0f), 0.6f, 1.6f);
+                    float threshold = spec.abs_slip_threshold * (1.0f - spec.abs_load_sensitivity * (load_factor - 1.0f));
+                    // Low settings tolerate a short excursion past peak grip.
+                    // Stronger settings keep more lateral capacity for steering.
+                    const float lateral = PxClamp(fabsf(wheels[i].lateral_force) / PxMax(wheels[i].peak_force_lat, 1.0f), 0.0f, 1.0f);
+                    const float reserve = 1.0f - 0.45f * strength * lateral * lateral;
+                    threshold = PxMax(PxMin(threshold, get_peak_slip_ratio(i, true)) * lerp(1.2f, 0.8f, strength) * reserve, brake_slip_floor);
+                    over = slip / threshold - 1.0f;
+                }
                 if (over > 0.0f)
                 {
                     if (!abs_releasing[i])
@@ -953,8 +960,9 @@ namespace car
         const float capacity = spec.brake_force * bias * 0.5f * radius * w.brake_efficiency;
         // A selective brake request has its own lock protection even when
         // the driver has disabled ABS on the service pedal.
-        const float limit = PxMax(get_peak_slip_ratio(i, true), 0.01f);
-        const float release = PxClamp(2.0f * (1.0f + w.wheel_speed_slip / limit), 0.0f, 1.0f);
+        // At half the minimum braking slip or less the multiplier always clamps to one.
+        const float release = w.wheel_speed_slip >= -0.5f * brake_slip_floor ? 1.0f
+            : PxClamp(2.0f * (1.0f + w.wheel_speed_slip / PxMax(get_peak_slip_ratio(i, true), brake_slip_floor)), 0.0f, 1.0f);
         assisted_actuators.stability_brake_torque[i] = release * PxMin(fabsf(moment) * radius / lever, PxMin(available, capacity));
     }
 
@@ -3504,6 +3512,10 @@ namespace car
             PxVec3 normal_sum = PxVec3(0.0f);
             PxVec3 point_sum = PxVec3(0.0f);
 
+            // Each concurrent sweep gets its own callback. Only the chassis
+            // needs filtering because mechanism shapes have queries disabled.
+            SelfFilterCallback chassis_filter;
+            chassis_filter.ignore = body;
             for (int c = 0; c < column_count; c++)
             {
                 float theta = column_count > 1 ? (static_cast<float>(c) / static_cast<float>(column_count - 1) - 0.5f) * 2.0f * arc : 0.0f;
@@ -3516,7 +3528,7 @@ namespace car
                 PxSweepBuffer probe;
                 const float envelope = 0.012f;
                 if (!scene->sweep(PxSphereGeometry(envelope), PxTransform(row_center), direction, ray_length - envelope,
-                    probe, PxHitFlag::eNORMAL | PxHitFlag::ePOSITION, filter, &self_filter) || !probe.block.actor)
+                    probe, PxHitFlag::eNORMAL | PxHitFlag::ePOSITION, filter, &chassis_filter) || !probe.block.actor)
                 {
                     continue;
                 }
@@ -3634,9 +3646,13 @@ namespace car
         }
     }
 
-    void Simulation::precompute_suspension_probes(PxScene* scene, float dt)
+    void Simulation::precompute_suspension_probes(PxScene* scene, float dt, int wheel_index)
     {
-        invalidate_precomputed_probes();
+        if (wheel_index >= wheel_count) return;
+        const int first = wheel_index < 0 ? 0 : wheel_index;
+        const int end = wheel_index < 0 ? wheel_count : wheel_index + 1;
+        for (int i = first; i < end; ++i)
+            precomputed_probes[i].valid = false;
         if (!body || !scene || !std::isfinite(dt) || dt <= 0.0f || dyno.mounted || vehicle_sleeping)
         {
             return;
@@ -3653,14 +3669,13 @@ namespace car
 
         PxQueryFilterData filter;
         filter.flags = PxQueryFlag::eSTATIC | PxQueryFlag::eDYNAMIC | PxQueryFlag::ePREFILTER;
-        self_filter.ignore = body;
 
         const int row_count      = PxClamp(spec.tire_probe_rows, 1, max_tire_probe_rows);
         const int column_count   = PxClamp(spec.tire_probe_columns, 1, max_tire_probe_columns);
         const float arc          = PxClamp(spec.tire_probe_arc, 0.0f, 0.7f);
         const float rows_inverse = 1.0f / static_cast<float>(row_count);
 
-        for (int i = 0; i < wheel_count; i++)
+        for (int i = first; i < end; ++i)
         {
             float wr_raw            = cfg.wheel_radius_for(i);
             float wheel_radius      = (std::isfinite(wr_raw) && wr_raw > 0.0f) ? PxMax(wr_raw, 0.05f) : 0.34f;
@@ -3709,8 +3724,6 @@ namespace car
 
             PxQueryFilterData filter;
             filter.flags = PxQueryFlag::eSTATIC | PxQueryFlag::eDYNAMIC | PxQueryFlag::ePREFILTER;
-            // only the chassis needs filtering because mechanism shapes are not scene queries
-            self_filter.ignore = body;
 
             const int row_count = PxClamp(spec.tire_probe_rows, 1, max_tire_probe_rows);
             const int column_count = PxClamp(spec.tire_probe_columns, 1, max_tire_probe_columns);

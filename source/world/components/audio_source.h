@@ -11,6 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "component.h"
 #include "../../audio/audio_mixer.h"
 #include <atomic>
+#include <memory>
 #include <string>
 #include <vector>
 #include <functional>
@@ -47,6 +48,9 @@ namespace spartan
         void Load(pugi::xml_node& node) override;
 
 
+        // Keeping this handle alive retains a decoded effect without creating a stream.
+        struct ClipHandle { std::shared_ptr<audio_clip_cache::AudioClip> clip; };
+        static ClipHandle PreloadAudioClip(const std::string& file_path, bool stereo);
         void SetAudioClip(const std::string& file_path);
         const std::string& GetAudioClipName() const { return m_name; };
 
@@ -112,7 +116,7 @@ namespace spartan
         void SetReverbWet(const float wet);
 
     private:
-        void FeedAudioChunk();
+        bool FeedAudioChunk(); // false when the stream has enough audio or playback has stopped
         void PublishSynthesisMix();
         void RenderSynthesis(SDL_AudioStream* stream, int bytes_needed);
         void DestroyStream();
@@ -124,6 +128,7 @@ namespace spartan
         AudioGroup m_group                             = AudioGroup::Auto;
         float m_lowpass_l                              = 0.0f; // clip feed, main thread
         float m_lowpass_r                              = 0.0f;
+        float m_mixer_gain                             = 1.0f; // SDL's default for a new stream
         float m_mixer_pitch                            = 1.0f;
         std::string m_name                             = "N/A";
         bool m_is_3d                                   = false;

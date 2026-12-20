@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "skeletal_mesh_binding.h"
 #include "../core/thread_pool.h"
 #include <cmath>
+#include <cstring>
 //================================
 
 //= NAMESPACES ===============
@@ -146,6 +147,50 @@ namespace spartan
             result = _mm_fmadd_ps(rows.Column(1), _mm_broadcast_ss(&v.y), result);
             result = _mm_fmadd_ps(rows.Column(2), _mm_broadcast_ss(&v.z), result);
             return Vector3(result);
+        }
+
+        // vertex_pack::pack_oct_snorm16 for both directions in parallel.
+        // Lanes are normal.xy and tangent.xy, including the lower hemisphere fold.
+        void pack_skin_directions(RHI_Vertex_PosTexNorTan& vertex, __m128 normal, __m128 tangent)
+        {
+            const __m128 one = _mm_set1_ps(1.0f);
+            const __m128 xy = _mm_movelh_ps(normal, tangent);
+            const __m128 z = _mm_shuffle_ps(normal, tangent, _MM_SHUFFLE(2, 2, 2, 2));
+            const auto swap_xy = [](__m128 v) { return _mm_permute_ps(v, _MM_SHUFFLE(2, 3, 0, 1)); };
+            const __m128 abs_xy = simd::abs(xy);
+            const __m128 length = _mm_add_ps(_mm_add_ps(abs_xy, swap_xy(abs_xy)), simd::abs(z));
+            const __m128 inv = _mm_div_ps(one, _mm_max_ps(_mm_set1_ps(1.0e-20f), length));
+            const __m128 projected = _mm_mul_ps(xy, inv);
+            const __m128 sign = _mm_and_ps(_mm_cmplt_ps(projected, _mm_setzero_ps()), simd::sign_mask());
+            const __m128 folded = _mm_xor_ps(sign, _mm_sub_ps(one, swap_xy(simd::abs(projected))));
+            const __m128 oct = _mm_blendv_ps(projected, folded, _mm_cmplt_ps(z, _mm_setzero_ps()));
+            const __m128 scaled = _mm_mul_ps(_mm_min_ps(one, _mm_max_ps(_mm_set1_ps(-1.0f), oct)), _mm_set1_ps(32767.0f));
+
+            // The integer part is exactly representable. Testing the remainder
+            // rounds ties away from zero without rounding a float half-step up.
+            const __m128i whole = _mm_cvttps_epi32(scaled);
+            const __m128 fraction = _mm_sub_ps(scaled, _mm_cvtepi32_ps(whole));
+            const __m128i up = _mm_castps_si128(_mm_cmpge_ps(fraction, _mm_set1_ps(0.5f)));
+            const __m128i down = _mm_castps_si128(_mm_cmple_ps(fraction, _mm_set1_ps(-0.5f)));
+            const __m128i quantized = _mm_sub_epi32(_mm_add_epi32(whole, down), up);
+            const __m128i packed = _mm_packs_epi32(quantized, quantized);
+            vertex.nor = static_cast<uint32_t>(_mm_cvtsi128_si32(packed));
+            vertex.tan = static_cast<uint32_t>(_mm_extract_epi32(packed, 1));
+        }
+
+        // Zero selects the original checked path for sparse or malformed weights.
+        uint8_t packed_influence_count(const SkeletalVertexInfluence& influence, size_t bone_limit)
+        {
+            uint8_t count = 0;
+            for (uint32_t w = 0; w < 4; ++w)
+            {
+                const float weight = influence.bone_weights[w];
+                if (weight == 0.0f) continue;
+                if (w != count || !(weight > 0.0f) || !isfinite(weight) || influence.bone_indices[w] >= bone_limit)
+                    return 0;
+                ++count;
+            }
+            return count;
         }
     }
 
@@ -460,7 +505,8 @@ namespace spartan
             const vector<RHI_Vertex_PosTexNorTan>& bind_vertices,
             vector<RHI_Vertex_PosTexNorTan>& out_vertices,
             vector<Matrix>& skin_matrices,
-            const vector<uint8_t>* active_sections
+            const vector<uint8_t>* active_sections,
+            vector<SkinBindSection>* bind_cache
         )
         {
             if (bind_vertices.empty() || global_matrices.empty())
@@ -478,17 +524,25 @@ namespace spartan
             struct SectionJob
             {
                 const SkeletalMeshSection* section;
+                SkinBindVertex* decoded;
+                uint8_t* influence_counts;
+                size_t matrix_offset;
                 size_t bone_limit;
                 bool affine;
+                bool decode;
             };
             SectionJob jobs[16];
             size_t count = 0;
             uint32_t total = 0;
             const size_t bones = global_matrices.size();
 
-            auto skin_vertices = [&](const SkeletalMeshSection& section, const Matrix* matrices,
-                                     size_t bone_limit, bool affine, uint32_t vertex_start, uint32_t vertex_end)
+            auto skin_vertices = [&](const SectionJob& job, uint32_t vertex_start, uint32_t vertex_end)
             {
+                const SkeletalMeshSection& section = *job.section;
+                const Matrix* matrices = skin_matrices.data() + job.matrix_offset;
+                const size_t bone_limit = job.bone_limit;
+                const bool affine = job.affine;
+                SkinBindVertex temporary;
                 for (
                     uint32_t local_v = vertex_start;
                     local_v < vertex_end;
@@ -500,136 +554,125 @@ namespace spartan
                         local_v;
                     const SkeletalVertexInfluence& influence =
                         section.influences[local_v];
-                    const RHI_Vertex_PosTexNorTan& bind_vertex =
-                        bind_vertices[vertex_index];
-                    const Vector3 bind_pos = bind_vertex.get_position();
-                    const Vector3 bind_nor = bind_vertex.get_normal();
-                    const Vector3 bind_tan = bind_vertex.get_tangent();
-
-                    // fast path for single-bone rigid vertices (common on limbs, shoes, garments)
-                    if (affine && influence.bone_weights[0] > 0.0f && influence.bone_weights[1] <= 0.0f && influence.bone_weights[2] <= 0.0f && influence.bone_weights[3] <= 0.0f)
+                    SkinBindVertex& bind = job.decoded ? job.decoded[local_v] : temporary;
+                    if (!job.decoded || job.decode)
                     {
-                        const uint16_t bone_index = influence.bone_indices[0];
-                        if (bone_index < bone_limit)
-                        {
-                            const Matrix& skin = matrices[bone_index];
-                            const __m128 c0 = skin.Column(0);
-                            const __m128 c1 = skin.Column(1);
-                            const __m128 c2 = skin.Column(2);
-                            const __m128 c3 = skin.Column(3);
-                            const auto transform = [&](const Vector3& v, __m128 translation)
-                            {
-                                __m128 r = _mm_fmadd_ps(c0, _mm_set1_ps(v.x), translation);
-                                r = _mm_fmadd_ps(c1, _mm_set1_ps(v.y), r);
-                                return Vector3(_mm_fmadd_ps(c2, _mm_set1_ps(v.z), r));
-                            };
-                            const Vector3 skinned = transform(bind_pos, c3);
-                            if (is_finite_vector(skinned) && skinned.LengthSquared() <= 1.0e12f)
-                            {
-                                const Vector3 skinned_nor = transform(bind_nor, _mm_setzero_ps());
-                                const Vector3 skinned_tan = transform(bind_tan, _mm_setzero_ps());
-                                out_vertices[vertex_index].set_position(skinned);
-                                out_vertices[vertex_index].set_normal(skinned_nor.LengthSquared() > 1.0e-12f ? skinned_nor : bind_nor);
-                                out_vertices[vertex_index].set_tangent(skinned_tan.LengthSquared() > 1.0e-12f ? skinned_tan : bind_tan);
-                                continue;
-                            }
-                        }
-                        out_vertices[vertex_index].set_position(bind_pos);
-                        out_vertices[vertex_index].set_normal(bind_nor);
-                        out_vertices[vertex_index].set_tangent(bind_tan);
-                        continue;
+                        const auto& vertex = bind_vertices[vertex_index];
+                        bind = { vertex.get_position(), vertex.get_normal(), vertex.get_tangent() };
+                        if (job.influence_counts)
+                            job.influence_counts[local_v] = packed_influence_count(influence, bone_limit);
                     }
+                    const Vector3& bind_pos = bind.position;
+                    const Vector3& bind_nor = bind.normal;
+                    const Vector3& bind_tan = bind.tangent;
 
-                    Vector3 skinned = Vector3::Zero;
-                    Vector3 skinned_nor = Vector3::Zero;
-                    Vector3 skinned_tan = Vector3::Zero;
-                    float weight_sum = 0.0f;
-                    __m128 c0 = _mm_setzero_ps(), c1 = c0, c2 = c0, c3 = c0;
-
-                    for (uint32_t w = 0; w < 4; ++w)
+                    auto& vertex = out_vertices[vertex_index];
+                    if (affine)
                     {
-                        const float weight =
-                            influence.bone_weights[w];
-                        if (weight <= 0.0f)
+                        // Each half of a palette load is one transposed matrix column.
+                        // Blend in bone order and keep directions in registers through packing.
+                        __m256 c01 = _mm256_setzero_ps(), c23 = c01;
+                        float weight_sum = 0.0f;
+                        const uint8_t prefix = job.influence_counts ? job.influence_counts[local_v] : 0;
+                        const auto blend = [&](uint32_t w)
                         {
-                            continue;
+                            const Matrix& skin = matrices[influence.bone_indices[w]];
+                            const float weight = influence.bone_weights[w];
+                            const __m256 factor = _mm256_set1_ps(weight);
+                            c01 = _mm256_fmadd_ps(_mm256_loadu_ps(&skin.m00), factor, c01);
+                            c23 = _mm256_fmadd_ps(_mm256_loadu_ps(&skin.m02), factor, c23);
+                            weight_sum += weight;
+                        };
+                        if (prefix >= 2)
+                        {
+                            blend(0);
+                            blend(1);
+                            if (prefix >= 3) blend(2);
+                            if (prefix == 4) blend(3);
                         }
-
-                        const uint16_t bone_index =
-                            influence.bone_indices[w];
-                        if (bone_index >= bone_limit)
+                        else if (prefix == 1 ||
+                            (influence.bone_weights[0] > 0.0f && influence.bone_weights[1] <= 0.0f &&
+                             influence.bone_weights[2] <= 0.0f && influence.bone_weights[3] <= 0.0f))
                         {
-                            continue;
-                        }
-
-                        const Matrix& skin = matrices[bone_index];
-                        if (affine)
-                        {
-                            // Skin the position, normal and tangent with the same blended matrix.
-                            const __m128 w4 = _mm_set1_ps(weight);
-                            c0 = _mm_fmadd_ps(skin.Column(0), w4, c0);
-                            c1 = _mm_fmadd_ps(skin.Column(1), w4, c1);
-                            c2 = _mm_fmadd_ps(skin.Column(2), w4, c2);
-                            c3 = _mm_fmadd_ps(skin.Column(3), w4, c3);
+                            const uint16_t index = influence.bone_indices[0];
+                            if (index < bone_limit)
+                            {
+                                const Matrix& skin = matrices[index];
+                                c01 = _mm256_loadu_ps(&skin.m00);
+                                c23 = _mm256_loadu_ps(&skin.m02);
+                                weight_sum = 1.0f; // rigid vertices use the bone directly
+                            }
                         }
                         else
                         {
-                            skinned += skin_position(skin, bind_pos) * weight;
-                            skinned_nor += skin_direction(skin, bind_nor) * weight;
-                            skinned_tan += skin_direction(skin, bind_tan) * weight;
+                            for (uint32_t w = 0; w < 4; ++w)
+                            {
+                                if (influence.bone_weights[w] <= 0.0f || influence.bone_indices[w] >= bone_limit) continue;
+                                blend(w);
+                            }
                         }
-                        weight_sum += weight;
-                    }
 
-                    if (affine)
-                    {
+                        const __m128 c0 = _mm256_castps256_ps128(c01);
+                        const __m128 c1 = _mm256_extractf128_ps(c01, 1);
+                        const __m128 c2 = _mm256_castps256_ps128(c23);
+                        const __m128 c3 = _mm256_extractf128_ps(c23, 1);
                         const auto transform = [&](const Vector3& v, __m128 translation)
                         {
                             __m128 r = _mm_fmadd_ps(c0, _mm_set1_ps(v.x), translation);
                             r = _mm_fmadd_ps(c1, _mm_set1_ps(v.y), r);
-                            return Vector3(_mm_fmadd_ps(c2, _mm_set1_ps(v.z), r));
+                            return _mm_fmadd_ps(c2, _mm_set1_ps(v.z), r);
                         };
-                        skinned = transform(bind_pos, c3);
-                        skinned_nor = transform(bind_nor, _mm_setzero_ps());
-                        skinned_tan = transform(bind_tan, _mm_setzero_ps());
-                    }
+                        __m128 position = transform(bind_pos, c3);
+                        const float length_sq = simd::dot3(position, position);
+                        if (weight_sum <= 0.0f || !isfinite(length_sq) || length_sq > 1.0e12f)
+                        {
+                            vertex.set_position(bind_pos);
+                            vertex.set_normal(bind_nor);
+                            vertex.set_tangent(bind_tan);
+                            continue;
+                        }
+                        if (fabsf(weight_sum - 1.0f) > 1.0e-4f)
+                            position = _mm_div_ps(position, _mm_set1_ps(weight_sum));
 
-                    if (
-                        weight_sum <= 0.0f ||
-                        !is_finite_vector(skinned) ||
-                        skinned.LengthSquared() >
-                            1.0e12f
-                    )
-                    {
-                        out_vertices[vertex_index].set_position(bind_pos);
-                        out_vertices[vertex_index].set_normal(bind_nor);
-                        out_vertices[vertex_index].set_tangent(bind_tan);
+                        const __m128 normal = transform(bind_nor, _mm_setzero_ps());
+                        const __m128 tangent = transform(bind_tan, _mm_setzero_ps());
+                        simd::store3(vertex.pos, position);
+                        pack_skin_directions(vertex,
+                            simd::dot3(normal, normal) > 1.0e-12f ? normal : bind_nor.Simd(),
+                            simd::dot3(tangent, tangent) > 1.0e-12f ? tangent : bind_tan.Simd());
                         continue;
                     }
 
-                    // importers can leave weights summing to less than one, without this the
-                    // vertex is dragged toward the model origin and the mesh shrinks
-                    if (fabsf(weight_sum - 1.0f) > 1.0e-4f)
+                    // For projective matrices the homogeneous divide precedes weighting.
+                    Vector3 skinned = Vector3::Zero;
+                    Vector3 skinned_nor = Vector3::Zero;
+                    Vector3 skinned_tan = Vector3::Zero;
+                    float weight_sum = 0.0f;
+                    for (uint32_t w = 0; w < 4; ++w)
                     {
-                        skinned = skinned / weight_sum;
+                        const float weight = influence.bone_weights[w];
+                        const uint16_t index = influence.bone_indices[w];
+                        if (weight <= 0.0f || index >= bone_limit) continue;
+                        const Matrix& skin = matrices[index];
+                        skinned += skin_position(skin, bind_pos) * weight;
+                        skinned_nor += skin_direction(skin, bind_nor) * weight;
+                        skinned_tan += skin_direction(skin, bind_tan) * weight;
+                        weight_sum += weight;
                     }
 
-                    out_vertices[vertex_index].set_position(skinned);
-
-                    // lighting used bind pose normals before this, so shading never followed a
-                    // rotating limb, the mesh deformed but the light on it did not. Octahedral
-                    // packing normalizes by the L1 norm, so a unit-length intermediate
-                    // would only add two square roots per vertex.
-                    out_vertices[vertex_index].set_normal(
-                        skinned_nor.LengthSquared() > 1.0e-12f
-                            ? skinned_nor
-                            : bind_nor
-                    );
-                    out_vertices[vertex_index].set_tangent(
-                        skinned_tan.LengthSquared() > 1.0e-12f
-                            ? skinned_tan
-                            : bind_tan
-                    );
+                    if (weight_sum <= 0.0f || !is_finite_vector(skinned) || skinned.LengthSquared() > 1.0e12f)
+                    {
+                        vertex.set_position(bind_pos);
+                        vertex.set_normal(bind_nor);
+                        vertex.set_tangent(bind_tan);
+                        continue;
+                    }
+                    if (fabsf(weight_sum - 1.0f) > 1.0e-4f)
+                        skinned = skinned / weight_sum;
+                    vertex.set_position(skinned);
+                    pack_skin_directions(vertex,
+                        (skinned_nor.LengthSquared() > 1.0e-12f ? skinned_nor : bind_nor).Simd(),
+                        (skinned_tan.LengthSquared() > 1.0e-12f ? skinned_tan : bind_tan).Simd());
                 }
             };
 
@@ -647,8 +690,7 @@ namespace spartan
                         const uint32_t end = offset + job.section->vertex_count;
                         if (first < end)
                         {
-                            skin_vertices(*job.section, skin_matrices.data() + i * bones, job.bone_limit,
-                                job.affine, max(first, offset) - offset, min(last, end) - offset);
+                            skin_vertices(job, max(first, offset) - offset, min(last, end) - offset);
                         }
                         offset = end;
                     }
@@ -661,8 +703,10 @@ namespace spartan
                 total = 0;
             };
 
-            uint32_t previous_end = 0;
+            uint32_t batch_end = 0;
             const auto& sections = binding.GetSections();
+            if (bind_cache)
+                bind_cache->resize(sections.size());
             for (size_t section_index = 0; section_index < sections.size(); ++section_index)
             {
                 if (active_sections && section_index < active_sections->size() && !(*active_sections)[section_index])
@@ -682,27 +726,70 @@ namespace spartan
                     continue;
                 }
 
-                // Preserve write order if imported sections overlap or run backwards.
-                if (count == size(jobs) || section.vertex_input_offset < previous_end)
-                    flush();
-                previous_end = end;
-
-                // Assimp column skin is G * offset * v. Our row-vector form is offset * global.
-                const bool use_assimp_offset = section.inverse_bind_matrices.size() >= bones;
-                const size_t bone_limit = use_assimp_offset ? bones : min(bones, bind_inverse_global_matrices.size());
-                if (skin_matrices.size() < (count + 1) * bones)
-                    skin_matrices.resize((count + 1) * bones);
-                Matrix* matrices = skin_matrices.data() + count * bones;
-                bool affine = true;
-                for (size_t i = 0; i < bone_limit; ++i)
+                // Imported sections may follow material order. Only overlapping
+                // writes require a barrier. The search is bounded by the batch size.
+                if (count == size(jobs) || (section.vertex_input_offset < batch_end &&
+                    any_of(jobs, jobs + count, [&](const SectionJob& prior)
+                    {
+                        const uint32_t first = prior.section->vertex_input_offset;
+                        return first < end && section.vertex_input_offset < first + prior.section->vertex_count;
+                    })))
                 {
-                    Matrix& skin = matrices[i];
-                    skin = use_assimp_offset ? section.inverse_bind_matrices[i] * global_matrices[i]
-                                             : global_matrices[i] * bind_inverse_global_matrices[i];
-                    skin.Transpose();
-                    affine = affine && skin.m30 == 0.0f && skin.m31 == 0.0f && skin.m32 == 0.0f && skin.m33 == 1.0f;
+                    flush();
+                    batch_end = 0;
                 }
-                jobs[count++] = { &section, bone_limit, affine };
+                batch_end = max(batch_end, end);
+
+                SectionJob& job = jobs[count];
+                job = {};
+                job.section = &section;
+                const bool use_assimp_offset = section.inverse_bind_matrices.size() >= bones;
+                job.bone_limit = use_assimp_offset ? bones : min(bones, bind_inverse_global_matrices.size());
+                if (bind_cache)
+                {
+                    SkinBindSection& cached = (*bind_cache)[section_index];
+                    job.decode = cached.vertex_input_offset != section.vertex_input_offset || cached.vertices.size() != section.vertex_count ||
+                        cached.influences != section.influences.data() || cached.bone_limit != job.bone_limit;
+                    if (job.decode)
+                    {
+                        cached.vertex_input_offset = section.vertex_input_offset;
+                        cached.vertices.resize(section.vertex_count);
+                        cached.influence_counts.resize(section.vertex_count);
+                        cached.influences = section.influences.data();
+                        cached.bone_limit = job.bone_limit;
+                    }
+                    job.decoded = cached.vertices.data();
+                    job.influence_counts = cached.influence_counts.data();
+                }
+
+                // Consecutive sections often share a skeleton and identical offsets.
+                // Only reuse the current pose's palette when the multiplication order
+                // and all inverse bind matrices match exactly.
+                const SectionJob* previous = count ? &jobs[count - 1] : nullptr;
+                if (previous && (previous->section->inverse_bind_matrices.size() >= bones) == use_assimp_offset &&
+                    (!use_assimp_offset || memcmp(previous->section->inverse_bind_matrices.data(),
+                        section.inverse_bind_matrices.data(), bones * sizeof(Matrix)) == 0))
+                {
+                    job.matrix_offset = previous->matrix_offset;
+                    job.affine = previous->affine;
+                }
+                else
+                {
+                    job.matrix_offset = previous ? previous->matrix_offset + bones : 0;
+                    if (skin_matrices.size() < job.matrix_offset + bones)
+                        skin_matrices.resize(job.matrix_offset + bones);
+                    job.affine = true;
+                    for (size_t i = 0; i < job.bone_limit; ++i)
+                    {
+                        Matrix& skin = skin_matrices[job.matrix_offset + i];
+                        // Assimp column skin is G * offset * v. Our row-vector form is offset * global.
+                        skin = use_assimp_offset ? section.inverse_bind_matrices[i] * global_matrices[i]
+                                                 : global_matrices[i] * bind_inverse_global_matrices[i];
+                        skin.Transpose();
+                        job.affine = job.affine && skin.m30 == 0.0f && skin.m31 == 0.0f && skin.m32 == 0.0f && skin.m33 == 1.0f;
+                    }
+                }
+                ++count;
                 total += section.vertex_count;
             }
             flush();

@@ -75,6 +75,18 @@ namespace spartan
         RHI_AccelerationStructure(const RHI_AccelerationStructureType type, const char* name);
         ~RHI_AccelerationStructure();
 
+#if defined(API_GRAPHICS_D3D12)
+        // One synchronization point after a run of independent in-place refits.
+        class RefitBatch
+        {
+        public:
+            RefitBatch();
+            ~RefitBatch();
+            RefitBatch(const RefitBatch&) = delete;
+            RefitBatch& operator=(const RefitBatch&) = delete;
+        };
+#endif
+
         static bool InitializeClusters();
 
         void BuildBottomLevel(const std::vector<RHI_AccelerationStructureGeometry>& geometries, const std::vector<uint32_t>& primitive_counts, bool allow_update = false);
@@ -104,8 +116,15 @@ namespace spartan
         RHI_AccelerationStructureType GetType() const { return m_type; }
         bool CanRefit() const                         { return m_allow_update && m_rhi_resource; }
 
-        // releases the global shared scratch buffer used by static blas builds
-        // call after a build burst completes to reclaim that memory
+        // Keep a bounded arena between small streaming batches. The build
+        // barrier already orders scratch reuse across waves. Teardown
+        // releases the arena unconditionally after the queues retire.
+        static void TrimSharedBlasScratch()
+        {
+            if (s_blas_scratch_buffer_size > 8ull * 1024 * 1024)
+                FreeSharedBlasScratch();
+        }
+
         static void FreeSharedBlasScratch();
 
         // blas are built with worst case storage, once the gpu has finished a build this copies it

@@ -164,6 +164,32 @@ namespace spartan
         void SetScale(const math::Vector3& scale);
         void SetScaleLocal(const math::Vector3& scale);
 
+        // Procedural animation writes local poses for the direct children
+        // before updating world matrices, bounds and motion history once.
+        // The callback edits its pose only. It must not change the hierarchy.
+        struct LocalPose
+        {
+            math::Vector3 position;
+            math::Quaternion rotation;
+            math::Vector3 scale;
+        };
+        template<typename Animate>
+        void SetHierarchyPose(const math::Vector3& position, const math::Quaternion& rotation, const math::Vector3& scale, Animate animate)
+        {
+            const auto nonzero = [](const math::Vector3& s) { return s.x != 0.0f && s.y != 0.0f && s.z != 0.0f; };
+            const math::Vector3 local_scale = m_parent ? scale / m_parent->GetScale() : scale;
+            SetTransformLocalDeferred(m_parent ? position * m_parent->GetMatrixInverse() : position,
+                m_parent ? m_parent->GetHierarchyRotation().Inverse() * rotation : rotation,
+                nonzero(local_scale) ? local_scale : m_scale_local);
+            for (Entity* part : GetChildren())
+            {
+                LocalPose pose{part->m_position_local, part->m_rotation_local, part->m_scale_local};
+                animate(static_cast<const Entity*>(part), pose);
+                part->SetTransformLocalDeferred(pose.position, pose.rotation, nonzero(pose.scale) ? pose.scale : part->m_scale_local);
+            }
+            UpdateTransform();
+        }
+
         // translation/rotation
         void Translate(const math::Vector3& delta);
         void Rotate(const math::Quaternion& delta);

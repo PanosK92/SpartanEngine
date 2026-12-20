@@ -1888,8 +1888,20 @@ namespace spartan
 
             // check if certain features are supported and enable them
             {
-                // variable shading rate
-                *is_shading_rate_supported = support_vrs.attachmentFragmentShadingRate == VK_TRUE;
+                // The R8_UINT rate attachment is written by a formatless storage
+                // image in the classifier. Fall back to full rate without it.
+                VkFormatProperties3 rate = {};
+                rate.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3;
+                VkFormatProperties2 format = {};
+                format.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2;
+                format.pNext = &rate;
+                vkGetPhysicalDeviceFormatProperties2(RHI_Context::device_physical, VK_FORMAT_R8_UINT, &format);
+                constexpr VkFormatFeatureFlags2 required = VK_FORMAT_FEATURE_2_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR |
+                    VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT |
+                    VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT |
+                    VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT;
+                *is_shading_rate_supported = support_vrs.attachmentFragmentShadingRate == VK_TRUE &&
+                    (rate.optimalTilingFeatures & required) == required;
                 if (*is_shading_rate_supported)
                 {
                     // enable this feature conditionally (no assert) as older GPUs like NV 1080 and Radeon RX Vega do not support it

@@ -65,6 +65,7 @@ namespace spartan
         CarWaterState water;
         bool vehicle_simulation_active = true;
         bool vehicle_distance_paused = false;
+        bool vehicle_entity_paused = false;
         bool vehicle_brake_reverse_enabled = true;
         bool vehicle_full_steering_lock = false;
         bool vehicle_road_surface = false;
@@ -97,6 +98,7 @@ namespace spartan
         float vehicle_simulation_accumulator = 0.0f;
 
         std::unique_ptr<TireVisualState> tire_visuals[4];
+        std::unique_ptr<TireVisualState> prepared_tires[4];
         std::vector<SuspensionVisualInstance> suspension_visuals;
     };
 }

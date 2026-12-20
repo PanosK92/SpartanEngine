@@ -13,8 +13,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "sky/atmosphere.hlsl"
 //=======================
 
-#if defined(FOG_INJECT)
-
 struct FogSkyProbe
 {
     float3 sun;
@@ -23,8 +21,7 @@ struct FogSkyProbe
     float3 light_dir;
 };
 
-// mean albedo of what lies under the haze, land and sea together
-static const float3 fog_ground_albedo = float3(0.15f, 0.15f, 0.13f);
+#if defined(FOG_INJECT)
 
 groupshared FogSkyProbe fog_group_sky;
 static const uint fog_light_mask_words = 8u;
@@ -84,7 +81,12 @@ bool fog_air_light_visible(uint3 group_id, uint index)
     return true;
 }
 
-// Each group samples three elevation bands. Issue all azimuth samples together.
+#elif defined(FOG_SKY_VISIBILITY)
+
+// mean albedo of what lies under the haze, land and sea together
+static const float3 fog_ground_albedo = float3(0.15f, 0.15f, 0.13f);
+
+// Sample three elevation bands, issuing all azimuth samples together.
 groupshared float3 fog_ring_samples[18];
 
 void fog_sample_sky_band(uint index)
@@ -162,6 +164,9 @@ FogSkyProbe fog_build_sky_probe()
     probe.isotropic = 0.5f * (sky_mean + ground);
     return probe;
 }
+#endif
+
+#if defined(FOG_INJECT)
 
 float3 fog_sky_ambient(FogSkyProbe probe, float2 uv, float distance, float3 ray_direction, bool in_water)
 {
@@ -652,16 +657,20 @@ void fog_inject_cell(uint3 thread_id, inout bool water_cache_valid, inout float3
 [numthreads(8, 8, 2)]
 void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID, uint group_index : SV_GroupIndex)
 {
-    if (group_index < 18u)
-        fog_sample_sky_band(group_index);
     if (group_index < fog_light_mask_words)
         fog_group_air_lights[group_index] = 0u;
-    GroupMemoryBarrierWithGroupSync();
-    if (group_index == 0u)
-        fog_group_sky = fog_build_sky_probe();
-
-    // Each lane tests one light while the first wave reduces the sky probe.
     uint light_count = min(buffer_frame.volumetric_light_count, fog_light_mask_words * 32u);
+    if (light_count > 0u)
+        GroupMemoryBarrierWithGroupSync();
+
+    // Load the per-view probe while the other waves cull local lights.
+    if (group_index == 0u)
+    {
+        fog_group_sky.sun       = tex4.Load(int3(0, 0, 0)).rgb;
+        fog_group_sky.zenith    = tex4.Load(int3(1, 0, 0)).rgb;
+        fog_group_sky.isotropic = tex4.Load(int3(2, 0, 0)).rgb;
+        fog_group_sky.light_dir = tex4.Load(int3(3, 0, 0)).rgb;
+    }
     for (uint i = group_index; i < light_count; i += 128u)
     {
         if (fog_air_light_visible(group_id, i))
@@ -679,8 +688,25 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID, uin
 
 // diffuse skylight is low frequency, trace its visibility once per coarse cell
 [numthreads(8, 8, 4)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID)
+void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID, uint group_index : SV_GroupIndex)
 {
+    // All injection groups see the same sky. Build it once per view, before
+    // the bounds check so the entire first group participates in the barrier.
+    if (all(group_id == 0u))
+    {
+        if (group_index < 18u)
+            fog_sample_sky_band(group_index);
+        GroupMemoryBarrierWithGroupSync();
+        if (group_index == 0u)
+        {
+            FogSkyProbe probe = fog_build_sky_probe();
+            tex_uav[uint2(0, 0)] = float4(probe.sun, 0.0f);
+            tex_uav[uint2(1, 0)] = float4(probe.zenith, 0.0f);
+            tex_uav[uint2(2, 0)] = float4(probe.isotropic, 0.0f);
+            tex_uav[uint2(3, 0)] = float4(probe.light_dir, 0.0f);
+        }
+    }
+
     uint3 dims;
     tex_fog_sky_visibility_uav.GetDimensions(dims.x, dims.y, dims.z);
     if (any(thread_id >= dims))

@@ -386,6 +386,7 @@ namespace spartan
             // buffers already read/written on this cmd list, so back-to-back UpdateBuffer on fresh buffers skips pre-copy barriers
             std::unordered_set<ID3D12Resource*> gpu_used_buffers;
             ID3D12Resource* upload_page = nullptr;
+            void* upload_mapping = nullptr;
             uint64_t upload_offset = 0;
             std::vector<ID3D12Resource*> readback_scratch;
             // snapshotted from the global tracker on first use, so concurrent recording emits a correct LayoutBefore
@@ -399,6 +400,17 @@ namespace spartan
             return *static_cast<PendingBindings*>(
                 cmd->GetRhiState()
             );
+        }
+
+        // End CPU writes while the command list still owns the staging resource.
+        void finish_upload_page(PendingBindings& b)
+        {
+            if (!b.upload_page) return;
+            const D3D12_RANGE written = { 0, static_cast<SIZE_T>(b.upload_offset) };
+            b.upload_page->Unmap(0, &written);
+            b.upload_page = nullptr;
+            b.upload_mapping = nullptr;
+            b.upload_offset = 0;
         }
 
         void reset(const RHI_CommandList* cmd)
@@ -428,8 +440,7 @@ namespace spartan
             b.pending_texture_barriers.clear();
             b.pending_texture_sync_barriers.clear();
             b.gpu_used_buffers.clear();
-            b.upload_page = nullptr;
-            b.upload_offset = 0;
+            finish_upload_page(b);
             for (auto& entry : b.resource_layouts)
             {
                 ResourceLayoutInfo& info = entry.second;
@@ -1377,11 +1388,11 @@ namespace spartan
         if (m_state == RHI_CommandListState::Submitted) WaitForExecution();
         ReadbackTimestampsForProfiler();
         if (m_timestamp_sample) m_timestamp_sample->ready = true;
+        auto& bindings = cmd_state::get(this);
+        cmd_state::finish_upload_page(bindings); // discarded recording
         ReleasePendingWork();
         d3d12_descriptors::ReleaseRing(static_cast<ID3D12GraphicsCommandList*>(m_rhi_resource));
 
-        cmd_state::PendingBindings& bindings =
-            cmd_state::get(this);
         for (ID3D12Resource* resource : bindings.readback_scratch)
             resource->Release();
         delete static_cast<cmd_state::PendingBindings*>(
@@ -1468,6 +1479,7 @@ namespace spartan
         // unify divergent subresources, hand cross-queue textures out of direct-only layouts, flush once, and publish final layouts
         {
             auto& b = cmd_state::get(this);
+            cmd_state::finish_upload_page(b);
             cmd_state::commit_states_to_global(cmd_list, b);
         }
         Profiler::SubmissionEnd(this);
@@ -3639,11 +3651,40 @@ namespace spartan
             return;
         }
 
-        // staged path, default-heap buffers are uploaded via a transient staging buffer copied on this cmd list
+        const BufferUpdate region{offset, size, data};
+        update_buffer_regions(buffer, &region, 1);
+    }
+
+    bool RHI_CommandList::UpdateBufferRegions(RHI_Buffer* buffer, const BufferUpdate* regions, uint32_t count)
+    {
+        if (!buffer || !regions || !count) return false;
+        RHI_CommandList* cmd = RHI_Device::Cmd();
+        if (cmd->update_buffer_regions(buffer, regions, count)) return true;
+        if (count == 1) return false;
+
+        // The pool may only have room for the smaller individual allocations.
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            if (!cmd->update_buffer_regions(buffer, regions + i, 1)) return false;
+        }
+        return true;
+    }
+
+    bool RHI_CommandList::update_buffer_regions(RHI_Buffer* buffer, const BufferUpdate* regions, uint32_t count)
+    {
         ID3D12Resource* dst = static_cast<ID3D12Resource*>(buffer->GetRhiResource());
         if (!dst)
         {
-            return;
+            return false;
+        }
+
+        uint64_t size = 0;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            if (!regions[i].data || !regions[i].size ||
+                (i && regions[i].offset < regions[i-1].offset + regions[i-1].size))
+                return false;
+            size += regions[i].size;
         }
 
         // Pack small edits into a page owned by this recording. A streamed mesh
@@ -3652,36 +3693,116 @@ namespace spartan
         auto& b = cmd_state::get(this);
         constexpr uint64_t page_size = 512ull * 1024;
         const bool use_page = size <= page_size;
-        const bool reuse = use_page && b.upload_page && b.upload_offset + size <= page_size;
-        const uint64_t src_offset = reuse ? b.upload_offset : 0;
+        const uint64_t aligned_offset = (b.upload_offset + 15ull) & ~15ull;
+        const bool reuse = use_page && b.upload_page && aligned_offset + size <= page_size;
+        const uint64_t src_offset = reuse ? aligned_offset : 0;
         ID3D12Resource* staging = reuse ? b.upload_page :
             static_cast<ID3D12Resource*>(RHI_Device::StagingBufferAcquire(use_page ? page_size : size));
         if (!staging)
         {
-            return;
+            return false;
         }
 
-        void* mapped = nullptr;
-        D3D12_RANGE rr = { 0, 0 };
-        if (FAILED(staging->Map(0, &rr, &mapped)) || !mapped)
-        {
-            if (!reuse)
-                RHI_Device::StagingBufferRelease(staging);
-            return;
-        }
-        ThreadPool::ParallelCopy(static_cast<uint8_t*>(mapped) + src_offset, data, static_cast<size_t>(size));
-        const D3D12_RANGE written = { src_offset, src_offset + size };
-        staging->Unmap(0, &written);
-
-        // Each page is retained exactly once and retired by the command list fence.
+        // Map once per page, even when many disjoint vertex ranges arrive.
+        void* mapped = reuse ? b.upload_mapping : nullptr;
         if (!reuse)
+        {
+            const D3D12_RANGE no_read = { 0, 0 };
+            if (FAILED(staging->Map(0, &no_read, &mapped)) || !mapped)
+            {
+                RHI_Device::StagingBufferRelease(staging);
+                return false;
+            }
             RetainStagingBuffer(staging);
+            if (use_page)
+            {
+                cmd_state::finish_upload_page(b);
+                b.upload_page = staging;
+                b.upload_mapping = mapped;
+            }
+        }
+        uint8_t* output = static_cast<uint8_t*>(mapped) + src_offset;
+        if (count == 1)
+        {
+            ThreadPool::ParallelCopy(output, regions[0].data, static_cast<size_t>(size));
+        }
+        else
+        {
+            // Split large poses by packed bytes so a single large section does
+            // not monopolize one worker. All workers finish before Unmap.
+            constexpr uint64_t chunk = 512ull * 1024;
+            const uint32_t chunks = static_cast<uint32_t>((size + chunk - 1) / chunk);
+            auto gather = [=](uint32_t first, uint32_t last)
+            {
+                const uint64_t begin = first * chunk;
+                const uint64_t end = min(size, last * chunk);
+                uint64_t base = 0;
+                for (uint32_t i = 0; i < count && base < end; ++i)
+                {
+                    const uint64_t next = base + regions[i].size;
+                    if (next > begin)
+                    {
+                        const uint64_t start = max(base, begin);
+                        const auto* input = static_cast<const uint8_t*>(regions[i].data);
+                        memcpy(output + start, input + (start - base), static_cast<size_t>(min(next, end) - start));
+                    }
+                    base = next;
+                }
+            };
+            if (size >= 2ull * 1024 * 1024)
+                ThreadPool::ParallelLoop(gather, chunks);
+            else
+                gather(0, chunks);
+        }
         if (use_page)
         {
-            b.upload_page = staging;
-            b.upload_offset = (src_offset + size + 15ull) & ~15ull;
+            b.upload_offset = src_offset + size;
+        }
+        else
+        {
+            const D3D12_RANGE written = { 0, static_cast<SIZE_T>(size) };
+            staging->Unmap(0, &written);
         }
 
+        copy_buffer_regions(buffer, regions, count, staging, src_offset);
+        return true;
+    }
+
+    RHI_CommandList::BufferUpload::BufferUpload(uint64_t bytes) : size(bytes)
+    {
+        resource = RHI_Device::StagingBufferAcquire(bytes, true);
+        const D3D12_RANGE no_read = {0, 0};
+        if (resource && FAILED(static_cast<ID3D12Resource*>(resource)->Map(0, &no_read, &mapped)))
+            mapped = nullptr;
+    }
+
+    RHI_CommandList::BufferUpload::~BufferUpload()
+    {
+        // Failed map, shutdown or all ranges overwritten before recording.
+        if (mapped) static_cast<ID3D12Resource*>(resource)->Unmap(0, nullptr);
+        if (resource && !submitted) RHI_Device::StagingBufferRelease(resource);
+    }
+
+    void RHI_CommandList::UploadBufferRegions(RHI_Buffer* buffer, const BufferUpdate* regions, uint32_t count, BufferUpload& upload, uint64_t start)
+    {
+        RHI_CommandList* cmd = RHI_Device::Cmd();
+        SP_ASSERT(cmd && RHI_Device::IsRecording());
+        if (upload.mapped)
+        {
+            const D3D12_RANGE written = {0, static_cast<SIZE_T>(upload.size)};
+            static_cast<ID3D12Resource*>(upload.resource)->Unmap(0, &written);
+            cmd->RetainStagingBuffer(upload.resource);
+            upload.mapped = nullptr;
+            upload.submitted = true;
+        }
+        cmd->copy_buffer_regions(buffer, regions, count, upload.resource, start);
+    }
+
+    void RHI_CommandList::copy_buffer_regions(RHI_Buffer* buffer, const BufferUpdate* regions, uint32_t count, void* source, uint64_t src_offset)
+    {
+        auto& b = cmd_state::get(this);
+        auto* dst = static_cast<ID3D12Resource*>(buffer->GetRhiResource());
+        auto* staging = static_cast<ID3D12Resource*>(source);
         ID3D12GraphicsCommandList* cmd_list = static_cast<ID3D12GraphicsCommandList*>(m_rhi_resource);
 
         // enhanced barriers require no layout transitions for buffers: only order prior gpu reads/writes on dst if it was touched earlier
@@ -3697,7 +3818,18 @@ namespace spartan
             cmd_state::flush(cmd_list, b);
         }
 
-        cmd_list->CopyBufferRegion(dst, offset, staging, src_offset, size);
+        // Packed sources mean adjacent destinations also share one copy.
+        // Disjoint writes to the same buffer require no intervening barrier.
+        uint64_t cursor = src_offset;
+        for (uint32_t i = 0; i < count; )
+        {
+            const uint64_t offset = regions[i].offset;
+            uint64_t bytes = regions[i++].size;
+            while (i < count && regions[i].offset == offset + bytes)
+                bytes += regions[i++].size;
+            cmd_list->CopyBufferRegion(dst, offset, staging, cursor, bytes);
+            cursor += bytes;
+        }
         b.gpu_used_buffers.insert(dst);
 
         // The copy is now the last access on this queue. Otherwise the next

@@ -190,32 +190,33 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     {
         float widen = 1.0f - smoothstep(0.0f, 0.02f, weight_sum);
         int2 center_tile = int2(round(probe_coord));
+        // The enclosing 2x2 already covered four of the nine probes. Visit the
+        // remaining row and two column entries in the original row-major order.
+        int2 outer_tile = base_tile + 3 * (center_tile - base_tile) - 1;
+        int row_start = 2 * (center_tile.y - base_tile.y);
         [unroll]
-        for (int dy = -1; dy <= 1; dy++)
+        for (int i = 0; i < 5; ++i)
         {
-            [unroll]
-            for (int dx = -1; dx <= 1; dx++)
-            {
-                int2 tc = center_tile + int2(dx, dy);
-                if (all(tc >= base_tile) && all(tc <= base_tile + 1))
-                    continue;
-                if (tc.x < 0 || tc.y < 0 || tc.x >= int(grid_w) || tc.y >= int(grid_h))
-                    continue;
+            int row_x = i - row_start;
+            int2 tc = (row_x >= 0 && row_x < 3)
+                ? int2(center_tile.x + row_x - 1, outer_tile.y)
+                : int2(outer_tile.x, base_tile.y + i % 3);
+            if (tc.x < 0 || tc.y < 0 || tc.x >= int(grid_w) || tc.y >= int(grid_h))
+                continue;
 
-                uint p_idx  = uint(tc.y) * grid_w + uint(tc.x);
-                RtGiProbe p = rt_gi_probes[p_idx];
-                float2 dt   = float2(tc) - probe_coord;
-                float  w    = rt_gi_probe_bilateral_weight(pos, guide_n, cam_dist, p) * exp2(-dot(dt, dt) * 1.5f) * widen;
-                if (w > 1e-4f)
+            uint p_idx  = uint(tc.y) * grid_w + uint(tc.x);
+            RtGiProbe p = rt_gi_probes[p_idx];
+            float2 dt   = float2(tc) - probe_coord;
+            float  w    = rt_gi_probe_bilateral_weight(pos, guide_n, cam_dist, p) * exp2(-dot(dt, dt) * 1.5f) * widen;
+            if (w > 1e-4f)
+            {
+                float4 irr = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, eval_normal);
+                irrad_sum  += irr.rgb * w;
+                weight_sum += w;
+                if (w > best_weight)
                 {
-                    float4 irr = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, eval_normal);
-                    irrad_sum  += irr.rgb * w;
-                    weight_sum += w;
-                    if (w > best_weight)
-                    {
-                        best_weight = w;
-                        best_probe  = p_idx;
-                    }
+                    best_weight = w;
+                    best_probe  = p_idx;
                 }
             }
         }
@@ -227,6 +228,43 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float support = weight_sum + fb_weight_sum * fb_scale;
     float3 irradiance = (irrad_sum + fb_irrad_sum * fb_scale) / max(support, 1e-6f);
     float confidence = saturate(support * 16.0f);
+
+    // Release the probe-selection data before the cache lookup and contact rays.
+    // optional debug visualizations (r.ray_traced_gi_debug)
+    if (debug_mode == 2u)
+    {
+        float adapt_frac = weight_sum > 1e-4f ? saturate(adaptive_used / weight_sum) : 0.0f;
+        float3 col = confidence > 0.05f ? lerp(float3(0.08f, 0.65f, 0.18f), float3(1.0f, 0.20f, 0.05f), adapt_frac) : float3(0.10f, 0.25f, 0.95f);
+        if (best_probe != rt_gi_probe_invalid)
+        {
+            uint2 p_px = rt_gi_unpack_pixel(rt_gi_probes[best_probe].screen_packed);
+            if (all(abs(int2(thread_id.xy) - int2(p_px)) <= 1))
+                col = float3(1.0f, 1.0f, 1.0f);
+        }
+        tex_uav[thread_id.xy] = float4(col, 1.0f);
+        return;
+    }
+    else if (debug_mode == 3u)
+    {
+        float  cache_conf;
+        float  cache_open;
+        float3 cache_direct;
+        float3 cache_bounced = radiance_cache_lookup(pos, sample_n, 0.0f, cache_conf, cache_open, cache_direct);
+        tex_uav[thread_id.xy] = float4(cache_bounced + cache_direct * 0.25f, cache_conf);
+        return;
+    }
+    else if (debug_mode == 4u)
+    {
+        float3 col = float3(0.1f, 0.1f, 0.1f);
+        if (best_probe != rt_gi_probe_invalid)
+        {
+            uint2 origin = rt_gi_probe_atlas_origin(best_probe, atlas_probes_x);
+            // The irradiance tile carries the same sky fraction as the world cache.
+            col = lerp(float3(1.0f, 0.45f, 0.05f), float3(0.15f, 0.45f, 1.0f), tex[origin].a);
+        }
+        tex_uav[thread_id.xy] = float4(col, 1.0f);
+        return;
+    }
 
     if (confidence < 1.0f)
     {
@@ -301,7 +339,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         ao_factor = lerp(1.0f, ao_factor, smoothstep(12.0f, 30.0f, cam_dist));
     bool rt_vis_applied = false;
 #ifdef RAY_TRACING_ENABLED
-    if (debug_mode <= 1u && cam_dist < 30.0f && ((!leaf && rt_gi_tile_size == 16u) || !is_ssao_enabled()))
+    if (debug_mode <= 1u && cam_dist < 30.0f && ((!leaf && pass_uint(pass_rt_gi::phase) == 0u) || !is_ssao_enabled()))
     {
         float3 ref_t, ref_b;
         rt_gi_build_basis(guide_n, ref_t, ref_b);
@@ -352,42 +390,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     if (!rt_vis_applied)
     {
         irradiance *= ao_factor;
-    }
-
-    // optional debug visualizations (r.ray_traced_gi_debug)
-    if (debug_mode == 2u)
-    {
-        float adapt_frac = weight_sum > 1e-4f ? saturate(adaptive_used / weight_sum) : 0.0f;
-        float3 col = confidence > 0.05f ? lerp(float3(0.08f, 0.65f, 0.18f), float3(1.0f, 0.20f, 0.05f), adapt_frac) : float3(0.10f, 0.25f, 0.95f);
-        if (best_probe != rt_gi_probe_invalid)
-        {
-            uint2 p_px = rt_gi_unpack_pixel(rt_gi_probes[best_probe].screen_packed);
-            if (all(abs(int2(thread_id.xy) - int2(p_px)) <= 1))
-                col = float3(1.0f, 1.0f, 1.0f);
-        }
-        tex_uav[thread_id.xy] = float4(col, 1.0f);
-        return;
-    }
-    else if (debug_mode == 3u)
-    {
-        float  cache_conf;
-        float  cache_open;
-        float3 cache_direct;
-        float3 cache_bounced = radiance_cache_lookup(pos, sample_n, 0.0f, cache_conf, cache_open, cache_direct);
-        tex_uav[thread_id.xy] = float4(cache_bounced + cache_direct * 0.25f, cache_conf);
-        return;
-    }
-    else if (debug_mode == 4u)
-    {
-        float3 col = float3(0.1f, 0.1f, 0.1f);
-        if (best_probe != rt_gi_probe_invalid)
-        {
-            uint2 origin = rt_gi_probe_atlas_origin(best_probe, atlas_probes_x);
-            // The irradiance tile carries the same sky fraction as the world cache.
-            col = lerp(float3(1.0f, 0.45f, 0.05f), float3(0.15f, 0.45f, 1.0f), tex[origin].a);
-        }
-        tex_uav[thread_id.xy] = float4(col, 1.0f);
-        return;
     }
 
     tex_uav[thread_id.xy] = validate_output(float4(max(irradiance, 0.0f), confidence));

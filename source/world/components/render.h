@@ -85,23 +85,24 @@ namespace spartan
     {
         // The first cache line contains the culling inputs and outputs.
         math::BoundingBox bounding_box = math::BoundingBox::Unit;
-        math::Vector3 cull_camera_position = math::Vector3::Zero;
+        mutable math::Vector3 cull_camera_position = math::Vector3::Zero;
         float max_distance_render = FLT_MAX;
         float max_distance_shadow = FLT_MAX;
-        float distance_squared = 0.0f;
+        mutable float distance_squared = 0.0f;
         uint32_t flags = RenderFlags::CastsShadows;
-        uint32_t sub_mesh_index = 0;
-        bool is_visible = false;
+        mutable bool is_visible = false;
         bool has_decals = false;
         std::atomic<bool> active{true};
+        std::atomic<bool> static_bounds_current{false};
+        mutable uint64_t visibility_tick = UINT64_MAX;
 
         Entity* entity = nullptr;
         Render* render = nullptr;
         Mesh* mesh = nullptr;
         Material* material = nullptr;
         RenderInstances instances;
-        uint64_t visibility_tick = UINT64_MAX;
         float instance_lod_distance = 0.0f;
+        uint32_t sub_mesh_index = 0;
     };
     static_assert(sizeof(RenderSceneData) == 128, "Keep render scene data within two cache lines");
 
@@ -118,12 +119,14 @@ namespace spartan
         void Save(pugi::xml_node& node) override;
         void Load(pugi::xml_node& node) override;
         void Tick() override;
+        static void TickStaticVisibility(const RenderSceneData& data, Camera* camera, const math::Vector3& camera_position, uint64_t tick);
         // Coalesced across repeated parent/child and simulation-substep updates.
         void InvalidateSpatialBounds();
         void AcknowledgeSpatialBounds() { m_spatial_dirty.store(false, std::memory_order_relaxed); }
         void SetSpatiallyDynamic(bool dynamic)
         {
             m_spatial_dynamic = dynamic;
+            if (dynamic) m_scene->static_bounds_current.store(false, std::memory_order_relaxed);
             // Moving renders tick directly, so they need no dirty-queue traffic.
             m_spatial_dirty.store(dynamic, std::memory_order_relaxed);
         }

@@ -22,6 +22,7 @@ namespace spartan
         static void Initialize();
         static void BeginTireDeformationBatch();
         static void FlushTireDeformationBatch();
+        void PrewarmTireGeometry();
         void* Create() override;
         void Remove() override;
         void Tick(bool playing) override;

@@ -27,6 +27,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../rendering/renderer.h"
 #include "../geometry/mesh.h"
 #include "../input/input.h"
+#include "../profiling/profiler.h"
 #include "../math/ray.h"
 //======================================
 
@@ -176,20 +177,12 @@ namespace spartan::scripting
         };
         WorldTable["GetEntitiesWithTag"] = [](const string& tag, sol::optional<bool> prefix) -> sol::table
         {
+            SP_PROFILE_CPU_START("script_find_tag");
             sol::table result = get_state().create_table();
             size_t index = 1;
-            for (Entity* entity : World::GetEntities())
-            {
-                if (!entity || entity->GetTags().empty()) continue;
-                for (const string& value : entity->GetTags())
-                {
-                    if (prefix.value_or(false) ? value.starts_with(tag) : value == tag)
-                    {
-                        result[index++] = entity;
-                        break;
-                    }
-                }
-            }
+            for (Entity* entity : World::GetEntitiesWithTag(tag, prefix.value_or(false)))
+                result[index++] = entity;
+            SP_PROFILE_CPU_END();
             return result;
         };
         WorldTable["GetEntitiesLights"]         = []() -> sol::table

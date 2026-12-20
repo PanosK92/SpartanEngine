@@ -484,7 +484,10 @@ namespace spartan
         if (Physics* physics = GetEntity()->GetComponent<Physics>(); physics && physics->StreamsCollision())
             World::NotifyCollisionChanged(GetEntity());
         if (!m_spatial_dirty.exchange(true, memory_order_relaxed))
+        {
+            m_scene->static_bounds_current.store(false, memory_order_relaxed);
             World::NotifyRenderBoundsChanged(this);
+        }
     }
 
     void Render::Tick()
@@ -510,37 +513,35 @@ namespace spartan
 
     }
 
-    void Render::UpdateFrustumAndDistanceCulling()
+    static void cull_scene_data(const RenderSceneData& data, Camera* camera, const Vector3& camera_position)
     {
         CountWorldWork(WorldWork::cull_calls);
-        Camera* camera = World::GetCamera();
         if (!camera)
         {
-            m_scene->distance_squared = 0.0f;
-            m_scene->is_visible       = true;
+            data.distance_squared = 0.0f;
+            data.is_visible       = true;
             return;
         }
 
-        const BoundingBox& bounding_box = GetBoundingBox();
+        const BoundingBox& bounding_box = data.bounding_box;
         const Vector3 center  = bounding_box.GetCenter();
         const Vector3 extents = bounding_box.GetExtents();
 
         // a non finite bbox would crash the frustum culler assert, treat it as invisible
         if (center.IsNaN() || extents.IsNaN())
         {
-            SP_LOG_WARNING("non finite bbox on '%s', marking invisible", GetEntity() ? GetEntity()->GetObjectName().c_str() : "?");
-            m_scene->is_visible       = false;
-            m_scene->distance_squared = 0.0f;
+            SP_LOG_WARNING("non finite bbox on '%s', marking invisible", data.entity ? data.entity->GetObjectName().c_str() : "?");
+            data.is_visible       = false;
+            data.distance_squared = 0.0f;
             return;
         }
 
-        const Vector3 camera_position = camera->GetEntity()->GetPosition();
-        const float max_distance = m_scene->max_distance_render;
+        const float max_distance = data.max_distance_render;
         const float max_distance_sq = max_distance * max_distance;
 
-        if (!m_scene->is_visible && m_scene->distance_squared > max_distance_sq)
+        if (!data.is_visible && data.distance_squared > max_distance_sq)
         {
-            const float cam_move_sq = Vector3::DistanceSquared(camera_position, m_scene->cull_camera_position);
+            const float cam_move_sq = Vector3::DistanceSquared(camera_position, data.cull_camera_position);
             if (cam_move_sq < 4.0f)
             {
                 CountWorldWork(WorldWork::cull_cached_skips);
@@ -548,27 +549,46 @@ namespace spartan
             }
         }
         CountWorldWork(WorldWork::cull_tests);
-        m_scene->cull_camera_position = camera_position;
+        data.cull_camera_position = camera_position;
 
         const float radius = max(extents.x, max(extents.y, extents.z)) * 1.7320508f;
         const float reject_distance = max_distance + radius;
         const float center_distance_sq = Vector3::DistanceSquared(camera_position, center);
         if (center_distance_sq > reject_distance * reject_distance)
         {
-            m_scene->is_visible       = false;
-            m_scene->distance_squared = center_distance_sq;
+            data.is_visible       = false;
+            data.distance_squared = center_distance_sq;
             return;
         }
 
         if (!bounding_box.IsInfinite() && !camera->GetFrustum().IsVisible(center, extents))
         {
-            m_scene->is_visible = false;
-            m_scene->distance_squared = center_distance_sq;
+            data.is_visible = false;
+            data.distance_squared = center_distance_sq;
             return;
         }
 
-        m_scene->distance_squared = Vector3::DistanceSquared(camera_position, bounding_box.GetClosestPoint(camera_position));
-        m_scene->is_visible       = m_scene->distance_squared <= max_distance_sq;
+        data.distance_squared = Vector3::DistanceSquared(camera_position, bounding_box.GetClosestPoint(camera_position));
+        data.is_visible       = data.distance_squared <= max_distance_sq;
+    }
+
+    void Render::UpdateFrustumAndDistanceCulling()
+    {
+        Camera* camera = World::GetCamera();
+        cull_scene_data(*m_scene, camera, camera ? camera->GetEntity()->GetPosition() : Vector3::Zero);
+    }
+
+    void Render::TickStaticVisibility(const RenderSceneData& data, Camera* camera, const Vector3& camera_position, uint64_t tick)
+    {
+        // The static bounds check already succeeded. Keep the same per-frame
+        // culling, temporal state and counters without visiting Render or Entity.
+        data.visibility_tick = tick;
+        CountWorldWork(WorldWork::render_tick_calls);
+        CountWorldWork(WorldWork::bounds_checks);
+        const bool was_visible = data.is_visible;
+        cull_scene_data(data, camera, camera_position);
+        CountWorldWork(WorldWork::render_visible, data.is_visible);
+        CountWorldWork(WorldWork::visibility_changes, was_visible != data.is_visible);
     }
 
     void Render::SetMesh(Mesh* mesh, const uint32_t sub_mesh_index)
@@ -1201,7 +1221,13 @@ namespace spartan
         // Parent movement increments descendant revisions; active changes still
         // switch between the entity matrix and the historical identity behavior.
         if (!m_bounding_box_dirty && revision == m_bounds_transform_revision && active == m_bounds_entity_active)
+        {
+            // Only publish a verified, unchanged static box. The next invalidation
+            // clears it on the same transition that queues the spatial refit.
+            if (!m_spatial_dynamic && !m_needs_default_material && !m_spatial_dirty.load(memory_order_relaxed))
+                m_scene->static_bounds_current.store(true, memory_order_relaxed);
             return;
+        }
         const Matrix transform = active ? entity->GetMatrix() : Matrix::Identity;
 
         // refuse to fold a non finite transform into the world bbox, doing so would

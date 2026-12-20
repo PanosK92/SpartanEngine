@@ -33,6 +33,6 @@ globallycoherent RWStructuredBuffer<uint> g_atomic_counter                      
 [[vk::image_format("unknown")]] globallycoherent RWTexture2D<float4> tex_uav_mips[12] : register(u8); // used by FidelityFX SPD
 #endif
 // integer format textures (vrs, etc)
-RWTexture2D<uint> tex_uav_uint : register(u30);
+[[vk::image_format("unknown")]] RWTexture2D<uint> tex_uav_uint : register(u30);
 
 #endif

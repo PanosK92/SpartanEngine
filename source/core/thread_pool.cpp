@@ -37,9 +37,9 @@ namespace spartan
         // queued plus running tasks, flush waits for zero, only incremented under task_mutex
         atomic<uint32_t> pending_count = 0;
         // mirrors tasks.size() so idle workers can poll for work without taking the mutex, only written under task_mutex
-        atomic<uint32_t> queued_count  = 0;
-        atomic<uint32_t> working_count = 0;
+        alignas(64) atomic<uint32_t> queued_count = 0;
         atomic<bool> stopping_flag     = false;
+        alignas(64) atomic<uint32_t> working_count = 0;
 
         thread_local bool is_worker_thread   = false;
         // nested ParallelLoop runs inline, the outer loop already occupies every worker
@@ -55,7 +55,7 @@ namespace spartan
         void push_locked(Task&& task)
         {
             tasks.emplace_back(std::move(task));
-            queued_count.fetch_add(1, memory_order_relaxed);
+            queued_count.store(static_cast<uint32_t>(tasks.size()), memory_order_relaxed);
             pending_count.fetch_add(1, memory_order_relaxed);
         }
 
@@ -107,7 +107,7 @@ namespace spartan
 
                     task = std::move(tasks.front());
                     tasks.pop_front();
-                    queued_count.fetch_sub(1, memory_order_relaxed);
+                    queued_count.store(static_cast<uint32_t>(tasks.size()), memory_order_relaxed);
                 }
 
                 working_count.fetch_add(1, memory_order_relaxed);
@@ -266,8 +266,8 @@ namespace spartan
             function<void(uint32_t, uint32_t)> fn;
             uint32_t work_total  = 0;
             uint32_t chunk_count = 0;
-            atomic<uint32_t> next_chunk = 0;
-            atomic<uint32_t> done_chunk = 0;
+            alignas(64) atomic<uint32_t> next_chunk = 0;
+            alignas(64) atomic<uint32_t> done_chunk = 0;
             mutex failure_mutex;
             exception_ptr failure;
         };
@@ -280,11 +280,16 @@ namespace spartan
         // the caller waits for every claimed chunk, so fn's captures outlive every call
         auto run_chunks = [](LoopState& loop)
         {
+            uint32_t completed = 0;
             while (true)
             {
                 const uint32_t chunk = loop.next_chunk.fetch_add(1, memory_order_relaxed);
                 if (chunk >= loop.chunk_count)
                 {
+                    // Only the caller waits. Publish all this worker's writes once,
+                    // including when another worker has claimed the final chunk.
+                    if (completed && loop.done_chunk.fetch_add(completed, memory_order_acq_rel) + completed == loop.chunk_count)
+                        loop.done_chunk.notify_one();
                     return;
                 }
 
@@ -303,10 +308,7 @@ namespace spartan
                     }
                 }
 
-                if (loop.done_chunk.fetch_add(1, memory_order_acq_rel) + 1 == loop.chunk_count)
-                {
-                    loop.done_chunk.notify_all();
-                }
+                ++completed;
             }
         };
 
@@ -322,14 +324,13 @@ namespace spartan
             lock_guard<mutex> lock(task_mutex);
             if (!stopping)
             {
-                for (uint32_t i = 0; i < helpers; ++i)
+                tasks.insert(tasks.end(), helpers, Task([state, run_chunks]()
                 {
-                    push_locked([state, run_chunks]()
-                    {
-                        depth_scope chunk_depth;
-                        run_chunks(*state);
-                    });
-                }
+                    depth_scope chunk_depth;
+                    run_chunks(*state);
+                }));
+                pending_count.fetch_add(helpers, memory_order_relaxed);
+                queued_count.store(static_cast<uint32_t>(tasks.size()), memory_order_relaxed);
                 queued = true;
             }
         }

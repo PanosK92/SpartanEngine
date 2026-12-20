@@ -44,10 +44,17 @@ namespace spartan
         TConsoleVar<bool> cvar_ray_traced_reflections_checkerboard("r.ray_traced_reflections_checkerboard", true,
             "Trace and shade half the reflection pixels in a checkerboard, nrd reconstructs the rest");
 
+        TConsoleVar<bool> cvar_rt_half_res_checkerboard("r.rt_half_res_checkerboard", false,
+            "Allow the shadow and reflection checkerboard settings to apply at half resolution too");
+
         TConsoleVar<bool> cvar_rt_gi_half_res("r.rt_gi_half_res", false,
             "Halve the GI probe grid on each axis and reuse SSAO for contacts, with full-resolution integration");
 
+        TConsoleVar<float> cvar_rt_gi_probe_spacing("r.rt_gi_probe_spacing", 16.0f,
+            "Screen probe spacing in pixels (16, 20, 24, 28 or 32). Retains per-pixel contact rays and full-resolution integration");
+
         atomic<bool> force_full_rate_reflections{false};
+        atomic<uint32_t> gi_probe_spacing_override{0};
 
         // Secondary hits keep the six brightest shadow casters after the sun.
         // If the entire list fits, trace them directly without sorting per hit.
@@ -93,6 +100,11 @@ namespace spartan
             Renderer_BindingsSrv::reservoir_prev2,
             Renderer_BindingsSrv::reservoir_prev3
         };
+    }
+
+    void Renderer::SetGiProbeSpacingOverride(uint32_t pixels)
+    {
+        gi_probe_spacing_override.store(pixels, memory_order_relaxed);
     }
 
     void Renderer::SetForceFullRateReflections(bool enabled)
@@ -229,12 +241,12 @@ namespace spartan
         pass.Bind(Renderer_BindingsUav::tex4, Renderer_RenderTarget::gbuffer_reflections_emissive);
 
         // nrd fills in the untraced pixels, so checkerboard is only safe when the denoiser shaders are ready.
-        // when reflections already run at half-res (e.g. 4K -> 1080p), trace full-rate to avoid double subsampling.
+        // Keep half-resolution targets at full rate unless the project opts in.
         RHI_Shader* shader_pack   = GetShader(Renderer_Shader::nrd_pack_reflections_c);
         RHI_Shader* shader_unpack = GetShader(Renderer_Shader::nrd_unpack_reflections_c);
         const bool is_half_res    = tex_reflections_position->GetWidth() < static_cast<uint32_t>(GetResolutionRender().x);
         m_pass_state.reflections_checkerboard =
-            !is_half_res &&
+            (!is_half_res || (cvar_rt_half_res_checkerboard.GetValueAs<bool>() && m_pass_state.reflections_denoised)) &&
             !force_full_rate_reflections.load(memory_order_relaxed) &&
             cvar_ray_traced_reflections_checkerboard.GetValueAs<bool>() &&
             shader_pack && shader_pack->IsCompiled() &&
@@ -324,6 +336,7 @@ namespace spartan
     {
         if (
             Window::IsMinimized() ||
+            m_pass_state.skip_rt_trace ||
             !cvar_ray_traced_reflections.GetValueAs<bool>() ||
             IsSecondaryViewActive()
         )
@@ -384,7 +397,9 @@ namespace spartan
         }
         RHI_CommandList::EndMarker();
 
-        // without nrd the raw signal stays as shaded, except that a checkerboard one still has to be spread to every pixel
+        // Restore full sampling on half-resolution targets if reconstruction
+        // is unavailable. Unpack this frame even on a failed dispatch.
+        m_pass_state.reflections_denoised = denoised;
         if (denoised || checkerboard)
         {
             RHI_CommandList::BeginMarker("nrd_unpack");
@@ -533,10 +548,14 @@ namespace spartan
             pass.Set(pass_ray_traced_shadows::light_culling, cvar_rt_light_culling.GetValueAs<bool>());
 
             // the ray generation shader detects checkerboard from a launch narrower than its active rect.
-            // when shadows already run at half-res (e.g. 4K -> 1080p), trace full-rate and skip checkerboard fill.
             RHI_Shader* shader_fill = GetShader(fill_id);
             const bool is_half_res  = tex_shadows->GetWidth() < static_cast<uint32_t>(GetResolutionRender().x);
-            checkerboard            = !is_half_res && cvar_ray_traced_shadows_checkerboard.GetValueAs<bool>() && tex_shadows_local && shader_fill && shader_fill->IsCompiled();
+            // Require a successful SIGMA resolve on this target before also
+            // reducing the sample count. Missing denoisers keep the ray pair.
+            const bool sigma_ready = m_pass_state.sun_history_frame + 1 == GetFrameNumber() &&
+                m_pass_state.sun_history_id == tex_shadows->GetObjectId();
+            checkerboard = (!is_half_res || (cvar_rt_half_res_checkerboard.GetValueAs<bool>() && sigma_ready)) &&
+                cvar_ray_traced_shadows_checkerboard.GetValueAs<bool>() && tex_shadows_local && shader_fill && shader_fill->IsCompiled();
             uint32_t width          = GetScaledDimension(tex_shadows->GetWidth());
             uint32_t height         = GetScaledDimension(tex_shadows->GetHeight());
             pass.TraceRays(checkerboard ? (width + 1) / 2 : width, checkerboard ? (height + 1) / 2 : height);
@@ -554,7 +573,10 @@ namespace spartan
                 // pass keeps the slot table constants from the trace stage and re-pushes them automatically
                 pass.Bind(Renderer_BindingsUav::tex, tex_shadows);
                 pass.Bind(Renderer_BindingsUav::rt_shadows_local, tex_shadows_local);
-                pass.Dispatch(tex_shadows, GetResolutionScale());
+                // Two full rows and two half-rows per four output rows.
+                const uint32_t width  = GetScaledDimension(tex_shadows->GetWidth());
+                const uint32_t height = GetScaledDimension(tex_shadows->GetHeight());
+                pass.Dispatch((width + 7u) / 8u, (((height + 3u) / 4u) * 3u + 7u) / 8u);
             }
             RHI_CommandList::EndMarker();
         }
@@ -837,7 +859,7 @@ namespace spartan
         }
     }
 
-    void Renderer::Pass_RayTracedGI()
+    void Renderer::Pass_RayTracedGI(const std::function<void()>& before_integrate)
     {
         if (Window::IsMinimized() || IsSecondaryViewActive() || m_pass_state.skip_rt_trace)
             return;
@@ -865,7 +887,13 @@ namespace spartan
 
         // Sequencer playback and captures use the full probe grid. Both the probe
         // atlas and the screen-space history must restart when their sampling changes.
-        const uint32_t tile_size = cvar_rt_gi_half_res.GetValue() && !force_full_rate_reflections.load(memory_order_relaxed) ? 32u : 16u;
+        const uint32_t requested = gi_probe_spacing_override.load(memory_order_relaxed);
+        const float spacing = requested ? static_cast<float>(requested) : cvar_rt_gi_probe_spacing.GetValue();
+        const uint32_t full_grid = spacing >= 32.0f ? 32u : spacing >= 28.0f ? 28u :
+                                   spacing >= 24.0f ? 24u : spacing >= 20.0f ? 20u : 16u;
+        const bool full_rate = force_full_rate_reflections.load(memory_order_relaxed);
+        const bool half_res = !full_rate && cvar_rt_gi_half_res.GetValue();
+        const uint32_t tile_size = full_rate ? 16u : (half_res ? 32u : full_grid);
         if (m_pass_state.rt_gi_history.tile_size != tile_size)
         {
             m_pass_state.rt_gi_history.Reset();
@@ -914,7 +942,7 @@ namespace spartan
         // 1a. uniform screen probe placement + adaptive grid reset
         {
             RenderPass pass("rt_gi_probe_place_uniform", shader_place);
-            pass.CommonTextures();
+            pass.CommonTextures(rhi_all_mips, false);
             pass.Bind("rt_gi_probes", buf_probes_curr);
             pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
             pass.Set(pass_rt_gi::tile_size, tile_size);
@@ -928,7 +956,7 @@ namespace spartan
         // 1b. adaptive subdivision probes on depth/normal discontinuities
         {
             RenderPass pass("rt_gi_probe_place_adaptive", shader_place);
-            pass.CommonTextures();
+            pass.CommonTextures(rhi_all_mips, false);
             pass.Bind("rt_gi_probes", buf_probes_curr);
             pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
             pass.Set(pass_rt_gi::tile_size, tile_size);
@@ -942,7 +970,7 @@ namespace spartan
         // 2. Reproject radiance, hit distance and sky/emitter coverage on the same 8x8 directional grid.
         {
             RenderPass pass("rt_gi_probe_trace", shader_trace);
-            pass.CommonTextures();
+            pass.CommonTextures(rhi_all_mips, false);
             pass.Bind(Renderer_BindingsSrv::tlas, tlas);
             pass.Bind(Renderer_BindingsUav::geometry_info, Renderer_Buffer::GeometryInfo);
             pass.Bind("radiance_cache", Renderer_Buffer::RadianceCache);
@@ -976,7 +1004,7 @@ namespace spartan
             for (uint32_t phase = 0u; phase < 4u; phase++)
             {
                 RenderPass pass(filter_names[phase], shader_filter);
-                pass.CommonTextures();
+                pass.CommonTextures(rhi_all_mips, false);
                 pass.Bind("radiance_cache", Renderer_Buffer::RadianceCache);
                 pass.Bind("rt_gi_probes", buf_probes_curr);
                 pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
@@ -991,6 +1019,15 @@ namespace spartan
                 pass.Set(pass_rt_gi::phase, phase);
                 pass.Dispatch(atlas_probes_x, probe_groups_y, 1u);
             }
+        }
+
+        // The bent normal is first consumed by integration. Let the probe
+        // passes run concurrently with the graphics queue's AO work.
+        if (before_integrate)
+        {
+            RHI_CommandList::EndMarker();
+            before_integrate();
+            RHI_CommandList::BeginMarker("ray_traced_gi_resolve");
         }
 
         // 4. full-resolution bilateral screen probe interpolation + per-pixel short-range rt visibility + radiance cache fallback
@@ -1011,6 +1048,9 @@ namespace spartan
             pass.Set(pass_rt_gi::max_adaptive_probes, max_adaptive);
             pass.Set(pass_rt_gi::atlas_probes_x, atlas_probes_x);
             pass.Set(pass_rt_gi::debug_mode, debug_mode);
+            // A wide probe grid still traces fine contacts. Only the explicit
+            // half-resolution mode substitutes screen-space occlusion.
+            pass.Set(pass_rt_gi::phase, half_res ? 1u : 0u);
             pass.Dispatch(tex_raw, Renderer::GetResolutionScale());
         }
 
@@ -1865,7 +1905,8 @@ namespace spartan
         RHI_Texture* tex_extinction = GetRenderTarget(Renderer_RenderTarget::fog_extinction);
         RHI_Texture* tex_transmittance = GetRenderTarget(Renderer_RenderTarget::fog_transmittance);
         RHI_Texture* tex_sky_visibility = GetRenderTarget(Renderer_RenderTarget::fog_sky_visibility);
-        if (!tex_scatter || !tex_history || !tex_integrated || !tex_extinction || !tex_transmittance || !tex_water_source || !tex_water_history || !tex_sky_visibility)
+        RHI_Texture* tex_sky_probe = GetRenderTarget(Renderer_RenderTarget::fog_sky_probe);
+        if (!tex_scatter || !tex_history || !tex_integrated || !tex_extinction || !tex_transmittance || !tex_water_source || !tex_water_history || !tex_sky_visibility || !tex_sky_probe)
         {
             return;
         }
@@ -1917,6 +1958,9 @@ namespace spartan
         {
             RenderPass pass("fog_sky_visibility", shader_sky);
             pass.Bind("tex_fog_sky_visibility_uav", tex_sky_visibility);
+            pass.Bind(Renderer_BindingsUav::tex, tex_sky_probe);
+            pass.Bind(Renderer_BindingsSrv::tex, GetLightingEnvironment());
+            pass.Bind(Renderer_BindingsSrv::tex5, Renderer_RenderTarget::cloud_shadow);
             if (tlas)
             {
                 pass.Bind(Renderer_BindingsSrv::tlas, tlas);
@@ -1938,8 +1982,8 @@ namespace spartan
             pass.Bind("tex_fog_extinction_uav", tex_extinction);
             pass.Bind(Renderer_BindingsUav::tex3d, tex_write);
             pass.Bind(Renderer_BindingsSrv::tex3d, tex_read);
-            pass.Bind(Renderer_BindingsSrv::tex, GetLightingEnvironment());
             pass.Bind(Renderer_BindingsSrv::tex2, Renderer_RenderTarget::shadow_atlas);
+            pass.Bind(Renderer_BindingsSrv::tex4, tex_sky_probe);
             pass.Bind(Renderer_BindingsSrv::tex5, Renderer_RenderTarget::cloud_shadow);
             pass.Bind(Renderer_BindingsUav::volumetric_light_indices, Renderer_Buffer::VolumetricLightIndices);
 

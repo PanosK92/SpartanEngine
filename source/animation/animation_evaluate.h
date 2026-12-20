@@ -10,6 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ==================
 #include "../math/matrix.h"
 #include "../rhi/vertex.h"
+#include <cstddef>
 #include <vector>
 //=============================
 
@@ -18,6 +19,7 @@ namespace spartan
     struct AnimationClip;
     struct Skeleton;
     struct SkeletalMeshBinding;
+    struct SkeletalVertexInfluence;
 
     namespace animation_evaluate
     {
@@ -78,6 +80,25 @@ namespace spartan
             bool m_active = false;
         };
 
+        // Bind vertices and influences are immutable for the lifetime of the
+        // cache. Clear it on recapture or any in-place edit to the binding.
+        struct SkinBindVertex
+        {
+            math::Vector3 position;
+            math::Vector3 normal;
+            math::Vector3 tangent;
+        };
+
+        struct SkinBindSection
+        {
+            uint32_t vertex_input_offset = 0;
+            std::vector<SkinBindVertex> vertices;
+            // Keep this byte separate so the decoded vertex needs no padding.
+            std::vector<uint8_t> influence_counts;
+            const SkeletalVertexInfluence* influences = nullptr;
+            std::size_t bone_limit = 0;
+        };
+
         // skin with skin = global * inverse(bind_global), bind pose is identity
         bool SkinMesh(
             const SkeletalMeshBinding& binding,
@@ -86,7 +107,8 @@ namespace spartan
             const std::vector<RHI_Vertex_PosTexNorTan>& bind_vertices,
             std::vector<RHI_Vertex_PosTexNorTan>& out_vertices,
             std::vector<math::Matrix>& skin_matrices,
-            const std::vector<uint8_t>* active_sections = nullptr
+            const std::vector<uint8_t>* active_sections = nullptr,
+            std::vector<SkinBindSection>* bind_cache = nullptr
         );
     }
 }

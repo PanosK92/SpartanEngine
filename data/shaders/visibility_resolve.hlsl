@@ -334,6 +334,9 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
     }
 
     MaterialParameters material = material_parameters[draw.material_index];
+#if defined(MATERIAL_BIN_ROAD)
+    material.flags &= VIS_ROAD_MATERIAL_FLAGS;
+#endif
     Surface surface;
     surface.flags = material.flags;
     const bool has_wind = surface.has_wind_animation();

@@ -436,6 +436,7 @@ namespace spartan::road_race
             rival->GetRootEntity()->SetTransient(true);
             rival->GetRootEntity()->SetObjectName("race_rival_" + to_string(i));
             rival->PlaceAt(grid, rot);
+            CarPhysics::Get(*rival->GetRootEntity()->GetComponent<Physics>()).PrewarmTireGeometry();
             rival->SetAiDriver(make_unique<AiDriver>(line, entry.driver));
             rival->GetAiDriver()->SetGridWaiting(true);
             race.field.push_back({rival});

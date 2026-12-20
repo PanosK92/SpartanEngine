@@ -12,6 +12,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "buffers.h"
 #include "instance.h"
 #include <array>
+#include <span>
 #include <string>
 //================================
 
@@ -58,6 +59,15 @@ namespace spartan
         // the cpu copy is immediate, the gpu copy is queued and coalesced by the next BuildIfDirty
         // track_motion retains the previous rendered pose for a stable, whole-mesh range
         static void UpdateVertices(const RHI_Vertex_PosTexNorTan* data, uint32_t offset, uint32_t count, bool track_motion = false);
+
+        // Publish a pose in section order. Each range retains its own motion history.
+        struct VertexUpdate
+        {
+            const RHI_Vertex_PosTexNorTan* data;
+            uint32_t offset;
+            uint32_t count;
+        };
+        static void UpdateVertexRanges(std::span<const VertexUpdate> ranges);
 
         // relative offset into the same vertex arena, zero when this frame has no deformation
         static uint32_t GetPreviousVertexOffset(uint32_t offset);
@@ -126,5 +136,6 @@ namespace spartan
 
         // true once vertices [0, vertex_end) and indices [0, index_end) are uploaded, gpu reads past that fault the device
         static bool IsResident(uint32_t vertex_end, uint32_t index_end);
+        static bool HasDeferredMeshUploads();
     };
 }

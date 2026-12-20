@@ -25,7 +25,7 @@ Commercial use requires written permission and negotiated payment terms.
 RWStructuredBuffer<uint> radiance_cache : register(u70);
 
 static const uint  radiance_cache_capacity  = 1u << 19;
-static const uint  radiance_cache_stride    = 6;
+static const uint  radiance_cache_stride    = 2; // tag and age in the search table
 static const uint  radiance_cache_probes    = 8;
 static const uint  radiance_cache_max_age   = 1800;  // frames a cell survives without being written (~18s at 100fps)
 static const uint  radiance_cache_lit_age   = 32;    // one cycle of direct-light feedback from GI probes
@@ -33,6 +33,14 @@ static const uint  radiance_cache_idle_age  = 240;   // frames unwritten before 
 static const float radiance_cache_cell_near = 0.25f; // metres, cell size up to 12.5 m from the camera
 static const float radiance_cache_window    = 63.0f; // moving average length in samples (6-bit packed max = 63)
 static const float radiance_cache_trusted   = 24.0f; // samples before a cell fully replaces the fallback
+
+// Keep the four lighting words of each entry together after the tag table.
+// A miss probes four adjacent tag/age pairs without pulling unrelated lighting.
+// The allocation, hash, probe order and lifetime are unchanged.
+uint radiance_cache_payload(uint base)
+{
+    return 2u * radiance_cache_capacity + 2u * base;
+}
 
 struct RadianceCacheKey
 {
@@ -108,10 +116,33 @@ uint radiance_cache_direct_elapsed(uint blue_stamp)
 
 float3 radiance_cache_read_direct(uint base, out uint elapsed)
 {
-    uint rg = radiance_cache[base + 4u];
-    uint b  = radiance_cache[base + 5u];
+    uint rg = radiance_cache[radiance_cache_payload(base) + 2u];
+    uint b  = radiance_cache[radiance_cache_payload(base) + 3u];
     elapsed = radiance_cache_direct_elapsed(b);
     return elapsed <= radiance_cache_lit_age ? float3(f16tof32(rg), f16tof32(rg >> 16u), f16tof32(b)) : 0.0f;
+}
+
+// Issue the independent checksum reads together. A zero or a stale
+// matching entry still terminates the search at its original position.
+bool radiance_cache_find(RadianceCacheKey key, out uint base)
+{
+    base = 0u;
+    [loop]
+    for (uint i = 0u; i < radiance_cache_probes; i += 4u)
+    {
+        uint4 offsets = ((key.slot + i + uint4(0u, 1u, 2u, 3u)) & (radiance_cache_capacity - 1u)) * radiance_cache_stride;
+        uint4 tags = uint4(radiance_cache[offsets.x], radiance_cache[offsets.y],
+                           radiance_cache[offsets.z], radiance_cache[offsets.w]);
+        uint4 stops = uint4(tags == 0u) | uint4(tags == key.checksum);
+        if (any(stops))
+        {
+            uint first = stops.x ? 0u : (stops.y ? 1u : (stops.z ? 2u : 3u));
+            base = offsets[first];
+            if (tags[first] == 0u) return false;
+            return radiance_cache_fresh(base);
+        }
+    }
+    return false;
 }
 
 // reads one face entry, false when the cell holds nothing fresh for it
@@ -122,29 +153,18 @@ bool radiance_cache_read(RadianceCacheKey key, out float3 bounced, out float con
     sky_openness = 1.0f;
     direct       = 0.0f;
     direct_valid = false;
-    [loop]
-    for (uint i = 0; i < radiance_cache_probes; i++)
-    {
-        uint base   = ((key.slot + i) & (radiance_cache_capacity - 1u)) * radiance_cache_stride;
-        uint stored = radiance_cache[base];
-        if (stored == 0u)
-            break;
-        if (stored == key.checksum)
-        {
-            if (!radiance_cache_fresh(base))
-                break;
-            uint rg      = radiance_cache[base + 2u];
-            uint bn      = radiance_cache[base + 3u];
-            confidence   = saturate(float((bn >> 16u) & 63u) / radiance_cache_trusted);
-            sky_openness = float(bn >> 22u) / 1023.0f;
-            uint elapsed;
-            direct       = radiance_cache_read_direct(base, elapsed);
-            direct_valid = elapsed <= radiance_cache_lit_age;
-            bounced      = float3(f16tof32(rg), f16tof32(rg >> 16u), f16tof32(bn));
-            return true;
-        }
-    }
-    return false;
+    uint base;
+    if (!radiance_cache_find(key, base))
+        return false;
+    uint rg      = radiance_cache[radiance_cache_payload(base) + 0u];
+    uint bn      = radiance_cache[radiance_cache_payload(base) + 1u];
+    confidence   = saturate(float((bn >> 16u) & 63u) / radiance_cache_trusted);
+    sky_openness = float(bn >> 22u) / 1023.0f;
+    uint elapsed;
+    direct       = radiance_cache_read_direct(base, elapsed);
+    direct_valid = elapsed <= radiance_cache_lit_age;
+    bounced      = float3(f16tof32(rg), f16tof32(rg >> 16u), f16tof32(bn));
+    return true;
 }
 
 // reads bounced radiance and confidence only, skipping direct lighting words when callers only need diffuse bounce
@@ -152,25 +172,14 @@ bool radiance_cache_read_bounced(RadianceCacheKey key, out float3 bounced, out f
 {
     bounced    = 0.0f;
     confidence = 0.0f;
-    [loop]
-    for (uint i = 0; i < radiance_cache_probes; i++)
-    {
-        uint base   = ((key.slot + i) & (radiance_cache_capacity - 1u)) * radiance_cache_stride;
-        uint stored = radiance_cache[base];
-        if (stored == 0u)
-            break;
-        if (stored == key.checksum)
-        {
-            if (!radiance_cache_fresh(base))
-                break;
-            uint rg    = radiance_cache[base + 2u];
-            uint bn    = radiance_cache[base + 3u];
-            confidence = saturate(float((bn >> 16u) & 63u) / radiance_cache_trusted);
-            bounced    = float3(f16tof32(rg), f16tof32(rg >> 16u), f16tof32(bn));
-            return true;
-        }
-    }
-    return false;
+    uint base;
+    if (!radiance_cache_find(key, base))
+        return false;
+    uint rg    = radiance_cache[radiance_cache_payload(base) + 0u];
+    uint bn    = radiance_cache[radiance_cache_payload(base) + 1u];
+    confidence = saturate(float((bn >> 16u) & 63u) / radiance_cache_trusted);
+    bounced    = float3(f16tof32(rg), f16tof32(rg >> 16u), f16tof32(bn));
+    return true;
 }
 
 // c1-continuous 2x2 hermite-interpolated bounced-only lookup (4 probes instead of 9, skips direct words)
@@ -303,6 +312,10 @@ float3 radiance_cache_lookup_filtered(float3 position, float3 normal, float3 jit
     float  direct_w    = 0.0f;
     direct_confidence  = 0.0f;
 
+    // Advance along the two tangent axes without dynamic vector writes.
+    int3 origin = axis == 0u ? int3(base_n, base_uv) : axis == 1u ? int3(base_uv.x, base_n, base_uv.y) : int3(base_uv, base_n);
+    int3 step_u = axis == 0u ? int3(0, 1, 0) : int3(1, 0, 0);
+    int3 step_v = axis == 2u ? int3(0, 1, 0) : int3(0, 0, 1);
     [unroll]
     for (int dv = 0; dv <= 1; dv++)
     {
@@ -310,11 +323,7 @@ float3 radiance_cache_lookup_filtered(float3 position, float3 normal, float3 jit
         for (int du = 0; du <= 1; du++)
         {
             float w_bi = (du == 0 ? (1.0f - frac_uv.x) : frac_uv.x) * (dv == 0 ? (1.0f - frac_uv.y) : frac_uv.y);
-            int3  cell;
-            cell[axis] = base_n;
-            cell[ax_u] = base_uv.x + du;
-            cell[ax_v] = base_uv.y + dv;
-
+            int3 cell = origin + du * step_u + dv * step_v;
             RadianceCacheKey key = radiance_cache_cell_key(cell, tag);
 
             float3 b_tap, d_tap;
@@ -465,8 +474,8 @@ void radiance_cache_write_direct(uint base, float3 direct, float count)
         }
     }
     direct = min(direct, FLT_MAX_16U);
-    radiance_cache[base + 4u] = f32tof16(direct.r) | (f32tof16(direct.g) << 16u);
-    radiance_cache[base + 5u] = f32tof16(direct.b) | (buffer_frame.frame << 16u);
+    radiance_cache[radiance_cache_payload(base) + 2u] = f32tof16(direct.r) | (f32tof16(direct.g) << 16u);
+    radiance_cache[radiance_cache_payload(base) + 3u] = f32tof16(direct.b) | (buffer_frame.frame << 16u);
 }
 
 // updates only direct light in an existing fresh cell, preserving clean probe-filtered bounced irradiance
@@ -485,7 +494,7 @@ void radiance_cache_update_direct(float3 position, float3 normal, float3 jitter,
             return;
         if (stored == key.checksum && radiance_cache_fresh(base))
         {
-            float count = float((radiance_cache[base + 3u] >> 16u) & 63u);
+            float count = float((radiance_cache[radiance_cache_payload(base) + 1u] >> 16u) & 63u);
             radiance_cache_write_direct(base, direct, count);
             return;
         }
@@ -501,8 +510,8 @@ void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_op
     uint   age   = buffer_frame.frame - radiance_cache[base + 1u];
     if (!claimed && age <= radiance_cache_age_limit())
     {
-        uint rg = radiance_cache[base + 2u];
-        uint bn = radiance_cache[base + 3u];
+        uint rg = radiance_cache[radiance_cache_payload(base) + 0u];
+        uint bn = radiance_cache[radiance_cache_payload(base) + 1u];
         value   = float3(f16tof32(rg), f16tof32(rg >> 16u), f16tof32(bn));
         count   = float((bn >> 16u) & 63u);
         open    = float(bn >> 22u) / 1023.0f;
@@ -512,12 +521,12 @@ void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_op
     {
         radiance_cache_write_direct(base, direct, count);
     }
-    else if (count == 0.0f || radiance_cache_direct_elapsed(radiance_cache[base + 5u]) > radiance_cache_lit_age)
+    else if (count == 0.0f || radiance_cache_direct_elapsed(radiance_cache[radiance_cache_payload(base) + 3u]) > radiance_cache_lit_age)
     {
         // Frame zero can be fresh at startup or on a 16-bit wrap. Keep
         // uninitialized direct samples just outside the valid window.
-        radiance_cache[base + 4u] = 0u;
-        radiance_cache[base + 5u] = (buffer_frame.frame - radiance_cache_lit_age - 1u) << 16u;
+        radiance_cache[radiance_cache_payload(base) + 2u] = 0u;
+        radiance_cache[radiance_cache_payload(base) + 3u] = (buffer_frame.frame - radiance_cache_lit_age - 1u) << 16u;
     }
 
     radiance = max(radiance, 0.0f);
@@ -543,8 +552,8 @@ void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_op
     value            = min(lerp(value, radiance, weight), FLT_MAX_16U);
     open             = saturate(lerp(open, sky_openness, weight));
 
-    radiance_cache[base + 2u] = f32tof16(value.r) | (f32tof16(value.g) << 16u);
-    radiance_cache[base + 3u] = f32tof16(value.b) | (uint(count) << 16u) | (uint(open * 1023.0f + 0.5f) << 22u);
+    radiance_cache[radiance_cache_payload(base) + 0u] = f32tof16(value.r) | (f32tof16(value.g) << 16u);
+    radiance_cache[radiance_cache_payload(base) + 1u] = f32tof16(value.b) | (uint(count) << 16u) | (uint(open * 1023.0f + 0.5f) << 22u);
     radiance_cache[base + 1u] = buffer_frame.frame;
 }
 

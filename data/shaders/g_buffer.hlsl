@@ -931,6 +931,20 @@ float2 pool_slope(float2 p, float footprint, out float bubbles, out float curvat
     return slope;
 }
 
+// Keep directional detail on baked crowns beyond the nearby shadow casters.
+// Both raster and visibility-buffer draws use the same depth atlas and fade.
+float canopy_sun_shadow(gbuffer_vertex vertex, float3 bitangent, float2 uv_frames, float depth_z, float camera_distance)
+{
+    const float fade_end = 700.0f;
+    [branch] if (camera_distance >= fade_end || buffer_frame.cluster_light_count == 0u)
+        return 0.0f;
+
+    float3 sun = normalize(-light_parameters[0].direction);
+    float3 direction = float3(dot(sun, vertex.tangent), dot(sun, bitangent), dot(sun, vertex.normal));
+    float weight = 1.0f - smoothstep(420.0f, fade_end, camera_distance);
+    return impostor_raymarch_sun_shadow(uv_frames, depth_z, direction, noise_blue(vertex.position.xy)) * weight;
+}
+
 #ifdef VISIBILITY_RESOLVE
 gbuffer evaluate_gbuffer(gbuffer_vertex vertex, bool is_front_face, float3 dpdx_world, float3 dpdy_world, float3 face_normal_in, float3 dndx_normal, float3 dndy_normal)
 {
@@ -963,6 +977,13 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     material.flags          &= ~(VIS_MATERIAL_FULL_FLAGS | VIS_MATERIAL_FLAG_TERRAIN | VIS_MATERIAL_FLAG_HEIGHT);
     material.flake_strength  = 0.0f;
     material.terrain_coating = 0.0f;
+#elif defined(MATERIAL_BIN_ROAD)
+    // These conditions were checked once per meshlet. Keep the same asphalt,
+    // decals, shoulder blend, wetness and motion as the full opaque kernel.
+    material.flags           = (material.flags & VIS_ROAD_MATERIAL_FLAGS) | VIS_ROAD_SURFACE;
+    material.flake_strength  = 0.0f;
+    material.terrain_coating = 0.0f;
+    vertex.draw_flags       &= ~VIS_ROAD_EXCLUDED_DRAW_FLAGS;
 #elif defined(MATERIAL_BIN_TERRAIN)
     // material_resolve_bin routes layerless terrain to the full kernel, so the fallback is dead here.
     material.flags           = (material.flags & ~VIS_MATERIAL_FULL_FLAGS) | VIS_MATERIAL_FLAG_TERRAIN;
@@ -1131,13 +1152,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         );
         normal = normalize(normal_frame.x * vertex.tangent + normal_frame.y * bitangent + normal_frame.z * vertex.normal);
 
-        if (distance < 350.0f)
-        {
-            float3 sun_dir_world = normalize(-light_parameters[0].direction);
-            float3 sun_dir_frame = float3(dot(sun_dir_world, vertex.tangent), dot(sun_dir_world, bitangent), dot(sun_dir_world, vertex.normal));
-            float  shadow_fade   = 1.0f - smoothstep(260.0f, 350.0f, distance);
-            foliage_sun_shadow   = impostor_raymarch_sun_shadow(resolved_uv_frames, depth_z, sun_dir_frame, noise_blue(vertex.position.xy)) * shadow_fade;
-        }
+        foliage_sun_shadow = canopy_sun_shadow(vertex, bitangent, resolved_uv_frames, depth_z, distance);
 
         float4 albedo_sample = impostor_albedo;
         if (material.is_albedo_srgb())
@@ -1343,13 +1358,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         );
         normal = normalize(normal_frame.x * vertex.tangent + normal_frame.y * bitangent + normal_frame.z * vertex.normal);
 
-        if (distance < 350.0f)
-        {
-            float3 sun_dir_world = normalize(-light_parameters[0].direction);
-            float3 sun_dir_frame = float3(dot(sun_dir_world, vertex.tangent), dot(sun_dir_world, bitangent), dot(sun_dir_world, vertex.normal));
-            float  shadow_fade   = 1.0f - smoothstep(260.0f, 350.0f, distance);
-            foliage_sun_shadow   = impostor_raymarch_sun_shadow(resolved_uv_frames, depth_z, sun_dir_frame, noise_blue(vertex.position.xy)) * shadow_fade;
-        }
+        foliage_sun_shadow = canopy_sun_shadow(vertex, bitangent, resolved_uv_frames, depth_z, distance);
 
         surface.flags &= ~((1u << 0) | (1u << 1));
     }

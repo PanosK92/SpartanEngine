@@ -162,26 +162,34 @@ namespace spartan::generated_cache
 
     template<typename... Vectors> std::vector<uint8_t> Encode(const Vectors&... input)
     {
-        std::vector<uint8_t> bytes;
-        bool fits = true;
-        auto append = [&](const auto& values)
+        size_t total = 0;
+        auto measure = [&](const auto& values)
         {
             using T = typename std::decay_t<decltype(values)>::value_type;
             static_assert(std::is_trivially_copyable_v<T>);
+            if (maximum_payload_size - total < sizeof(uint64_t) ||
+                values.size() > (maximum_payload_size - total - sizeof(uint64_t)) / sizeof(T))
+                return false;
+            total += sizeof(uint64_t) + values.size() * sizeof(T);
+            return true;
+        };
+        if (!(measure(input) && ...)) return {};
+
+        // Page edits encode several arrays per refinement. Allocate once so
+        // appending meshlet data never recopies the vertices and indices.
+        std::vector<uint8_t> bytes(total);
+        size_t cursor = 0;
+        auto append = [&](const auto& values)
+        {
             const uint64_t count = values.size();
-            const size_t start = bytes.size();
-            if (!fits || maximum_payload_size - start < sizeof(count) ||
-                count > (maximum_payload_size - start - sizeof(count)) / sizeof(T))
-            {
-                fits = false;
-                return;
-            }
-            bytes.resize(start + sizeof(count) + values.size() * sizeof(T));
-            memcpy(bytes.data() + start, &count, sizeof(count));
-            if (count) memcpy(bytes.data() + start + sizeof(count), values.data(), values.size() * sizeof(T));
+            const size_t size = values.size() * sizeof(typename std::decay_t<decltype(values)>::value_type);
+            memcpy(bytes.data() + cursor, &count, sizeof(count));
+            cursor += sizeof(count);
+            if (size) memcpy(bytes.data() + cursor, values.data(), size);
+            cursor += size;
         };
         (append(input), ...);
-        return fits ? std::move(bytes) : std::vector<uint8_t>{};
+        return bytes;
     }
 
     template<typename... Vectors> void Save(const std::filesystem::path& path, uint64_t key, const Vectors&... input) try

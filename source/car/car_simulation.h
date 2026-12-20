@@ -585,7 +585,8 @@ namespace car
         bool is_sleeping() const { return vehicle_sleeping; }
         void update_parking_hold();
         void update_input(float dt);
-        void precompute_suspension_probes(PxScene* scene, float dt);
+        // Negative selects the whole car. A single-wheel job owns only its own probe results.
+        void precompute_suspension_probes(PxScene* scene, float dt, int wheel_index = -1);
         void invalidate_precomputed_probes();
         void tick(float dt);
         float get_speed_kmh();

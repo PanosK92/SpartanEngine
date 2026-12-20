@@ -245,18 +245,89 @@ namespace spartan
             if (skeleton && binding)
             {
                 if (profile_phases) SP_PROFILE_CPU_START("animation_skin_mesh");
-                job.succeeded = animation_evaluate::SkinMesh(*binding, animator->m_global_matrices,
-                    skeleton->bind_inverse_global_matrices, animator->m_bind_vertices,
-                    animator->m_skinned_vertices, animator->m_skin_matrices,
-                    animator->m_active_sections.empty() ? nullptr : &animator->m_active_sections);
-                if (profile_phases) SP_PROFILE_CPU_END();
+                animator->RestoreSkippedSections(job.mesh.get(), *binding);
+                const auto& active = animator->m_active_sections;
+                auto skin = [&](const vector<uint8_t>& mask)
+                {
+                    return animation_evaluate::SkinMesh(*binding, animator->m_global_matrices,
+                        skeleton->bind_inverse_global_matrices, animator->m_bind_vertices,
+                        animator->m_skinned_vertices, animator->m_skin_matrices,
+                        mask.empty() ? nullptr : &mask, &animator->m_skin_bind_cache);
+                };
+
+                // A garment uses its full submesh range, which may span multiple skin sections.
+                // Require disjoint section writes even if the importer lists them in material order.
+                vector<uint8_t> garments, body;
+                auto split_for_cloth = [&]()
+                {
+                    constexpr uint32_t min_body_vertices = 32768; // amortize the extra worker dispatch
+                    const auto& sections = binding->GetSections();
+                    const auto& cloth = animator->m_cloth_state;
+                    if (order.size() != 1 || ThreadPool::GetThreadCount() < 4 || !animator->m_cloth_enabled ||
+                        cloth.built_mesh != job.mesh.get() || cloth.surfaces.empty() || active.size() != sections.size() ||
+                        animator->m_bind_vertices.size() < min_body_vertices)
+                        return false;
+
+                    garments.resize(active.size());
+                    body.resize(active.size());
+                    uint64_t max_end = 0, body_vertices = 0, garment_vertices = 0;
+                    for (size_t s = 0; s < active.size(); ++s)
+                    {
+                        const auto& section = sections[s];
+                        if (!active[s] || !section.vertex_count) continue;
+                        const uint64_t first = section.vertex_input_offset;
+                        const uint64_t end = first + section.vertex_count;
+                        if (!section.IsValid() || end > animator->m_bind_vertices.size()) return false;
+                        if (first < max_end)
+                        {
+                            // Avoid quadratic checks on large, unordered imports.
+                            if (active.size() > 64) return false;
+                            for (size_t i = 0; i < s; ++i)
+                            {
+                                if (!active[i] || !sections[i].vertex_count) continue;
+                                const uint64_t other = sections[i].vertex_input_offset;
+                                if (other < end && first < other + sections[i].vertex_count) return false;
+                            }
+                        }
+                        max_end = max(max_end, end);
+                        const bool garment = any_of(cloth.surfaces.begin(), cloth.surfaces.end(), [&](const ClothSurface& surface)
+                        {
+                            return surface.vertex_offset < end && first < static_cast<uint64_t>(surface.vertex_offset) + surface.vertex_count;
+                        });
+                        (garment ? garments : body)[s] = 1;
+                        (garment ? garment_vertices : body_vertices) += section.vertex_count;
+                    }
+                    return garment_vertices && body_vertices >= min_body_vertices;
+                };
+
+                const bool overlap = split_for_cloth();
+                job.succeeded = skin(overlap ? garments : active);
                 if (job.succeeded)
                 {
-                    if (profile_phases) SP_PROFILE_CPU_START("animation_cloth");
-                    animator->StepSkinnedCloth(job.mesh.get(), *skeleton, animator->m_cloth_dt);
-                    animator->StepProceduralEyes(job.mesh.get(), *skeleton, animator->m_cloth_dt);
-                    if (profile_phases) SP_PROFILE_CPU_END();
+                    auto simulate_cloth = [animator, mesh = job.mesh.get(), rig = skeleton.get()]()
+                    {
+                        animator->StepSkinnedCloth(mesh, *rig, animator->m_cloth_dt);
+                    };
+                    future<void> cloth_task;
+                    if (overlap)
+                    {
+                        // The first pass sized the entire output. Only the body pass touches
+                        // palette/cache storage, and its vertex writes are disjoint from cloth.
+                        cloth_task = ThreadPool::AddTask(simulate_cloth);
+                        try { job.succeeded = skin(body); }
+                        catch (...) { cloth_task.wait(); throw; }
+                    }
+                    if (profile_phases)
+                    {
+                        SP_PROFILE_CPU_END();
+                        SP_PROFILE_CPU_START("animation_cloth");
+                    }
+                    if (cloth_task.valid()) cloth_task.get();
+                    else simulate_cloth();
+                    if (job.succeeded)
+                        animator->StepProceduralEyes(job.mesh.get(), *skeleton, animator->m_cloth_dt);
                 }
+                if (profile_phases) SP_PROFILE_CPU_END();
             }
         };
         // A nested ParallelLoop runs inline. With only a few characters due,
@@ -283,39 +354,73 @@ namespace spartan
             if (!job.succeeded) continue;
             Animator* animator = job.animator;
             animator->m_skin_published = true;
-            // Keep both allocations: the old mesh storage becomes next frame's
-            // skinning destination, removing one full-mesh copy from the main thread.
-            job.mesh->GetVertices().swap(animator->m_skinned_vertices);
-            const auto& vertices = job.mesh->GetVertices();
-            const uint32_t base_offset = job.mesh->GetGlobalVertexOffset();
-            const SkeletalMeshBinding* binding = job.mesh->GetSkeletalMeshBinding();
-            if (binding && !binding->GetSections().empty() && animator->m_active_sections.size() == binding->GetSections().size())
-            {
-                const auto& sections = binding->GetSections();
-                for (size_t s = 0; s < sections.size(); ++s)
-                {
-                    if (!animator->m_active_sections[s])
-                    {
-                        continue;
-                    }
-                    const SkeletalMeshSection& section = sections[s];
-                    if (section.vertex_count == 0 || section.vertex_input_offset + section.vertex_count > vertices.size())
-                    {
-                        continue;
-                    }
-                    GeometryBuffer::UpdateVertices(vertices.data() + section.vertex_input_offset, base_offset + section.vertex_input_offset, section.vertex_count, true);
-                }
-            }
-            else
-            {
-                GeometryBuffer::UpdateVertices(vertices.data(), base_offset, static_cast<uint32_t>(vertices.size()), true);
-            }
-            animator->MarkBlasNeedsRefit(job.mesh.get());
-            if (!animator->m_late_placement)
-                animator->FinalizePlacement();
+            animator->PublishSkinnedVertices(job.mesh.get());
         }
         skinning_jobs.clear();
         SP_PROFILE_CPU_END();
+    }
+
+    void Animator::RestoreSkippedSections(Mesh* mesh, const SkeletalMeshBinding& binding)
+    {
+        // Swapping leaves the previous pose in scratch. Copy a section just once
+        // when it stops updating, so both buffers agree while it stays inactive.
+        if (m_last_skinned_sections.empty()) return;
+        const auto& sections = binding.GetSections();
+        if (m_last_skinned_mesh == mesh && m_active_sections.size() == sections.size() &&
+            m_active_sections == m_last_skinned_sections) return;
+        const auto& published = mesh->GetVertices();
+        if (m_last_skinned_mesh != mesh || m_last_skinned_sections.size() != sections.size() ||
+            m_active_sections.size() != sections.size() || m_skinned_vertices.size() != published.size())
+        {
+            m_skinned_vertices = published;
+            return;
+        }
+        for (size_t s = 0; s < sections.size(); ++s)
+        {
+            const auto& section = sections[s];
+            if (!m_last_skinned_sections[s] || (m_active_sections[s] && section.IsValid())) continue;
+            const size_t first = section.vertex_input_offset;
+            if (!section.vertex_count || first + section.vertex_count > published.size()) continue;
+            copy_n(published.data() + first, section.vertex_count, m_skinned_vertices.data() + first);
+        }
+    }
+
+    void Animator::PublishSkinnedVertices(Mesh* mesh)
+    {
+        auto& vertices = mesh->GetVertices();
+        vertices.swap(m_skinned_vertices);
+        const uint32_t base_offset = mesh->GetGlobalVertexOffset();
+        const auto* binding = mesh->GetSkeletalMeshBinding();
+        m_last_skinned_mesh = mesh;
+        if (binding && !binding->GetSections().empty() && m_active_sections.size() == binding->GetSections().size())
+        {
+            const auto& sections = binding->GetSections();
+            m_last_skinned_sections = m_active_sections;
+            array<GeometryBuffer::VertexUpdate, 64> updates;
+            size_t count = 0;
+            for (size_t s = 0; s < sections.size(); ++s)
+            {
+                if (!m_active_sections[s]) continue;
+                const auto& section = sections[s];
+                const size_t first = section.vertex_input_offset;
+                if (!section.vertex_count || first + section.vertex_count > vertices.size()) continue;
+                updates[count++] = {vertices.data() + first, base_offset + section.vertex_input_offset, section.vertex_count};
+                if (count == updates.size())
+                {
+                    GeometryBuffer::UpdateVertexRanges(updates);
+                    count = 0;
+                }
+            }
+            if (count) GeometryBuffer::UpdateVertexRanges({updates.data(), count});
+        }
+        else
+        {
+            m_last_skinned_sections.assign(binding ? binding->GetSections().size() : 0, 1u);
+            GeometryBuffer::UpdateVertices(vertices.data(), base_offset, static_cast<uint32_t>(vertices.size()), true);
+        }
+        MarkBlasNeedsRefit(mesh);
+        if (!m_late_placement)
+            FinalizePlacement();
     }
 
     void Animator::Remove()
@@ -336,12 +441,12 @@ namespace spartan
         m_mesh = nullptr;
         m_skin_published = false;
         m_last_skinned_mesh = nullptr;
-        m_last_skinned_global_matrices.clear();
         m_last_excluded_global_matrices.clear();
         m_last_skinned_sections.clear();
         m_skin_render_ids.clear();
         m_skin_renders_mesh = nullptr;
         m_bind_vertices.clear();
+        m_skin_bind_cache.clear();
         m_skinned_vertices.clear();
         m_anim_pose.clear();
         m_anim_pose_previous.clear();
@@ -2315,6 +2420,7 @@ namespace spartan
 
     void Animator::CaptureBindPose()
     {
+        m_skin_bind_cache.clear();
         Mesh* mesh = ResolveMesh();
         if (!mesh)
         {
@@ -2324,6 +2430,7 @@ namespace spartan
 
         m_bind_vertices = mesh->GetVertices();
         m_skinned_vertices = m_bind_vertices;
+        m_last_skinned_sections.clear();
         m_bind_captured = !m_bind_vertices.empty();
 
         if (mesh->GetSkeleton())
@@ -2748,9 +2855,6 @@ namespace spartan
             }
         }
 
-        m_last_skinned_mesh            = mesh;
-        m_last_skinned_global_matrices = m_global_matrices;
-        m_last_skinned_sections        = m_active_sections;
         if (m_active_sections.size() == sections.size())
         {
             for (size_t s = 0; s < sections.size(); ++s)
@@ -2790,6 +2894,7 @@ namespace spartan
             return;
         }
         SP_PROFILE_CPU_START("animation_skin");
+        RestoreSkippedSections(mesh, *binding);
         if (animation_evaluate::SkinMesh(
             *binding,
             m_global_matrices,
@@ -2797,43 +2902,13 @@ namespace spartan
             m_bind_vertices,
             m_skinned_vertices,
             m_skin_matrices,
-            m_active_sections.empty() ? nullptr : &m_active_sections))
+            m_active_sections.empty() ? nullptr : &m_active_sections, &m_skin_bind_cache))
         {
             StepSkinnedCloth(mesh, skeleton, m_cloth_dt);
             StepProceduralEyes(mesh, skeleton, m_cloth_dt);
             SP_PROFILE_CPU_END();
             SP_PROFILE_CPU_START("animation_upload");
-            mesh->GetVertices() = m_skinned_vertices;
-            const uint32_t base_offset = mesh->GetGlobalVertexOffset();
-            if (!binding->GetSections().empty() && m_active_sections.size() == binding->GetSections().size())
-            {
-                const auto& sections = binding->GetSections();
-                for (size_t s = 0; s < sections.size(); ++s)
-                {
-                    if (!m_active_sections[s])
-                    {
-                        continue;
-                    }
-                    const SkeletalMeshSection& section = sections[s];
-                    if (section.vertex_count == 0 || section.vertex_input_offset + section.vertex_count > m_skinned_vertices.size())
-                    {
-                        continue;
-                    }
-                    GeometryBuffer::UpdateVertices(m_skinned_vertices.data() + section.vertex_input_offset, base_offset + section.vertex_input_offset, section.vertex_count, true);
-                }
-            }
-            else
-            {
-                GeometryBuffer::UpdateVertices(
-                    m_skinned_vertices.data(),
-                    base_offset,
-                    static_cast<uint32_t>(m_skinned_vertices.size()), true
-                );
-            }
-
-            MarkBlasNeedsRefit(mesh);
-            if (!m_late_placement)
-                FinalizePlacement();
+            PublishSkinnedVertices(mesh);
         }
         SP_PROFILE_CPU_END();
     }
@@ -3113,6 +3188,7 @@ namespace spartan
                     continue;
                 }
 
+                surf.free_particles.push_back(p);
                 if (surf.shirt)
                 {
                     surf.max_distance[p] = 0.009f + 0.016f * h_from_top;
@@ -3158,6 +3234,40 @@ namespace spartan
                 }
             }
 
+            // Interleave independent edges so the CPU can overlap the solver's
+            // square roots and divides. Each movable particle sees its edges in
+            // the original order. Pinned endpoints are read-only throughout.
+            auto interleave = [&](vector<ClothConstraint>& edges)
+            {
+                if (edges.empty()) return;
+                vector<uint32_t> next(p_cnt, 0);
+                vector<uint32_t> level(edges.size());
+                vector<size_t> starts;
+                for (size_t i = 0; i < edges.size(); ++i)
+                {
+                    const auto& edge = edges[i];
+                    const uint32_t step = max(next[edge.a], next[edge.b]);
+                    if (surf.inv_mass[edge.a] > 0.0f) next[edge.a] = step + 1;
+                    if (surf.inv_mass[edge.b] > 0.0f) next[edge.b] = step + 1;
+                    level[i] = step;
+                    if (step == starts.size()) starts.push_back(0);
+                    ++starts[step];
+                }
+                size_t offset = 0;
+                for (size_t& start : starts)
+                {
+                    const size_t count = start;
+                    start = offset;
+                    offset += count;
+                }
+                vector<ClothConstraint> ordered(edges.size());
+                for (size_t i = 0; i < edges.size(); ++i)
+                    ordered[starts[level[i]]++] = edges[i];
+                edges.swap(ordered);
+            };
+            interleave(surf.stretch_constraints);
+            interleave(surf.bend_constraints);
+
             // A compact cubic kernel reaches zero with zero slope. Store its derivatives in the
             // bind tangent plane, so shading follows the moving folds without welding UV seams.
             const float inv_r2 = 1.0f / (4.0f * cell_size * cell_size);
@@ -3201,15 +3311,21 @@ namespace spartan
                 const uint32_t end = static_cast<uint32_t>(surf.influences.size());
                 const float du = (mobility(p + u * 0.001f) - mobility(p - u * 0.001f)) * 500.0f;
                 const float dv = (mobility(p + w * 0.001f) - mobility(p - w * 0.001f)) * 500.0f;
+                // Pinned particles contribute to the normalization above, but
+                // their displacement and slope contributions are always zero.
+                uint32_t kept = first;
                 for (uint32_t i = first; i < end; ++i)
                 {
-                    ClothInfluence& inf = surf.influences[i];
+                    ClothInfluence inf = surf.influences[i];
+                    if (surf.inv_mass[inf.particle] == 0.0f) continue;
                     const float normalized = inf.weight / sum;
                     inf.du = (inf.du - normalized * sum_u) * drape / sum + normalized * du;
                     inf.dv = (inf.dv - normalized * sum_v) * drape / sum + normalized * dv;
                     inf.weight = normalized * drape;
+                    surf.influences[kept++] = inf;
                 }
-                surf.vertex_bindings.push_back({ v_off + v, first, end });
+                surf.influences.resize(kept);
+                surf.vertex_bindings.push_back({ v_off + v, first, kept });
             }
 
             m_cloth_state.surfaces.push_back(move(surf));
@@ -3296,13 +3412,19 @@ namespace spartan
         {
             Vector3 a;
             Vector3 ab;
-            Vector3 aabb_min;
-            Vector3 aabb_max;
+            __m128 aabb_min;
+            __m128 aabb_max;
             float inv_ab_len_sq;
             float radius;
             float radius_sq;
         };
         LiveCapsule live_capsules[12];
+        struct LimbGuard
+        {
+            __m128 min_local, max_local;
+            float radius, reach_sq;
+        };
+        LimbGuard limb_guards[12];
         uint32_t capsule_count = 0;
         for (const ClothCapsuleSpec& spec : m_cloth_state.capsules)
         {
@@ -3323,12 +3445,22 @@ namespace spartan
             const Vector3 ab = b - a;
             const float ab_len_sq = ab.LengthSquared();
             const Vector3 r_vec(spec.radius, spec.radius, spec.radius);
+            // The shirt fades back to skinning over 4 cm outside the limb guard.
+            // Bound the full fade in capsule-local space, including both end caps.
+            const float guard = max(spec.radius + 0.045f, 0.105f);
+            const float reach = guard + 0.04f;
+            limb_guards[capsule_count] =
+            {
+                _mm_sub_ps(_mm_min_ps(_mm_setzero_ps(), ab.Simd()), _mm_set1_ps(reach)),
+                _mm_add_ps(_mm_max_ps(_mm_setzero_ps(), ab.Simd()), _mm_set1_ps(reach)),
+                guard, reach * reach
+            };
             live_capsules[capsule_count++] =
             {
                 a,
                 ab,
-                Vector3(min(a.x, b.x), min(a.y, b.y), min(a.z, b.z)) - r_vec,
-                Vector3(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z)) + r_vec,
+                (Vector3(min(a.x, b.x), min(a.y, b.y), min(a.z, b.z)) - r_vec).Simd(),
+                (Vector3(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z)) + r_vec).Simd(),
                 ab_len_sq > 1e-6f ? (1.0f / ab_len_sq) : 0.0f,
                 spec.radius,
                 spec.radius * spec.radius
@@ -3379,7 +3511,17 @@ namespace spartan
             {
                 const RHI_Vertex_PosTexNorTan& sv = m_skinned_vertices[surf.vertex_offset + surf.particle_rep_vertex[p]];
                 surf.skinned_positions[p] = Vector3(sv.pos[0], sv.pos[1], sv.pos[2]);
-                surf.skinned_normals[p]   = sv.get_normal();
+                // Constraints never move pinned nodes. Set their targets once
+                // per pose and leave them out of integration and collision scans.
+                if (surf.inv_mass[p] <= 0.0f)
+                {
+                    surf.positions[p] = surf.skinned_positions[p];
+                    surf.prev_positions[p] = surf.skinned_positions[p];
+                }
+                else
+                {
+                    surf.skinned_normals[p] = sv.get_normal();
+                }
             }
 
             // Precompute live posed constraint lengths once per frame instead of recomputing per substep*iteration
@@ -3409,12 +3551,8 @@ namespace spartan
             else if (use_carry)
             {
                 // Carry simulated cloth smoothly across world rotation/translation for genuine inertial swing
-                for (uint32_t p = 0; p < p_cnt; ++p)
+                for (uint32_t p : surf.free_particles)
                 {
-                    if (surf.inv_mass[p] <= 0.0f)
-                    {
-                        continue;
-                    }
                     const Vector3 carried_pos  = surf.positions[p] * frame_carry;
                     const Vector3 carried_prev = surf.prev_positions[p] * frame_carry;
                     const float carry = (surf.shirt ? 0.16f : 0.65f) * m_cloth_exposure;
@@ -3432,18 +3570,45 @@ namespace spartan
             const float alpha_stretch = 0.00025f / sub_dt2;
             const float alpha_bend    = 0.0035f / sub_dt2;
 
+            // The interleaved order preserves every dependency. Apply both
+            // corrections immediately, with the original direction and weights.
+            auto solve_constraints = [&](const vector<ClothConstraint>& constraints, const vector<float>& lengths, float alpha)
+            {
+                for (size_t i = 0; i < constraints.size(); ++i)
+                {
+                    const uint32_t a = constraints[i].a;
+                    const uint32_t b = constraints[i].b;
+                    const float posed = lengths[i];
+                    const float wa = surf.inv_mass[a];
+                    const float wb = surf.inv_mass[b];
+                    const float w_sum = wa + wb;
+                    if (w_sum <= 0.0f || posed < 1e-5f)
+                        continue;
+
+                    const Vector3 diff = surf.positions[b] - surf.positions[a];
+                    const float dist = diff.Length();
+                    if (dist < 1e-6f)
+                        continue;
+
+                    // Divide xyz for the direction and w for the correction
+                    // in one instruction, without approximating either quotient.
+                    const __m128 numer = _mm_insert_ps(diff.Simd(), _mm_set_ss(dist - posed), 0x30);
+                    const __m128 denom = _mm_insert_ps(_mm_set1_ps(dist), _mm_set_ss(w_sum + alpha), 0x30);
+                    const __m128 result = _mm_div_ps(numer, denom);
+                    const Vector3 dir(result);
+                    const float corr = _mm_cvtss_f32(simd::splat<3>(result));
+                    if (wa > 0.0f)
+                        surf.positions[a] += dir * (corr * wa);
+                    if (wb > 0.0f)
+                        surf.positions[b] -= dir * (corr * wb);
+                }
+            };
+
             for (int step = 0; step < substeps; ++step)
             {
                 // 1. Predict particle positions under gravity, inertia and wind.
-                for (uint32_t p = 0; p < p_cnt; ++p)
+                for (uint32_t p : surf.free_particles)
                 {
-                    if (surf.inv_mass[p] <= 0.0f)
-                    {
-                        surf.positions[p]      = surf.skinned_positions[p];
-                        surf.prev_positions[p] = surf.skinned_positions[p];
-                        continue;
-                    }
-
                     const Vector3 cur = surf.positions[p];
                     Vector3 vel = (cur - surf.prev_positions[p]) * damping;
                     surf.prev_positions[p] = cur;
@@ -3485,97 +3650,23 @@ namespace spartan
                     surf.positions[p] = next_pos;
                 }
 
-                // 2. XPBD constraint & collision solver iterations (pose-relative rest lengths prevent T-pose -> idle buckling!)
+                // 2. Pose-relative XPBD stretch and bend, followed by body contacts.
                 for (int iter = 0; iter < iterations; ++iter)
                 {
-                    // Structural stretch constraints using live posed edge length (eliminates T-pose armpit crumpling)
-                    const size_t stretch_count = surf.stretch_constraints.size();
-                    for (size_t ci = 0; ci < stretch_count; ++ci)
-                    {
-                        const ClothConstraint& c = surf.stretch_constraints[ci];
-                        const float wa = surf.inv_mass[c.a];
-                        const float wb = surf.inv_mass[c.b];
-                        const float w_sum = wa + wb;
-                        if (w_sum <= 0.0f)
-                        {
-                            continue;
-                        }
-                        const float posed_len = surf.posed_stretch_lengths[ci];
-                        if (posed_len < 1e-5f)
-                        {
-                            continue;
-                        }
-                        Vector3 diff = surf.positions[c.b] - surf.positions[c.a];
-                        const float dist = diff.Length();
-                        if (dist < 1e-6f)
-                        {
-                            continue;
-                        }
-                        const float corr = (dist - posed_len) / (w_sum + alpha_stretch);
-                        const Vector3 dir = diff / dist;
-                        if (wa > 0.0f)
-                        {
-                            surf.positions[c.a] += dir * (corr * wa);
-                        }
-                        if (wb > 0.0f)
-                        {
-                            surf.positions[c.b] -= dir * (corr * wb);
-                        }
-                    }
-
-                    // Bending constraints (broad, silky cotton jersey folds without micro-kinks)
-                    const size_t bend_count = surf.bend_constraints.size();
-                    for (size_t ci = 0; ci < bend_count; ++ci)
-                    {
-                        const ClothConstraint& c = surf.bend_constraints[ci];
-                        const float wa = surf.inv_mass[c.a];
-                        const float wb = surf.inv_mass[c.b];
-                        const float w_sum = wa + wb;
-                        if (w_sum <= 0.0f)
-                        {
-                            continue;
-                        }
-                        const float posed_bend = surf.posed_bend_lengths[ci];
-                        if (posed_bend < 1e-5f)
-                        {
-                            continue;
-                        }
-                        Vector3 diff = surf.positions[c.b] - surf.positions[c.a];
-                        const float dist = diff.Length();
-                        if (dist < 1e-6f)
-                        {
-                            continue;
-                        }
-                        const float corr = (dist - posed_bend) / (w_sum + alpha_bend);
-                        const Vector3 dir = diff / dist;
-                        if (wa > 0.0f)
-                        {
-                            surf.positions[c.a] += dir * (corr * wa);
-                        }
-                        if (wb > 0.0f)
-                        {
-                            surf.positions[c.b] -= dir * (corr * wb);
-                        }
-                    }
+                    solve_constraints(surf.stretch_constraints, surf.posed_stretch_lengths, alpha_stretch);
+                    solve_constraints(surf.bend_constraints, surf.posed_bend_lengths, alpha_bend);
 
                     // Body capsule collisions + skinned backstop + max-distance tether
-                    for (uint32_t p = 0; p < p_cnt; ++p)
+                    for (uint32_t p : surf.free_particles)
                     {
-                        if (surf.inv_mass[p] <= 0.0f)
-                        {
-                            surf.positions[p] = surf.skinned_positions[p];
-                            continue;
-                        }
-
                         Vector3 pos = surf.positions[p];
 
                         // Skeleton body capsules
                         for (uint32_t ci = 0; ci < capsule_count; ++ci)
                         {
                             const LiveCapsule& cap = live_capsules[ci];
-                            if (pos.x < cap.aabb_min.x || pos.x > cap.aabb_max.x ||
-                                pos.y < cap.aabb_min.y || pos.y > cap.aabb_max.y ||
-                                pos.z < cap.aabb_min.z || pos.z > cap.aabb_max.z)
+                            const __m128 point = pos.Simd();
+                            if (_mm_movemask_ps(_mm_or_ps(_mm_cmplt_ps(point, cap.aabb_min), _mm_cmpgt_ps(point, cap.aabb_max))))
                             {
                                 continue;
                             }
@@ -3615,12 +3706,15 @@ namespace spartan
             }
 
             // 3. Transfer the displacement and its slope to the skinned garment.
-            for (uint32_t p = 0; p < p_cnt; ++p)
+            for (uint32_t p : surf.free_particles)
             {
                 surf.displacements[p] = surf.positions[p] - surf.skinned_positions[p];
             }
 
-            for (const ClothVertexBinding& bind : surf.vertex_bindings)
+            // ResolveSkinnedCloth emits at most one binding per vertex. The
+            // solver is finished, so each transfer reads the same displacements
+            // and writes an independent vertex. Keep surfaces in their original order.
+            auto transfer_vertex = [&](const ClothVertexBinding& bind)
             {
                 auto& dst = m_skinned_vertices[bind.vertex];
                 float freedom = 1.0f;
@@ -3628,37 +3722,43 @@ namespace spartan
                 {
                     // Return to skinning near passing limbs so the fabric doesn't catch
                     // on a hand swinging back or a knee lifting into a seat.
-                    const Vector3 pos(dst.pos[0], dst.pos[1], dst.pos[2]);
+                    const __m128 pos = simd::load3(dst.pos);
                     for (uint32_t i = m_cloth_state.torso_capsules; i < capsule_count; ++i)
                     {
                         const LiveCapsule& cap = live_capsules[i];
-                        const Vector3 local = pos - cap.a;
-                        const float along = clamp(Vector3::Dot(local, cap.ab) * cap.inv_ab_len_sq, 0.0f, 1.0f);
-                        const float d2 = (local - cap.ab * along).LengthSquared();
-                        // Include room for a triangle spanning the transition.
-                        const float guard = max(cap.radius + 0.045f, 0.105f);
-                        if (d2 < (guard + 0.04f) * (guard + 0.04f))
+                        const LimbGuard& guard = limb_guards[i];
+                        const __m128 local = _mm_sub_ps(pos, cap.a.Simd());
+                        if (_mm_movemask_ps(_mm_or_ps(_mm_cmplt_ps(local, guard.min_local), _mm_cmpgt_ps(local, guard.max_local))))
+                            continue;
+                        const __m128 ab = cap.ab.Simd();
+                        const float along = clamp(simd::dot3(local, ab) * cap.inv_ab_len_sq, 0.0f, 1.0f);
+                        const __m128 delta = _mm_sub_ps(local, _mm_mul_ps(ab, _mm_set1_ps(along)));
+                        const float d2 = simd::dot3(delta, delta);
+                        if (d2 < guard.reach_sq)
                         {
-                            const float t = max(0.0f, (sqrtf(d2) - guard) / 0.04f);
+                            const float t = max(0.0f, (sqrtf(d2) - guard.radius) / 0.04f);
+                            if (t == 0.0f)
+                                return;
                             freedom = min(freedom, t * t * (3.0f - 2.0f * t));
                         }
                     }
                     if (freedom <= 0.0f)
                     {
-                        continue;
+                        return;
                     }
                 }
 
-                Vector3 disp = Vector3::Zero, du = Vector3::Zero, dv = Vector3::Zero;
+                __m128 offset = _mm_setzero_ps(), slope_u = offset, slope_v = offset;
                 for (uint32_t i = bind.first; i < bind.end; ++i)
                 {
                     const ClothInfluence& inf = surf.influences[i];
-                    const Vector3& delta = surf.displacements[inf.particle];
-                    disp += delta * inf.weight;
-                    du += delta * inf.du;
-                    dv += delta * inf.dv;
+                    const __m128 delta = surf.displacements[inf.particle].Simd();
+                    offset = _mm_add_ps(offset, _mm_mul_ps(delta, _mm_set1_ps(inf.weight)));
+                    slope_u = _mm_add_ps(slope_u, _mm_mul_ps(delta, _mm_set1_ps(inf.du)));
+                    slope_v = _mm_add_ps(slope_v, _mm_mul_ps(delta, _mm_set1_ps(inf.dv)));
                 }
 
+                const Vector3 disp(offset), du(slope_u), dv(slope_v);
                 const Vector3 n = dst.get_normal();
                 const Vector3 u = dst.get_tangent();
                 const Vector3 v = Vector3::Cross(n, u);
@@ -3672,7 +3772,17 @@ namespace spartan
                 dst.pos[0] += disp.x * freedom;
                 dst.pos[1] += disp.y * freedom;
                 dst.pos[2] += disp.z * freedom;
-            }
+            };
+            auto transfer = [&](uint32_t first, uint32_t last)
+            {
+                for (uint32_t i = first; i < last; ++i)
+                    transfer_vertex(surf.vertex_bindings[i]);
+            };
+            const uint32_t count = static_cast<uint32_t>(surf.vertex_bindings.size());
+            if (count >= 1024)
+                ThreadPool::ParallelLoop(move(transfer), count);
+            else
+                transfer(0, count);
         }
     }
 
@@ -4930,8 +5040,7 @@ namespace spartan
         attachment.m30 = origin.x;
         attachment.m31 = origin.y;
         attachment.m32 = origin.z;
-        // The batch swaps the published pose into the mesh, leaving the previous
-        // pose in m_skinned_vertices. Immediate skinning copies into the same mesh.
+        // Both skinning paths swap the published pose into the mesh.
         m_strand_hair.AttachFacialHair(m_mesh->GetVertices(), attachment);
         m_strand_hair.StepAndUpload(head_world, m_cloth_dt, brow_pose);
     }

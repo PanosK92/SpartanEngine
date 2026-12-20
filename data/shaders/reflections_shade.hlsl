@@ -206,9 +206,12 @@ void reflections_feed_cache(float3 position, float3 normal, uint2 pixel, inout u
     ray.TMin      = 0.001f;
     ray.TMax      = k_cache_bounce_distance;
     RaySurface far_end = ray_surface_trace(ray, float2(0.0f, 0.5f));
-    float3 incoming    = far_end.hit
-        ? ray_surface_shade_secondary(far_end, -bounce, tex4, mip_count, float2(pixel), light_count)
-        : tex4.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(bounce), mip_count * 0.5f).rgb;
+    float3 incoming;
+    [branch]
+    if (far_end.hit)
+        incoming = ray_surface_shade_secondary(far_end, -bounce, tex4, mip_count, float2(pixel), light_count);
+    else
+        incoming = tex4.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(bounce), mip_count * 0.5f).rgb;
     bool emissive = far_end.hit && any(far_end.emission > 1e-4f);
     if (!emissive)
         incoming = reflections_compress_luminance(max(incoming, 0.0f), 2.0f, 4.0f);
@@ -574,9 +577,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             float  pixel_angle = 2.0f * tan(buffer_frame.camera_fov * 0.5f) / get_render_resolution_active().x;
             float2 cone        = float2((length(source_pos - get_camera_position()) + view_dist) * pixel_angle, pixel_angle + source_alpha + ggx_alpha_from_roughness(roughness));
             RaySurface second  = ray_surface_trace(ray, cone);
-            bounce_light       = second.hit
-                ? ray_surface_shade_secondary(second, -reflect_dir, tex4, mip_count, float2(pixel), light_count)
-                : tex4.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(reflect_dir), env_roughness * env_roughness * (mip_count - 1.0f)).rgb;
+            [branch]
+            if (second.hit)
+                bounce_light = ray_surface_shade_secondary(second, -reflect_dir, tex4, mip_count, float2(pixel), light_count);
+            else
+                bounce_light = tex4.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(reflect_dir), env_roughness * env_roughness * (mip_count - 1.0f)).rgb;
         }
 
         float3 sky_specular = 0.0f;
@@ -587,7 +592,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                 // the cell is converged, the openness its bounce rays measured is the visibility of a wide lobe, a ray
                 // is only worth it where the hit mirrors enough sky for the direction to show and the source lobe resolves it
                 bool heavy     = max(env_weight.r, max(env_weight.g, env_weight.b)) > k_sky_ray_weight && rough_reflection < 0.15f;
-                sky_visibility = heavy ? ray_trace_sky_visibility(position, normal, reflect_dir) : cache_openness;
+                sky_visibility = cache_openness;
+                [branch]
+                if (heavy)
+                    sky_visibility = ray_trace_sky_visibility(position, normal, reflect_dir);
             }
             float spec_mip = env_roughness * env_roughness * (mip_count - 1.0f);
             sky_specular   = tex4.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(reflect_dir), spec_mip).rgb * sky_visibility;

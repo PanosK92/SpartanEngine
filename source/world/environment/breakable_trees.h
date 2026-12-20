@@ -13,6 +13,7 @@
 #include <physx/PxMaterial.h>
 #include "../../commands/console/console_commands.h"
 #include "../components/render.h"
+#include "../../core/thread_pool.h"
 #include "../../geometry/mesh.h"
 #include "../../rhi/vertex.h"
 #include <cmath>
@@ -121,6 +122,8 @@ namespace spartan::breakable_trees
     };
     inline std::unordered_map<uint64_t, TrunkSection> trunk_radius_cache;
     inline size_t scanned_entity_count = 0;
+    inline uint64_t scanned_tree_tags  = 0;
+    inline bool waiting_for_parts      = false;
     inline float scan_timer            = 0.0f;
     inline uint64_t detection_revision = 0;
     inline float clock                 = 0.0f;
@@ -219,19 +222,49 @@ namespace spartan::breakable_trees
         PhysicsWorld::AddActor(stand.collider);
     }
 
-    // tree layers tag their variant roots, the scatter can rebuild them at any time so this is cheap to redo
-    // a placed tree opts in with the breakable_tree tag on its root
-    inline void Scan()
+    inline const RenderSceneData* find_part(const SweepPart& part, const std::vector<const RenderSceneData*>& scene)
     {
-        sweep_stands.clear();
-        sweep_parts.clear();
-        const std::vector<Entity*>& entities = World::GetEntities();
-        scanned_entity_count = entities.size();
-        std::unordered_set<uint64_t> alive;
-        for (Entity* entity : entities)
+        const RenderSceneData* data = part.slot < scene.size() ? scene[part.slot] : nullptr;
+        return data && data->entity && data->entity->GetObjectId() == part.id && !data->instances.empty() ? data : nullptr;
+    }
+
+    // Read the scattered entity and render data in parallel, then consume
+    // matches in world order. Only the owner changes stands and colliders.
+    template<typename Test>
+    inline void scan_matches(std::vector<uint8_t>& matches, size_t count, Test test)
+    {
+        matches.resize(count);
+        auto scan = [&](uint32_t first, uint32_t last)
         {
-            if (!entity || entity->GetTags().empty() || (!entity->HasTag("terrain_tree") && !entity->HasTag("breakable_tree")))
-                continue;
+            for (uint32_t i = first; i < last; ++i) matches[i] = test(i);
+        };
+        if (count >= 4096)
+            ThreadPool::ParallelLoop(scan, static_cast<uint32_t>(count));
+        else
+            scan(0, static_cast<uint32_t>(count));
+    }
+
+    // tree layers tag their variant roots, the scatter can rebuild them at any time
+    // a placed tree opts in with the breakable_tree tag on its root
+    inline bool scan_stands(std::vector<uint8_t>& matches)
+    {
+        const std::vector<Entity*>& entities = World::GetEntities();
+        waiting_for_parts = false;
+        scan_matches(matches, entities.size(), [&](uint32_t i)
+        {
+            const Entity* entity = entities[i];
+            if (!entity) return false;
+            for (const auto& tag : entity->GetTags())
+                if (tag == "terrain_tree" || tag == "breakable_tree") return true;
+            return false;
+        });
+        bool membership_changed = false;
+        std::unordered_set<uint64_t> alive;
+        alive.reserve(stands.size());
+        for (size_t i = 0; i < entities.size(); ++i)
+        {
+            if (!matches[i]) continue;
+            Entity* entity = entities[i];
             const uint64_t id = entity->GetObjectId();
             alive.insert(id);
             if (stands.count(id))
@@ -265,7 +298,15 @@ namespace spartan::breakable_trees
                 stand.single   = true;
             }
             if (!stand.part_ids.empty())
+            {
                 stands.emplace(id, std::move(stand));
+                membership_changed = true;
+            }
+            else
+            {
+                // A tagged hierarchy may still be waiting for its render components.
+                waiting_for_parts = true;
+            }
         }
         for (auto it = stands.begin(); it != stands.end();)
         {
@@ -276,21 +317,47 @@ namespace spartan::breakable_trees
             }
             collider_release(it->second);
             it = stands.erase(it);
+            membership_changed = true;
         }
         motions.erase(std::remove_if(motions.begin(), motions.end(), [](const Motion& motion) { return !stands.count(motion.stand_id); }), motions.end());
+        return membership_changed;
+    }
+
+    inline void Scan(uint64_t tree_tags)
+    {
+        SP_PROFILE_CPU();
+        static std::vector<uint8_t> matches;
+        scanned_entity_count = World::GetEntities().size();
+        // An unrelated streamed chunk can shift render slots without changing any tree root.
+        const bool membership_changed = (tree_tags != scanned_tree_tags || waiting_for_parts) && scan_stands(matches);
+        scanned_tree_tags = tree_tags;
 
         if (stands.empty())
+        {
+            sweep_stands.clear();
+            sweep_parts.clear();
+            return;
+        }
+
+        // Terrain streaming changes the entity count without moving the tree
+        // slots. Reuse their indices only if every live part still matches.
+        const auto& scene = World::GetRenderSceneData();
+        if (!membership_changed && std::all_of(sweep_parts.begin(), sweep_parts.end(),
+            [&](const SweepPart& part) { return find_part(part, scene) != nullptr; }))
             return;
 
-        // Only scattered trees have enough parts to warrant a slot table.
-        const auto& scene = World::GetRenderSceneData();
+        sweep_stands.clear();
+        sweep_parts.clear();
+        scan_matches(matches, scene.size(), [&](uint32_t i)
+        {
+            const RenderSceneData* part = scene[i];
+            return part && part->entity && !part->instances.empty();
+        });
         std::unordered_map<uint64_t, size_t> slots;
         slots.reserve(stands.size());
         for (size_t i = 0; i < scene.size(); ++i)
         {
-            const RenderSceneData* part = scene[i];
-            if (part && part->entity && !part->instances.empty())
-                slots.emplace(part->entity->GetObjectId(), i);
+            if (matches[i]) slots.emplace(scene[i]->entity->GetObjectId(), i);
         }
         sweep_stands.reserve(stands.size());
         for (auto& [id, stand] : stands)
@@ -320,20 +387,20 @@ namespace spartan::breakable_trees
         return any;
     }
 
-    inline bool sweep_bounds(SweepStand& group, const std::vector<const RenderSceneData*>& scene)
+    inline bool try_sweep_bounds(SweepStand& group, const std::vector<const RenderSceneData*>& scene)
     {
-        // Read live bounds, including instance motion, without locking the world for every part.
-        // Use the original lookup for placed trees and after scene edits until the next scan.
+        // Workers only read published slots. Placed trees and replaced slots
+        // need an entity lookup on the owner thread.
         if (group.first_part == group.end_part)
-            return stand_bounds(*group.stand, group.bounds);
+            return false;
 
         group.bounds = BoundingBox(Vector3::Infinity, Vector3::InfinityNeg);
         for (size_t i = group.first_part; i < group.end_part; ++i)
         {
             const SweepPart& part = sweep_parts[i];
-            const RenderSceneData* data = part.slot < scene.size() ? scene[part.slot] : nullptr;
-            if (!data || !data->entity || data->entity->GetObjectId() != part.id || data->instances.empty())
-                return stand_bounds(*group.stand, group.bounds);
+            const RenderSceneData* data = find_part(part, scene);
+            if (!data)
+                return false;
             group.bounds.Merge(data->bounding_box);
         }
         return true;
@@ -863,6 +930,23 @@ namespace spartan::breakable_trees
         if (sweep_stands.empty())
             return;
         const auto& scene = World::GetRenderSceneData();
+        // Gather scattered bounds once for all cars. Impacts invalidate this
+        // snapshot immediately, before the next group or car tests for contact.
+        if (sweep_parts.size() >= 512 && sweep_stands.size() >= 128 && sweep_stands.front().revision != detection_revision)
+        {
+            ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
+            {
+                for (uint32_t i = begin; i < end; ++i)
+                {
+                    SweepStand& group = sweep_stands[i];
+                    if (try_sweep_bounds(group, scene))
+                    {
+                        group.valid = true;
+                        group.revision = detection_revision;
+                    }
+                }
+            }, static_cast<uint32_t>(sweep_stands.size()));
+        }
         const int32_t x0 = tree_cell(sweep_min.x);
         const int32_t x1 = tree_cell(sweep_max.x);
         const int32_t z0 = tree_cell(sweep_min.z);
@@ -871,7 +955,7 @@ namespace spartan::breakable_trees
         {
             if (group.revision != detection_revision)
             {
-                group.valid = sweep_bounds(group, scene);
+                group.valid = try_sweep_bounds(group, scene) || stand_bounds(*group.stand, group.bounds);
                 group.revision = detection_revision;
             }
             if (!group.valid || group.bounds.Intersects(sweep) == Intersection::Outside)
@@ -928,8 +1012,9 @@ namespace spartan::breakable_trees
         scan_timer -= dt;
         if (scan_timer <= 0.0f || stands.empty())
         {
-            if (World::GetEntities().size() != scanned_entity_count || stands.empty())
-                Scan();
+            const uint64_t tree_tags = World::GetTreeTagRevision();
+            if (tree_tags != scanned_tree_tags || waiting_for_parts || World::GetEntities().size() != scanned_entity_count)
+                Scan(tree_tags);
             scan_timer = 2.0f;
             // placed trees are few and need their trunk collider before anything arrives
             for (auto& [id, stand] : stands)
@@ -1040,6 +1125,8 @@ namespace spartan::breakable_trees
         }
         trunk_radius_cache.clear();
         scanned_entity_count = 0;
+        scanned_tree_tags    = 0;
+        waiting_for_parts    = false;
         scan_timer           = 0.0f;
     }
 }

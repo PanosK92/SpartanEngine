@@ -29,6 +29,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <bit>
 #include <map>
 #include <array>
+#include <span>
 
 namespace spartan
 {
@@ -145,18 +146,17 @@ namespace spartan
             }
             else
             {
+                Render* render = ground->GetComponent<Render>();
+                Material* material = render ? render->GetMaterial() : nullptr;
+                if (material && material->GetProperty(MaterialProperty::IsRoadSurface) > 0.0f)
+                    return s;
                 std::string layer = ground->GetObjectName();
-                if (Render* render = ground->GetComponent<Render>())
+                if (material)
                 {
-                    if (Material* material = render->GetMaterial())
-                    {
-                        if (material->GetProperty(MaterialProperty::IsRoadSurface) > 0.0f)
-                            return s;
-                        layer += " ";
-                        layer += material->GetObjectName();
-                    }
+                    layer += " ";
+                    layer += material->GetObjectName();
                 }
-                s = surface_layer(layer, wheel.contact_surface);
+                s = surface_layer(std::move(layer), wheel.contact_surface);
             }
             if (s.loose <= 0.0f)
                 return s;
@@ -186,6 +186,28 @@ namespace spartan
                 const auto& hi = box.GetMax();
                 min_x[lane] = lo.x; min_y[lane] = lo.y; min_z[lane] = lo.z;
                 max_x[lane] = hi.x; max_y[lane] = hi.y; max_z[lane] = hi.z;
+            }
+
+            void SetTriangles(const RHI_Vertex_PosTexNorTan* vertices, const uint32_t* indices, uint32_t remaining)
+            {
+                // Pack four live triangle bounds at once. As in BoundingBox, the fourth
+                // component of a position load stays inside the vertex and is discarded.
+                static_assert(offsetof(RHI_Vertex_PosTexNorTan, pos) + 4 * sizeof(float) <= sizeof(RHI_Vertex_PosTexNorTan));
+                __m128 lo[4], hi[4];
+                for (uint32_t lane = 0; lane < 4; ++lane)
+                {
+                    // Repeat the last triangle in unused lanes, which the trace skips.
+                    const uint32_t* tri = indices + 3 * std::min(lane, remaining - 1);
+                    const __m128 a = _mm_loadu_ps(vertices[tri[0]].pos);
+                    const __m128 b = _mm_loadu_ps(vertices[tri[1]].pos);
+                    const __m128 c = _mm_loadu_ps(vertices[tri[2]].pos);
+                    lo[lane] = _mm_min_ps(a, _mm_min_ps(b, c));
+                    hi[lane] = _mm_max_ps(a, _mm_max_ps(b, c));
+                }
+                _MM_TRANSPOSE4_PS(lo[0], lo[1], lo[2], lo[3]);
+                _MM_TRANSPOSE4_PS(hi[0], hi[1], hi[2], hi[3]);
+                _mm_store_ps(min_x, lo[0]); _mm_store_ps(min_y, lo[1]); _mm_store_ps(min_z, lo[2]);
+                _mm_store_ps(max_x, hi[0]); _mm_store_ps(max_y, hi[1]); _mm_store_ps(max_z, hi[2]);
             }
 
             uint32_t Overlap(const Vector3& lo, const Vector3& hi) const
@@ -322,13 +344,45 @@ namespace spartan
                 }
             }
         };
+        // The 6 cm cage envelope admits many near misses. Fit a tight box to the
+        // unique live vertices before unpacking every triangle in the meshlet.
+        struct TireMeshlet
+        {
+            BoundingBox box;
+            uint32_t first, count, first_vertex, vertex_count;
+            uint64_t tick = 0;
+            size_t packet_offset = SIZE_MAX;
+            BoundingBox live;
+
+            void Refit(const RHI_Vertex_PosTexNorTan* vertices, const uint32_t* remap)
+            {
+                static_assert(offsetof(RHI_Vertex_PosTexNorTan, pos) + 4 * sizeof(float) <= sizeof(RHI_Vertex_PosTexNorTan));
+                __m128 lo0 = Vector3::Infinity.Simd(), hi0 = Vector3::InfinityNeg.Simd();
+                __m128 lo1 = lo0, hi1 = hi0;
+                uint32_t i = 0;
+                for (; i + 1 < vertex_count; i += 2)
+                {
+                    const __m128 a = _mm_loadu_ps(vertices[remap[i]].pos);
+                    const __m128 b = _mm_loadu_ps(vertices[remap[i + 1]].pos);
+                    lo0 = _mm_min_ps(a, lo0); hi0 = _mm_max_ps(a, hi0);
+                    lo1 = _mm_min_ps(b, lo1); hi1 = _mm_max_ps(b, hi1);
+                }
+                if (i < vertex_count)
+                {
+                    const __m128 p = _mm_loadu_ps(vertices[remap[i]].pos);
+                    lo0 = _mm_min_ps(p, lo0); hi0 = _mm_max_ps(p, hi0);
+                }
+                live = BoundingBox(Vector3(_mm_min_ps(lo0, lo1)), Vector3(_mm_max_ps(hi0, hi1)));
+            }
+        };
+
         struct Receiver
         {
             uint64_t entity_id = 0, mesh_id = 0;
             uint32_t sub_mesh = 0;
             int wheel = -1;
             std::shared_ptr<CollisionMesh> collision;
-            std::vector<Node> tire_meshlets;
+            std::vector<TireMeshlet> tire_meshlets;
             std::vector<BoxPacket> tire_bounds;
 
             // The cage writes live vertices every physics step. Keep only
@@ -350,23 +404,34 @@ namespace spartan
                         float(m.center_xy & 65535u), float(m.center_xy >> 16), float(m.center_z_radius & 65535u));
                     const Vector3 radius = margin + extent.Length() * float(m.center_z_radius >> 16);
                     tire_meshlets.push_back({ BoundingBox(center - radius, center + radius),
-                        m.first_index_tri_count & MESHLET_FIRST_INDEX_MASK, 3u * (m.first_index_tri_count >> MESHLET_TRI_COUNT_SHIFT) });
+                        m.first_index_tri_count & MESHLET_FIRST_INDEX_MASK, 3u * (m.first_index_tri_count >> MESHLET_TRI_COUNT_SHIFT),
+                        m.first_vertex_vert_count & MESHLET_FIRST_VERTEX_MASK, m.first_vertex_vert_count >> MESHLET_VERT_COUNT_SHIFT });
                     tire_bounds[i / 4].Set(i % 4, tire_meshlets.back().box);
                 }
             }
         };
 
+        // The tyre cage is stable only for the duration of this surface tick.
+        // Reuse storage, but rebuild bounds on the first ray to visit each meshlet.
+        struct TireTraceCache
+        {
+            uint64_t tick = 0;
+            std::vector<BoxPacket> packets;
+            size_t used = 0;
+        };
+
         struct Pose
         {
-            const Receiver* receiver;
+            Receiver* receiver;
             BoundingBox bounds;
             Matrix inverse;
             const Matrix* world = nullptr;
             const RHI_Vertex_PosTexNorTan* vertices = nullptr;
             const RHI_Vertex_PosTexNorTan* rest = nullptr;
             const uint32_t* indices = nullptr;
+            std::span<const uint32_t> remap;
 
-            void Trace(Segment& segment) const
+            void Trace(Segment& segment, TireTraceCache& cache) const
             {
                 if (receiver->collision)
                 {
@@ -380,24 +445,48 @@ namespace spartan
                 const Vector3 pad = (Vector3::Max(start.Abs(), end.Abs()) + Vector3(1.0f)) * 1e-5f;
                 const Vector3 lo = Vector3::Min(start, end) - pad;
                 const Vector3 hi = Vector3::Max(start, end) + pad;
+                const BoundingBox query(lo, hi);
                 for (size_t p = 0; p < receiver->tire_bounds.size(); ++p)
                 {
                     for (uint32_t mask = receiver->tire_bounds[p].Overlap(lo, hi); mask; mask &= mask - 1)
                     {
                         const size_t index = p * 4 + std::countr_zero(mask);
                         if (index >= receiver->tire_meshlets.size()) break;
-                        const Node& batch = receiver->tire_meshlets[index];
+                        TireMeshlet& batch = receiver->tire_meshlets[index];
                         if (segment.ray.HitDistance(batch.box) >= segment.distance) continue;
-                        for (uint32_t i = batch.first; i < batch.first + batch.count; i += 3)
+                        if (batch.tick != cache.tick)
                         {
-                            const Vector3 a = vertices[indices[i]].get_position();
-                            const Vector3 b = vertices[indices[i + 1]].get_position();
-                            const Vector3 c = vertices[indices[i + 2]].get_position();
-                            const __m128 lower = _mm_min_ps(a.Simd(), _mm_min_ps(b.Simd(), c.Simd()));
-                            const __m128 upper = _mm_max_ps(a.Simd(), _mm_max_ps(b.Simd(), c.Simd()));
-                            const __m128 outside = _mm_or_ps(_mm_cmpgt_ps(lower, hi.Simd()), _mm_cmplt_ps(upper, lo.Simd()));
-                            if ((_mm_movemask_ps(outside) & 7) == 0)
-                                segment.Test(a, b, c, indices + i);
+                            batch.tick = cache.tick;
+                            batch.packet_offset = SIZE_MAX;
+                            if (batch.vertex_count && batch.first_vertex + batch.vertex_count <= remap.size())
+                                batch.Refit(vertices, remap.data() + batch.first_vertex);
+                            else
+                                batch.live = BoundingBox::Infinite;
+                        }
+                        // Use exactly the padded query passed to the triangle packets.
+                        if (batch.live.Intersects(query) == Intersection::Outside) continue;
+                        const uint32_t triangles = batch.count / 3;
+                        const uint32_t packet_count = (triangles + 3) / 4;
+                        size_t& offset = batch.packet_offset;
+                        if (offset == SIZE_MAX)
+                        {
+                            offset = cache.used;
+                            cache.used += packet_count;
+                            if (cache.packets.size() < cache.used)
+                                cache.packets.resize(cache.used);
+                            for (uint32_t t = 0; t < triangles; t += 4)
+                                cache.packets[offset + t / 4].SetTriangles(vertices, indices + batch.first + t * 3, triangles - t);
+                        }
+                        for (uint32_t k = 0; k < packet_count; ++k)
+                        {
+                            for (uint32_t hits = cache.packets[offset + k].Overlap(lo, hi); hits; hits &= hits - 1)
+                            {
+                                const uint32_t t = k * 4 + std::countr_zero(hits);
+                                if (t >= triangles) break;
+                                const uint32_t* tri = indices + batch.first + t * 3;
+                                segment.Test(vertices[tri[0]].get_position(), vertices[tri[1]].get_position(),
+                                             vertices[tri[2]].get_position(), tri);
+                            }
                         }
                     }
                 }
@@ -427,12 +516,9 @@ namespace spartan
     // Shared with replay, where the recorded car has a pose but no live wheel contacts.
     ParticleSystem* CarSurfaceEffects::CreateMist(Entity* root, uint64_t& id)
     {
-        Entity* source = World::CreateEntity();
+        Entity* source = World::CreateTransientEmitter(root, "tyre_mist");
         id = source->GetObjectId();
-        source->SetObjectName("tyre_mist");
-        source->SetTransient(true);
-        source->SetParent(root);
-        auto* p = source->AddComponent<ParticleSystem>();
+        auto* p = source->GetComponent<ParticleSystem>();
         p->ApplyPreset(ParticlePreset::Steam);
         p->SetRenderMode(ParticleRenderMode::Vapor);
         p->SetLightingMode(ParticleLightingMode::Lit);
@@ -464,9 +550,14 @@ namespace spartan
         std::array<uint64_t, 28> emitters = {};
         std::array<Plume, 4> plumes{};
         std::vector<Receiver> receivers;
+        // IDs persist with the collision meshes. Refresh the borrowed entities before
+        // each tick's validation, then share that snapshot with scratches and spray.
+        std::vector<uint64_t> receiver_ids;
+        std::vector<Entity*> receiver_entities;
         std::array<uint64_t, 5> root_ids = {};
         std::vector<Pose> poses;
         std::vector<BoxPacket> pose_bounds;
+        TireTraceCache tire_cache;
         bool prepared = false;
         Vector3 previous_position, air, specific;
         bool active = false;
@@ -526,6 +617,10 @@ namespace spartan
                 }
                 receivers.push_back(std::move(receiver));
             }
+            receiver_ids.resize(receivers.size());
+            for (size_t i = 0; i < receivers.size(); ++i)
+                receiver_ids[i] = receivers[i].entity_id;
+            World::GetEntitiesById(receiver_ids, receiver_entities);
             if (!builds.empty())
             {
                 // One job per car, not one job per panel: leave workers available for frame work.
@@ -549,6 +644,22 @@ namespace spartan
             }
         }
 
+        bool ReceiverMeshesChanged()
+        {
+            World::GetEntitiesById(receiver_ids, receiver_entities);
+            for (size_t i = 0; i < receivers.size(); ++i)
+            {
+                const Receiver& receiver = receivers[i];
+                Entity* entity = receiver_entities[i];
+                Render* render = entity ? entity->GetComponent<Render>() : nullptr;
+                if (!render || !render->GetMesh() || render->GetMesh()->GetObjectId() != receiver.mesh_id ||
+                    render->GetSubMeshIndex() != receiver.sub_mesh ||
+                    (receiver.wheel >= 0 && render->GetAllowBlasUpdate() != !receiver.collision))
+                    return true;
+            }
+            return false;
+        }
+
         // Snapshot active render poses only when a spray or rain ray actually
         // needs them. Rebase at the vehicle before inversion for small parts
         // far from the world origin. Do not shoot through an unfinished BVH.
@@ -558,9 +669,12 @@ namespace spartan
             prepared = true;
             poses.clear();
             poses.reserve(receivers.size());
-            for (const auto& receiver : receivers)
+            ++tire_cache.tick;
+            tire_cache.used = 0;
+            for (size_t i = 0; i < receivers.size(); ++i)
             {
-                Entity* entity = World::GetEntityById(receiver.entity_id);
+                Receiver& receiver = receivers[i];
+                Entity* entity = receiver_entities[i];
                 if (!entity || !entity->GetActive()) continue;
                 if (receiver.collision)
                 {
@@ -592,6 +706,7 @@ namespace spartan
                     pose.rest = physics.GetTireRestVertices(static_cast<WheelIndex>(receiver.wheel), receiver.entity_id);
                     pose.vertices = mesh->GetVertices().data() + range.vertex_offset;
                     pose.indices = mesh->GetIndices().data() + range.index_offset;
+                    pose.remap = mesh->GetMeshletVertices();
                     const BoundingBox bounds = range.aabb * transform;
                     pose.bounds = BoundingBox(bounds.GetMin() - Vector3(0.06f), bounds.GetMax() + Vector3(0.06f));
                 }
@@ -611,7 +726,7 @@ namespace spartan
 
         // Start is relative to the vehicle origin, axes remain world aligned.
         // Segment fractions compare exactly across differently scaled meshes.
-        bool Trace(const Vector3& start, const Vector3& step, Hit* hit, int ignore_wheel = -1, int only_wheel = -1) const
+        bool Trace(const Vector3& start, const Vector3& step, Hit* hit, int ignore_wheel = -1, int only_wheel = -1)
         {
             const Vector3 end = start + step;
             const Vector3 lo = Vector3::Min(start, end);
@@ -629,7 +744,7 @@ namespace spartan
                 const float length = delta.Length();
                 if (length <= 1e-8f) continue;
                 Segment segment{ Ray(pose.inverse * start, delta), fraction * length, Vector3::Zero, hit ? pose.rest : nullptr, Vector3::Zero };
-                pose.Trace(segment);
+                pose.Trace(segment, tire_cache);
                 if (segment.distance >= fraction * length) continue;
                 if (!hit) return true; // rain only asks whether the segment is blocked
                 fraction = segment.distance / length;
@@ -747,12 +862,9 @@ namespace spartan
             Entity* e = World::GetEntityById(emitters[index]);
             if (!e)
             {
-                e = World::CreateEntity();
-                e->SetObjectName(dust ? "tire_dust" : "tire_debris");
-                e->SetParent(vehicle);
-                e->SetTransient(true);
+                e = World::CreateTransientEmitter(vehicle, dust ? "tire_dust" : "tire_debris");
                 emitters[index] = e->GetObjectId();
-                auto* p = e->AddComponent<ParticleSystem>();
+                auto* p = e->GetComponent<ParticleSystem>();
                 p->ApplyPreset(ParticlePreset::Dust);
                 p->SetRenderMode(dust ? ParticleRenderMode::Volumetric : ParticleRenderMode::Billboard);
                 p->SetLightingMode(ParticleLightingMode::Lit);
@@ -789,12 +901,9 @@ namespace spartan
             uint64_t& id = emitters[wheel + 24];
             if (Entity* e = World::GetEntityById(id))
                 return e->GetComponent<ParticleSystem>();
-            Entity* e = World::CreateEntity();
+            Entity* e = World::CreateTransientEmitter(vehicle, "tire_grass");
             id = e->GetObjectId();
-            e->SetObjectName("tire_grass");
-            e->SetParent(vehicle);
-            e->SetTransient(true);
-            auto* p = e->AddComponent<ParticleSystem>();
+            auto* p = e->GetComponent<ParticleSystem>();
             p->ApplyPreset(ParticlePreset::Dust);
             p->SetRenderMode(ParticleRenderMode::GrassClipping);
             p->SetLightingMode(ParticleLightingMode::Lit);
@@ -823,12 +932,9 @@ namespace spartan
             if (mist)
                 return CreateMist(vehicle, emitters[index]);
 
-            Entity* e = World::CreateEntity();
-            e->SetObjectName("tyre_splash");
-            e->SetParent(vehicle);
-            e->SetTransient(true);
+            Entity* e = World::CreateTransientEmitter(vehicle, "tyre_splash");
             emitters[index] = e->GetObjectId();
-            auto* p = e->AddComponent<ParticleSystem>();
+            auto* p = e->GetComponent<ParticleSystem>();
             p->ApplyPreset(ParticlePreset::Rain);
             p->SetLightingMode(ParticleLightingMode::Lit);
             p->SetMaxParticles(576);
@@ -849,12 +955,9 @@ namespace spartan
             Entity* e = World::GetEntityById(emitters[index]);
             if (!e)
             {
-                e = World::CreateEntity();
-                e->SetObjectName(sparks ? "brake_sparks" : "brake_dust");
-                e->SetParent(vehicle);
-                e->SetTransient(true);
+                e = World::CreateTransientEmitter(vehicle, sparks ? "brake_sparks" : "brake_dust");
                 emitters[index] = e->GetObjectId();
-                auto* p = e->AddComponent<ParticleSystem>();
+                auto* p = e->GetComponent<ParticleSystem>();
                 p->ApplyPreset(sparks ? ParticlePreset::Sparks : ParticlePreset::Smoke);
                 p->SetEmissionRate(0.0f);
                 p->SetDirectionalBlend(1.0f);
@@ -933,11 +1036,12 @@ namespace spartan
                 float closest = 0.45f * 0.45f;
                 // A physics contact still needs the nearest mesh to distinguish
                 // painted panels from glass and trim. Wheels do not take scratches.
-                for (const auto& receiver : receivers)
+                for (size_t i = 0; i < receivers.size(); ++i)
                 {
+                    const Receiver& receiver = receivers[i];
                     if (receiver.wheel >= 0) continue;
                     if (!receiver.collision->ready.load(std::memory_order_acquire) || receiver.collision->nodes.empty()) continue;
-                    Entity* entity = World::GetEntityById(receiver.entity_id);
+                    Entity* entity = receiver_entities[i];
                     Render* render = entity ? entity->GetComponent<Render>() : nullptr;
                     if (!render) continue;
                     const math::BoundingBox& box = render->GetBoundingBox();
@@ -1003,14 +1107,18 @@ namespace spartan
         auto* sim = physics ? CarPhysics::Get(*physics).GetVehicleSimulation() : nullptr;
         if (!sim) return;
         for (uint64_t id : s.emitters)
+        {
+            if (!id) continue;
             if (Entity* e = World::GetEntityById(id))
                 if (auto* p = e->GetComponent<ParticleSystem>()) p->SetEmissionRate(0.0f);
+        }
         if (!playing || !sim->get_body() || !CarPhysics::Get(*physics).IsVehicleSimulationActive())
         {
             if (!playing)
             {
-                for (const auto& receiver : s.receivers)
-                    if (Entity* e = World::GetEntityById(receiver.entity_id))
+                World::GetEntitiesById(s.receiver_ids, s.receiver_entities);
+                for (Entity* e : s.receiver_entities)
+                    if (e)
                         if (auto* r = e->GetComponent<Render>()) r->ClearDecals();
                 if (vehicle == CarRain::GetBakedRoot()) CarDirt::Clear();
             }
@@ -1039,13 +1147,7 @@ namespace spartan
         bool roots_changed = false;
         for (size_t i = 0; i < roots.size(); ++i)
             roots_changed |= s.root_ids[i] != (roots[i] ? roots[i]->GetObjectId() : 0);
-        const bool mesh_changed = roots_changed || std::any_of(s.receivers.begin(), s.receivers.end(), [](const Receiver& receiver)
-        {
-            Entity* e = World::GetEntityById(receiver.entity_id);
-            Render* r = e ? e->GetComponent<Render>() : nullptr;
-            return !r || !r->GetMesh() || r->GetMesh()->GetObjectId() != receiver.mesh_id || r->GetSubMeshIndex() != receiver.sub_mesh ||
-                (receiver.wheel >= 0 && r->GetAllowBlasUpdate() != !receiver.collision);
-        });
+        const bool mesh_changed = roots_changed || s.ReceiverMeshesChanged();
         // Waking physics or teleporting changes transforms, not mesh topology.
         // Keep the trees instead of rebuilding them on every traffic activation.
         if (s.receivers.empty() || mesh_changed)
@@ -1067,21 +1169,24 @@ namespace spartan
             const auto& wheel = sim->get_wheel_state(i);
             if (!wheel.grounded || wheel.tire_load < 50.0f) continue;
             const auto wi = static_cast<WheelIndex>(i);
-            const Vector3 point = CarPhysics::Get(*physics).GetWheelContactPoint(wi);
-            const Vector3 normal = CarPhysics::Get(*physics).GetWheelContactNormal(wi).Normalized();
-            Vector3 axle = vehicle->GetRight();
+            const Vector3 point = car_physics.GetWheelContactPoint(wi);
+            const Vector3 normal = car_physics.GetWheelContactNormal(wi).Normalized();
             const auto* body = sim->get_multibody_state().corners[i].wheel_body;
+            Vector3 axle;
             if (body)
             {
                 const auto axis = body->getGlobalPose().q.rotate(physx::PxVec3(1, 0, 0));
                 axle = Vector3(axis.x, axis.y, axis.z);
             }
-            if (axle.Cross(normal).LengthSquared() < 0.0001f) continue;
-            const Vector3 forward = axle.Cross(normal).Normalized();
+            else
+                axle = vehicle->GetRight();
+            const Vector3 tangent = axle.Cross(normal);
+            if (tangent.LengthSquared() < 0.0001f) continue;
+            const Vector3 forward = tangent.Normalized();
             const Vector3 across = normal.Cross(forward);
             const Vector3 outboard = (point - vehicle->GetPosition()).Dot(across) >= 0.0f ? across : -across;
             const float radius = wheel.effective_radius > 0.0f ? wheel.effective_radius : sim->get_config().wheel_radius_for(i);
-            const float width = CarPhysics::Get(*physics).GetWheelWidth(wi);
+            const float width = car_physics.GetWheelWidth(wi);
             const float tread = wheel.angular_velocity * radius;
             // Match the tyre solver's steered, cambered contact frame. This removes
             // suspension travel and accounts for moving ground and steering rates.
@@ -1169,12 +1274,16 @@ namespace spartan
             const float pickup = spin / (spin + 0.25f * travel + 0.65f);
             const float arc = pickup * (0.94f + 0.24f * surface.wet + 0.12f * film);
             const float wear = wheel.wear_at(wheel.tread_phase - sign * arc);
-            const float height = radius * (1.0f - cosf(arc)) + 0.018f;
-            const Vector3 origin = point + normal * height - forward * (sign * radius * sinf(arc));
-            const float trail = std::lerp(longitudinal * 0.82f, tread * cosf(arc), pickup);
-            const float lift = std::min(7.5f, 0.65f * spin * sinf(arc) + 0.20f * slip + 0.5f * pool);
+            const float arc_cos = cosf(arc), arc_sin = sinf(arc);
+            const float height = radius * (1.0f - arc_cos) + 0.018f;
+            const Vector3 origin = point + normal * height - forward * (sign * radius * arc_sin);
+            const float trail = std::lerp(longitudinal * 0.82f, tread * arc_cos, pickup);
+            const float lift = std::min(7.5f, 0.65f * spin * arc_sin + 0.20f * slip + 0.5f * pool);
             const Vector3 launch = -forward * trail - across * (0.84f * lateral) + normal * lift;
-            const auto chassis = sim->actor_point_velocity(sim->get_body(), body ? wheel.hub_position : wheel.contact_point);
+            // With a simulated wheel, only dirt transfer needs the chassis velocity.
+            const auto chassis = (!body || collects_dirt)
+                ? sim->actor_point_velocity(sim->get_body(), body ? wheel.hub_position : wheel.contact_point)
+                : physx::PxVec3(0.0f);
             const auto hub = body ? wheel.hub_linear_velocity : chassis;
             const Vector3 world_velocity = launch + Vector3(hub.x, hub.y, hub.z);
             const Vector4 ground(normal.x, normal.y, normal.z, -normal.Dot(point));

@@ -120,10 +120,14 @@ void main_ms(
 #ifdef VISIBILITY_PASS
     // The material is uniform across the meshlet. Resolve its bin here to avoid chasing draw
     // and material pointers in both the full-screen classifier and every mixed-tile dispatch.
-    const uint bin = want_alpha ? VIS_CATEGORY_ALPHA : material_resolve_bin(material_parameters[draw.material_index]);
+    MaterialParameters mat = material_parameters[draw.material_index];
+    const uint bin = want_alpha ? VIS_CATEGORY_ALPHA : material_resolve_bin(mat);
     // A late draw can cross the block boundary even in its first dispatch.
     const uint relative = phase_base + mesh_group;
-    const uint tag = relative < MESH_GRID_MAX_GROUPS ? VIS_CATEGORY_TAG(bin) : ((VIS_SECOND_BLOCK_TAG + category) << VIS_CATEGORY_SHIFT);
+    const bool road = !want_alpha && relative != 0u && (mat.flags & VIS_ROAD_SURFACE) != 0u &&
+        (mat.flags & ~VIS_ROAD_MATERIAL_FLAGS) == 0u && (draw.flags & VIS_ROAD_EXCLUDED_DRAW_FLAGS) == 0u &&
+        mat.terrain_coating == 0.0f && mat.flake_strength == 0.0f;
+    const uint tag = relative < MESH_GRID_MAX_GROUPS ? (road ? 0u : VIS_CATEGORY_TAG(bin)) : ((VIS_SECOND_BLOCK_TAG + category) << VIS_CATEGORY_SHIFT);
     const uint vis_base = tag | ((relative & VIS_MESHLET_MASK) << VIS_TRI_BITS);
 #endif
 

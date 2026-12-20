@@ -405,6 +405,49 @@ namespace spartan::geometry_processing
         return meshopt_buildMeshletsBound(index_count, meshlet_max_vertices, meshlet_max_triangles);
     }
 
+    // Split long scan builds at fixed triangle boundaries. Each slice keeps
+    // the original index order and writes its micro-indices in their final
+    // locations. Only the variable length remaps and headers need packing.
+    static constexpr size_t scan_indices_per_slice = 12 * 1024;
+    static constexpr size_t scan_scratch_limit = 512 * 1024;
+
+    static size_t scan_slices(meshopt_Meshlet* headers, uint32_t* remaps, unsigned char* micro,
+        const uint32_t* indices, size_t index_count, size_t vertex_count, uint32_t slices, size_t header_stride)
+    {
+        size_t counts[(scan_scratch_limit + scan_indices_per_slice - 1) / scan_indices_per_slice];
+        ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
+        {
+            for (uint32_t s = begin; s < end; ++s)
+            {
+                const size_t first = s * scan_indices_per_slice;
+                const size_t count = std::min(index_count - first, scan_indices_per_slice);
+                counts[s] = meshopt_buildMeshletsScan(headers + s * header_stride, remaps + first,
+                    micro + first, indices + first, count, vertex_count, meshlet_max_vertices, meshlet_max_triangles);
+            }
+        }, slices);
+
+        size_t written = 0;
+        uint32_t remap_count = 0;
+        for (uint32_t s = 0; s < slices; ++s)
+        {
+            const uint32_t first = static_cast<uint32_t>(s * scan_indices_per_slice);
+            const meshopt_Meshlet* src = headers + s * header_stride;
+            const meshopt_Meshlet& last = src[counts[s] - 1];
+            const uint32_t size = last.vertex_offset + last.vertex_count;
+            if (remap_count != first)
+                memmove(remaps + remap_count, remaps + first, size * sizeof(uint32_t));
+            for (size_t i = 0; i < counts[s]; ++i)
+            {
+                meshopt_Meshlet h = src[i];
+                h.vertex_offset += remap_count;
+                h.triangle_offset += first;
+                headers[written++] = h;
+            }
+            remap_count += size;
+        }
+        return written;
+    }
+
     void build_meshlets(
         const std::vector<RHI_Vertex_PosTexNorTan>& vertices,
         std::vector<uint32_t>& indices,
@@ -433,16 +476,37 @@ namespace spartan::geometry_processing
         const float diagonal = extent.Length();
 
         // worst case meshlet count, used for buffer allocation
-        const size_t max_meshlets = meshlet_count_bound(index_count);
+        const bool reuse = scan && index_count <= scan_scratch_limit;
+        const bool parallel = reuse && index_count >= 2 * scan_indices_per_slice && vertex_count <= 128 * 1024;
+        const uint32_t slices = parallel ? static_cast<uint32_t>((index_count + scan_indices_per_slice - 1) / scan_indices_per_slice) : 1;
+        const size_t header_stride = meshlet_count_bound(parallel ? scan_indices_per_slice : index_count);
+        const size_t max_meshlets = slices * header_stride;
 
-        std::vector<meshopt_Meshlet> meshlets(max_meshlets);
-        // meshoptimizer emits a contiguous remap and one byte per input index.
-        auto& meshlet_vertices = unique_vertices_out;
-        meshlet_vertices.resize(std::min(index_count, max_meshlets * meshlet_max_vertices));
-        std::vector<unsigned char> meshlet_triangles(index_count);
+        // Keep only chunk-sized scan scratch on each worker. The scan writes
+        // every triangle byte and returns the number of valid meshlets.
+        struct Scratch
+        {
+            std::vector<meshopt_Meshlet> meshlets;
+            std::vector<unsigned char> triangles;
+            std::vector<uint32_t> remaps;
+        };
+        static thread_local Scratch cached;
+        Scratch local;
+        auto& [meshlets, meshlet_triangles, remaps] = reuse ? cached : local;
+        if (meshlets.size() < max_meshlets) meshlets.resize(max_meshlets);
+        if (meshlet_triangles.size() < index_count) meshlet_triangles.resize(index_count);
+
+        // A grid shares most vertices. Keep the worst-case remap in scratch
+        // instead of zeroing and retaining one entry per index in every live chunk.
+        auto& meshlet_vertices = reuse ? remaps : unique_vertices_out;
+        const size_t max_remaps = parallel ? index_count : std::min(index_count, max_meshlets * meshlet_max_vertices);
+        if (meshlet_vertices.size() < max_remaps) meshlet_vertices.resize(max_remaps);
 
         // cone_weight 0.5 biases meshlet builds toward triangles with similar normals so cone backface culling is effective
-        const size_t meshlet_count = scan ? meshopt_buildMeshletsScan(
+        const size_t meshlet_count = parallel ? scan_slices(
+            meshlets.data(), meshlet_vertices.data(), meshlet_triangles.data(),
+            indices.data(), index_count, vertex_count, slices, header_stride
+        ) : scan ? meshopt_buildMeshletsScan(
             meshlets.data(), meshlet_vertices.data(), meshlet_triangles.data(),
             indices.data(), index_count, vertex_count, meshlet_max_vertices, meshlet_max_triangles
         ) : meshopt_buildMeshlets(
@@ -461,13 +525,17 @@ namespace spartan::geometry_processing
 
         if (meshlet_count == 0)
         {
-            meshlet_vertices.clear();
+            unique_vertices_out.clear();
             return;
         }
 
         const meshopt_Meshlet& last = meshlets[meshlet_count - 1];
-        meshlet_vertices.resize(last.vertex_offset + last.vertex_count);
-        micro_indices_out.assign(meshlet_triangles.begin(), meshlet_triangles.end());
+        const size_t remap_count = last.vertex_offset + last.vertex_count;
+        if (reuse)
+            unique_vertices_out.assign(remaps.data(), remaps.data() + remap_count);
+        else
+            meshlet_vertices.resize(remap_count);
+        micro_indices_out.assign(meshlet_triangles.data(), meshlet_triangles.data() + index_count);
         meshlets_out.reserve(meshlet_count);
 
         for (size_t m = 0; m < meshlet_count; ++m)
@@ -495,15 +563,17 @@ namespace spartan::geometry_processing
                 // Procedural grids use the same conservative sphere as a vertex
                 // refit. Avoid fitting a normal cone that deformation invalidates.
                 const uint32_t* remap = meshlet_vertices.data() + meshlet.vertex_offset;
-                const auto& p = vertices[remap[0]].pos;
-                math::Vector3 lo(p[0], p[1], p[2]), hi = lo;
+                // Load xyz and the adjacent UV word, discarding the latter after reduction.
+                static_assert(offsetof(RHI_Vertex_PosTexNorTan, pos) + 4 * sizeof(float) <= sizeof(RHI_Vertex_PosTexNorTan));
+                __m128 lo4 = _mm_loadu_ps(vertices[remap[0]].pos);
+                __m128 hi4 = lo4;
                 for (uint32_t v = 1; v < vertex_count_m; ++v)
                 {
-                    const auto& q = vertices[remap[v]].pos;
-                    const math::Vector3 point(q[0], q[1], q[2]);
-                    lo = math::Vector3::Min(lo, point);
-                    hi = math::Vector3::Max(hi, point);
+                    const __m128 point = _mm_loadu_ps(vertices[remap[v]].pos);
+                    lo4 = _mm_min_ps(lo4, point);
+                    hi4 = _mm_max_ps(hi4, point);
                 }
+                const math::Vector3 lo(lo4), hi(hi4);
                 const math::Vector3 center = (lo + hi) * 0.5f;
                 meshlet_bounds.center[0] = center.x;
                 meshlet_bounds.center[1] = center.y;

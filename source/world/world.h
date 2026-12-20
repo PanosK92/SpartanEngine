@@ -10,6 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../math/bounding_box.h"
 #include "../memory/gpu_memory.h"
 #include "environment/environment.h"
+#include <span>
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -109,6 +110,7 @@ namespace spartan
 
         // entities
         static Entity* CreateEntity();
+        static Entity* CreateTransientEmitter(Entity* parent, const char* name);
         static Entity* CreateTerrainDetail(Entity* terrain, const std::string& name);
         static void AttachTerrainCollision(Entity* child);
 
@@ -128,7 +130,13 @@ namespace spartan
         static void MoveEntityToIndex(Entity* entity, uint32_t index);
         static void MoveRootEntityNear(Entity* entity_to_move, Entity* target_entity, bool insert_after);
         static Entity* GetEntityById(uint64_t id);
+        // Same lookup order and lifetime as GetEntityById, with nullptr for each missing ID.
+        static void GetEntitiesById(std::span<const uint64_t> ids, std::vector<Entity*>& result);
         static const std::vector<Entity*>& GetEntities();
+        // Owner thread only. Consume the borrowed result before the next query or world edit.
+        static const std::vector<Entity*>& GetEntitiesWithTag(const std::string& tag, bool prefix = false);
+        static void NotifyTagChanged(const std::string& tag);
+        static uint64_t GetTreeTagRevision();
         static const std::vector<Entity*>& GetTerrainCandidates();
         static const std::vector<Entity*>& GetAmbientCandidates();
         static const std::vector<Entity*>& GetEntitiesLights();
@@ -139,6 +147,7 @@ namespace spartan
         static void InvalidateEntityViews();
         // non-render component state changed; resolve entity views without forcing a full render spatial index rebuild
         static void InvalidateNonRenderEntityViews();
+        static void InvalidatePhysicsViews(Entity* entity, bool streaming_only = false);
         static void NotifyCollisionChanged(Entity* entity);
         static void NotifyRenderBoundsChanged(Render* render);
         // editor gizmo icons, excludes render-only props

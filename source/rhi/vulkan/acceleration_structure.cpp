@@ -927,6 +927,19 @@ namespace spartan
 
     void RHI_AccelerationStructure::BuildTopLevel(RHI_CommandList* cmd_list, const vector<RHI_AccelerationStructureInstance>& instances)
     {
+        // A replacement table may assign different instances to every slot,
+        // even when its length is unchanged. Invalidate the refit history.
+        m_tlas_instance_count = 0;
+        UpdateTopLevel(cmd_list, instances, {});
+    }
+
+    void RHI_AccelerationStructure::UpdateTopLevel(const vector<RHI_AccelerationStructureInstance>& instances, const vector<uint32_t>& dirty_indices)
+    {
+        UpdateTopLevel(RHI_Device::Cmd(), instances, dirty_indices);
+    }
+
+    void RHI_AccelerationStructure::UpdateTopLevel(RHI_CommandList* cmd_list, const vector<RHI_AccelerationStructureInstance>& instances, const vector<uint32_t>& dirty_indices)
+    {
         SP_ASSERT(m_type == RHI_AccelerationStructureType::Top);
         SP_ASSERT(!instances.empty());
 
@@ -1135,16 +1148,6 @@ namespace spartan
 
             vkCmdPipelineBarrier2(static_cast<VkCommandBuffer>(cmd_list->GetRhiResource()), &dependency_info);
         }
-    }
-
-    void RHI_AccelerationStructure::UpdateTopLevel(const vector<RHI_AccelerationStructureInstance>& instances, const vector<uint32_t>& dirty_indices)
-    {
-        BuildTopLevel(instances);
-    }
-
-    void RHI_AccelerationStructure::UpdateTopLevel(RHI_CommandList* cmd_list, const vector<RHI_AccelerationStructureInstance>& instances, const vector<uint32_t>& dirty_indices)
-    {
-        BuildTopLevel(cmd_list, instances);
     }
 
     uint64_t RHI_AccelerationStructure::GetDeviceAddress()

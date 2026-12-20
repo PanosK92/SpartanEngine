@@ -11,7 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 // screen probe layout: uniform tiles with 2x2 adaptive subdivision
 // each probe owns one 8x8 tangent-space cosine-weighted hemisphere tile in rt_gi_probe_radiance
 // and one 8x8 irradiance tile in rt_gi_probe_irradiance
-static const uint  rt_gi_tile_size      = pass_uint(pass_rt_gi::tile_size) == 32u ? 32u : 16u;
+static const uint  rt_gi_tile_size      = max(pass_uint(pass_rt_gi::tile_size), 16u);
 static const uint  rt_gi_adaptive_size  = rt_gi_tile_size / 2u;
 static const uint  rt_gi_oct_res        = 8u;
 static const uint  rt_gi_irrad_inner    = 6u;
@@ -154,29 +154,12 @@ float2 rt_gi_hemi_encode_local(float3 local_dir)
     if (r < 1e-5f)
         return float2(0.5f, 0.5f);
 
-    float phi = atan2(p.y, p.x);
-    if (phi < -PI * 0.25f)
-    {
-        phi += PI2;
-    }
-
-    float2 u;
-    if (phi < PI * 0.25f)
-    {
-        u = float2(r, r * (phi * (4.0f / PI)));
-    }
-    else if (phi < PI * 0.75f)
-    {
-        u = float2(r * ((PI * 0.5f - phi) * (4.0f / PI)), r);
-    }
-    else if (phi < PI * 1.25f)
-    {
-        u = float2(-r, r * ((PI - phi) * (4.0f / PI)));
-    }
-    else
-    {
-        u = float2(r * ((phi - PI * 1.5f) * (4.0f / PI)), -r);
-    }
+    // Fold to the nearest axis. The signed radius restores the quadrant.
+    bool x_major = abs(p.x) >= abs(p.y);
+    float2 q = x_major ? p : p.yx;
+    float a = atan(q.y / q.x) * (4.0f / PI);
+    float s = q.x < 0.0f ? -r : r;
+    float2 u = s * (x_major ? float2(1.0f, a) : float2(a, 1.0f));
     return saturate(u * 0.5f + 0.5f);
 }
 

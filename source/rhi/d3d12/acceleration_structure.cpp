@@ -1628,6 +1628,28 @@ namespace spartan
         }
     }
 
+    namespace
+    {
+        thread_local RHI_CommandList* refit_list = nullptr;
+        thread_local vector<uint64_t> refit_addresses;
+    }
+
+    RHI_AccelerationStructure::RefitBatch::RefitBatch()
+    {
+        SP_ASSERT(!refit_list);
+        refit_list = RHI_Device::Cmd();
+    }
+
+    RHI_AccelerationStructure::RefitBatch::~RefitBatch()
+    {
+        if (!refit_addresses.empty())
+        {
+            as_memory_barrier(static_cast<ID3D12GraphicsCommandList7*>(refit_list->GetRhiResource()), nullptr);
+            refit_addresses.clear();
+        }
+        refit_list = nullptr;
+    }
+
     void RHI_AccelerationStructure::RefitBottomLevel(const vector<RHI_AccelerationStructureGeometry>& geometries, const vector<uint32_t>& primitive_counts)
     {
         RefitBottomLevel(RHI_Device::Cmd(), geometries, primitive_counts);
@@ -1644,6 +1666,15 @@ namespace spartan
         if (!cmd7)
         {
             return;
+        }
+
+        // Updateable BLAS have private scratch and disjoint destination ranges.
+        // Several renders can reference the same mesh section and input vertices.
+        if (cmd_list == refit_list)
+        {
+            if (find(refit_addresses.begin(), refit_addresses.end(), m_device_address) != refit_addresses.end())
+                return;
+            refit_addresses.push_back(m_device_address);
         }
 
         vector<D3D12_RAYTRACING_GEOMETRY_DESC> d3d_geometries;
@@ -1685,7 +1716,8 @@ namespace spartan
 
         cmd7->BuildRaytracingAccelerationStructure(&build_desc, 0, nullptr);
 
-        as_memory_barrier(cmd7, static_cast<ID3D12Resource*>(m_rhi_resource_results));
+        if (cmd_list != refit_list)
+            as_memory_barrier(cmd7, static_cast<ID3D12Resource*>(m_rhi_resource_results));
     }
 
     void RHI_AccelerationStructure::BuildTopLevel(const vector<RHI_AccelerationStructureInstance>& instances)
@@ -1856,23 +1888,18 @@ namespace spartan
             }
         }
 
-        // refit when instance count and blas compaction generation are unchanged, rebuild periodically to keep tree quality
-        const bool refit        = m_tlas_instance_count == primitive_count && m_tlas_refit_count < 60 && m_compaction_generation == s_compaction_generation;
+        // A replacement table can move thousands of instances between slots
+        // without changing its size. Only UpdateTopLevel preserves slot identity.
         m_compaction_generation = s_compaction_generation;
         m_tlas_instance_count   = primitive_count;
-        m_tlas_refit_count      = refit ? m_tlas_refit_count + 1 : 0;
+        m_tlas_refit_count      = 0;
 
         D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs = prebuild_inputs;
         inputs.NumDescs = primitive_count;
-        if (refit)
-        {
-            inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
-        }
 
         D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build_desc = {};
         build_desc.Inputs                           = inputs;
         build_desc.DestAccelerationStructureData    = m_device_address;
-        build_desc.SourceAccelerationStructureData  = refit ? m_device_address : 0;
         build_desc.ScratchAccelerationStructureData = static_cast<ID3D12Resource*>(m_scratch_buffer)->GetGPUVirtualAddress();
 
         // dxr requires the scratch and dest addresses to meet the as scratch alignment, committed buffers start

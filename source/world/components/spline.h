@@ -113,8 +113,8 @@ namespace spartan
         bool HasRoadMesh() const { return m_mesh != nullptr; }
 
         // mesh generation toggle
-        bool GetMeshEnabled() const       { return m_mesh_enabled; }
-        void SetMeshEnabled(bool enabled) { m_mesh_enabled = enabled; }
+        bool GetMeshEnabled() const { return m_mesh_enabled; }
+        void SetMeshEnabled(bool enabled);
 
         // instanced mesh placement along the spline
         void SpawnInstances();

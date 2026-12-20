@@ -70,6 +70,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <memory>
+#include <memory_resource>
 #include <sstream>
 #include <thread>
 SP_WARNINGS_OFF
@@ -271,6 +273,28 @@ namespace spartan
         ProgressTask world_progress;
         WorldWorkCounters work_counters;
         vector<Entity*> entities;
+        // Cache only recent queries. Wildlife activity tags change while driving,
+        // but do not affect e.g. an unrelated map marker prefix.
+        struct TagQuery
+        {
+            string tag;
+            bool prefix = false;
+            bool valid = false;
+            vector<Entity*> matches;
+
+            bool Accepts(const string& value) const { return prefix ? value.starts_with(tag) : value == tag; }
+        };
+        array<TagQuery, 8> tag_queries;
+        size_t next_tag_query = 0;
+        mutex tag_query_mutex;
+        atomic<bool> have_tag_queries = false;
+        atomic<uint64_t> tree_tag_revision{1};
+
+        void invalidate_entity_tags(const Entity* entity)
+        {
+            for (const auto& tag : entity->GetTags()) World::NotifyTagChanged(tag);
+        }
+
         bool memory_steady_log_pending = false;
         uint32_t meshes_released = 0;
 
@@ -354,8 +378,16 @@ namespace spartan
         TConsoleVar<int32_t> cvar_spatial_render("world.spatial_render", 1, "Persistent render BVH: 0 reference traversal, 1 spatial, 2 validate visibility");
         CollisionGrid collision_grid;
         mutex collision_dirty_mutex;
-        unordered_set<Entity*> collision_dirty;
-        unordered_set<Entity*> collision_retry;
+        // Reuse the small hash nodes across queries. Each queue owns its pool
+        // so workers can enqueue changes while the world processes a batch.
+        struct CollisionQueue
+        {
+            pmr::unsynchronized_pool_resource pool{pmr::pool_options{1024, 128}};
+            pmr::unordered_set<Entity*> entities{&pool};
+        };
+        auto collision_dirty = make_unique<CollisionQueue>();
+        auto collision_work  = make_unique<CollisionQueue>();
+        auto collision_retry = make_unique<CollisionQueue>();
         struct CollisionInterestCache
         {
             Vector3 position = Vector3::Zero;
@@ -376,12 +408,13 @@ namespace spartan
         {
             if (ProgressTracker::IsLoading()) return;
             SP_PROFILE_CPU_START("world_collision_streaming");
-            static unordered_set<Entity*> work;
-            work.clear();
+            collision_work->entities.clear();
             {
                 lock_guard lock(collision_dirty_mutex);
-                work.swap(collision_dirty);
+                collision_work.swap(collision_dirty);
             }
+            auto& work = collision_work->entities;
+            auto& retry = collision_retry->entities;
             for (Entity* entity : work)
             {
                 if (!collision_grid.Contains(entity)) continue;
@@ -391,10 +424,11 @@ namespace spartan
                     collision_grid.Update(entity, render->GetBoundingBox());
                 }
             }
-            if (!collision_retry.empty())
+            if (!retry.empty())
             {
-                work.merge(collision_retry);
-                collision_retry.clear();
+                // Nodes cannot be transferred between different pools.
+                work.insert(retry.begin(), retry.end());
+                retry.clear();
             }
             Camera* camera = World::GetCamera();
             const Vector3 position = camera ? camera->GetEntity()->GetPosition() : Vector3::Zero;
@@ -413,15 +447,15 @@ namespace spartan
                 SP_PROFILE_CPU_END();
                 return;
             }
-            if (state_changed)
-                collision_grid.All(work);
+            static vector<BoundingBox> collision_queries;
+            collision_queries.clear();
             // Query both ends of a move. A teleport never visits the cells in between.
             if (camera_moved)
             {
                 const Vector3 extent(Physics::deactivation_distance);
                 if (collision_had_camera)
-                    collision_grid.Query({collision_position - extent, collision_position + extent}, work);
-                collision_grid.Query({position - extent, position + extent}, work);
+                    collision_queries.emplace_back(collision_position - extent, collision_position + extent);
+                collision_queries.emplace_back(position - extent, position + extent);
             }
             if (revision_changed)
             {
@@ -440,8 +474,8 @@ namespace spartan
                             const Vector3 extent(interest.radius + Physics::deactivation_distance - Physics::activation_distance);
                             const BoundingBox region(interest.position - extent, interest.position + extent);
                             regions.emplace(interest.owner, CollisionInterestCache{ interest.position, interest.radius, region });
-                            if (old != previous_collision_regions.end()) collision_grid.Query(old->second.region, work);
-                            collision_grid.Query(region, work);
+                            if (old != previous_collision_regions.end()) collision_queries.push_back(old->second.region);
+                            collision_queries.push_back(region);
                         }
                         else
                         {
@@ -450,10 +484,14 @@ namespace spartan
                     }
                 }
                 for (const auto& [owner, cached] : previous_collision_regions)
-                    if (!regions.contains(owner)) collision_grid.Query(cached.region, work);
+                    if (!regions.contains(owner)) collision_queries.push_back(cached.region);
                 previous_collision_regions.swap(regions);
                 collision_revision = revision;
             }
+            if (state_changed)
+                collision_grid.All(work);
+            else if (!collision_queries.empty())
+                collision_grid.Query(collision_queries, work);
             collision_had_camera = camera != nullptr;
             // Measure cumulative motion since the last camera query. Dirty
             // entities, cook retries and moving AI can generate work every
@@ -474,7 +512,7 @@ namespace spartan
                 physics->Tick();
                 if (physics->GetBodyType() != BodyType::Custom && physics->NeedsStreamingRetry())
                 {
-                    collision_retry.insert(entity);
+                    retry.insert(entity);
                 }
             }
             SP_PROFILE_CPU_END();
@@ -572,11 +610,22 @@ namespace spartan
         // Only the owner thread, after the render tick, can publish terrain
         // changes without rebuilding unrelated component views.
         thread_local bool streaming_detail = false;
-        thread_local bool attaching_detail_render = false;
+        thread_local bool attaching_view_component = false;
         thread_local bool attaching_detail_collision = false;
+        thread_local bool collect_tick_edits = false;
+        vector<uint64_t> emitter_additions;
+        struct PhysicsEdit { uint64_t id; bool streaming_only; };
+        vector<PhysicsEdit> physics_edits;
         vector<uint64_t> detail_collisions;
         vector<uint64_t> detail_additions;
         vector<uint64_t> detail_removals;
+
+        bool needs_pretick(Entity* entity, Physics* physics, bool streamed)
+        {
+            return (physics && (!streamed || physics->GetBodyType() == BodyType::Custom)) ||
+                entity->GetComponent<Script>() || entity->GetComponent<Ragdoll>();
+        }
+
         enum class WorldIoState : uint8_t { Idle, Saving, Loading, Preparing, Warming };
         struct WorldIoOperation
         {
@@ -675,8 +724,9 @@ namespace spartan
                 return;
             }
 
+            invalidate_entity_tags(entity);
             collision_grid.Remove(entity);
-            collision_retry.erase(entity);
+            collision_retry->entities.erase(entity);
             entities_by_id.erase(entity->GetObjectId());
 
             if (entity == camera)
@@ -861,6 +911,7 @@ namespace spartan
             if (entity && pending_remove.count(entity->GetObjectId()))
             {
                 entities.push_back(entity);
+                invalidate_entity_tags(entity);
                 entities_by_id[entity->GetObjectId()] = entity;
                 it = entities_pending.erase(it);
             }
@@ -998,10 +1049,27 @@ namespace spartan
 
         // publish completed batches; workers must finish component setup before enqueueing
         for (Entity* entity : entities_pending)
-            if (entity) entities_by_id[entity->GetObjectId()] = entity;
+        {
+            if (!entity) continue;
+            entities_by_id[entity->GetObjectId()] = entity;
+            invalidate_entity_tags(entity);
+        }
         entities.insert(entities.end(), entities_pending.begin(), entities_pending.end());
+        // Ordinary creation and any subsequent component change request a full
+        // resolve. A batch of new emitters can extend the two views it uses.
+        if (!resolve && all_of(entities_pending.begin(), entities_pending.end(), [](Entity* entity)
+        {
+            return entity && entity->IsTransient() && entity->GetComponentCount() == 1 && entity->GetComponent<ParticleSystem>();
+        }))
+        {
+            for (Entity* entity : entities_pending)
+                emitter_additions.push_back(entity->GetObjectId());
+        }
+        else
+        {
+            resolve = true;
+        }
         entities_pending.clear();
-        resolve = true;
     }
 
     void World::Initialize()
@@ -1063,9 +1131,22 @@ namespace spartan
             // drop the live lists first, destructors that walk GetEntities must not see freed pointers
             to_delete.swap(entities);
             entities_by_id.clear();
+            {
+                lock_guard tag_lock(tag_query_mutex);
+                have_tag_queries.store(false, memory_order_relaxed);
+                tree_tag_revision.fetch_add(1, memory_order_relaxed);
+                tag_queries = {};
+                next_tag_query = 0;
+            }
             collision_grid = {};
-            collision_retry.clear();
+            {
+                lock_guard dirty_lock(collision_dirty_mutex);
+                collision_dirty = make_unique<CollisionQueue>();
+                collision_work  = make_unique<CollisionQueue>();
+                collision_retry = make_unique<CollisionQueue>();
+            }
             collision_had_camera = false;
+            physics_edits.clear();
             previous_collision_regions.clear();
             collision_revision = 0;
             pending_to_delete.swap(entities_pending);
@@ -1154,6 +1235,7 @@ namespace spartan
             {
                 if (!templates.contains(entity)) return false;
                 retained.push_back(entity);
+                invalidate_entity_tags(entity);
                 entities_by_id.erase(entity->GetObjectId());
                 return true;
             });
@@ -1458,8 +1540,10 @@ namespace spartan
         // during boot keep rendering, but skip sim ticks and the per entity change scan
         if (!play.IsStarting() && !IsWarmingUp())
         {
-            if (Engine::IsPlayingUnpaused())
-                if (callbacks.before_tick) callbacks.before_tick(static_cast<float>(Timer::GetDeltaTimeSec()));
+            const bool playing = Engine::IsPlayingUnpaused();
+            collect_tick_edits = playing;
+            if (playing && callbacks.before_tick)
+                callbacks.before_tick(static_cast<float>(Timer::GetDeltaTimeSec()));
 
             SP_PROFILE_CPU_START("world_pretick");
             update_collision_streaming();
@@ -1591,6 +1675,9 @@ namespace spartan
             std::array<uint32_t, 64> visible_end;
             if (work_count)
             {
+                const bool spatial = cvar_spatial_render.GetValue() != 0;
+                Camera* const visibility_camera = GetCamera();
+                const Vector3 camera_position = visibility_camera ? visibility_camera->GetEntity()->GetPosition() : Vector3::Zero;
                 std::array<WorldWorkCounters, 64> batch_work;
                 std::atomic<uint32_t> next_job{0};
                 ThreadPool::ParallelLoop([&](uint32_t, uint32_t)
@@ -1607,7 +1694,10 @@ namespace spartan
                             const auto* data = render_candidates[i];
                             if (!data->active.load(memory_order_relaxed)) continue;
                             CountWorldWork(WorldWork::render_entities);
-                            data->render->Tick();
+                            if (spatial && data->static_bounds_current.load(memory_order_relaxed))
+                                Render::TickStaticVisibility(*data, visibility_camera, camera_position, work_counter_tick);
+                            else
+                                data->render->Tick();
                             if (data->is_visible) render_candidates[out++] = data;
                         }
                         visible_end[job] = out;
@@ -1685,6 +1775,7 @@ namespace spartan
             // Late scripts and autonomous vehicles can move an interest after the
             // render pass. Make the resulting collision available to the next simulation.
             update_collision_streaming();
+            collect_tick_edits = false;
             SP_PROFILE_CPU_END();
         }
 
@@ -1692,6 +1783,22 @@ namespace spartan
         Weather::Tick(static_cast<float>(Timer::GetDeltaTimeSec()));
 
         ProcessPendingAdditions();
+
+        // Pending entities can be published in the middle of logic iteration.
+        // Extend the views only now, in publication order, as a full resolve would.
+        if (!resolve)
+        {
+            for (uint64_t id : emitter_additions)
+            {
+                if (pending_remove.count(id)) continue;
+                if (Entity* entity = GetEntityById(id))
+                {
+                    views.logic.push_back(entity);
+                    views.particles.push_back(entity);
+                }
+            }
+        }
+        emitter_additions.clear();
 
         // A streamed static shape is serviced by the collision grid, not
         // the ordered pre-tick list. Register it at the normal resolve point.
@@ -1708,6 +1815,55 @@ namespace spartan
             }
         }
         detail_collisions.clear();
+
+        // A physics setter changes collision and pre-tick membership, not the component
+        // lists. Keep the old views throughout this tick and publish the final state here.
+        if (!resolve)
+        {
+            for (const PhysicsEdit& edit : physics_edits)
+            {
+                if (pending_remove.count(edit.id)) continue;
+                Entity* entity = GetEntityById(edit.id);
+                Physics* physics = entity ? entity->GetComponent<Physics>() : nullptr;
+                if (!physics)
+                {
+                    resolve = true;
+                    break;
+                }
+
+                const bool streamed = entity->GetComponent<Render>() && physics->StreamsCollision();
+                const bool in_grid = collision_grid.Contains(entity);
+                if (streamed && !in_grid)
+                {
+                    collision_grid.Update(entity, BoundingBox::Infinite);
+                    NotifyCollisionChanged(entity);
+                }
+                else if (!streamed && in_grid)
+                {
+                    collision_grid.Remove(entity);
+                }
+                if (!edit.streaming_only) render_spatial_rebuild = true;
+
+                const bool pretick = needs_pretick(entity, physics, streamed);
+                auto& gates = views.pretick;
+                auto it = find_if(gates.begin(), gates.end(), [entity](auto* gate) { return gate->entity == entity; });
+                if (!pretick && it != gates.end())
+                    gates.erase(it);
+                else if (pretick && it == gates.end())
+                {
+                    // Pre-tick callbacks must remain in world order. Walk just the
+                    // pointer arrays, without reading unrelated entities' components.
+                    it = gates.begin();
+                    for (Entity* other : entities)
+                    {
+                        if (other == entity || it == gates.end()) break;
+                        if ((*it)->entity == other) ++it;
+                    }
+                    gates.insert(it, entity->GetPreTickGate());
+                }
+            }
+        }
+        physics_edits.clear();
 
         // Apply additions in publication order. Other scene edits supersede
         // these changes with a full resolve.
@@ -1937,11 +2093,7 @@ namespace spartan
                             batch.ragdolls.push_back(entity);
                         }
 
-                        if (
-                            (physics && (!streamed || physics->GetBodyType() == BodyType::Custom)) ||
-                            entity->GetComponent<Script>() ||
-                            entity->GetComponent<Ragdoll>()
-                        )
+                        if (needs_pretick(entity, physics, streamed))
                         {
                             batch.pretick.push_back(entity->GetPreTickGate());
                         }
@@ -3902,6 +4054,24 @@ namespace spartan
         return entity;
     }
 
+    Entity* World::CreateTransientEmitter(Entity* parent, const char* name)
+    {
+        const bool append = collect_tick_edits && !entity_batch && !resolve;
+        Entity* entity = append ? new Entity() : CreateEntity();
+        entity->SetObjectName(name);
+        entity->SetTransient(true);
+        entity->SetParent(parent);
+        attaching_view_component = append;
+        entity->AddComponent<ParticleSystem>();
+        attaching_view_component = false;
+        if (append)
+        {
+            lock_guard lock(entity_access_mutex);
+            entities_pending.push_back(entity);
+        }
+        return entity;
+    }
+
     Entity* World::CreateTerrainDetail(Entity* terrain, const string& name)
     {
         const bool append = streaming_detail && !entity_batch && !resolve;
@@ -3914,12 +4084,13 @@ namespace spartan
         {
             // The new render is private until its component is initialized.
             // A worker publishing another batch still requests a full resolve.
-            attaching_detail_render = true;
+            attaching_view_component = true;
             child->AddComponent<Render>();
-            attaching_detail_render = false;
+            attaching_view_component = false;
             lock_guard lock(entity_access_mutex);
             entities_by_id[child->GetObjectId()] = child;
             entities.push_back(child);
+            invalidate_entity_tags(child);
             detail_additions.push_back(child->GetObjectId());
         }
         return child;
@@ -4188,6 +4359,7 @@ namespace spartan
 
         // insert at new position
         entities.insert(entities.begin() + index, entity);
+        invalidate_entity_tags(entity);
         resolve = true;
     }
 
@@ -4213,6 +4385,7 @@ namespace spartan
             return;
         }
         entities.erase(move_it);
+        invalidate_entity_tags(entity_to_move);
 
         // find the target entity's position (after removal of entity_to_move)
         auto target_it = find(entities.begin(), entities.end(), target_entity);
@@ -4234,14 +4407,9 @@ namespace spartan
         resolve = true;
     }
 
-    Entity* World::GetEntityById(const uint64_t id)
+    // Caller holds entity_access_mutex.
+    static Entity* find_published_or_pending_entity(const uint64_t id)
     {
-        // A builder may resolve its own unpublished hierarchy, other threads cannot.
-        for (EntityBatch* batch = entity_batch; batch; batch = batch->previous)
-            for (Entity* entity : batch->entities)
-                if (entity->GetObjectId() == id) return entity;
-        lock_guard<mutex> lock(entity_access_mutex);
-
         const auto found = entities_by_id.find(id);
         if (found != entities_by_id.end()) return found->second;
 
@@ -4258,9 +4426,98 @@ namespace spartan
         return nullptr;
     }
 
+    Entity* World::GetEntityById(const uint64_t id)
+    {
+        // A builder may resolve its own unpublished hierarchy, other threads cannot.
+        for (EntityBatch* batch = entity_batch; batch; batch = batch->previous)
+            for (Entity* entity : batch->entities)
+                if (entity->GetObjectId() == id) return entity;
+        lock_guard<mutex> lock(entity_access_mutex);
+        return find_published_or_pending_entity(id);
+    }
+
+    void World::GetEntitiesById(std::span<const uint64_t> ids, vector<Entity*>& result)
+    {
+        result.resize(ids.size());
+        if (ids.empty()) return;
+        if (entity_batch)
+        {
+            for (size_t i = 0; i < ids.size(); ++i)
+                result[i] = GetEntityById(ids[i]);
+            return;
+        }
+
+        lock_guard<mutex> lock(entity_access_mutex);
+        for (size_t i = 0; i < ids.size(); ++i)
+            result[i] = find_published_or_pending_entity(ids[i]);
+    }
+
     const vector<Entity*>& World::GetEntities()
     {
         return entities;
+    }
+
+    uint64_t World::GetTreeTagRevision()
+    {
+        return tree_tag_revision.load(memory_order_relaxed);
+    }
+
+    void World::NotifyTagChanged(const string& tag)
+    {
+        // Track publication and removal as well as edits, even before the first cached query.
+        if (tag == "terrain_tree" || tag == "breakable_tree")
+            tree_tag_revision.fetch_add(1, memory_order_relaxed);
+
+        // Worker-built entities can acquire tags before publication. Only the
+        // owner accesses result vectors, workers may invalidate metadata.
+        if (!have_tag_queries.load(memory_order_relaxed)) return;
+        lock_guard lock(tag_query_mutex);
+        for (auto& query : tag_queries)
+            if (query.valid && query.Accepts(tag)) query.valid = false;
+    }
+
+    const vector<Entity*>& World::GetEntitiesWithTag(const string& tag, bool prefix)
+    {
+        TagQuery* query = nullptr;
+        {
+            lock_guard lock(tag_query_mutex);
+            for (auto& entry : tag_queries)
+            {
+                if (!entry.valid) query = &entry;
+                else if (entry.prefix == prefix && entry.tag == tag) return entry.matches;
+            }
+            if (!query) query = &tag_queries[next_tag_query++ % tag_queries.size()];
+            query->tag = tag;
+            query->prefix = prefix;
+            query->valid = true;
+            have_tag_queries.store(true, memory_order_relaxed);
+        }
+
+        // Search cold queries in contiguous ranges and publish in world order.
+        array<vector<Entity*>, 16> batches;
+        const uint32_t count = entities.size() >= 4096 ? static_cast<uint32_t>(batches.size()) : 1u;
+        auto scan = [&](uint32_t first, uint32_t last)
+        {
+            const size_t end = entities.size() * last / count;
+            auto& matches = batches[first];
+            for (size_t i = entities.size() * first / count; i < end; ++i)
+            {
+                Entity* entity = entities[i];
+                if (!entity) continue;
+                for (const string& value : entity->GetTags())
+                {
+                    if (!query->Accepts(value)) continue;
+                    matches.push_back(entity);
+                    break;
+                }
+            }
+        };
+        if (count > 1) ThreadPool::ParallelLoop(scan, count);
+        else scan(0, count);
+        query->matches.clear();
+        for (const auto& batch : batches)
+            query->matches.insert(query->matches.end(), batch.begin(), batch.end());
+        return query->matches;
     }
 
     const vector<Entity*>& World::GetTerrainCandidates()
@@ -4282,7 +4539,7 @@ namespace spartan
     void World::NotifyCollisionChanged(Entity* entity)
     {
         lock_guard lock(collision_dirty_mutex);
-        collision_dirty.insert(entity);
+        collision_dirty->entities.insert(entity);
     }
 
     void World::NotifyRenderBoundsChanged(Render* render)
@@ -4293,13 +4550,13 @@ namespace spartan
 
     void World::InvalidateRenderSceneData()
     {
-        if (attaching_detail_render) return;
+        if (attaching_view_component) return;
         views.render_dirty.store(true, memory_order_relaxed);
     }
 
     void World::InvalidateEntityViews()
     {
-        if (attaching_detail_render || attaching_detail_collision) return;
+        if (attaching_view_component || attaching_detail_collision) return;
         views.render_dirty.store(true, memory_order_relaxed);
         resolve = true;
     }
@@ -4308,6 +4565,20 @@ namespace spartan
     {
         if (attaching_detail_collision) return;
         resolve = true;
+    }
+
+    void World::InvalidatePhysicsViews(Entity* entity, bool streaming_only)
+    {
+        if (attaching_detail_collision || resolve) return;
+        // Only small live edits on the tick thread qualify. A parent's mobility
+        // also affects how the spatial index classifies its descendants.
+        if (!collect_tick_edits || entity_batch || !entity || physics_edits.size() >= 8 ||
+            (!streaming_only && entity->HasChildren()))
+        {
+            resolve = true;
+            return;
+        }
+        physics_edits.push_back({entity->GetObjectId(), streaming_only});
     }
 
     const vector<const RenderSceneData*>& World::GetRenderSceneData()

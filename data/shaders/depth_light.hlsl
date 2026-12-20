@@ -42,10 +42,20 @@ shadow_vertex main_vs(Vertex_PosUvNorTan_Cpu cpu_input, uint instance_id : SV_In
     input.instance_transform = pull_instance_transform(visible.y, 0u);
     instance_id              = visible.y;
 #else
-    // Only CPU batches encode the draw record in firstInstance. Direct draws keep their instance ID.
+    // CPU batches encode the draw record in firstInstance and contain only non-instanced meshes.
     const bool is_multi_draw = buffer_pass.draw_index == 0xffffffffu;
     _draw                    = draw_data[is_multi_draw ? instance_id : buffer_pass.draw_index];
-    instance_id              = is_multi_draw ? _draw.instance_index : instance_id;
+    if (is_multi_draw)
+    {
+        instance_id = _draw.instance_index;
+    }
+    else
+    {
+        // Direct draws start at zero on every API. Pull the same transform as the camera pass.
+        uint base = pass_uint(pass_depth_light::instance_base);
+        input.instance_transform = pull_instance_transform(base, instance_id);
+        instance_id += base;
+    }
 #endif
 
     uint index_light = pass_uint(pass_depth_light::light_index);

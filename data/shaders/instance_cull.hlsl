@@ -27,7 +27,7 @@ groupshared uint gs_in_frustum[INSTANCE_CULL_BATCH_SIZE / 32u];
 // the early cull tests last frame's hi-z, the late cull this frame's early depth hi-z, both arrive on the tex slot
 // frustum + hi-z helpers live in common_culling.hlsl
 
-void cull_task(uint task_index, uint3 thread_id, bool late, uint late_mask)
+void cull_task(uint task_index, uint3 thread_id, bool late, uint late_mask, bool single = false)
 {
     uint task_count = pass_uint(pass_instance_cull::task_count);
 
@@ -53,7 +53,7 @@ void cull_task(uint task_index, uint3 thread_id, bool late, uint late_mask)
     uint     frustum_word          = vis_task_base + vis_words_per_task + (thread_id.x >> 5u);
     uint     visible_bit           = 1u << (thread_id.x & 31u);
 
-    if (task_index >= task_count) return; // uniform across the whole workgroup
+    if (task_index >= task_count) return;
 #if !defined(API_WEBGPU) && (!defined(API_D3D12) || defined(API_METAL))
     if (late)
     {
@@ -85,7 +85,7 @@ void cull_task(uint task_index, uint3 thread_id, bool late, uint late_mask)
     }
 #endif
 
-    // Wave-uniform task metadata hoisted once per workgroup so DXC scalarizes all draws/materials/distance roots.
+    // Multi-instance tasks share draw metadata across the workgroup.
     const DrawData draw                = indirect_draw_data[task.draw_index];
     const bool     skinned             = (draw.flags & 1u) != 0u;
     const bool     is_per_instance     = (draw.flags & 2u) != 0u;
@@ -324,7 +324,14 @@ void cull_task(uint task_index, uint3 thread_id, bool late, uint late_mask)
         }
     }
 
-    if (!late)
+    if (!late && single)
+    {
+        instance_visibility[vis_task_base + 0u] = uint(survives);
+        instance_visibility[vis_task_base + 1u] = 0u;
+        instance_visibility[vis_task_base + 2u] = uint(needs_late);
+        instance_visibility[vis_task_base + 3u] = 0u;
+    }
+    else if (!late)
     {
         const uint lane_count = WaveGetLaneCount();
         if (lane_count == 32u)
@@ -471,6 +478,14 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
         {
             uint task = base + (WaveGetLaneIndex() & 31u);
             word = task < count ? instance_visibility[task * 4u + 2u + (thread_id.x >> 5u)] : 0u;
+            // A single remaining instance can be tested directly by the lane
+            // holding its mask. Only multi-bit words need a full wave replay.
+            if (countbits(word) == 1u)
+            {
+                uint lane = (thread_id.x & 32u) + firstbitlow(word);
+                cull_task(task, uint3(lane, 0, 0), true, word);
+                word = 0u;
+            }
             uint2 bits = WaveActiveBallot(word != 0u).xy;
             mask = bits.x | bits.y;
         }
@@ -492,6 +507,22 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
             mask &= mask - 1u;
         }
         return;
+    }
+    // The first group in each block also handles the single-instance draws,
+    // one per lane. Each task retains its own four visibility words for late.
+    uint count = pass_uint(pass_instance_cull::task_count);
+    if (task_index >= count)
+        return;
+    if (WaveGetLaneCount() == 32u || WaveGetLaneCount() == 64u)
+    {
+        if (task_index % INSTANCE_CULL_BATCH_SIZE == 0u)
+        {
+            uint t = task_index + thread_id.x;
+            if (t < count && cull_tasks[min(t, count - 1u)].last_instance == 0u)
+                cull_task(t, uint3(0, 0, 0), false, 0u, true);
+        }
+        if (cull_tasks[task_index].last_instance == 0u)
+            return;
     }
     cull_task(task_index, thread_id, false, 0u);
 #else

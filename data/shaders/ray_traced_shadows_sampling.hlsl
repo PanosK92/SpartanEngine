@@ -16,13 +16,13 @@ float2 rt_shadow_receiver_uv(uint2 pixel, float2 resolution)
     return (texel + 0.5f) / float2(size);
 }
 
-// Both checkerboard passes use the same antipodal pair. Its centroid stays on the
-// sun axis, so straight penumbra edges do not wander as the trace phase changes.
-float3 rt_sun_disk_offset(uint2 pixel, float3 light_dir)
+// Keep a pixel's solar sample fixed when it switches between the trace and the
+// fill. A single sample must cover the whole disc, a pair mirrors the first half.
+float3 rt_sun_disk_offset(uint2 pixel, float3 light_dir, bool paired)
 {
     const float sun_radius = 0.00465f;
     float2 noise     = noise_blue2(float2(pixel), false);
-    float angle      = noise.y * PI; // the second ray covers the opposite half
+    float angle      = noise.y * (paired ? PI : 2.0f * PI);
     float3 up        = abs(light_dir.y) < 0.999f ? float3(0, 1, 0) : float3(1, 0, 0);
     float3 tangent   = normalize(cross(up, light_dir));
     float3 bitangent = cross(light_dir, tangent);
