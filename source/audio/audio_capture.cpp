@@ -129,12 +129,13 @@ namespace spartan
         }
     }
 
-    void AudioCapture::AutoMix::Update(const float* game, float* voice, uint32_t frames, uint32_t mic_frames, const Mix& mix)
+    bool AudioCapture::AutoMix::Update(const float* game, float* voice, uint32_t frames, uint32_t mic_frames, const Mix& mix)
     {
         // Listen before the mic fader. Keep the two channels separate so a
         // single connected input or opposite polarities cannot hide speech.
         constexpr float high_pass = 0.01042f; // 80 Hz at 48 kHz
         constexpr float detector = 0.02329f;  // another pole at 180 Hz for the detector only
+        constexpr float presence = 0.2696f;   // 2.4 kHz at 48 kHz
         float raw[channels] = {}, clean[channels] = {}, band[channels] = {}, difference[channels] = {};
         for (uint32_t i = 0; i < mic_frames * channels; ++i)
         {
@@ -145,7 +146,11 @@ namespace spartan
             bass[c] += detector * (filtered - bass[c]);
             const float speech = filtered - bass[c];
             if (mix.level_microphone)
-                voice[i] = filtered;
+            {
+                // Lift consonants by up to 2.5 dB without making the detector more sensitive to hiss.
+                presence_low[c] += presence * (filtered - presence_low[c]);
+                voice[i] = filtered + 0.39f * (filtered - presence_low[c]);
+            }
             raw[c] += v * v;
             clean[c] += voice[i] * voice[i];
             band[c] += speech * speech;
@@ -154,48 +159,48 @@ namespace spartan
             previous[c] = speech;
         }
 
-        constexpr uint32_t confirm = sample_rate * 25 / 1000;
         constexpr uint32_t sustain = sample_rate * 420 / 1000;
         const float seconds = static_cast<float>(frames) / sample_rate;
         const uint32_t channel = band[1] > band[0] ? 1 : 0;
         const float rms = sqrtf(band[channel] / max(mic_frames, 1u));
-        const bool speaking = onset == confirm;
-        const float threshold = speaking ? max(0.0010f, noise_rms * 1.7f) : max(0.0018f, noise_rms * 3.0f);
-        // Reject rumble and broadband hiss. Voiced sounds carry more energy
-        // in the speech band than in rapid sample-to-sample fluctuations.
-        const bool voiced = band[channel] > 0.05f * raw[channel] && difference[channel] < 0.14f * band[channel];
+        const bool speaking = onset == packet_frames;
+        const float threshold = speaking ? max(0.0010f, noise_rms * 1.7f) : max(0.0012f, noise_rms * 3.0f);
+        // Reject rumble and broadband hiss, but allow the higher frequencies
+        // in an initial "s" or "sh" to trigger the mix before the first vowel.
+        const bool voiced = band[channel] > 0.05f * raw[channel] && difference[channel] < 0.40f * band[channel];
         const bool detected = voiced && rms >= threshold;
         if (detected)
         {
             // Follow the louder parts of words, not the gaps between syllables.
             const float level = sqrtf(clean[channel] / mic_frames);
-            voice_rms = onset ? follow(voice_rms, level, seconds, level > voice_rms ? 0.035f : 0.28f) : level;
-            onset = min(confirm, onset + mic_frames);
-            hold = onset == confirm ? sustain : sample_rate * 40 / 1000;
+            voice_rms = onset ? follow(voice_rms, level, seconds, level > voice_rms ? 0.015f : 0.18f) : level;
+            onset = min(packet_frames, onset + mic_frames);
+            hold = onset == packet_frames ? sustain : sample_rate * 40 / 1000;
         }
         else
         {
-            // Missing mic packets age the hold but never train the noise floor.
             hold -= min(hold, frames);
             if (!hold || (mic_frames && !speaking))
                 onset = 0;
-            if (!onset && mic_frames)
-                noise_rms = follow(noise_rms, min(rms, 0.006f), seconds, 0.30f);
         }
 
-        // Aim for -18 dBFS on active words. Don't amplify room noise during
+        // Follow quiet gaps quickly and steady background noise slowly, even
+        // if a fan triggered the detector at startup. Ignore missing packets.
+        if (mic_frames)
+            noise_rms = follow(noise_rms, min(rms, 0.006f), seconds, rms < noise_rms ? 0.03f : 0.30f);
+
+        // Aim for -14 dBFS on active words. Don't amplify room noise during
         // long pauses or compensate for a deliberate change of the mic fader.
-        const bool active = onset == confirm;
+        const bool active = onset == packet_frames;
+        const bool starting = active && !speaking;
         const float voice_db = 20.0f * log10f(max(voice_rms, 1e-6f));
-        const float adjustment = mix.level_microphone && active ? clamp(-18.0f - voice_db, -15.0f, 24.0f) : 0.0f;
+        const float adjustment = mix.level_microphone && active ? clamp(-14.0f - voice_db, -15.0f, 32.0f) : 0.0f;
         // Catch the start of a phrase quickly. Once speech is established,
         // raise the gain slowly so each soft syllable doesn't cause a surge.
-        float response = adjustment < mic_db ? 0.020f : 0.20f;
+        float response = adjustment < mic_db ? 0.010f : 0.12f;
         if (!active)
             response = 0.075f;
-        else if (!speaking && adjustment > mic_db)
-            response = 0.010f;
-        mic_db = follow(mic_db, adjustment, seconds, response);
+        mic_db = starting ? adjustment : follow(mic_db, adjustment, seconds, response);
 
         float power = 0.0f;
         for (uint32_t i = 0; i < frames * channels; ++i)
@@ -209,22 +214,22 @@ namespace spartan
         {
             const float game_db = 10.0f * log10f(max(game_power, 1e-10f));
             const float recorded_db = voice_db + mic_db + 20.0f * log10f(mix.microphone_volume);
-            target = min(mix.max_reduction_db, max(3.0f, game_db - recorded_db + 8.0f));
+            target = min(mix.max_reduction_db, max(3.0f, game_db - recorded_db + 12.0f));
         }
         const float ramp = target > reduction_db ? 0.015f : 0.24f;
-        reduction_db = follow(reduction_db, target, seconds, mix.duck_game_audio ? ramp : 0.010f);
+        reduction_db = starting ? target : follow(reduction_db, target, seconds, mix.duck_game_audio ? ramp : 0.010f);
+        return starting;
     }
 
     AudioCapture::Levels AudioCapture::Read(int16_t* samples, uint32_t frames, const Mix& mix)
     {
-        constexpr uint32_t block = sample_rate / 100; // 10 ms
         const bool automatic = m_microphone && mix.microphone_volume > 0 &&
             (mix.level_microphone || (m_game && mix.duck_game_audio && mix.game_volume > 0));
         while (frames)
         {
-            const uint32_t count = min(frames, block);
+            const uint32_t count = min(frames, packet_frames);
             const int bytes = static_cast<int>(count * channels * sizeof(float));
-            float game[block * channels] = {}, voice[block * channels] = {};
+            float game[packet_frames * channels] = {}, voice[packet_frames * channels] = {};
             if (m_game)
                 SDL_GetAudioStreamData(m_game, game, bytes);
             const int received = m_microphone ? SDL_GetAudioStreamData(m_microphone, voice, bytes) : 0;
@@ -235,20 +240,22 @@ namespace spartan
                 if (!isfinite(voice[i])) voice[i] = 0.0f;
             }
 
+            // Analyse the full 20 ms encoder packet before mixing its first sample.
             const float mic_start = gain_from_db(m_mix.mic_db);
             const float game_start = gain_from_db(-m_mix.reduction_db);
-            if (automatic)
-                m_mix.Update(game, voice, count, mic_frames, mix);
-            else
+            const bool starting = automatic && m_mix.Update(game, voice, count, mic_frames, mix);
+            if (!automatic)
                 m_mix = {};
 
-            // Ramp both faders over the same samples to keep the stereo image stable.
             const float mic_end = gain_from_db(m_mix.mic_db);
             const float game_end = gain_from_db(-m_mix.reduction_db);
+
+            // Bring the first word forward within 3 ms. Blend later adjustments over the full packet.
+            const uint32_t ramp = starting ? min(count, sample_rate * 3 / 1000) : count;
             float peak = 0.0f;
             for (uint32_t i = 0; i < count; ++i)
             {
-                const float t = static_cast<float>(i + 1) / count;
+                const float t = min(1.0f, static_cast<float>(i + 1) / ramp);
                 const float mic_gain = mix.microphone_volume * lerp(mic_start, mic_end, t);
                 const float game_gain = mix.game_volume * lerp(game_start, game_end, t);
                 for (uint32_t c = 0; c < channels; ++c)
@@ -264,7 +271,7 @@ namespace spartan
             // Look ahead inside the available packet. Leave 1 dB of headroom
             // before AAC encoding without delaying audio relative to video.
             constexpr float headroom = 0.89f;
-            float limit[block];
+            float limit[packet_frames];
             float gain = 1.0f;
             for (uint32_t i = count; i-- > 0;)
             {

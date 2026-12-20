@@ -260,7 +260,7 @@ void VideoRecorder::DrawCapture()
         gain("Game audio", Video::game_volume);
         gain("Microphone", Video::microphone_volume);
         ImGui::Checkbox("Level microphone automatically", &Video::level_microphone);
-        ImGuiSp::tooltip("Raises quiet speech and softens loud speech before applying the Microphone slider.");
+        ImGuiSp::tooltip("Raises quiet words, softens loud speech and adds clarity to consonants. The Microphone slider applies afterwards.");
         ImGui::Checkbox("Lower game audio while speaking", &Video::duck_game_audio);
         ImGuiSp::tooltip("Compares the game with your voice and lowers loud music and effects more than quiet ambience. Only affects the recording.");
         if (Video::duck_game_audio)

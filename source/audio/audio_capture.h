@@ -18,8 +18,9 @@ namespace spartan
     class AudioCapture
     {
     public:
-        static constexpr uint32_t sample_rate = 48000;
-        static constexpr uint32_t channels    = 2;
+        static constexpr uint32_t sample_rate   = 48000;
+        static constexpr uint32_t channels      = 2;
+        static constexpr uint32_t packet_frames = sample_rate / 50; // 20 ms
 
         struct Mix
         {
@@ -55,10 +56,12 @@ namespace spartan
     private:
         struct AutoMix
         {
-            void Update(const float* game, float* voice, uint32_t frames, uint32_t mic_frames, const Mix& mix);
+            // Returns true for the first packet of a new phrase.
+            bool Update(const float* game, float* voice, uint32_t frames, uint32_t mic_frames, const Mix& mix);
 
             float rumble[channels] = {};
             float bass[channels] = {};
+            float presence_low[channels] = {};
             float previous[channels] = {};
             float noise_rms = 0.0004f;
             float voice_rms = 0.0f;

@@ -88,7 +88,7 @@ namespace spartan::Video
             check(type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, AudioCapture::channels));
             check(type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, rate));
             check(type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16));
-            check(type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, compressed ? 20000 : rate * pcm_stride));
+            check(type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, compressed ? 24000 : rate * pcm_stride));
             if (!compressed)
                 check(type->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, pcm_stride));
             return type;
@@ -233,7 +233,7 @@ namespace spartan::Video
                 if (game || mic)
                 {
                     // Keep audio running through slow or missed renders.
-                    constexpr int64_t block = rate / 50;
+                    constexpr int64_t block = AudioCapture::packet_frames;
                     const int64_t target = elapsed * rate / second;
                     while (target - samples >= (end || paused ? 1 : block))
                     {
