@@ -177,6 +177,14 @@ namespace spartan
     {
         RHI_Texture* rt_frame_output = GetRenderTarget(Renderer_RenderTarget::frame_output);
 
+        // Present linear contact visibility separately from camera transport,
+        // automatic exposure, bloom and display effects.
+        if (Pass_SplitRcDiagnostic(rt_frame_output))
+        {
+            Pass_Screenshot(GetRenderTarget(Renderer_RenderTarget::frame_render));
+            return;
+        }
+
         // the eyes do their own focusing and head motion would smear the whole view, so the hmd gets neither
         const bool xr_stereo = IsStereoView();
 
@@ -570,6 +578,11 @@ namespace spartan
 
     void Renderer::Pass_Tonemap(RHI_Texture* tex_in, RHI_Texture* tex_out, bool force_sdr, bool output_linear)
     {
+        // The screenshot replay has an SDR target even on an HDR display.
+        if (Pass_SplitRcDiagnostic(tex_out, force_sdr))
+        {
+            return;
+        }
         RenderPass pass("tonemap", Renderer_Shader::output_c);
         pass.Set(pass_output::tonemapping, cvar_tonemapping.GetValueAs<uint32_t>());
         pass.Set(pass_output::force_sdr, force_sdr);

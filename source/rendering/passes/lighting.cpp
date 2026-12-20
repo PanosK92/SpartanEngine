@@ -124,7 +124,7 @@ namespace spartan
         pass.CommonTextures(eye_layer);
 
         bool use_ray_traced =
-            cvar_ray_traced_reflections.GetValueAs<bool>() &&
+            (cvar_ray_traced_reflections.GetValue() == 1.0f) &&
             !IsSecondaryViewActive();
 
         if (!m_pass_state.cleared_reflections && !use_ray_traced)
@@ -195,7 +195,7 @@ namespace spartan
         // rt reflections owns primary specular across the full roughness range
         // a secondary view is excluded, it is not in the tlas and its denoiser history belongs to the primary
         const bool rt_reflections_active =
-            cvar_ray_traced_reflections.GetValueAs<bool>() &&
+            (cvar_ray_traced_reflections.GetValue() == 1.0f) &&
             !IsSecondaryViewActive();
         if (!rt_reflections_active || !tex_reflections_position)
         {
@@ -267,7 +267,7 @@ namespace spartan
     {
         // restir pt is diffuse only at the primary, so the two never double count specular
         if (
-            !cvar_ray_traced_reflections.GetValueAs<bool>() ||
+            cvar_ray_traced_reflections.GetValue() != 1.0f ||
             IsSecondaryViewActive() ||
             m_pass_state.skip_rt_trace
         )
@@ -337,7 +337,7 @@ namespace spartan
         if (
             Window::IsMinimized() ||
             m_pass_state.skip_rt_trace ||
-            !cvar_ray_traced_reflections.GetValueAs<bool>() ||
+            cvar_ray_traced_reflections.GetValue() != 1.0f ||
             IsSecondaryViewActive()
         )
         {
@@ -446,7 +446,7 @@ namespace spartan
             return false;
         }
 
-        if (!cvar_ray_traced_shadows.GetValueAs<bool>())
+        if (!IsRayTracedShadowsActive())
         {
             if (!m_pass_state.cleared_rt_shadows)
             {
@@ -474,7 +474,7 @@ namespace spartan
         // Keep local shadows running while the distant variant compiles.
         const auto& distant = state().distant_shadows;
         RHI_Shader* distant_rgen = distant.tlas && distant.buffer ? GetShader(Renderer_Shader::shadows_ray_generation_distant_r) : nullptr;
-        const bool trace_distant = distant_rgen && distant_rgen->IsCompiled();
+        const bool trace_distant = (view().frame.options & frame_option::rt_sun_shadows) != 0 && distant_rgen && distant_rgen->IsCompiled();
         if (trace_distant)
         {
             shader_rgen = distant_rgen;
@@ -496,7 +496,7 @@ namespace spartan
         // into the other texture. Both have the same dimensions and format.
         auto& targets = GetRenderTargets();
         auto& history = targets[static_cast<uint32_t>(Renderer_RenderTarget::sun_shadow_history)];
-        if (history && m_pass_state.sun_history_id == tex_shadows->GetObjectId())
+        if ((view().frame.options & frame_option::rt_sun_shadows) != 0 && history && m_pass_state.sun_history_id == tex_shadows->GetObjectId())
         {
             auto& current = targets[static_cast<uint32_t>(Renderer_RenderTarget::ray_traced_shadows)];
             swap(current, history);
@@ -593,7 +593,7 @@ namespace spartan
         }
 
         if (
-            !cvar_ray_traced_shadows.GetValueAs<bool>() ||
+            !IsRayTracedShadowsActive() ||
             !RHI_Device::Caps().ray_tracing ||
             IsSecondaryViewActive()
         )
@@ -875,6 +875,7 @@ namespace spartan
         RHI_Texture* tex_rad_filtered = GetRenderTarget(Renderer_RenderTarget::rt_gi_probe_radiance_filtered);
         RHI_Texture* tex_irradiance   = GetRenderTarget(Renderer_RenderTarget::rt_gi_probe_irradiance);
         RHI_Texture* tex_raw          = GetRenderTarget(Renderer_RenderTarget::rt_gi_raw);
+        RHI_Texture* tex_visibility   = GetRenderTarget(Renderer_RenderTarget::rt_gi_sky_visibility);
         RHI_Texture* tex_hist_0       = GetRenderTarget(Renderer_RenderTarget::rt_gi_history_0);
         RHI_Texture* tex_hist_1       = GetRenderTarget(Renderer_RenderTarget::rt_gi_history_1);
         RHI_Texture* tex_skysphere    = GetLightingEnvironment();
@@ -882,7 +883,7 @@ namespace spartan
         RHI_Texture* tex_depth_prev   = GetRenderTarget(Renderer_RenderTarget::gbuffer_depth_previous);
         RHI_Texture* tex_norm_prev    = GetRenderTarget(Renderer_RenderTarget::gbuffer_normal_previous);
         if (!tex_rad_0 || !tex_rad_1 || !tex_coverage_0 || !tex_coverage_1 || !tex_rad_filtered || !tex_irradiance ||
-            !tex_raw || !tex_hist_0 || !tex_hist_1 || !tex_skysphere)
+            !tex_raw || !tex_visibility || !tex_hist_0 || !tex_hist_1 || !tex_skysphere)
             return;
 
         // Sequencer playback and captures use the full probe grid. Both the probe
@@ -978,8 +979,9 @@ namespace spartan
             pass.Bind("rt_gi_probes_prev", buf_probes_prev);
             pass.Bind("rt_gi_adaptive_grid", Renderer_Buffer::RtGiProbeAdaptiveGrid);
             pass.Bind(Renderer_BindingsSrv::tex, tex_skysphere);
-            pass.Bind(Renderer_BindingsSrv::tex2, tex_radiance_prev);
+            pass.Bind(Renderer_BindingsSrv::tex2, Renderer_RenderTarget::shadow_atlas);
             pass.Bind(Renderer_BindingsSrv::tex3, tex_coverage_prev);
+            pass.Bind(Renderer_BindingsSrv::tex4, tex_radiance_prev);
             pass.Bind(Renderer_BindingsSrv::tex6, Renderer_RenderTarget::cloud_shadow);
             pass.Bind(Renderer_BindingsUav::tex, tex_radiance);
             pass.Bind(Renderer_BindingsUav::tex2, tex_coverage);
@@ -1042,6 +1044,7 @@ namespace spartan
             pass.Bind(Renderer_BindingsSrv::tex, tex_irradiance);
             pass.Bind(Renderer_BindingsSrv::tex2, tex_sky_sh ? tex_sky_sh : GetStandardTexture(Renderer_StandardTexture::Black));
             pass.Bind(Renderer_BindingsUav::tex, tex_raw);
+            pass.Bind(Renderer_BindingsUav::tex2, tex_visibility);
             pass.Set(pass_rt_gi::tile_size, tile_size);
             pass.Set(pass_rt_gi::grid_width, grid_w);
             pass.Set(pass_rt_gi::grid_height, grid_h);
@@ -2300,6 +2303,7 @@ namespace spartan
         pass.Set(pass_light_image_based::environment_mip_count, static_cast<float>(environment->GetMipCount()));
         pass.Set(pass_light_image_based::rt_gi_debug, tex_rt_gi ? static_cast<uint32_t>(max(cvar_ray_traced_gi_debug.GetValue(), 0.0f)) : 0u);
         pass.Set(pass_light_image_based::rt_gi_ready, tex_rt_gi != nullptr);
+        BindSplitRc(pass, is_transparent_pass);
         pass.Dispatch(Renderer_RenderTarget::frame_render, Renderer::GetResolutionScale());
     }
 }

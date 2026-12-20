@@ -642,7 +642,7 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
                 float3 indirect = cached;
                 if (confidence < 0.25f)
                 {
-                    float hit_open  = confidence > 0.05f ? cell_openness : ray_trace_sky_visibility(hit.position, hit.normal, hit.normal);
+                    float hit_open  = (is_split_rc_enabled() || confidence > 0.05f) ? cell_openness : ray_trace_sky_visibility(hit.position, hit.normal, hit.normal);
                     float3 open_sky = ray_sky_ambient(tex5, mip_count, hit.normal) * hit_open;
                     indirect        = lerp(open_sky, cached, saturate(confidence * 4.0f));
                 }

@@ -62,9 +62,15 @@ namespace
     float cvar_default(const char* name)
     {
         // these register during static init, before the device can report ray tracing support, so their stored default always reads as off
-        if (strcmp(name, "r.ray_traced_reflections") == 0 || strcmp(name, "r.ray_traced_shadows") == 0 || strcmp(name, "r.ray_traced_gi") == 0)
+        if (strcmp(name, "r.ray_traced_reflections") == 0 || strcmp(name, "r.ray_traced_gi") == 0 ||
+            strcmp(name, "r.ray_traced_sun_shadows") == 0 || strcmp(name, "r.ray_traced_local_shadows") == 0)
         {
             return RHI_Device::Caps().ray_tracing ? 1.0f : 0.0f;
+        }
+
+        if (strcmp(name, "r.split_rc.specular") == 0)
+        {
+            return cvar_ray_traced_reflections.GetValue() == 2.0f ? 1.0f : 0.0f;
         }
 
         const ConsoleVariable* variable = ConsoleRegistry::Get().Find(name);
@@ -74,6 +80,10 @@ namespace
 
     bool cvar_modified(const char* name)
     {
+        if (strcmp(name, "r.ray_traced_gi") == 0 && (cvar_restir_pt.GetValue() || cvar_path_tracing.GetValue()))
+        {
+            return true;
+        }
         return fabsf(cvar_get(name) - cvar_default(name)) > 1e-4f;
     }
 
@@ -166,7 +176,7 @@ namespace
         section.title         = title;
         section.summary       = summary;
         section.default_open  = default_open;
-        section.title_matches = filter.IsActive() && filter.PassFilter(title);
+        section.title_matches = filter.IsActive() && (filter.PassFilter(title) || (string_view(title) == "Split Radiance Cascades" && filter.PassFilter("Split RC")));
 
         if (filter.IsActive())
         {
@@ -331,6 +341,11 @@ namespace
                 snprintf(reset_label, sizeof(reset_label), "Reset to default (%g)", cvar_default(row_cvar));
                 if (ImGui::MenuItem(reset_label, nullptr, false, cvar_modified(row_cvar)))
                 {
+                    if (strcmp(row_cvar, "r.ray_traced_gi") == 0)
+                    {
+                        cvar_write("r.restir_pt", 0.0f);
+                        cvar_write("r.path_tracing", 0.0f);
+                    }
                     cvar_write(row_cvar, cvar_default(row_cvar));
                 }
                 if (ImGui::MenuItem("Copy console variable name"))
@@ -404,9 +419,9 @@ namespace
         row_end();
     }
 
-    void cvar_combo(const char* label, const char* cvar, const vector<string>& options, const char* tooltip = nullptr)
+    void cvar_combo(const char* label, const char* cvar, const vector<string>& options, const char* tooltip = nullptr, const char* keywords = nullptr)
     {
-        if (!row_begin(label, tooltip, cvar))
+        if (!row_begin(label, tooltip, cvar, 0, keywords))
         {
             return;
         }
@@ -658,17 +673,27 @@ namespace
     void section_lighting()
     {
         const bool rt_supported = RHI_Device::Caps().ray_tracing;
-        enum : uint32_t { gi_off, gi_aether, gi_restir, gi_reference };
-        static const vector<string> modes = { "Off", "Aether", "ReSTIR PT", "Reference Path Tracing" };
+        enum : uint32_t
+        {
+            gi_off       = 0,
+            gi_aether    = 1,
+            gi_split     = 2,
+            gi_restir    = 3,
+            gi_reference = 4
+        };
+        const bool split_supported = Renderer::SupportsSplitRc();
+        const vector<string> modes = split_supported ? vector<string>{ "Off", "Aether", "Split RC", "ReSTIR PT", "Reference Path Tracing" } :
+                                                       vector<string>{ "Off", "Aether", "ReSTIR PT", "Reference Path Tracing" };
         uint32_t mode = gi_off;
         if (rt_supported)
         {
             mode = cvar_restir_pt.GetValueAs<bool>()     ? gi_restir :
                    cvar_path_tracing.GetValueAs<bool>()  ? gi_reference :
-                   cvar_ray_traced_gi.GetValueAs<bool>() ? gi_aether : gi_off;
+                   cvar_ray_traced_gi.GetValueAs<uint32_t>();
         }
 
-        if (section_begin("Lighting", modes[mode]))
+        uint32_t selection = !split_supported && mode > gi_split ? mode - 1 : mode;
+        if (section_begin("Lighting", modes[selection]))
         {
             if (!rt_supported && section_unfiltered() && ensure_rows())
             {
@@ -678,16 +703,18 @@ namespace
             ImGui::BeginDisabled(!rt_supported);
             if (row_begin("Global Illumination",
                 "Aether uses screen probes and a world-space radiance cache for real-time bounced light. "
+                "Split RC shares a world-space field with Split RC reflections. "
                 "ReSTIR PT traces direct and indirect lighting, reflections and shadows. "
                 "Reference Path Tracing accumulates independent samples while the camera is still.",
-                nullptr, 0, "Aether ReSTIR PT Reference Path Tracing RTGI r.ray_traced_gi r.restir_pt r.path_tracing"))
+                "r.ray_traced_gi", 0, "Aether Split RC ReSTIR PT Reference Path Tracing RTGI r.ray_traced_gi r.restir_pt r.path_tracing"))
             {
-                if (ImGuiSp::combo_box("##global_illumination", modes, &mode))
+                if (ImGuiSp::combo_box("##global_illumination", modes, &selection))
                 {
+                    mode = !split_supported && selection >= gi_split ? selection + 1 : selection;
                     // Both path tracers bypass the deferred GI setting. Preserve it for world overrides.
-                    if (mode == gi_off || mode == gi_aether)
+                    if (mode <= gi_split)
                     {
-                        cvar_write("r.ray_traced_gi", mode == gi_aether ? 1.0f : 0.0f);
+                        cvar_write("r.ray_traced_gi", static_cast<float>(mode));
                     }
                     cvar_write("r.restir_pt", mode == gi_restir ? 1.0f : 0.0f);
                     cvar_write("r.path_tracing", mode == gi_reference ? 1.0f : 0.0f);
@@ -696,7 +723,7 @@ namespace
             }
             ImGui::EndDisabled();
 
-            const bool deferred = mode == gi_off || mode == gi_aether;
+            const bool deferred = mode <= gi_split;
             ImGui::BeginDisabled(!deferred);
             cvar_toggle("Ambient occlusion", "r.ssao", "Darkens creases and contact areas using screen-space ambient occlusion.");
             ImGui::EndDisabled();
@@ -704,8 +731,13 @@ namespace
             if (deferred)
             {
                 ImGui::BeginDisabled(!rt_supported);
-                cvar_toggle("Ray traced reflections", "r.ray_traced_reflections", "Accurate reflections of off-screen geometry, blended with screen space and image based lighting by roughness.");
-                cvar_toggle("Ray traced shadows", "r.ray_traced_shadows", "Contact-hardening shadows for all lights, traced instead of shadow maps.");
+                cvar_combo("Reflections", "r.ray_traced_reflections",
+                    split_supported ? vector<string>{ "Off", "Ray Traced", "Split RC" } : vector<string>{ "Off", "Ray Traced" },
+                    "Off keeps environment reflections. Ray Traced traces off-screen surfaces. Split RC filters the shared probes without extra reflection rays.", "Ray Traced Split RC");
+                cvar_toggle("RT sun shadows", "r.ray_traced_sun_shadows",
+                    "Trace sun shadows in direct lighting, GI and reflections. With only RT local shadows on, sunlight passes through walls. Turn both off for raster shadows in direct lighting and Split RC.");
+                cvar_toggle("RT local shadows", "r.ray_traced_local_shadows",
+                    "Trace shadows from point, spot and area lights, including at Split RC hits. With only RT sun shadows on, local lights illuminate surfaces without casting shadows.");
                 ImGui::EndDisabled();
             }
             else if (mode == gi_restir)
@@ -727,6 +759,58 @@ namespace
                     row_note(progress, style::color_text_faint);
                 }
             }
+        }
+        section_end();
+
+        const bool selected = mode <= gi_split && (cvar_ray_traced_gi.GetValue() == 2.0f || cvar_ray_traced_reflections.GetValue() == 2.0f);
+        static bool was_selected = false;
+        if (!selected || !split_supported)
+        {
+            was_selected = false;
+            return;
+        }
+        if (!was_selected && !filter.IsActive())
+        {
+            ImGui::SetNextItemOpen(true);
+        }
+        was_selected = true;
+
+        if (section_begin("Split Radiance Cascades"))
+        {
+            cvar_toggle("Enabled", "r.split_rc.enabled", "Pause the field and fall back to environment lighting while keeping both selections.");
+            ImGui::BeginDisabled(!cvar_split_rc_enabled.GetValueAs<bool>());
+            if (row_begin("GI ray rate", "Quarter rotates over 2×2 tiles. Half alternates checkerboard pixels. Full and 2× trace one or two rays per pixel per update. The gather shades every visible pixel at every rate.", "r.split_rc.ray_rate", 0, "Quarter Half Full 2x 2×"))
+            {
+                static const uint32_t rate_values[] = { 2u, 1u, 0u, 3u };
+                uint32_t index = rate_values[cvar_split_rc_ray_rate.GetValueAs<uint32_t>()];
+                if (ImGuiSp::combo_box("##rate", { "Quarter", "Half", "Full", "2×" }, &index))
+                {
+                    cvar_write("r.split_rc.ray_rate", static_cast<float>(rate_values[index]));
+                }
+                row_end();
+            }
+            cvar_toggle("GI texture mips", "r.split_rc.ray_mips", "Filter indirect hit materials by distance and angle to save bandwidth and soften small details.");
+            cvar_combo("Multibounce", "r.split_rc.multibounce", { "Off", "1 in 16", "Full" }, "Reuse previous lighting. Refresh one saved hit per 4×4 tile or every eligible saved hit.", "1 in 16 Full");
+            cvar_combo("C(−1) Contact Shadows", "r.split_rc.contact", { "Off", "Adaptive", "Full" }, "Adaptive shares samples across a 3×3 grid and repairs edges. Full tests every pixel. Both replace SSAO on Split RC lighting.", "Adaptive Full C(-1)");
+            ImGui::BeginDisabled(cvar_split_rc_contact.GetValue() == 0.0f);
+            cvar_toggle("C(−1) Only", "r.split_rc.contact_only", "White means open. Darker pixels have more local occlusion.");
+            ImGui::EndDisabled();
+            cvar_combo("Specular", "r.split_rc.specular", { "Off", "On", "Specular Only", "C3 Radiance" }, "On selects Split RC reflections. Off restores the previous backend. Specular Only includes receiver shading. C3 Radiance precedes GGX filtering and Fresnel.", "C3 Radiance Specular Only");
+            if (row_begin("C0 Interval ×", "First distance cutoff, about 16 cm at 1.00 on the finest grid. Raising it sharpens shadow edges but may introduce aliasing.", "r.split_rc.interval"))
+            {
+                float value = cvar_split_rc_interval.GetValue();
+                ImGui::SetNextItemWidth(-ui::scaled(76.0f));
+                bool changed = ImGui::SliderFloat("##interval", &value, 0.65f, 4.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                changed |= ImGui::InputFloat("##value", &value, 0.0f, 0.0f, "%.2f", ImGuiInputTextFlags_EnterReturnsTrue);
+                if (changed)
+                {
+                    cvar_write("r.split_rc.interval", value);
+                }
+                row_end();
+            }
+            ImGui::EndDisabled();
         }
         section_end();
     }

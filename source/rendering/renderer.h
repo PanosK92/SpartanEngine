@@ -89,7 +89,18 @@ namespace spartan
     extern TConsoleVar<float> cvar_ssao_half_res;
     extern TConsoleVar<float> cvar_subsurface_scattering;
     extern TConsoleVar<float> cvar_ray_traced_reflections;
-    extern TConsoleVar<float> cvar_ray_traced_shadows;
+    extern TConsoleVar<float> cvar_ray_traced_sun_shadows;
+    extern TConsoleVar<float> cvar_ray_traced_local_shadows;
+    extern TConsoleVar<float> cvar_ray_traced_shadows; // compatibility for the combined console command
+    extern TConsoleVar<float> cvar_split_rc_enabled;
+    extern TConsoleVar<float> cvar_split_rc_ray_rate;
+    extern TConsoleVar<float> cvar_split_rc_ray_mips;
+    extern TConsoleVar<float> cvar_split_rc_multibounce;
+    extern TConsoleVar<float> cvar_split_rc_contact;
+    extern TConsoleVar<float> cvar_split_rc_contact_only;
+    extern TConsoleVar<float> cvar_split_rc_specular;
+    extern TConsoleVar<float> cvar_split_rc_interval;
+    extern TConsoleVar<float> cvar_split_rc_previous_reflections;
     extern TConsoleVar<float> cvar_ray_traced_gi;
     extern TConsoleVar<float> cvar_ray_traced_gi_debug;
     extern TConsoleVar<float> cvar_rt_half_res;
@@ -468,6 +479,7 @@ namespace spartan
         void UpdateFrameCb_ViewProjectionAndCameraFields();
         void UpdateFrameCb_ScalarFields();
         void UpdateFrameCb_ClusterLighting();
+        void UpdateFrameCb_ShadowBits();
         void UpdateFrameCb_FeatureBits();
         void UpdateFrameCb_StereoXr();
         void UpdateFrameCb_RadialBlurHubs();
@@ -578,6 +590,12 @@ namespace spartan
         void Pass_Light(const bool is_transparent_pass, uint32_t eye_layer = rhi_all_mips);
         void Pass_Light_Subsurface(uint32_t eye_layer = rhi_all_mips);
         void Pass_Light_Composition(const bool is_transparent_pass, uint32_t eye_layer = rhi_all_mips);
+        bool SupportsSplitRc();
+        bool WantsSplitRc();
+        void ReleaseSplitRc();
+        void Pass_SplitRc(uint32_t instances);
+        bool IsSplitRcContactOnly();
+        bool Pass_SplitRcDiagnostic(RHI_Texture* display = nullptr, bool force_sdr = false);
         void Pass_Light_Ibl(const bool is_transparent_pass, uint32_t eye_layer = rhi_all_mips);
         bool Pass_Lut_BrdfSpecular();
         bool Pass_Lut_AtmosphericScattering();

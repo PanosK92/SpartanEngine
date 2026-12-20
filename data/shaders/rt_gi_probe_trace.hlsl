@@ -7,13 +7,15 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ==================
 #include "common.hlsl"
+#define RAY_SHADOW_ATLAS
 #include "common_ray_surface.hlsl"
 #include "rt_gi_common.hlsl"
 //=============================
 
 // tex     = skysphere
-// tex2    = rt_gi_probe_radiance_prev (previous frame probe radiance atlas for lumen-style probe-space temporal filtering)
+// tex2    = raster shadow atlas
 // tex3    = previous coverage per direction (sky, emissive surface)
+// tex4    = rt_gi_probe_radiance_prev
 // tex6    = cloud_shadow (expected by common_ray_surface.hlsl -> ray_trace_shadow)
 // tex_uav = rt_gi_probe_radiance (rgb = radiance, a = hit distance)
 // tex_uav2 = current coverage, reprojected with the same weights as radiance
@@ -114,8 +116,10 @@ float4 rt_gi_trace_single_ray(
             {
                 float sky_vis = cache_open;
                 [branch]
-                if (cache_conf <= 0.05f)
+                if (!is_split_rc_enabled() && cache_conf <= 0.05f)
+                {
                     sky_vis = ray_trace_sky_visibility(hit.position, hit.normal, hit.normal);
+                }
                 indirect = lerp(ray_sky_ambient(tex, mip_count, hit.normal) * sky_vis, cache_bounced, cache_weight);
             }
             radiance = hit.emission + hit_diffuse * (direct_at_hit + indirect);
@@ -481,7 +485,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     if (exact_lock && (feedback_slot & 7u) != 0u && (sub_tile.x + sub_tile.y + frame) % 3u != 0u)
     {
         uint2 prev_origin = rt_gi_probe_atlas_origin(locked_prev_idx, atlas_probes_x);
-        float4 history    = tex2[prev_origin + local_id.xy];
+        float4 history    = tex4[prev_origin + local_id.xy];
         if (history.a > 0.0f && all(isfinite(history)))
         {
             tex_uav[atlas_px] = history;
@@ -563,7 +567,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     if (reproj_valid)
     {
         float2 atlas_res;
-        tex2.GetDimensions(atlas_res.x, atlas_res.y);
+        tex4.GetDimensions(atlas_res.x, atlas_res.y);
         float2 inv_atlas_res = rcp(atlas_res);
 
         float2 cell_uv01 = (float2(local_id.xy) + 0.5f) / float(rt_gi_oct_res);
@@ -583,7 +587,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float ndot = dot(probe.normal, pp.normal);
             if (exact_lock || (ndot >= 0.995f && rt_gi_same_basis(probe.normal, pp.normal)))
             {
-                prev_s = tex2[p_origin + local_id.xy];
+                prev_s = tex4[p_origin + local_id.xy];
                 prev_coverage = tex3[p_origin + local_id.xy].rg;
             }
             else
@@ -596,7 +600,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                 float2 p_uv01  = rt_gi_hemi_encode_local(local_d);
                 float2 p_lpx   = clamp(p_uv01 * float(rt_gi_oct_res), 0.5f, float(rt_gi_oct_res) - 0.5f);
                 float2 prev_uv = (float2(p_origin) + p_lpx) * inv_atlas_res;
-                prev_s = tex2.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), prev_uv, 0.0f);
+                prev_s = tex4.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), prev_uv, 0.0f);
                 prev_coverage = tex3.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), prev_uv, 0.0f).rg;
             }
             float prev_d = abs(prev_s.a);
@@ -623,7 +627,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                 float2 prev_coverage;
                 if (tap.aligned != 0u)
                 {
-                    prev_s = tex2[tap.origin + local_id.xy];
+                    prev_s = tex4[tap.origin + local_id.xy];
                     prev_coverage = tex3[tap.origin + local_id.xy].rg;
                 }
                 else
@@ -634,7 +638,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                     float2 p_uv01  = rt_gi_hemi_encode_local(local_d);
                     float2 p_lpx   = clamp(p_uv01 * float(rt_gi_oct_res), 0.5f, float(rt_gi_oct_res) - 0.5f);
                     float2 prev_uv = (float2(tap.origin) + p_lpx) * inv_atlas_res;
-                    prev_s = tex2.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), prev_uv, 0.0f);
+                    prev_s = tex4.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), prev_uv, 0.0f);
                     prev_coverage = tex3.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), prev_uv, 0.0f).rg;
                 }
 

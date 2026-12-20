@@ -227,11 +227,10 @@ namespace spartan::Renderer
         PrepareExpandedClusters(sub.clusters, false, [&](size_t i, float& density)
         {
             const auto& cluster = sub.clusters[i];
-            const auto world = cluster.bounds * transform;
-            const auto center = world.GetCenter();
-            const auto extent = world.GetExtents();
+            math::Vector3 center, extent;
+            cluster.bounds.GetTransformedCenterExtents(transform, center, extent);
             density = pixel_scale / nearest_depth(center, extent);
-            return cluster.error * density > 1.0f && visible(world, center, extent);
+            return cluster.error * density > 1.0f && visible(cluster.bounds, center, extent);
         }, out);
         return true;
     }

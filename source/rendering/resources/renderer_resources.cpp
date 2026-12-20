@@ -787,7 +787,7 @@ namespace spartan
         }
 
         // ray traced reflections gbuffer, concurrent sharing so rt reflections can run on the compute queue
-        bool need_rt_reflections = cvar_ray_traced_reflections.GetValueAs<bool>() && can_trace;
+        bool need_rt_reflections = (cvar_ray_traced_reflections.GetValue() == 1.0f) && can_trace;
         if (need_rt_reflections && !at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_position))
         {
             at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_position) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R32G32B32A32_Float, flags, "gbuffer_reflections_position");
@@ -940,7 +940,7 @@ namespace spartan
 
         // ray traced global illumination (screen probes + hi-z + shared radiance cache)
         {
-            const bool need_rt_gi = cvar_ray_traced_gi.GetValueAs<bool>() && !cvar_restir_pt.GetValueAs<bool>() && RHI_Device::Caps().ray_tracing && !is_secondary_target_set();
+            const bool need_rt_gi = (cvar_ray_traced_gi.GetValue() == 1.0f) && !cvar_restir_pt.GetValueAs<bool>() && RHI_Device::Caps().ray_tracing && !is_secondary_target_set();
             const uint32_t grid_w    = max((width + 15u) / 16u, 1u);
             const uint32_t grid_h    = max((height + 15u) / 16u, 1u);
             const uint32_t uniform_probes  = grid_w * grid_h;
@@ -960,6 +960,7 @@ namespace spartan
                 at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance_filtered) = nullptr;
                 at(view_targets(), Renderer_RenderTarget::rt_gi_probe_irradiance)        = nullptr;
                 at(view_targets(), Renderer_RenderTarget::rt_gi_raw)                 = nullptr;
+                at(view_targets(), Renderer_RenderTarget::rt_gi_sky_visibility)      = nullptr;
                 at(view_targets(), Renderer_RenderTarget::rt_gi_history_0)           = nullptr;
                 at(view_targets(), Renderer_RenderTarget::rt_gi_history_1)           = nullptr;
                 m_pass_state.rt_gi_history.Reset();
@@ -988,6 +989,7 @@ namespace spartan
                     at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance_filtered) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_radiance_filtered");
                     at(view_targets(), Renderer_RenderTarget::rt_gi_probe_irradiance)        = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_irradiance");
                     at(view_targets(), Renderer_RenderTarget::rt_gi_raw)                 = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_raw");
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_sky_visibility)      = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R8_Unorm, flags, "rt_gi_sky_visibility");
                     at(view_targets(), Renderer_RenderTarget::rt_gi_history_0)           = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_history_0");
                     at(view_targets(), Renderer_RenderTarget::rt_gi_history_1)           = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_history_1");
                     m_pass_state.rt_gi_history.Reset();
@@ -1094,6 +1096,7 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance_filtered)  = nullptr;
             at(view_targets(), Renderer_RenderTarget::rt_gi_probe_irradiance)         = nullptr;
             at(view_targets(), Renderer_RenderTarget::rt_gi_raw)                      = nullptr;
+            at(view_targets(), Renderer_RenderTarget::rt_gi_sky_visibility)           = nullptr;
             at(view_targets(), Renderer_RenderTarget::rt_gi_history_0)                = nullptr;
             at(view_targets(), Renderer_RenderTarget::rt_gi_history_1)                = nullptr;
             at(view_targets(), Renderer_RenderTarget::restir_output)                   = nullptr;
@@ -1768,6 +1771,31 @@ namespace spartan
             { Renderer_Shader::rt_gi_integrate_c,                     RHI_Shader_Type::Compute,       "rt_gi_integrate.hlsl",                 RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::rt_gi_temporal_c,                      RHI_Shader_Type::Compute,       "rt_gi_temporal.hlsl",                  RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::rt_gi_denoise_c,                       RHI_Shader_Type::Compute,       "rt_gi_denoise.hlsl",                   RHI_Vertex_Type::Max, nullptr,                       true,  true },
+            { Renderer_Shader::split_rc_reset_c,                         RHI_Shader_Type::Compute,       "split_rc_probes.hlsl",               RHI_Vertex_Type::Max, "RC_RESET",                true,  true },
+            { Renderer_Shader::split_rc_clear_c,                         RHI_Shader_Type::Compute,       "split_rc_probes.hlsl",               RHI_Vertex_Type::Max, "RC_CLEAR",                true,  true },
+            { Renderer_Shader::split_rc_rebuild_c,                       RHI_Shader_Type::Compute,       "split_rc_probes.hlsl",               RHI_Vertex_Type::Max, "RC_REBUILD",              true,  true },
+            { Renderer_Shader::split_rc_gather_c,                        RHI_Shader_Type::Compute,       "split_rc_probes.hlsl",               RHI_Vertex_Type::Max, "RC_GATHER",               true,  true },
+            { Renderer_Shader::split_rc_fill_c,                          RHI_Shader_Type::Compute,       "split_rc_probes.hlsl",               RHI_Vertex_Type::Max, "RC_FILL",                 true,  true },
+            { Renderer_Shader::split_rc_mark_c,                          RHI_Shader_Type::Compute,       "split_rc_probes.hlsl",               RHI_Vertex_Type::Max, "RC_MARK",                 true,  true },
+            { Renderer_Shader::split_rc_parent_c,                        RHI_Shader_Type::Compute,       "split_rc_probes.hlsl",               RHI_Vertex_Type::Max, "RC_PARENT",               true,  true },
+            { Renderer_Shader::split_rc_count_c,                         RHI_Shader_Type::Compute,       "split_rc_probes.hlsl",               RHI_Vertex_Type::Max, "RC_COUNT",                true,  true },
+            { Renderer_Shader::split_rc_sum_c,                           RHI_Shader_Type::Compute,       "split_rc_probes.hlsl",               RHI_Vertex_Type::Max, "RC_SUM",                  true,  true },
+            { Renderer_Shader::split_rc_offsets_c,                       RHI_Shader_Type::Compute,       "split_rc_probes.hlsl",               RHI_Vertex_Type::Max, "RC_OFFSETS",              true,  true },
+            { Renderer_Shader::split_rc_secondary_c,                     RHI_Shader_Type::Compute,       "split_rc_trace.hlsl",                RHI_Vertex_Type::Max, "RC_SECONDARY",            true,  true },
+            { Renderer_Shader::split_rc_trace_secondary_c,               RHI_Shader_Type::Compute,       "split_rc_trace.hlsl",                RHI_Vertex_Type::Max, "RC_TRACE_SECONDARY",      true,  true },
+            { Renderer_Shader::split_rc_trace_c,                         RHI_Shader_Type::Compute,       "split_rc_trace.hlsl",                RHI_Vertex_Type::Max, "RC_TRACE",                true,  true },
+            { Renderer_Shader::split_rc_reduce_c,                        RHI_Shader_Type::Compute,       "split_rc_deposit.hlsl",              RHI_Vertex_Type::Max, "RC_REDUCE",               true,  true },
+            { Renderer_Shader::split_rc_merge_c,                         RHI_Shader_Type::Compute,       "split_rc_merge.hlsl",                RHI_Vertex_Type::Max, "RC_MERGE",                true,  true },
+            { Renderer_Shader::split_rc_atlas_c,                         RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_ATLAS",                true,  true },
+            { Renderer_Shader::split_rc_contact_c,                       RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_CONTACT",              true,  true },
+            { Renderer_Shader::split_rc_contact_grid_c,                  RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_CONTACT_GRID",         true,  true },
+            { Renderer_Shader::split_rc_contact_resolve_c,               RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_CONTACT_RESOLVE",      true,  true },
+            { Renderer_Shader::split_rc_contact_edge_c,                  RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_CONTACT_EDGE",         true,  true },
+            { Renderer_Shader::split_rc_ggx_grid_c,                      RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_GGX_GRID",             true,  true },
+            { Renderer_Shader::split_rc_ggx_resolve_c,                   RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_GGX_RESOLVE",          true,  true },
+            { Renderer_Shader::split_rc_ggx_edge_c,                      RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_GGX_EDGE",             true,  true },
+            { Renderer_Shader::split_rc_preview_c,                       RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_PREVIEW",              true,  true },
+            { Renderer_Shader::split_rc_diagnostic_c,                    RHI_Shader_Type::Compute,       "split_rc_diagnostic.hlsl",           RHI_Vertex_Type::Max, "RC_DIAGNOSTIC",           true,  true },
             { Renderer_Shader::restir_pt_ray_generation_r,            RHI_Shader_Type::RayGeneration, "restir_pt.hlsl",                       RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::restir_pt_temporal_c,                  RHI_Shader_Type::Compute,       "restir_pt_temporal.hlsl",              RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::restir_pt_spatial_shift_c,             RHI_Shader_Type::Compute,       "restir_pt_spatial_shift.hlsl",         RHI_Vertex_Type::Max, nullptr,                       true,  true },
@@ -1837,6 +1865,10 @@ namespace spartan
 
         for (const ShaderEntry& e : table)
         {
+            if (e.id >= Renderer_Shader::split_rc_reset_c && e.id <= Renderer_Shader::split_rc_diagnostic_c && !SupportsSplitRc())
+            {
+                continue;
+            }
             if (e.rt_only && !rt)
             {
                 continue;

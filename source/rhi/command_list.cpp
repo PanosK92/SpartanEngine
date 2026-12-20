@@ -316,6 +316,9 @@ namespace spartan
         resource_tracker::for_each_slot(m_tracked_srv_mask, [&](uint32_t slot) { m_tracked_textures_srv[slot] = {}; });
         resource_tracker::for_each_slot(m_tracked_uav_mask, [&](uint32_t slot) { m_tracked_textures_uav[slot] = {}; });
         resource_tracker::for_each_slot(m_tracked_buf_mask, [&](uint32_t slot) { m_tracked_buffers[slot] = {}; });
+#if defined(API_GRAPHICS_METAL) && defined(DEBUG)
+        m_tracked_acceleration_structures.fill(false);
+#endif
         m_tracked_srv_mask = {};
         m_tracked_uav_mask = {};
         m_tracked_buf_mask = {};
@@ -731,7 +734,13 @@ namespace spartan
 #endif
                 return false;
             }
-#if defined(API_GRAPHICS_VULKAN)
+#if defined(API_GRAPHICS_METAL)
+            if (descriptor.type == RHI_Descriptor_Type::AccelerationStructure)
+            {
+                const uint32_t slot = descriptor.slot - rhi_shader_register_shift_t;
+                return slot < m_max_tracked_resource_slots && m_tracked_acceleration_structures[slot];
+            }
+#elif defined(API_GRAPHICS_VULKAN)
             if (descriptor.type == RHI_Descriptor_Type::AccelerationStructure && m_descriptor_layout_current)
             {
                 const vector<RHI_Descriptor>& descriptors = m_descriptor_layout_current->GetDescriptors();

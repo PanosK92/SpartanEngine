@@ -495,14 +495,20 @@ namespace spartan
 
                 // Defer the inactive lighting paths until requested. They still
                 // use the normal on-demand pipeline lookup on the first active frame.
-                const bool prewarm_restir = cvar_restir_pt.GetValueAs<bool>();
-                const bool prewarm_gi     = cvar_ray_traced_gi.GetValueAs<bool>() && !prewarm_restir;
+                const bool prewarm_restir      = cvar_restir_pt.GetValueAs<bool>();
+                const bool prewarm_deferred    = !prewarm_restir && !cvar_path_tracing.GetValueAs<bool>();
+                const bool prewarm_gi          = prewarm_deferred && cvar_ray_traced_gi.GetValue() == 1.0f;
+                const bool prewarm_reflections = prewarm_deferred && cvar_ray_traced_reflections.GetValue() == 1.0f;
+                const bool prewarm_split_rc    = Renderer::WantsSplitRc();
 
                 // 1. compute PSOs (100% deterministic from each compute shader)
                 for (size_t i = 0; i < shaders.size() && can_submit(); ++i)
                 {
                     const auto slot = static_cast<Renderer_Shader>(i);
-                    if ((!prewarm_restir && slot >= Renderer_Shader::restir_pt_temporal_c && slot <= Renderer_Shader::restir_pt_repair_c) ||
+                    if ((!prewarm_split_rc && slot >= Renderer_Shader::split_rc_reset_c && slot <= Renderer_Shader::split_rc_diagnostic_c) ||
+                        (!prewarm_reflections && slot != Renderer_Shader::reflections_apply_c &&
+                         slot >= Renderer_Shader::reflections_ray_generation_r && slot <= Renderer_Shader::nrd_unpack_reflections_c) ||
+                        (!prewarm_restir && slot >= Renderer_Shader::restir_pt_temporal_c && slot <= Renderer_Shader::restir_pt_repair_c) ||
                         (!prewarm_gi && slot >= Renderer_Shader::rt_gi_probe_place_c && slot <= Renderer_Shader::rt_gi_denoise_c))
                     {
                         continue;
@@ -542,7 +548,8 @@ namespace spartan
                     for (size_t i = 0; i < sizeof(rt_recipes) / sizeof(rt_recipes[0]) && can_submit(); ++i)
                     {
                         const RtRecipe& rt = rt_recipes[i];
-                        if (!prewarm_restir && rt.raygen == Renderer_Shader::restir_pt_ray_generation_r)
+                        if ((!prewarm_restir && rt.raygen == Renderer_Shader::restir_pt_ray_generation_r) ||
+                            (!prewarm_reflections && rt.raygen == Renderer_Shader::reflections_ray_generation_r))
                         {
                             continue;
                         }
@@ -1069,7 +1076,7 @@ namespace spartan
             // ReSTIR PT and screen-probe RT GI trace bounces and visibility from the detailed raster G-buffer,
             // so clustered opaque meshes (e.g. concave arches/vaults) need their finest BLAS too.
             if (reference || cvar_restir_pt.GetValueAs<bool>() || render->HasFlag(RenderFlags::ClusteredRayTracing)) return true;
-            return cvar_ray_traced_gi.GetValueAs<bool>() &&
+            return (Renderer::WantsSplitRc() || (cvar_ray_traced_gi.GetValue() == 1.0f)) &&
                 !(render->HasFlag(RenderFlags::ResidentRayProxy) && cvar_rt_resident_scenery.GetValueAs<bool>());
         }
 
@@ -1087,7 +1094,7 @@ namespace spartan
             const bool reference = Renderer::IsPathTracingActive();
             const bool full_transport = reference || (cvar_restir_pt.GetValueAs<bool>() && !Renderer::IsStereoView());
 #if defined(API_GRAPHICS_D3D12)
-            const bool distant_enabled = !full_transport && !Renderer::IsStereoView() && cvar_ray_traced_shadows.GetValueAs<bool>();
+            const bool distant_enabled = !full_transport && !Renderer::IsStereoView() && cvar_ray_traced_sun_shadows.GetValueAs<bool>();
 #else
             constexpr bool distant_enabled = false;
 #endif
@@ -1800,6 +1807,7 @@ namespace spartan
 
         SP_SUBSCRIBE_TO_EVENT(EventType::WindowFullScreenToggled, SP_EVENT_HANDLER_STATIC(OnFullScreenToggled));
         SP_SUBSCRIBE_TO_EVENT(EventType::WorldUnloading, [](const sp_variant&) {
+            ReleaseSplitRc();
             m_pass_state.ResetWorld();
             primary_view.exposure.Reset();
             reset_view_history(preview_view);
@@ -1830,6 +1838,7 @@ namespace spartan
         {
             m_bindless_textures.fill(nullptr);
             state().bindless_texture_owners.clear();
+            ReleaseSplitRc();
             DestroyResources();
             GeometryBuffer::Shutdown();
             ies::shutdown();
@@ -2574,6 +2583,11 @@ namespace spartan
             return;
         }
 
+        if (!WantsSplitRc())
+        {
+            ReleaseSplitRc();
+        }
+
         static uint32_t options_hash  = 0;
         static float restir_scale_old = -1.0f;
 
@@ -2581,12 +2595,12 @@ namespace spartan
         const uint32_t rt_half_bits   = cvar_rt_half_res.GetValue() > 0.5f ? 2u : (cvar_rt_half_res.GetValue() >= -0.5f ? 1u : 0u);
         const uint32_t options_hash_new =
             (cvar_ssao.GetValueAs<bool>() << 0) |
-            (cvar_ray_traced_reflections.GetValueAs<bool>() << 1) |
+            ((cvar_ray_traced_reflections.GetValue() == 1.0f) << 1) |
             (cvar_restir_pt.GetValueAs<bool>() << 2) |
             (cvar_restir_pt_async.GetValueAs<bool>() << 3) |
             (ssao_half_bits << 4) |
             (rt_half_bits << 6) |
-            (cvar_ray_traced_gi.GetValueAs<bool>() << 8);
+            ((cvar_ray_traced_gi.GetValue() == 1.0f) << 8);
         const float    restir_scale_new = cvar_restir_pt_scale.GetValue();
 
         if (options_hash_new != options_hash || restir_scale_new != restir_scale_old)
@@ -2979,7 +2993,7 @@ namespace spartan
             uint64_t shadow_set               = 1469598103934665603ull;
             bool has_shadowed_lights          = false;
             // ray traced shadows empty the atlas and its resolution sizes the slices, either one changing asks for a new packing
-            const bool trace_shadows = IsRayTracedShadowsActive() || IsRestirActive();
+            const bool trace_shadows = IsRayTracedShadowsActive() || IsRestirActive() || IsPathTracingActive();
             shadow_set = (shadow_set ^ (trace_shadows ? 1ull : 0ull)) * 1099511628211ull;
             shadow_set = (shadow_set ^ GetRenderTarget(Renderer_RenderTarget::shadow_atlas)->GetWidth()) * 1099511628211ull;
             // The atlas stays empty while tracing. Clear it on transition, but
@@ -2999,7 +3013,7 @@ namespace spartan
             }
 
             // only run per-light hash tracking when shadowed lights or path tracing/ReSTIR actually consume it
-            const bool need_light_diff = has_shadowed_lights || IsPathTracingActive() || cvar_restir_pt.GetValueAs<bool>();
+            const bool need_light_diff = has_shadowed_lights || WantsSplitRc() || IsPathTracingActive() || cvar_restir_pt.GetValueAs<bool>();
             if (need_light_diff)
             {
                 lights_changed |= HaveLightsChanged();
@@ -3013,7 +3027,7 @@ namespace spartan
                 shadow_set_packed = shadow_set;
             }
         }
-        if (lights_changed && (IsPathTracingActive() || cvar_restir_pt.GetValueAs<bool>()) && HavePathTracingLightsChanged())
+        if (lights_changed && (WantsSplitRc() || IsPathTracingActive() || cvar_restir_pt.GetValueAs<bool>()) && HavePathTracingLightsChanged())
         {
             ++m_pass_state.path_tracing.scene_revision;
         }
@@ -3314,8 +3328,8 @@ namespace spartan
         // mutually exclusive per view. Do not add a near-cascade, foliage or
         // quality fallback alongside RT. Fix missing RT features in the RT
         // path; a hybrid mode requires explicit user approval.
-        // same bit the shaders branch on, so cpu and gpu agree on which path owns the frame
-        return (Renderer::view().frame.options & (1u << 2)) != 0;
+        // Either group selects the RT path for this view. The uploaded flags select individual casters.
+        return (view().frame.options & frame_option::rt_shadows) != 0;
     }
 
     bool Renderer::IsSecondaryScreenshotPending()
@@ -3914,6 +3928,32 @@ namespace spartan
         Renderer::view().frame.geometry_error_pixels  = max(0.1f, geometry_error_pixels.GetValue());
     }
 
+    void Renderer::UpdateFrameCb_ShadowBits()
+    {
+        // Resolve ownership before collecting raster casters or uploading light masks. Waiting
+        // for the rest of the frame constants would use last frame's atlas on a live switch.
+        Cb_Frame& frame           = view().frame;
+        const uint32_t previous   = frame.options & frame_option::rt_shadows;
+        const bool tlas_available = !secondary_render_root_active && RHI_Device::Caps().ray_tracing && GetTopLevelAccelerationStructure();
+        const bool restir         = tlas_available && cvar_restir_pt.GetValueAs<bool>() && !IsStereoView() && !IsPathTracingActive();
+        const bool deferred       = tlas_available && !restir && !IsPathTracingActive();
+        if (!secondary_render_root_active && restir != IsRestirActive())
+        {
+            m_pass_state.restir.history_invalid = true;
+        }
+
+        frame.set_bit(restir, 1u << 3);
+        frame.set_bit(deferred && cvar_ray_traced_sun_shadows.GetValueAs<bool>(), frame_option::rt_sun_shadows);
+        frame.set_bit(deferred && cvar_ray_traced_local_shadows.GetValueAs<bool>(), frame_option::rt_local_shadows);
+        if (!secondary_render_root_active && previous != (frame.options & frame_option::rt_shadows))
+        {
+            frame.radiance_cache_reset_frame = view().temporal_frame + 1;
+            m_pass_state.rt_gi_history.Reset();
+            m_pass_state.fog_history.Reset();
+            m_pass_state.sun_history_id = 0;
+        }
+    }
+
     void Renderer::UpdateFrameCb_FeatureBits()
     {
         // bit positions are shader abi, must match common_resources.hlsl
@@ -3940,21 +3980,18 @@ namespace spartan
         // wait for loading and the first resident BLAS set to finish.
         const bool ray_tracing_ready = ray_tracing_allowed &&
             (tlas_available || (!frame_is_loading && !pending_blas));
-        const bool restir = cvar_restir_pt.GetValueAs<bool>() && tlas_available && !IsStereoView() && !IsPathTracingActive();
-        const bool ray_traced_gi = !restir && cvar_ray_traced_gi.GetValueAs<bool>() && tlas_available && ray_tracing_ready && !IsStereoView() && !IsPathTracingActive() && !secondary_render_root_active;
-        if (!secondary_render_root_active && restir != IsRestirActive())
-            m_pass_state.restir.history_invalid = true;
+        const bool restir        = IsRestirActive();
+        const bool ray_traced_gi = !restir && (cvar_ray_traced_gi.GetValue() == 1.0f) && tlas_available && ray_tracing_ready && !IsStereoView() && !IsPathTracingActive() && !secondary_render_root_active;
         if (!secondary_render_root_active && ray_traced_gi != IsRayTracedGiActive())
         {
             m_pass_state.rt_gi_history.Reset();
         }
-        Renderer::view().frame.set_bit(!restir && cvar_ray_traced_reflections.GetValueAs<bool>() && ray_tracing_ready, 1 << 0);
+        Renderer::view().frame.set_bit(!restir && (cvar_ray_traced_reflections.GetValue() == 1.0f) && ray_tracing_ready, 1 << 0);
         Renderer::view().frame.set_bit(!restir && cvar_ssao.GetValueAs<bool>() && !IsStereoView(),                     1 << 1);
-        Renderer::view().frame.set_bit(!restir && cvar_ray_traced_shadows.GetValueAs<bool>() && tlas_available && ray_tracing_ready, 1 << 2);
-        Renderer::view().frame.set_bit(restir, 1 << 3);
         Renderer::view().frame.set_bit(ray_traced_gi, 1 << 4);
         Renderer::view().frame.set_bit(cvar_subsurface_scattering.GetValueAs<bool>(),                       1 << 5);
         Renderer::view().frame.set_bit(cvar_cloud_motion.GetValueAs<bool>(),                                 1 << 6);
+        Renderer::view().frame.set_bit(WantsSplitRc() && tlas_available && !IsStereoView(),                   1 << 7);
     }
 
     void Renderer::UpdateFrameCb_StereoXr()
@@ -5910,7 +5947,8 @@ namespace spartan
         uint32_t volumetric_count     = 0;
         Light* first_directional      = nullptr;
         static array<uint32_t, rhi_max_array_size> volumetric_indices;
-        const bool ray_traced_or_restir = IsRayTracedShadowsActive() || IsRestirActive();
+        const uint32_t shadow_groups = view().frame.options & frame_option::rt_shadows;
+        const bool use_shadow_atlas  = shadow_groups == 0 && !IsRestirActive() && !IsPathTracingActive();
         Camera* camera = Renderer::GetViewCamera();
         const Vector3 camera_pos = camera ? camera->GetEntity()->GetPosition() : Vector3::Zero;
     
@@ -5923,9 +5961,13 @@ namespace spartan
 
             // distance based lod, directional lights are always considered effective
             // a light the atlas ran out of room for has undefined slices, sampling them would read another light's depth
-            const uint32_t slice_count = light_component->GetSliceCount();
-            bool shadows_effective     = light_component->IsShadowEffective();
-            if (shadows_effective && !ray_traced_or_restir)
+            const uint32_t slice_count  = light_component->GetSliceCount();
+            const bool directional      = light_component->GetLightType() == LightType::Directional;
+            const uint32_t shadow_group = directional ? frame_option::rt_sun_shadows : frame_option::rt_local_shadows;
+            // Keep illumination in both groups. Only the sun in slot zero owns the directional mask.
+            const bool trace_light = (shadow_groups & shadow_group) != 0 && (!directional || index == 0);
+            bool shadows_effective = light_component->IsShadowEffective() && (shadow_groups == 0 || trace_light);
+            if (shadows_effective && use_shadow_atlas)
             {
                 for (uint32_t i = 0; i < slice_count; i++)
                 {
@@ -6139,6 +6181,7 @@ namespace spartan
         }
 
         // nrd sigma has one history per slot, pick the strongest visible nearby local shadowed lights
+        if ((shadow_groups & frame_option::rt_local_shadows) != 0)
         {
             Camera* shadow_camera = GetViewCamera();
             const Vector3 shadow_cam_pos = shadow_camera ? shadow_camera->GetEntity()->GetPosition() : Vector3::Zero;
@@ -6310,7 +6353,7 @@ namespace spartan
         SP_PROFILE_CPU();
         // Ray-traced shadows use the TLAS exclusively. Raster casters are
         // only needed for the shadow-map fallback (including secondary views).
-        const bool shadow_maps_required = !IsRayTracedShadowsActive() && !IsRestirActive() && !GetViewLightEntities().empty();
+        const bool shadow_maps_required = !IsRayTracedShadowsActive() && !IsRestirActive() && !IsPathTracingActive() && !GetViewLightEntities().empty();
         const Vector3 cull_camera_position = GetViewCamera() ? GetViewCamera()->GetEntity()->GetPosition() : Vector3::Zero;
         auto needs_shadow_caster = [&](const RenderSceneData& data)
         {
@@ -7027,6 +7070,7 @@ namespace spartan
     void Renderer::UpdateDrawCalls(future<void>* rt_candidates)
     {
         SP_PROFILE_CPU();
+        UpdateFrameCb_ShadowBits();
         UpdateDrawCalls_ResetCounts();
         GeometryBuffer::SnapshotVertexHistory();
         UpdateDrawCalls_CollectAndSort();
@@ -7150,6 +7194,7 @@ namespace spartan
         const GeometryRange range    = render->GetMesh()->GetBlasRange(render->GetSubMeshIndex());
         geometry_info.vertex_offset  = range.vertex_offset;
         geometry_info.index_offset   = range.index_offset;
+        geometry_info.padding_rt     = range.index_count / 3u; // saved ray hit validation
         geometry_info.material_index = instance.instance_custom_index;
 #if defined(API_GRAPHICS_WEBGPU)
         static_assert(sizeof(Sb_GeometryInfo) == 160, "RT geometry buffer layout must match HLSL"); // std430 aligns the float4 rows to 16
@@ -7546,8 +7591,11 @@ namespace spartan
             mode = TlasMode::Reference;
         else if (restir_requested && !IsStereoView())
             mode = TlasMode::Restir;
-        else if (restir_requested || cvar_ray_traced_reflections.GetValueAs<bool>() || cvar_ray_traced_shadows.GetValueAs<bool>() || cvar_ray_traced_gi.GetValueAs<bool>())
+        else if (restir_requested || WantsSplitRc() || cvar_ray_traced_reflections.GetValue() == 1.0f || cvar_ray_traced_gi.GetValue() == 1.0f ||
+                 cvar_ray_traced_sun_shadows.GetValueAs<bool>() || cvar_ray_traced_local_shadows.GetValueAs<bool>())
+        {
             mode = TlasMode::Hybrid;
+        }
 
         // ReSTIR must fit its fixed history remap. Hybrid and reference rays read the hit table directly.
         const bool reference          = mode == TlasMode::Reference;
@@ -8721,7 +8769,7 @@ namespace spartan
                 continue;
             }
             light->ClearAtlasRectangles();
-            if (IsRayTracedShadowsActive() || IsRestirActive())
+            if (IsRayTracedShadowsActive() || IsRestirActive() || IsPathTracingActive())
             {
                 continue;
             }
@@ -9162,7 +9210,10 @@ namespace spartan
 
             RHI_Texture* tex_in  = tex_sdr;
             RHI_Texture* tex_out = tex_ping;
-            Pass_PostProcess_DisplayEffects(tex_in, tex_out, false, true);
+            if (!IsSplitRcContactOnly())
+            {
+                Pass_PostProcess_DisplayEffects(tex_in, tex_out, false, true);
+            }
 
             if (tex_in != tex_sdr)
             {
@@ -9938,6 +9989,10 @@ namespace spartan
             {
                 Pass_RayTracedGI();
             }
+            if (!IsSecondaryViewActive() && !IsStereoView() && WantsSplitRc())
+            {
+                Pass_SplitRc(tlas_layout_valid ? static_cast<uint32_t>(tlas_geometry_infos.size()) : 0u);
+            }
             // opaque ambient must be in the frame before water copies its underwater refraction background
             Pass_Light_Ibl(false, eye_layer);
 
@@ -10013,7 +10068,18 @@ namespace spartan
             Pass_Particles_Render();
         }
 
-        Pass_AA_Upscale(eye_layer);
+        if (IsSplitRcContactOnly())
+        {
+            // The camera can move during inspection. Resume from a fresh image
+            // without discarding the world-space probes or metering the mask.
+            RHI_VendorTechnology::ResetHistory();
+            ResetTaauHistory();
+        }
+        else
+        {
+            Pass_SplitRcDiagnostic();
+            Pass_AA_Upscale(eye_layer);
+        }
         Pass_PostProcess(eye_layer);
 
         if (IsStereoView())
@@ -10750,7 +10816,7 @@ namespace spartan
             // Reflection shading and GI both update the radiance cache. Keep the
             // graphics signal between them, then overlap independent shadow rays with GI.
             const bool gi_after_reflections = rt_gi_async && !water_visible && fog_prepared_async &&
-                cvar_ray_traced_reflections.GetValueAs<bool>();
+                (cvar_ray_traced_reflections.GetValue() == 1.0f);
             // With water in view the reflections wait for refraction. The
             // independent shadow rays can still run alongside opaque GI.
             const bool trace_shadows_on_graphics = concurrent_d3d12 && rt_gi_async && fog_prepared_async &&
@@ -10806,6 +10872,11 @@ namespace spartan
             if (shadow_maps_required)
             {
                 Pass_GraphicsPhase2_ShadowsAndRT();
+                if (rt_gi_async && !IsRayTracedShadowsActive())
+                {
+                    // Aether and deferred lighting read the atlas on different queues after the graphics signal.
+                    RHI_CommandList::PrepareTextureForCompute(GetRenderTarget(Renderer_RenderTarget::shadow_atlas));
+                }
             }
 
             RHI_Work rt_gi_work;
@@ -10975,7 +11046,7 @@ namespace spartan
                 Pass_XrMirror();
             }
 
-            if (auto_exposure_enabled)
+            if (auto_exposure_enabled && !IsSplitRcContactOnly())
             {
                 RHI_CommandList::Blit(
                     GetRenderTarget(Renderer_RenderTarget::auto_exposure),

@@ -36,7 +36,9 @@ namespace spartan
                 return GetMin() == other.GetMin() && GetMax() == other.GetMax();
             }
 
-            BoundingBox operator*(const Matrix& transform) const
+            // Frustum and projected error tests need the transformed center and
+            // extent directly. Avoid a round trip through world min and max.
+            void GetTransformedCenterExtents(const Matrix& transform, Vector3& world_center, Vector3& world_extent) const
             {
                 // rows for row-vector multiplication, shared by the center and the extent
                 __m128 row0 = transform.Column(0);
@@ -68,7 +70,15 @@ namespace spartan
                 extent_new          = _mm_fmadd_ps(simd::abs(row1), simd::splat<1>(extent), extent_new);
                 extent_new          = _mm_fmadd_ps(simd::abs(row2), simd::splat<2>(extent), extent_new);
 
-                return BoundingBox(Vector3(_mm_sub_ps(center_new, extent_new)), Vector3(_mm_add_ps(center_new, extent_new)));
+                world_center = Vector3(center_new);
+                world_extent = Vector3(extent_new);
+            }
+
+            BoundingBox operator*(const Matrix& transform) const
+            {
+                Vector3 center, extent;
+                GetTransformedCenterExtents(transform, center, extent);
+                return BoundingBox(center - extent, center + extent);
             }
 
             // intersection

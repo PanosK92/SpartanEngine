@@ -125,6 +125,14 @@ namespace spartan
                 return nullptr;
             }
 
+            // The Split RC kernels exchange all 32 directional lanes in one SIMD group.
+            if (state.name && strncmp(state.name, "split_rc_", 9) == 0 && pipeline->compute->threadExecutionWidth() != 32)
+            {
+                SP_LOG_ERROR("Split RC requires a 32-lane Metal SIMD group");
+                metal_pipeline::Destroy(pipeline);
+                return nullptr;
+            }
+
             return pipeline;
         }
 
