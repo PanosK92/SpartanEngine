@@ -176,6 +176,7 @@ namespace spartan
             RHI_Texture* history_texture = nullptr;
             bool         history_reset   = false;
             bool         was_automatic   = false;
+            float        local_strength  = 0.0f;
 
             void Reset() { *this = ExposureState(); }
         };

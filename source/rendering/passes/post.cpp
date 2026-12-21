@@ -37,6 +37,7 @@ namespace spartan
     namespace
     {
         TConsoleVar<float> grade_exposure  ("r.grade.exposure",   0.0f, "Exposure trim in stops after camera metering");
+        TConsoleVar<float> local_exposure  ("r.grade.local_exposure", 0.8f, "Local highlight and shadow recovery for automatic cameras, 0 disables it");
         TConsoleVar<float> grade_warmth    ("r.grade.warmth",     0.0f, "White balance from cool to warm");
         TConsoleVar<float> grade_tint      ("r.grade.tint",       0.0f, "White balance from green to magenta");
         TConsoleVar<float> grade_contrast  ("r.grade.contrast",   0.0f, "Midtone contrast around 18 percent grey");
@@ -332,37 +333,9 @@ namespace spartan
         const bool auto_exposure_enabled = m_frame_packet.valid
             ? m_frame_packet.camera_auto_exposure_enabled
             : (Renderer::GetViewCamera() && Renderer::GetViewCamera()->GetExposureMode() == CameraExposureMode::automatic);
-        const bool meter_auto_exposure =
-            auto_exposure_enabled &&
-            (
-                eye_layer == rhi_all_mips ||
-                eye_layer == 0
-            );
-        if (meter_auto_exposure)
+        if (auto_exposure_enabled)
         {
-            RHI_Texture* tex_exposure       = tex_in;
-            RHI_Texture* tex_exposure_mip_0 = nullptr;
-            if (!tex_exposure->HasPerMipViews())
-            {
-                tex_exposure = tex_out->HasPerMipViews() ? tex_out : rt_frame_output;
-                if (tex_exposure != tex_in)
-                {
-                    // the meter reads a mip of at most 128 pixels (metering_max_dimension in auto_exposure.hlsl), so the chain is
-                    // reduced straight from the frame, copying the whole frame over first is only needed when the meter reads the top mip
-                    const bool same_size      = tex_in->GetWidth() == tex_exposure->GetWidth() && tex_in->GetHeight() == tex_exposure->GetHeight();
-                    const bool meters_top_mip = max(tex_exposure->GetWidth(), tex_exposure->GetHeight()) <= 128 || tex_exposure->GetMipCount() < 2;
-                    if (same_size && !meters_top_mip)
-                    {
-                        tex_exposure_mip_0 = tex_in;
-                    }
-                    else
-                    {
-                        RHI_CommandList::Blit(tex_in, tex_exposure, false);
-                    }
-                }
-            }
-            Pass_Downscale(tex_exposure, Renderer_DownsampleFilter::Average, tex_exposure_mip_0);
-            Pass_AutoExposure(tex_exposure, GetRenderTarget(Renderer_RenderTarget::gbuffer_depth), eye_layer);
+            Pass_AutoExposure(tex_in, GetRenderTarget(Renderer_RenderTarget::gbuffer_depth), eye_layer);
         }
 
         RHI_Shader* bloom_downsample = GetShader(Renderer_Shader::bloom_downsample_c);
@@ -574,6 +547,8 @@ namespace spartan
         pass.Set(pass_output::tonemapping, cvar_tonemapping.GetValueAs<uint32_t>());
         pass.Set(pass_output::force_sdr, force_sdr);
         pass.Set(pass_output::output_linear, output_linear);
+        pass.Set(pass_output::local_exposure, view().frame.camera_exposure_mode > 0.5f ? view().exposure.local_strength : 0.0f);
+        pass.Bind(Renderer_BindingsSrv::tex3d, Renderer_RenderTarget::local_exposure);
 
         // Balance in linear RGB. Normalize the gains so adjusting white balance
         // keeps the luminance of grey fixed, independently of the camera meter.
@@ -858,16 +833,39 @@ namespace spartan
 
     void Renderer::Pass_AutoExposure(RHI_Texture* tex_in, RHI_Texture* depth, uint32_t eye_layer)
     {
+        // Resolve from the pre-bloom scene. Both eyes share the meter, but need their own edge locations.
+        auto& exposure = view().exposure;
+        exposure.local_strength = 0.0f;
+        const float strength = clamp(local_exposure.GetValue(), 0.0f, 1.0f);
+        if (strength > 0.0f)
+        {
+            RenderPass grid("local_exposure", Renderer_Shader::local_exposure_c);
+            grid.Bind(Renderer_BindingsSrv::tex, tex_in);
+            grid.Bind(Renderer_BindingsUav::tex3d, Renderer_RenderTarget::local_exposure);
+            grid.Dispatch(exposure_grid::width, exposure_grid::height, 1);
+            if (grid.Ready())
+            {
+                exposure.local_strength = strength;
+            }
+        }
+        if (eye_layer != rhi_all_mips && eye_layer != 0)
+        {
+            return;
+        }
+
         const float adaptation_speed      = m_frame_packet.valid ? m_frame_packet.camera_auto_exposure_adaptation : Renderer::GetViewCamera()->GetAutoExposureAdaptationSpeed();
         const float exposure_compensation = m_frame_packet.valid ? m_frame_packet.camera_auto_exposure_compensation : Renderer::GetViewCamera()->GetAutoExposureCompensation();
         RenderPass pass("auto_exposure", Renderer_Shader::auto_exposure_c);
         pass.Set(pass_auto_exposure::adaptation_speed, adaptation_speed);
         pass.Set(pass_auto_exposure::exposure_compensation, exposure_compensation);
         pass.Set(pass_auto_exposure::has_depth, depth != nullptr);
+        pass.Set(pass_auto_exposure::has_sky_probe, depth && !IsSecondaryViewActive() && m_pass_state.fog_history.valid);
         pass.Bind(Renderer_BindingsSrv::tex,  tex_in);
         pass.Bind(Renderer_BindingsSrv::tex2, Renderer_RenderTarget::auto_exposure_previous);
         // Offline accumulation has no matching raster depth. Bind a valid, unused SRV in that case.
         pass.Bind(Renderer_BindingsSrv::tex3, depth ? depth : tex_in, rhi_all_mips, 0, eye_layer);
+        pass.Bind(Renderer_BindingsSrv::tex4, Renderer_RenderTarget::fog_sky_probe);
+        pass.Bind("tex_fog_sky_visibility", Renderer_RenderTarget::fog_sky_visibility);
         pass.Bind(Renderer_BindingsUav::tex,  Renderer_RenderTarget::auto_exposure);
         pass.Dispatch(1, 1, 1);
     }
@@ -887,28 +885,14 @@ namespace spartan
         Pass_Blit(tex_raw, tex_denoised);
     }
 
-    void Renderer::Pass_Downscale(RHI_Texture* tex, const Renderer_DownsampleFilter filter, RHI_Texture* tex_mip_0 /*= nullptr*/)
+    void Renderer::Pass_Downscale(RHI_Texture* tex, const Renderer_DownsampleFilter filter)
     {
         // amd fidelityfx spd caps at 4096 and 12 mips per dispatch, chain passes and
         // fall back to a 2x2 reduce for any source mip that still exceeds that size
         SP_ASSERT(tex->HasPerMipViews());
         SP_ASSERT(tex->GetMipCount() > 1);
 
-        // tex_mip_0 stands in for the top mip, a same sized texture the chain is reduced from, the top mip of tex is left untouched
-        SP_ASSERT(!tex_mip_0 || (tex_mip_0->GetWidth() == tex->GetWidth() && tex_mip_0->GetHeight() == tex->GetHeight()));
         RenderPass pass("downscale", false);
-        auto set_source = [&](const uint32_t mip)
-        {
-            if (mip == 0 && tex_mip_0)
-            {
-                const bool per_mip = tex_mip_0->HasPerMipViews();
-                pass.Bind(Renderer_BindingsSrv::tex, tex_mip_0, per_mip ? 0 : rhi_all_mips, per_mip ? 1 : 0);
-            }
-            else
-            {
-                pass.Bind(Renderer_BindingsSrv::tex, tex, mip, 1);
-            }
-        };
 
         constexpr uint32_t spd_max_size = 4096;
     #if defined(API_GRAPHICS_WEBGPU)
@@ -958,7 +942,7 @@ namespace spartan
 
                 pass.Shader(Renderer_Shader::downsample_one_c, "downscale_one_mip");
                 pass.Set(pass_downsample::minimum, minimum);
-                set_source(mip_start);
+                pass.Bind(Renderer_BindingsSrv::tex, tex, mip_start, 1);
                 pass.Bind(Renderer_BindingsUav::tex, tex, mip_start + 1, 1);
                 constexpr uint32_t thread_group = 8;
                 pass.Dispatch((dst_w + thread_group - 1) / thread_group, (dst_h + thread_group - 1) / thread_group);
@@ -975,7 +959,7 @@ namespace spartan
             pass.Set(pass_spd::work_group_count, thread_group_x * thread_group_y);
             pass.Set(pass_spd::resolution, Vector2(static_cast<float>(width), static_cast<float>(height)));
             pass.Bind(Renderer_BindingsUav::sb_spd, spd_counter);
-            set_source(mip_start);
+            pass.Bind(Renderer_BindingsSrv::tex, tex, mip_start, 1);
             pass.Bind(Renderer_BindingsUav::tex_spd, tex, mip_start + 1, output_mip_count);
             pass.Dispatch(thread_group_x, thread_group_y);
 

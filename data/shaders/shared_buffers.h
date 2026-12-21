@@ -802,6 +802,7 @@ namespace pass_output
     static const SHARED_UINT output_linear = 2; // bool, sdr without the srgb encode, for targets that encode on write
     static const SHARED_UINT white_balance = 3; // float3, linear RGB gains including exposure trim
     static const SHARED_UINT grade         = 6; // float3, contrast, highlights and saturation
+    static const SHARED_UINT local_exposure = 9; // float, strength of automatic local contrast compression
 }
 
 namespace pass_dlss_reactivity
@@ -825,6 +826,16 @@ namespace pass_auto_exposure
     static const SHARED_UINT adaptation_speed      = 0; // float
     static const SHARED_UINT exposure_compensation = 1; // float
     static const SHARED_UINT has_depth             = 2; // bool
+    static const SHARED_UINT has_sky_probe         = 3; // bool
+}
+
+namespace exposure_grid
+{
+    static const SHARED_UINT width  = 32;
+    static const SHARED_UINT height = 18;
+    static const SHARED_UINT slices = 16;
+    static const SHARED_FLOAT min_ev = -8.0f; // log2 nits
+    static const SHARED_FLOAT step_ev = 2.0f;
 }
 
 namespace pass_downsample

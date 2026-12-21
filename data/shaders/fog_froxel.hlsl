@@ -99,7 +99,7 @@ void fog_sample_sky_band(uint index)
 }
 
 // The probe is identical for every cell in the dispatch.
-FogSkyProbe fog_build_sky_probe()
+FogSkyProbe fog_build_sky_probe(out float ground_nits)
 {
     const uint sky_mip = 7;
     FogSkyProbe probe;
@@ -161,6 +161,8 @@ FogSkyProbe fog_build_sky_probe()
         ground_irradiance += light_parameters[0].color.rgb * light_parameters[0].intensity * saturate(probe.light_dir.y) * visibility;
     }
     float3 ground = fog_ground_albedo * ground_irradiance / PI;
+    // The exposure meter uses the same overcast or sunlit ground, independent of camera orientation.
+    ground_nits = radiometric_to_photometric(luminance(ground));
     probe.isotropic = 0.5f * (sky_mean + ground);
     return probe;
 }
@@ -699,10 +701,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
         GroupMemoryBarrierWithGroupSync();
         if (group_index == 0u)
         {
-            FogSkyProbe probe = fog_build_sky_probe();
+            float ground_nits;
+            FogSkyProbe probe = fog_build_sky_probe(ground_nits);
             tex_uav[uint2(0, 0)] = float4(probe.sun, 0.0f);
             tex_uav[uint2(1, 0)] = float4(probe.zenith, 0.0f);
-            tex_uav[uint2(2, 0)] = float4(probe.isotropic, 0.0f);
+            tex_uav[uint2(2, 0)] = float4(probe.isotropic, ground_nits);
             tex_uav[uint2(3, 0)] = float4(probe.light_dir, 0.0f);
         }
     }

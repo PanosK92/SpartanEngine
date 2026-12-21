@@ -760,6 +760,7 @@ namespace
         if (section_begin("Colour grading", "World"))
         {
             cvar_slider("Exposure trim", "r.grade.exposure", "Brightness offset in stops after camera metering.", -4.0f, 4.0f, "%+.2f EV");
+            cvar_slider("Local exposure", "r.grade.local_exposure", "Keep detail in bright and shaded areas with automatic exposure. Zero disables local adjustment.", 0.0f, 1.0f, "%.2f");
             cvar_slider("Warmth", "r.grade.warmth", "Balance whites from cool to warm.", -1.0f, 1.0f, "%+.2f");
             cvar_slider("Tint", "r.grade.tint", "Balance whites from green to magenta.", -1.0f, 1.0f, "%+.2f");
             cvar_slider("Contrast", "r.grade.contrast", "Separate shadows and highlights around middle grey.", -0.5f, 0.5f, "%+.2f");
