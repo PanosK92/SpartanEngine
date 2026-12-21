@@ -23,7 +23,6 @@ meshoptimizer_tag="v1.3"
 openxr_tag="release-1.1.62"
 spirv_cross_tag="vulkan-sdk-1.4.357.0"
 physx_commit="b97365c6ddb32fda8469bc788ec18024862b0368" # 5.12.0, untagged on main
-lua_version="5.4.8"
 dxc_url="https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2607/linux_dxc_2026_07_29.x86_x64.tar.gz"
 
 mkdir -p "$out" "$work"
@@ -119,16 +118,6 @@ build_spirv_cross()
     collect_static_libraries "$work/spirv_cross/build"
 }
 
-build_lua()
-{
-    local dir="$work/lua-$lua_version"
-    if [ ! -d "$dir" ]; then
-        curl -fsSL "https://www.lua.org/ftp/lua-$lua_version.tar.gz" | tar -xz -C "$work"
-    fi
-    make -C "$dir/src" liblua.a SYSCFLAGS="-DLUA_USE_LINUX" MYCFLAGS="-fPIC" -j"$jobs"
-    cp "$dir/src/liblua.a" "$out"
-}
-
 build_physx()
 {
     clone_commit https://github.com/NVIDIA-Omniverse/PhysX.git "$physx_commit" "$work/physx"
@@ -156,7 +145,6 @@ step freetype      build_freetype
 step meshoptimizer build_meshoptimizer
 step openxr        build_openxr
 step spirv_cross   build_spirv_cross
-step lua           build_lua
 step physx_5_12    build_physx
 step dxc           build_dxc
 

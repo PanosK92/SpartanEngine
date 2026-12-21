@@ -7,7 +7,6 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ========================================
 #include "pch.h"
-#include <sol/sol.hpp>
 #include "scripting.h"
 #include "scripting_internal.h"
 #include "visual/visual_api_reflection.h"
@@ -28,7 +27,7 @@ namespace spartan::scripting
 {
     namespace
     {
-        void register_mesh(sol::state_view State)
+        void register_mesh(lua_State* State)
         {
             visual::enumeration<MeshFlags>(State, "MeshFlags", {
                 {"ImportRemoveRedundantData",       MeshFlags::ImportRemoveRedundantData},
@@ -92,7 +91,7 @@ namespace spartan::scripting
             );
         }
 
-        void register_render(sol::state_view State)
+        void register_render(lua_State* State)
         {
             visual::enumeration<MeshType>(State, "MeshType", {
                 {"Cube",     MeshType::Cube},
@@ -109,8 +108,7 @@ namespace spartan::scripting
                 {"ExcludeFromPrimaryCamera", RenderFlags::ExcludeFromPrimaryCamera}
             });
 
-            visual::usertype<Render>(State, "Render",
-                sol::base_classes,              sol::bases<Component>(),
+            visual::usertype<Render, Component>(State, "Render",
                 "GetDecalCount",                &Render::GetDecalCount,
                 "ClearDecals",                  &Render::ClearDecals,
                 "ClearImprints",                &Render::ClearImprints,
@@ -148,12 +146,12 @@ namespace spartan::scripting
                 "GetMaterialName",              &Render::GetMaterialName,
                 "GetBoundingBox",               &Render::GetBoundingBox,
                 "GetMaterial",                  &Render::GetMaterial,
-                "SetMesh", sol::overload(
+                "SetMesh", visual::overload(
                     [](Render& self, Mesh* mesh)                          { self.SetMesh(mesh); },
                     [](Render& self, Mesh* mesh, uint32_t sub_mesh_index) { self.SetMesh(mesh, sub_mesh_index); },
                     [](Render& self, MeshType type)                       { self.SetMesh(type); }
                 ),
-                "SetMaterial", sol::overload(
+                "SetMaterial", visual::overload(
                     [](Render& self, std::shared_ptr<Material> material)
                     {
                         if (material)
@@ -188,7 +186,7 @@ namespace spartan::scripting
 
     }
 
-    void register_components_rendering(sol::state_view state)
+    void register_components_rendering(lua_State* state)
     {
         register_mesh(state);
         register_render(state);

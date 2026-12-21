@@ -225,7 +225,7 @@ Materials are XML files ([`material.cpp`](../source/rendering/materials/material
 
 Texture slots (`MaterialTextureType`): color, roughness, metalness, normal, occlusion, emission, height, alpha mask and a packed slot, four layers each. Source images are compressed (Compressonator) and mipmapped on the GPU (FidelityFX SPD) at load time rather than baked offline.
 
-Create materials in the editor, with `Material.New()` in [Lua](scripting.md), or with the MCP `material_create` and `material_textured_create` commands.
+Create materials in the editor, with `Material.New()` in [Luau](scripting.md), or with the MCP `material_create` and `material_textured_create` commands.
 
 ## Upscaling and frame generation
 

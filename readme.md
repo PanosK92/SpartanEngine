@@ -60,7 +60,7 @@ The editor includes tools for building and shipping games.
 <table>
   <tr>
     <td align="center" width="20%" valign="top"><b>Editor</b></td>
-    <td align="center" width="20%" valign="top"><b>Lua and visual scripting</b><br/><sub>code or node graphs for gameplay</sub></td>
+    <td align="center" width="20%" valign="top"><b>Luau and visual scripting</b><br/><sub>code or node graphs for gameplay</sub></td>
     <td align="center" width="20%" valign="top"><b>Standalone runtime</b></td>
     <td align="center" width="20%" valign="top"><b>Game builder</b><br/><sub>packages a world into a distributable game</sub></td>
     <td align="center" width="20%" valign="top"><b>Steam</b><br/><sub>achievements, stats and rich presence</sub></td>
@@ -70,7 +70,7 @@ The editor includes tools for building and shipping games.
 The [example worlds](worlds/readme.md) include a driving playground, path-traced interiors, a car showroom and a real-time character study. Spartan’s rendering technology ships in **Godot Engine** and **S.T.A.L.K.E.R. Anomaly**, it features in a **published programming book**, and more than **600 engineers** follow its development on Discord.
 
 > [!IMPORTANT]
-> **Built for veterans.** Spartan is one engineer's engine, so there is no support queue and no one-to-one help. There is [documentation](docs/readme.md), a [Lua scripting guide](docs/scripting.md) and a codebase written to be read. If you are a high-agency engineer who can take it from there, you can ship with it.
+> **Built for veterans.** Spartan is one engineer's engine, so there is no support queue and no one-to-one help. There is [documentation](docs/readme.md), a [Luau scripting guide](docs/scripting.md) and a codebase written to be read. If you are a high-agency engineer who can take it from there, you can ship with it.
 
 ## I’m building a game with Spartan
 
@@ -216,7 +216,7 @@ A full vehicle dynamics model running inside the PhysX fixed-timestep loop. Not 
 </details>
 
 <details>
-<summary><b>Engine systems</b> &nbsp;·&nbsp; <sub>physics, animation, particles, weather, roads, Lua, audio, video, editor, profiler, VR</sub></summary>
+<summary><b>Engine systems</b> &nbsp;·&nbsp; <sub>physics, animation, particles, weather, roads, Luau, audio, video, editor, profiler, VR</sub></summary>
 
 <br/>
 
@@ -228,8 +228,8 @@ A full vehicle dynamics model running inside the PhysX fixed-timestep loop. Not 
 | **Particles**        | GPU-driven compute emission and simulation, depth-buffer collision and soft blending              |
 | **Weather**          | Rain that soaks exposed surfaces, fills puddles and keeps covered areas dry, feeding tire grip    |
 | **Procedural roads** | Catmull-Rom spline roads with extruded profiles, terrain conforming, instanced props and path followers |
-| **Scripting**        | Lua 5.4 via Sol2 with the full engine API and lifecycle callbacks                                 |
-| **Visual scripting** | Node graph editor that compiles to Lua, with every engine API function as a node and a tutorial world |
+| **Scripting**        | [Luau](docs/scripting.md) with optional types, C++ bindings and lifecycle callbacks for entities and worlds |
+| **Visual scripting** | Node graphs compile to Luau and use the same engine API as hand-written scripts |
 | **Audio**            | 3D positional audio, streaming, reverb and procedural engine synthesis via SDL3                   |
 | **[Video](docs/systems.md#video-encoding-and-decoding)** | H.264 video encoding and decoding on Windows. Record and play back MP4s with game audio, microphone narration or both |
 | **Cinematics**       | Camera cut sequencer with entity tracking, spline-driven movement and exact cut timing            |
@@ -318,9 +318,11 @@ tools/premake5.exe --file=tools/premake.lua --skip-setup vs2026 d3d12
 tools/premake5 --file=tools/premake.lua --skip-setup xcode4 metal
 ```
 
-**Engine and world boundary.** There is no game layer in C++. `source/world/world_systems.cpp` installs the world lifecycle hooks: camera controls, vehicle render submissions, breakable trees and the optional world systems (ambient wildlife, ambient atmosphere, road details, layered road surfaces). Vehicle physics and state live under `source/car`, vehicle MCP commands in `source/mcp/mcp_commands_car.cpp`, and traffic, race drivers, route drivers, car resets and skid marks are regular components in `source/world/components`. The optional world systems are off by default; a world turns them on through the `WorldSystems` Lua table from its companion script, the `.lua` with the same name in the world's resource folder (`resources/physics_example/scripts/physics_example.lua` for `physics_example.world`), which runs on every load before the roads are built. Worker model imports publish their entity hierarchy through `World::EntityBatch::Commit()` after construction succeeds.
+**Scripting.** Spartan builds the [Luau compiler and VM](third_party/luau/version.txt) from source. Existing `.lua` files and new `.luau` files use the same runtime. See [porting existing scripts](docs/scripting.md#porting-existing-scripts) for language and library differences.
 
-**Physics.** Scene stepping and contact observation use game-independent callbacks; the game installs vehicle contact handling. Vehicle state is opaque to engine consumers, while the existing `Physics` authoring and Lua API remains compatible.
+**Engine and world boundary.** There is no game layer in C++. `source/world/world_systems.cpp` installs the world lifecycle hooks for camera controls, vehicle render submissions, breakable trees and the optional world systems (ambient wildlife, ambient atmosphere, road details, layered road surfaces). Vehicle physics and state live under `source/car`, vehicle MCP commands in `source/mcp/mcp_commands_car.cpp`, and traffic, race drivers, route drivers, car resets and skid marks are regular components in `source/world/components`. The [world companion script](docs/scripting.md#world-companion-scripts) enables optional systems through the `WorldSystems` table before the engine builds roads. Worker model imports publish their entity hierarchy through `World::EntityBatch::Commit()` after construction succeeds.
+
+**Physics.** Scene stepping and contact observation use game-independent callbacks. The game installs vehicle contact handling. Vehicle state is opaque to engine consumers. Scripts control vehicles through the [`Physics` component](docs/physics_and_vehicles.md).
 
 **Asset ownership.** World saves record native asset ownership in `OwnedResources`. Automatic cleanup only removes unreferenced files recorded there; unlisted files, shared libraries, sculpt data and generated caches keep their separate lifetimes. Legacy worlds acquire ownership of referenced assets when saved and do not prune unrelated legacy files.
 
@@ -337,7 +339,7 @@ tools/premake5 --file=tools/premake.lua --skip-setup xcode4 metal
     <td width="25%" valign="top"><b><a href="docs/getting_started.md">Getting started</a></b><br/><sub>Build, run, command-line flags and the project layout</sub></td>
     <td width="25%" valign="top"><b><a href="docs/architecture.md">Architecture</a></b><br/><sub>The engine loop, subsystems, threading, events and profiling</sub></td>
     <td width="25%" valign="top"><b><a href="docs/world.md">Worlds and entities</a></b><br/><sub>Components, the <code>.world</code> format, prefabs and resources</sub></td>
-    <td width="25%" valign="top"><b><a href="docs/scripting.md">Lua scripting</a></b><br/><sub>Script lifecycle, companion scripts, the full API and <a href="docs/visual_scripting.md">visual scripting</a></sub></td>
+    <td width="25%" valign="top"><b><a href="docs/scripting.md">Luau scripting</a></b><br/><sub>Script lifecycle, companion scripts, the full API and <a href="docs/visual_scripting.md">visual scripting</a></sub></td>
   </tr>
   <tr>
     <td valign="top"><b><a href="docs/rendering.md">Rendering</a></b><br/><sub>Frame pass order, bindless GPU-driven design, RHI, shaders, materials</sub></td>

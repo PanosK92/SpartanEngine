@@ -83,6 +83,7 @@ namespace spartan
     static const char* EXTENSION_MATERIAL = ".xml";
     static const char* EXTENSION_MESH     = ".mesh";
     static const char* EXTENSION_LUA      = ".lua";
+    static const char* EXTENSION_LUAU     = ".luau";
     static const char* EXTENSION_PREFAB   = ".prefab";
     static const char* EXTENSION_SHADER   = ".shader";
     static const char* EXTENSION_FONT     = ".font";

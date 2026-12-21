@@ -7,7 +7,6 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ===================
 #include "pch.h"
-#include <sol/sol.hpp>
 #include "scripting_internal.h"
 #include "visual/visual_api_reflection.h"
 #include "../car/car.h"
@@ -33,7 +32,7 @@ namespace spartan::scripting
     namespace
     {
         // nil means the player's car, otherwise the car whose vehicle or body entity was passed
-        Car* resolve_car(sol::optional<Entity*> entity)
+        Car* resolve_car(std::optional<Entity*> entity)
         {
             if (!entity || !entity.value())
             {
@@ -51,7 +50,7 @@ namespace spartan::scripting
 
         // Keep Lua references on the script thread. Simulations only hold the parsed
         // catalogue and a plain function pointer used by the tuning commands below.
-        sol::table tuning_rules;
+        luau::Table tuning_rules;
         bool evaluating_tuning = false;
         using preset = ::car::car_preset;
         using profile = ::car::tuning_profile;
@@ -87,36 +86,36 @@ namespace spartan::scripting
         };
 #undef TUNABLE
 
-        sol::table tuning_spec(sol::state_view lua, const preset& base)
+        luau::Table tuning_spec(lua_State* lua, const preset& base)
         {
-            auto t = lua.create_table(0, static_cast<int>(std::size(tuning_fields)) + 18);
-            for (const auto& field : tuning_fields) t[field.name] = base.*field.member;
-            t["engine_idle_rpm"] = base.engine_idle_rpm;
-            t["turbo_enabled"] = base.turbo_enabled;
-            t["yaw_control_enabled"] = base.yaw_control_enabled;
-            t["forced_induction"] = base.forced_induction;
-            t["diff_type"] = base.diff_type;
-            t["drivetrain_type"] = base.drivetrain_type;
-            t["engine_stage_max"] = base.engine_stage_max;
-            t["suspension_stage_max"] = base.suspension_stage_max;
-            t["tires_stage_max"] = base.tires_stage_max;
-            t["brakes_stage_max"] = base.brakes_stage_max;
-            t["aero_stage_max"] = base.aero_stage_max;
-            t["weight_stage_max"] = base.weight_stage_max;
-            t["exhaust_stage_max"] = base.exhaust_stage_max;
-            t["intake_stage_max"] = base.intake_stage_max;
-            t["turbo_stage_max"] = base.turbo_stage_max;
+            auto t = luau::create_table(lua, 0, static_cast<int>(std::size(tuning_fields)) + 18);
+            for (const auto& field : tuning_fields) t.set(field.name, base.*field.member);
+            t.set("engine_idle_rpm", base.engine_idle_rpm);
+            t.set("turbo_enabled", base.turbo_enabled);
+            t.set("yaw_control_enabled", base.yaw_control_enabled);
+            t.set("forced_induction", base.forced_induction);
+            t.set("diff_type", base.diff_type);
+            t.set("drivetrain_type", base.drivetrain_type);
+            t.set("engine_stage_max", base.engine_stage_max);
+            t.set("suspension_stage_max", base.suspension_stage_max);
+            t.set("tires_stage_max", base.tires_stage_max);
+            t.set("brakes_stage_max", base.brakes_stage_max);
+            t.set("aero_stage_max", base.aero_stage_max);
+            t.set("weight_stage_max", base.weight_stage_max);
+            t.set("exhaust_stage_max", base.exhaust_stage_max);
+            t.set("intake_stage_max", base.intake_stage_max);
+            t.set("turbo_stage_max", base.turbo_stage_max);
 
             // The script sees forward gears numbered from one, with their matching pinions.
-            auto ratios = lua.create_table();
-            auto pinions = lua.create_table();
+            auto ratios = luau::create_table(lua);
+            auto pinions = luau::create_table(lua);
             for (int g = 2; g < base.gear_count; ++g)
             {
-                ratios[g - 1] = base.gear_ratios[g];
-                pinions[g - 1] = base.pinion_ratio(g);
+                ratios.set(g - 1, base.gear_ratios[g]);
+                pinions.set(g - 1, base.pinion_ratio(g));
             }
-            t["gears"] = ratios;
-            t["pinions"] = pinions;
+            t.set("gears", ratios);
+            t.set("pinions", pinions);
             return t;
         }
 
@@ -124,31 +123,30 @@ namespace spartan::scripting
                           preset& candidate, ::car::tuning_effects& effects)
         {
             if (!tuning_rules.valid() || evaluating_tuning) return false;
-            sol::state_view lua(tuning_rules.lua_state());
+            lua_State* lua = tuning_rules.state();
             auto spec = tuning_spec(lua, base);
-            auto stages = lua.create_table();
-            auto values = lua.create_table();
-            for (const auto& part : settings.parts) stages[part.key] = selected.stage(part.key);
+            auto stages = luau::create_table(lua);
+            auto values = luau::create_table(lua);
+            for (const auto& part : settings.parts) stages.set(part.key, selected.stage(part.key));
             for (const auto& [key, value] : selected.settings)
             {
                 const auto* entry = settings.find_setting(key);
-                if (entry && selected.stage(entry->part) >= entry->min_stage) values[key] = value;
+                if (entry && selected.stage(entry->part) >= entry->min_stage) values.set(key, value);
             }
 
-            sol::protected_function apply = tuning_rules["apply"];
+            auto apply = tuning_rules.get<luau::Function>("apply");
             evaluating_tuning = true;
             auto result = apply(spec, stages, values);
             evaluating_tuning = false;
             if (!result.valid())
             {
-                const sol::error error = result;
-                SP_LOG_ERROR("Car tuning evaluation failed: %s", error.what());
+                SP_LOG_ERROR("Car tuning evaluation failed: %s", result.error.c_str());
                 return false;
             }
 
             for (const auto& field : tuning_fields)
             {
-                sol::optional<float> value = spec[field.name];
+                auto value = spec.get<std::optional<float>>(field.name);
                 if (!value || !std::isfinite(*value)) return false;
                 candidate.*field.member = *value;
             }
@@ -159,11 +157,11 @@ namespace spartan::scripting
             if (candidate.forced_induction < 0 || candidate.forced_induction > 3 ||
                 candidate.diff_type < 0 || candidate.diff_type > 2) return false;
 
-            sol::optional<sol::table> ratios = spec["gears"];
+            auto ratios = spec.get<std::optional<luau::Table>>("gears");
             if (!ratios) return false;
             for (int g = 2; g < base.gear_count; ++g)
             {
-                sol::optional<float> ratio = (*ratios)[g - 1];
+                auto ratio = ratios->get<std::optional<float>>(g - 1);
                 if (!ratio || !std::isfinite(*ratio) || *ratio <= 0.0f) return false;
                 candidate.gear_ratios[g] = *ratio;
             }
@@ -178,7 +176,7 @@ namespace spartan::scripting
             effects.replaces_differential = spec.get_or("replaces_differential", false);
             effects.nitrous_flow = spec.get_or("nitrous_flow", 0.0f);
             if (!std::isfinite(effects.nitrous_flow) || effects.nitrous_flow < 0.0f) return false;
-            if (sol::optional<sol::table> grip = spec["surface_grip"])
+            if (auto grip = spec.get<std::optional<luau::Table>>("surface_grip"))
             {
                 static constexpr const char* names[] = {"asphalt", "concrete", "wet_asphalt", "gravel", "grass", "ice", "dirt"};
                 static_assert(std::size(names) == ::car::surface_count);
@@ -194,22 +192,21 @@ namespace spartan::scripting
 
         bool configure_tuning(::car::Simulation& simulation)
         {
-            sol::state_view lua(tuning_rules.lua_state());
-            sol::protected_function catalog = tuning_rules["catalog"];
+            lua_State* lua = tuning_rules.state();
+            auto catalog = tuning_rules.get<luau::Function>("catalog");
             const auto& base = simulation.get_base_spec();
             evaluating_tuning = true;
             auto result = catalog(tuning_spec(lua, base));
             evaluating_tuning = false;
             if (!result.valid())
             {
-                const sol::error error = result;
-                SP_LOG_ERROR("Car tuning catalogue failed: %s", error.what());
+                SP_LOG_ERROR("Car tuning catalogue failed: %s", result.error.c_str());
                 return false;
             }
-            sol::optional<sol::table> data = result;
+            auto data = result.value.as<std::optional<luau::Table>>();
             if (!data) return false;
-            sol::optional<sol::table> parts = (*data)["parts"];
-            sol::optional<sol::table> settings = (*data)["settings"];
+            auto parts = data->get<std::optional<luau::Table>>("parts");
+            auto settings = data->get<std::optional<luau::Table>>("settings");
             if (!parts || !settings) return false;
 
             profile entries;
@@ -217,7 +214,7 @@ namespace spartan::scripting
             if (!std::isfinite(entries.nitrous_capacity) || entries.nitrous_capacity < 0.0f) return false;
             for (size_t i = 1; i <= parts->size(); ++i)
             {
-                sol::optional<sol::table> row = (*parts)[i];
+                auto row = parts->get<std::optional<luau::Table>>(i);
                 if (!row) return false;
                 auto key = row->get_or("key", std::string{});
                 const int maximum = row->get_or("max", -1);
@@ -226,7 +223,7 @@ namespace spartan::scripting
             }
             for (size_t i = 1; i <= settings->size(); ++i)
             {
-                sol::optional<sol::table> row = (*settings)[i];
+                auto row = settings->get<std::optional<luau::Table>>(i);
                 if (!row) return false;
                 profile::setting entry;
                 entry.key = row->get_or("key", std::string{});
@@ -258,7 +255,7 @@ namespace spartan::scripting
             return true;
         }
 
-        ::car::Simulation* resolve_simulation(sol::optional<Entity*> entity)
+        ::car::Simulation* resolve_simulation(std::optional<Entity*> entity)
         {
             if (evaluating_tuning) return nullptr;
             Car* car = resolve_car(entity);
@@ -276,7 +273,7 @@ namespace spartan::scripting
         // Snapshot just the chassis, without wheels, scenery or other vehicles. Keep the
         // ride pitch and roll, but remove world translation and heading for the wash bay.
         using chassis_face = std::vector<physx::PxVec3>;
-        std::vector<chassis_face> chassis_faces(sol::optional<Entity*> entity)
+        std::vector<chassis_face> chassis_faces(std::optional<Entity*> entity)
         {
             using namespace physx;
             std::lock_guard lock(PhysicsWorld::GetMutex());
@@ -333,7 +330,7 @@ namespace spartan::scripting
 
         // A transverse cut through each convex face is a segment. Its endpoints give
         // exact extrema, including roof ridges and shoulders that sparse rays can miss.
-        sol::table body_profile(sol::state_view lua, sol::optional<Entity*> entity)
+        luau::Table body_profile(lua_State* lua, std::optional<Entity*> entity)
         {
             using namespace physx;
             const auto faces = chassis_faces(entity);
@@ -342,11 +339,11 @@ namespace spartan::scripting
                 for (const PxVec3& p : face)
                     bounds.include(p);
             if (bounds.isEmpty())
-                return lua.create_table();
+                return luau::create_table(lua);
 
             const float length = bounds.getDimensions().z;
             const int slices = static_cast<int>(PxClamp(ceilf(length / 0.05f), 1.0f, 256.0f));
-            sol::table result = lua.create_table(slices, 0);
+            auto result = luau::create_table(lua, slices, 0);
             std::vector<std::pair<PxVec3, PxVec3>> segments;
             int index = 1;
             for (int i = 0; i < slices; ++i)
@@ -381,7 +378,7 @@ namespace spartan::scripting
 
                 const float height = section.getDimensions().y;
                 const int rows = static_cast<int>(PxClamp(ceilf(height / 0.1f), 1.0f, 64.0f));
-                sol::table sides = lua.create_table(rows, 0);
+                luau::Table sides = luau::create_table(lua, rows, 0);
                 int row = 1;
                 for (int j = 0; j < rows; ++j)
                 {
@@ -397,10 +394,10 @@ namespace spartan::scripting
                         }
                     }
                     if (left < right)
-                        sides[row++] = lua.create_table_with("y", y, "left", left, "right", right);
+                        sides.set(row++, luau::create_table_with(lua, "y", y, "left", left, "right", right));
                 }
-                result[index++] = lua.create_table_with("z", z, "left", section.minimum.x, "right", section.maximum.x,
-                    "top", section.maximum.y, "sides", sides);
+                result.set(index++, luau::create_table_with(lua, "z", z, "left", section.minimum.x, "right", section.maximum.x,
+                    "top", section.maximum.y, "sides", sides));
             }
             return result;
         }
@@ -444,69 +441,67 @@ namespace spartan::scripting
             return garage_directory().empty() ? std::string() : garage_directory() + "garage_" + name + ".xml";
         }
 
-        sol::table make_stats(sol::state_view lua, const ::car::Simulation& simulation, const ::car::car_preset& spec)
+        luau::Table make_stats(lua_State* lua, const ::car::Simulation& simulation, const ::car::car_preset& spec)
         {
             float power_kw, power_rpm, torque_nm, torque_rpm;
             simulation.get_peak_output(power_kw, power_rpm, torque_nm, torque_rpm, &spec);
 
-            sol::table stats = lua.create_table();
-            stats["power_kw"]          = power_kw;
-            stats["power_rpm"]         = power_rpm;
-            stats["torque_nm"]         = torque_nm;
-            stats["torque_rpm"]        = torque_rpm;
-            stats["mass_kg"]           = spec.mass;
-            stats["redline_rpm"]       = spec.engine_redline_rpm;
-            stats["displacement_l"]    = spec.engine_displacement_l;
-            stats["cylinders"]         = spec.engine_sound_cylinders;
-            stats["boost_bar"]         = spec.turbo_enabled ? spec.boost_max_pressure : 0.0f;
-            stats["forced_induction"]  = spec.turbo_enabled ? spec.forced_induction : -1;
-            stats["drivetrain"]        = spec.drivetrain_type;
-            stats["diff_type"]         = spec.diff_type;
-            stats["gears"]             = spec.gear_count - 2;
-            stats["final_drive"]       = spec.final_drive;
-            stats["shift_time"]        = spec.shift_time;
-            stats["engine_inertia"]    = spec.engine_inertia;
-            stats["clutch_torque_nm"]  = spec.clutch_max_torque;
-            stats["tire_friction"]     = spec.tire_friction;
-            stats["brake_force"]       = spec.brake_force;
-            stats["brake_bias_front"]  = spec.brake_bias_front;
-            stats["spring_front_hz"]   = spec.front_spring_freq;
-            stats["spring_rear_hz"]    = spec.rear_spring_freq;
-            stats["lift_front"]        = spec.lift_coeff_front;
-            stats["lift_rear"]         = spec.lift_coeff_rear;
-            stats["drag"]              = spec.drag_coeff;
-            stats["yaw_control"]       = spec.yaw_control_enabled;
-            stats["yaw_control_gain"]  = spec.yaw_control_gain;
-            stats["electric"]          = spec.electric_enabled;
+            luau::Table stats = luau::create_table(lua);
+            stats.set("power_kw", power_kw);
+            stats.set("power_rpm", power_rpm);
+            stats.set("torque_nm", torque_nm);
+            stats.set("torque_rpm", torque_rpm);
+            stats.set("mass_kg", spec.mass);
+            stats.set("redline_rpm", spec.engine_redline_rpm);
+            stats.set("displacement_l", spec.engine_displacement_l);
+            stats.set("cylinders", spec.engine_sound_cylinders);
+            stats.set("boost_bar", spec.turbo_enabled ? spec.boost_max_pressure : 0.0f);
+            stats.set("forced_induction", spec.turbo_enabled ? spec.forced_induction : -1);
+            stats.set("drivetrain", spec.drivetrain_type);
+            stats.set("diff_type", spec.diff_type);
+            stats.set("gears", spec.gear_count - 2);
+            stats.set("final_drive", spec.final_drive);
+            stats.set("shift_time", spec.shift_time);
+            stats.set("engine_inertia", spec.engine_inertia);
+            stats.set("clutch_torque_nm", spec.clutch_max_torque);
+            stats.set("tire_friction", spec.tire_friction);
+            stats.set("brake_force", spec.brake_force);
+            stats.set("brake_bias_front", spec.brake_bias_front);
+            stats.set("spring_front_hz", spec.front_spring_freq);
+            stats.set("spring_rear_hz", spec.rear_spring_freq);
+            stats.set("lift_front", spec.lift_coeff_front);
+            stats.set("lift_rear", spec.lift_coeff_rear);
+            stats.set("drag", spec.drag_coeff);
+            stats.set("yaw_control", spec.yaw_control_enabled);
+            stats.set("yaw_control_gain", spec.yaw_control_gain);
+            stats.set("electric", spec.electric_enabled);
             const auto& condition = simulation.get_condition();
-            stats["oil_quality"] = condition.oil_quality;
-            stats["oil_temperature"] = condition.oil_temperature;
-            stats["chassis_quality"] = condition.chassis_quality;
-            stats["distance_km"] = condition.distance_km;
-            stats["oil_distance_km"] = condition.oil_distance_km;
-            stats["nitrous_kg"] = condition.nitrous_kg;
-            stats["nitrous_capacity"] = simulation.get_nitrous_capacity();
-            stats["nitrous_active"] = simulation.get_nitrous_delivery() > 0.0f;
-            stats["tire_optimal_temp"] = spec.tire_optimal_temp;
-            stats["tire_wear_rate"] = spec.tire_wear_rate;
+            stats.set("oil_quality", condition.oil_quality);
+            stats.set("oil_temperature", condition.oil_temperature);
+            stats.set("chassis_quality", condition.chassis_quality);
+            stats.set("distance_km", condition.distance_km);
+            stats.set("oil_distance_km", condition.oil_distance_km);
+            stats.set("nitrous_kg", condition.nitrous_kg);
+            stats.set("nitrous_capacity", simulation.get_nitrous_capacity());
+            stats.set("nitrous_active", simulation.get_nitrous_delivery() > 0.0f);
+            stats.set("tire_optimal_temp", spec.tire_optimal_temp);
+            stats.set("tire_wear_rate", spec.tire_wear_rate);
             return stats;
         }
     }
 
     void clear_car_tuning()
     {
-        tuning_rules = sol::lua_nil;
+        tuning_rules = {};
     }
 
-    void register_car_tuning(sol::state_view state)
+    void register_car_tuning(lua_State* state)
     {
         visual::table tuning(state, "CarTuning");
 
-        tuning["Configure"] = [](sol::table rules)
+        tuning["Configure"] = [](luau::Table rules)
         {
-            sol::object catalog = rules["catalog"];
-            sol::object apply = rules["apply"];
-            if (evaluating_tuning || catalog.get_type() != sol::type::function || apply.get_type() != sol::type::function)
+            if (evaluating_tuning || !rules.get<luau::Function>("catalog").valid() || !rules.get<luau::Function>("apply").valid())
                 return false;
             tuning_rules = rules;
             return true;
@@ -545,16 +540,16 @@ namespace spartan::scripting
             return false;
         };
 
-        tuning["GetModel"] = [](sol::optional<Entity*> entity) -> std::string
+        tuning["GetModel"] = [](std::optional<Entity*> entity) -> std::string
         {
             Car* car = resolve_car(entity);
             return car && car->GetDefinition() ? FileSystem::GetFileNameWithoutExtensionFromFilePath(car->GetDefinition()->file_path) : "";
         };
-        tuning["SetModelPickerEnabled"] = [](sol::optional<Entity*> entity, bool enabled)
+        tuning["SetModelPickerEnabled"] = [](std::optional<Entity*> entity, bool enabled)
         {
             if (Car* car = resolve_car(entity)) car->SetModelPickerEnabled(enabled);
         };
-        tuning["Snapshot"] = [](sol::optional<Entity*> entity)
+        tuning["Snapshot"] = [](std::optional<Entity*> entity)
         {
             pugi::xml_document doc;
             {
@@ -569,7 +564,7 @@ namespace spartan::scripting
         };
         // Swap the body on the existing player root, preserving the occupant,
         // camera, parking spot and reset point. An empty snapshot means stock.
-        tuning["SelectModel"] = [](sol::optional<Entity*> entity, const std::string& model, const std::string& snapshot)
+        tuning["SelectModel"] = [](std::optional<Entity*> entity, const std::string& model, const std::string& snapshot)
         {
             if (evaluating_tuning) return false;
             Car* car = resolve_car(entity);
@@ -607,13 +602,13 @@ namespace spartan::scripting
             return car ? car->GetRootEntity() : nullptr;
         };
 
-        tuning["GetName"] = [](sol::optional<Entity*> entity) -> std::string
+        tuning["GetName"] = [](std::optional<Entity*> entity) -> std::string
         {
             Car* car = resolve_car(entity);
             return car ? car->GetDisplayName() : std::string();
         };
 
-        tuning["IsOccupied"] = [](sol::optional<Entity*> entity)
+        tuning["IsOccupied"] = [](std::optional<Entity*> entity)
         {
             Car* car = resolve_car(entity);
             return car && car->IsOccupied();
@@ -633,20 +628,20 @@ namespace spartan::scripting
         };
 
         // the body model entity, what the cabin, its parts and the driver anchors hang off
-        tuning["GetBody"] = [](sol::optional<Entity*> entity) -> Entity*
+        tuning["GetBody"] = [](std::optional<Entity*> entity) -> Entity*
         {
             Car* car = resolve_car(entity);
             return car ? car->GetBodyEntity() : nullptr;
         };
 
         // Tail to nose, in metres relative to the car root (+X right, +Y up, +Z forward).
-        tuning["GetBodyProfile"] = [](sol::this_state s, sol::optional<Entity*> entity)
+        tuning["GetBodyProfile"] = [](lua_State* s, std::optional<Entity*> entity)
         {
-            return body_profile(sol::state_view(s), entity);
+            return body_profile(s, entity);
         };
 
         // A held car cannot receive the normal door/lid key during a service.
-        tuning["CloseOpenings"] = [](sol::optional<Entity*> entity)
+        tuning["CloseOpenings"] = [](std::optional<Entity*> entity)
         {
             if (Car* car = resolve_car(entity))
                 car->SetOpeningTarget("all", 0.0f);
@@ -654,14 +649,14 @@ namespace spartan::scripting
 
         // where the car wants a part of its driver: seat, wheel, hand_left, hand_right, foot_left, foot_right, ... declared in the
         // .car <driver> element. an entity on the body or on the part it rides, nil when the car does not declare it
-        tuning["GetDriverAnchor"] = [](sol::optional<Entity*> entity, const std::string& name) -> Entity*
+        tuning["GetDriverAnchor"] = [](std::optional<Entity*> entity, const std::string& name) -> Entity*
         {
             Car* car = resolve_car(entity);
             return car ? car->GetDriverAnchor(name) : nullptr;
         };
 
         // chase, hood, interior or wheel, empty without a car
-        tuning["GetView"] = [](sol::optional<Entity*> entity) -> std::string
+        tuning["GetView"] = [](std::optional<Entity*> entity) -> std::string
         {
             Car* car = resolve_car(entity);
             if (!car)
@@ -679,7 +674,7 @@ namespace spartan::scripting
         };
 
         // getting in and out, for a car script that owns it: e raises a request, the script checks its door, animates the camera and seats the player
-        tuning["SetEntryScripted"] = [](sol::optional<Entity*> entity, bool scripted)
+        tuning["SetEntryScripted"] = [](std::optional<Entity*> entity, bool scripted)
         {
             if (Car* car = resolve_car(entity))
             {
@@ -687,19 +682,19 @@ namespace spartan::scripting
             }
         };
 
-        tuning["ConsumeEnterRequest"] = [](sol::optional<Entity*> entity)
+        tuning["ConsumeEnterRequest"] = [](std::optional<Entity*> entity)
         {
             Car* car = resolve_car(entity);
             return car && car->ConsumeEnterRequest();
         };
 
-        tuning["ConsumeExitRequest"] = [](sol::optional<Entity*> entity)
+        tuning["ConsumeExitRequest"] = [](std::optional<Entity*> entity)
         {
             Car* car = resolve_car(entity);
             return car && car->ConsumeExitRequest();
         };
 
-        tuning["Enter"] = [](sol::optional<Entity*> entity)
+        tuning["Enter"] = [](std::optional<Entity*> entity)
         {
             Car* car = resolve_car(entity);
             if (!car)
@@ -711,7 +706,7 @@ namespace spartan::scripting
         };
 
         // stands the player up outside with their eyes at eye_position, looking along look_direction
-        tuning["ExitTo"] = [](sol::optional<Entity*> entity, const math::Vector3& eye_position, const math::Vector3& look_direction)
+        tuning["ExitTo"] = [](std::optional<Entity*> entity, const math::Vector3& eye_position, const math::Vector3& look_direction)
         {
             Car* car = resolve_car(entity);
             if (!car || !car->IsOccupied())
@@ -723,7 +718,7 @@ namespace spartan::scripting
         };
 
         // the camera hangs off the body and goes where the script puts it, the car holds its pedals until the script lets go
-        tuning["SetCameraScripted"] = [](sol::optional<Entity*> entity, bool scripted)
+        tuning["SetCameraScripted"] = [](std::optional<Entity*> entity, bool scripted)
         {
             Car* car = resolve_car(entity);
             if (!car)
@@ -734,14 +729,14 @@ namespace spartan::scripting
             return car->IsCameraScripted() == scripted;
         };
 
-        tuning["IsCameraScripted"] = [](sol::optional<Entity*> entity)
+        tuning["IsCameraScripted"] = [](std::optional<Entity*> entity)
         {
             Car* car = resolve_car(entity);
             return car && car->IsCameraScripted();
         };
 
         // chase, hood, interior or wheel
-        tuning["SetView"] = [](sol::optional<Entity*> entity, const std::string& view)
+        tuning["SetView"] = [](std::optional<Entity*> entity, const std::string& view)
         {
             Car* car = resolve_car(entity);
             if (!car)
@@ -764,7 +759,7 @@ namespace spartan::scripting
         };
 
         // a shop holds the car while its menu is open: the pedals, getting out, the reset key and the driver hud are off, the handbrake is on
-        tuning["SetHeld"] = [](sol::optional<Entity*> entity, bool held)
+        tuning["SetHeld"] = [](std::optional<Entity*> entity, bool held)
         {
             Car* car = resolve_car(entity);
             if (!car)
@@ -781,7 +776,7 @@ namespace spartan::scripting
         };
 
         // rests the car with its wheels on the given ground point, at rest
-        tuning["PlaceAt"] = [](sol::optional<Entity*> entity, const math::Vector3& ground_position, const math::Quaternion& rotation)
+        tuning["PlaceAt"] = [](std::optional<Entity*> entity, const math::Vector3& ground_position, const math::Quaternion& rotation)
         {
             Car* car = resolve_car(entity);
             if (!car)
@@ -793,14 +788,14 @@ namespace spartan::scripting
         };
 
         // -1 for an unknown part or a car without a simulation
-        tuning["GetStage"] = [](sol::optional<Entity*> entity, const std::string& part)
+        tuning["GetStage"] = [](std::optional<Entity*> entity, const std::string& part)
         {
             std::lock_guard lock(PhysicsWorld::GetMutex());
             ::car::Simulation* simulation = resolve_simulation(entity);
             return simulation ? simulation->get_upgrade_stage(part) : -1;
         };
 
-        tuning["GetStageMax"] = [](sol::optional<Entity*> entity, const std::string& part)
+        tuning["GetStageMax"] = [](std::optional<Entity*> entity, const std::string& part)
         {
             std::lock_guard lock(PhysicsWorld::GetMutex());
             ::car::Simulation* simulation = resolve_simulation(entity);
@@ -808,51 +803,50 @@ namespace spartan::scripting
         };
 
         // rebuilds the vehicle model with the part fitted, stage 0 takes it off
-        tuning["SetStage"] = [](sol::optional<Entity*> entity, const std::string& part, int stage)
+        tuning["SetStage"] = [](std::optional<Entity*> entity, const std::string& part, int stage)
         {
             std::lock_guard lock(PhysicsWorld::GetMutex());
             ::car::Simulation* simulation = resolve_simulation(entity);
             return simulation && simulation->set_upgrade_stage(part, stage);
         };
 
-        tuning["GetSetting"] = [](sol::optional<Entity*> entity, const std::string& setting)
+        tuning["GetSetting"] = [](std::optional<Entity*> entity, const std::string& setting)
         {
             std::lock_guard lock(PhysicsWorld::GetMutex());
             ::car::Simulation* simulation = resolve_simulation(entity);
             return simulation ? simulation->get_upgrade_setting(setting) : 0.0f;
         };
 
-        tuning["SetSetting"] = [](sol::optional<Entity*> entity, const std::string& setting, float value)
+        tuning["SetSetting"] = [](std::optional<Entity*> entity, const std::string& setting, float value)
         {
             std::lock_guard lock(PhysicsWorld::GetMutex());
             ::car::Simulation* simulation = resolve_simulation(entity);
             return simulation && simulation->set_upgrade_setting(setting, value);
         };
 
-        tuning["GetSettings"] = [](sol::this_state s, sol::optional<Entity*> entity)
+        tuning["GetSettings"] = [](lua_State* lua, std::optional<Entity*> entity)
         {
-            sol::state_view lua(s);
-            sol::table result = lua.create_table();
+            auto result = luau::create_table(lua);
             std::lock_guard lock(PhysicsWorld::GetMutex());
             if (auto* simulation = resolve_simulation(entity))
             {
                 int index = 1;
                 for (const auto& setting : simulation->get_upgrade_settings())
                 {
-                    sol::table entry = lua.create_table();
-                    entry["key"] = setting.key;
-                    entry["label"] = setting.label;
-                    entry["part"] = setting.part;
-                    entry["min"] = setting.minimum;
-                    entry["max"] = setting.maximum;
-                    entry["step"] = setting.step;
-                    entry["min_stage"] = setting.min_stage;
-                    result[index++] = entry;
+                    luau::Table entry = luau::create_table(lua);
+                    entry.set("key", setting.key);
+                    entry.set("label", setting.label);
+                    entry.set("part", setting.part);
+                    entry.set("min", setting.minimum);
+                    entry.set("max", setting.maximum);
+                    entry.set("step", setting.step);
+                    entry.set("min_stage", setting.min_stage);
+                    result.set(index++, entry);
                 }
             }
             return result;
         };
-        tuning["Service"] = [](sol::optional<Entity*> entity, const std::string& service)
+        tuning["Service"] = [](std::optional<Entity*> entity, const std::string& service)
         {
             std::lock_guard lock(PhysicsWorld::GetMutex());
             auto* simulation = resolve_simulation(entity);
@@ -875,7 +869,7 @@ namespace spartan::scripting
         };
 
         // mean wear over the four tyres, 0 new to 1 destroyed, -1 without a car
-        tuning["GetTireWear"] = [](sol::optional<Entity*> entity)
+        tuning["GetTireWear"] = [](std::optional<Entity*> entity)
         {
             Car* car = resolve_car(entity);
             Entity* root = car ? car->GetRootEntity() : nullptr;
@@ -893,7 +887,7 @@ namespace spartan::scripting
             }
             return wear / static_cast<float>(WheelIndex::Count);
         };
-        tuning["ReplaceTires"] = [](sol::optional<Entity*> entity)
+        tuning["ReplaceTires"] = [](std::optional<Entity*> entity)
         {
             Car* car = resolve_car(entity);
             Entity* root = car ? car->GetRootEntity() : nullptr;
@@ -907,19 +901,19 @@ namespace spartan::scripting
             return true;
         };
 
-        tuning["SetNitrous"] = [](sol::optional<Entity*> entity, bool active)
+        tuning["SetNitrous"] = [](std::optional<Entity*> entity, bool active)
         {
             std::lock_guard lock(PhysicsWorld::GetMutex());
             if (auto* simulation = resolve_simulation(entity)) simulation->set_nitrous(active);
         };
-        auto snapshot = [](sol::optional<Entity*> entity) -> std::function<bool()>
+        auto snapshot = [](std::optional<Entity*> entity) -> std::function<bool()>
         {
             std::lock_guard lock(PhysicsWorld::GetMutex());
             auto* simulation = resolve_simulation(entity);
             if (!simulation) return {};
             return simulation->make_tuning_save(garage_path(*simulation));
         };
-        tuning["Autosave"] = [snapshot](sol::optional<Entity*> entity)
+        tuning["Autosave"] = [snapshot](std::optional<Entity*> entity)
         {
             if (garage_write.valid() && garage_write.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
                 return false;
@@ -932,13 +926,13 @@ namespace spartan::scripting
             });
             return true;
         };
-        tuning["Save"] = [snapshot](sol::optional<Entity*> entity)
+        tuning["Save"] = [snapshot](std::optional<Entity*> entity)
         {
             finish_garage_write();
             auto save = snapshot(entity);
             return save && save();
         };
-        tuning["Load"] = [](sol::optional<Entity*> entity)
+        tuning["Load"] = [](std::optional<Entity*> entity)
         {
             finish_garage_write();
             std::lock_guard lock(PhysicsWorld::GetMutex());
@@ -946,35 +940,35 @@ namespace spartan::scripting
             return simulation && simulation->load_tuning(garage_path(*simulation));
         };
 
-        tuning["ResetAll"] = [](sol::optional<Entity*> entity)
+        tuning["ResetAll"] = [](std::optional<Entity*> entity)
         {
             std::lock_guard lock(PhysicsWorld::GetMutex());
             ::car::Simulation* simulation = resolve_simulation(entity);
             return simulation && simulation->reset_upgrades();
         };
 
-        tuning["GetStats"] = [](sol::this_state s, sol::optional<Entity*> entity) -> sol::object
+        tuning["GetStats"] = [](lua_State* s, std::optional<Entity*> entity) -> luau::Value
         {
             std::lock_guard lock(PhysicsWorld::GetMutex());
             ::car::Simulation* simulation = resolve_simulation(entity);
             if (!simulation)
             {
-                return sol::lua_nil;
+                return {};
             }
-            return make_stats(sol::state_view(s), *simulation, simulation->get_spec());
+            return make_stats(s, *simulation, simulation->get_spec());
         };
 
         // the stats the car would have with one part at another stage, nothing is fitted
-        tuning["PreviewStats"] = [](sol::this_state s, sol::optional<Entity*> entity, const std::string& part, int stage) -> sol::object
+        tuning["PreviewStats"] = [](lua_State* s, std::optional<Entity*> entity, const std::string& part, int stage) -> luau::Value
         {
             std::lock_guard lock(PhysicsWorld::GetMutex());
             ::car::Simulation* simulation = resolve_simulation(entity);
             if (!simulation)
             {
-                return sol::lua_nil;
+                return {};
             }
             const ::car::car_preset spec = simulation->preview_upgrade_stage(part, stage);
-            return make_stats(sol::state_view(s), *simulation, spec);
+            return make_stats(s, *simulation, spec);
         };
     }
 }

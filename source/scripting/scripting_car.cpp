@@ -7,7 +7,6 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ===================
 #include "pch.h"
-#include <sol/sol.hpp>
 #include <tuple>
 #include "scripting_internal.h"
 #include "visual/visual_api_reflection.h"
@@ -35,13 +34,8 @@ namespace spartan::scripting
         }
     }
 
-    void register_car_physics(sol::state_view State)
+    void register_car_physics(lua_State* State)
     {
-        // Extend the enum's backing table, preserving its read-only Lua proxy.
-        sol::table body_types = State["BodyType"];
-        sol::table values = body_types[sol::metatable_key][sol::meta_function::index];
-        values["Vehicle"] = BodyType::Custom;
-        visual::detail::add_enum_value("BodyType", "Vehicle", static_cast<int64_t>(BodyType::Custom));
         visual::enumeration<WheelIndex>(State, "WheelIndex", {
             {"FrontLeft",    WheelIndex::FrontLeft},
             {"FrontRight",   WheelIndex::FrontRight},
@@ -53,7 +47,10 @@ namespace spartan::scripting
         visual::usertype_extension<Physics> type(State, "Physics");
         type["SetVehicleThrottle"] = vehicle_method(&CarPhysics::SetVehicleThrottle);
         type["SetVehicleBrake"] = vehicle_method(&CarPhysics::SetVehicleBrake);
-        type["SetVehicleSteering"] = vehicle_method(&CarPhysics::SetVehicleSteering);
+        type["SetVehicleSteering"] = [](Physics& self, float value, std::optional<bool> direct_rack)
+        {
+            CarPhysics::Get(self).SetVehicleSteering(value, direct_rack.value_or(false));
+        };
         type["SetVehicleHandbrake"] = vehicle_method(&CarPhysics::SetVehicleHandbrake);
         type["SetWheelEntity"] = vehicle_method(&CarPhysics::SetWheelEntity);
         type["GetWheelEntity"] = vehicle_method(&CarPhysics::GetWheelEntity);

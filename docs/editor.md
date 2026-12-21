@@ -12,7 +12,7 @@ All panels dock and are listed under **View**. They are registered in [`editor_w
 | **World** | Entity hierarchy: drag to reparent, right-click to create |
 | **Properties** | Inspector for the selected entity's transform and components |
 | **Environment** | Time of day, date, location, clouds, rain, wind, puddles |
-| **Assets** | Asset browser. Right-click for new folders, Lua scripts and materials; **Import Model** brings in meshes |
+| **Assets** | Asset browser. Right-click for new folders, Luau scripts and materials; **Import Model** brings in meshes |
 | **Console** | Log output and the cvar prompt |
 | **Renderer Options** | Every renderer feature, quality setting and debug view |
 | **Profiler** | CPU, graphics and async compute timelines |
@@ -21,7 +21,7 @@ All panels dock and are listed under **View**. They are registered in [`editor_w
 | **Project Health** | [Trace references, find missing files and clean up unused assets](#project-health) |
 | **Texture Viewer** | Render targets and textures, per mip |
 | **Shader Editor** | Edit and hot-reload HLSL |
-| **Script Editor** | Edit and reload Lua |
+| **Script Editor** | Edit and reload [Luau scripts](scripting.md) in `.lua` or `.luau` files |
 | **Visual Script** | Node graph editor for [visual scripts](visual_scripting.md); open it with **Edit graph** on a Script component |
 | **Terrain** | Create terrain, sculpt with brush tips, paint material layers and place vegetation (see [Terrain](terrain.md)) |
 | **Sequencer** | Cinematic timeline (see [Engine systems](systems.md#cinematics)) |
@@ -142,7 +142,7 @@ Build Game always takes the Helios icon, banners and intro from the installed en
 
 The packaged executable sees `game.xml`, disables the editor and the MCP bridge, and plays the start world immediately. Options are kept in `settings/game_build.xml`.
 
-Both asset modes include runtime audio in `assets/audio/` and fonts in `assets/fonts/`, including adjacent license files such as `OFL.txt`. Lua can construct those paths at runtime. Keep source scenes and recordings outside these two directories.
+Both asset modes include runtime audio in `assets/audio/` and fonts in `assets/fonts/`, including adjacent license files such as `OFL.txt`. Luau can construct those paths at runtime. Keep source scenes and recordings outside these two directories.
 
 ### Windows crash reports
 

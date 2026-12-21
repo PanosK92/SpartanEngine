@@ -161,7 +161,7 @@ Use these first:
 - `entity_find_by_component` when targeting all entities with a component type.
 - `component_get` before `component_set`; inspect `property_metadata` and `member_metadata` for ranges, units, enum values, side effects, and read-only reasons.
 - `component_set_batch` for multiple edits on one component.
-- `component_action` for supported component methods before using Lua.
+- `component_action` for supported component methods before using Luau.
 - `search_codebase`, then `read_source_file`, for source questions.
 - `entity_create_primitive_batch` for blockouts and repeated geometry; use `execute_lua` only for focused scripts with known bindings, never for API probing.
 - `entity_create_light` for every light; it fully initializes intensity (lux/lumens), range, angle, area size, shadows, and distances. Do not hand-roll lights.
@@ -220,14 +220,14 @@ It is not agent memory: lessons, how-tos and session notes do not belong in it. 
 ## Safety Rules
 
 - Scene mutations require edit mode.
-- `execute_lua` requires edit mode.
+- `execute_lua` runs [Luau](../../../docs/scripting.md) in edit mode. Both `.lua` and `.luau` files use the same VM.
 - Loading worlds blocks most commands until loading completes.
 - World paths must be absolute `.world` paths.
 - High-power or destructive tools return structured errors and partial receipts when possible.
 
 ## Troubleshooting
 
-- If tools report `engine_timeout`, retry once, then reduce the operation size or use a batch/Lua path.
+- If tools report `engine_timeout`, retry once, then reduce the operation size or use a batch/Luau path.
 - If tools report `edit_mode_required`, switch the engine to edit mode before mutating.
 - If the assistant cannot start, ensure Node.js is on `PATH` and run `npm install` in this directory.
 - If the MCP port cannot bind, another Spartan instance or stale bridge may still be running.

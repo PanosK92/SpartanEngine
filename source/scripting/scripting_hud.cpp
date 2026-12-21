@@ -7,7 +7,6 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ==============
 #include "pch.h"
-#include <sol/sol.hpp>
 #include "scripting_internal.h"
 #include "visual/visual_api_reflection.h"
 #include "../ui/hud.h"
@@ -20,7 +19,7 @@ using namespace spartan::math;
 
 namespace spartan::scripting
 {
-    void register_hud(sol::state_view state)
+    void register_hud(lua_State* state)
     {
         visual::table table(state, "Hud");
 
@@ -41,12 +40,12 @@ namespace spartan::scripting
             return hud::load_font(name, path);
         };
 
-        table["Rect"] = [](float x, float y, float w, float h, const Vector4& color, sol::optional<float> rounding)
+        table["Rect"] = [](float x, float y, float w, float h, const Vector4& color, std::optional<float> rounding)
         {
             hud::rect(x, y, w, h, color, rounding.value_or(0.0f));
         };
 
-        table["RectOutline"] = [](float x, float y, float w, float h, const Vector4& color, sol::optional<float> thickness, sol::optional<float> rounding)
+        table["RectOutline"] = [](float x, float y, float w, float h, const Vector4& color, std::optional<float> thickness, std::optional<float> rounding)
         {
             hud::rect_outline(x, y, w, h, color, thickness.value_or(1.0f), rounding.value_or(0.0f));
         };
@@ -56,12 +55,12 @@ namespace spartan::scripting
             hud::rect_gradient(x, y, w, h, top_left, top_right, bottom_right, bottom_left);
         };
 
-        table["Line"] = [](float x1, float y1, float x2, float y2, const Vector4& color, sol::optional<float> thickness)
+        table["Line"] = [](float x1, float y1, float x2, float y2, const Vector4& color, std::optional<float> thickness)
         {
             hud::line(x1, y1, x2, y2, color, thickness.value_or(1.0f));
         };
 
-        table["Circle"] = [](float x, float y, float radius, const Vector4& color, sol::optional<float> thickness)
+        table["Circle"] = [](float x, float y, float radius, const Vector4& color, std::optional<float> thickness)
         {
             hud::circle(x, y, radius, color, thickness.value_or(0.0f));
         };
@@ -71,12 +70,12 @@ namespace spartan::scripting
             hud::triangle(x1, y1, x2, y2, x3, y3, color);
         };
 
-        table["TextWidth"] = [](const string& text, float size, sol::optional<string> font, sol::optional<float> spacing) -> float
+        table["TextWidth"] = [](const string& text, float size, std::optional<string> font, std::optional<float> spacing) -> float
         {
             return hud::text_width(text, size, font.value_or("regular"), spacing.value_or(0.0f));
         };
 
-        table["Text"] = [](const string& text, float x, float y, float size, const Vector4& color, sol::optional<string> font, sol::optional<float> align, sol::optional<float> spacing) -> float
+        table["Text"] = [](const string& text, float x, float y, float size, const Vector4& color, std::optional<string> font, std::optional<float> align, std::optional<float> spacing) -> float
         {
             return hud::text(text, x, y, size, color, font.value_or("regular"), align.value_or(0.0f), spacing.value_or(0.0f));
         };

@@ -7,6 +7,7 @@
 *.hpp text diff=cpp
 *.hlsl text
 *.lua text
+*.luau text
 *.md text
 *.txt text
 *.json text diff=json

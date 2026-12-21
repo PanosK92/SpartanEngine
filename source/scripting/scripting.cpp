@@ -7,7 +7,6 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ==================================
 #include "pch.h"
-#include <sol/sol.hpp>
 #include "scripting.h"
 #include "scripting_internal.h"
 #include "scripting_hooks.h"
@@ -31,9 +30,9 @@ namespace spartan::scripting
 {
     namespace
     {
-        std::unique_ptr<sol::state> lua_state;
+        std::unique_ptr<lua_State, decltype(&lua_close)> lua_state(nullptr, lua_close);
         SequencerHooks sequencer_hooks;
-        sol::table companion;
+        luau::Table companion;
         bool companion_started = false;
 
         using Upscaler = Renderer_AntiAliasing_Upsampling;
@@ -108,13 +107,12 @@ namespace spartan::scripting
                    Renderer::GetScaledDimension(static_cast<uint32_t>(target.y), scale) == height;
         }
 
-        void register_graphics(sol::state_view state_view)
+        void register_graphics(lua_State* state_view)
         {
             visual::table graphics(state_view, "Graphics");
-            graphics["GetRenderResolutions"] = [](sol::this_state state)
+            graphics["GetRenderResolutions"] = [](lua_State* lua)
             {
-                sol::state_view lua(state);
-                sol::table modes = lua.create_table();
+                luau::Table modes = luau::create_table(lua);
                 if (!graphics_ready())
                     return modes;
 
@@ -154,12 +152,12 @@ namespace spartan::scripting
                     if (h <= last_height || !valid_game_size(w, h, width, height))
                         continue;
 
-                    modes[++count] = lua.create_table_with("width", w, "height", h);
+                    modes.set(++count, luau::create_table_with(lua, "width", w, "height", h));
                     last_height = h;
                 }
                 return modes;
             };
-            graphics["GetRenderResolution"] = [](sol::this_state state)
+            graphics["GetRenderResolution"] = [](lua_State* state)
             {
                 const auto& render = Renderer::GetResolutionRender();
                 const auto& requested = Renderer::GetResolutionRenderRequested();
@@ -167,13 +165,13 @@ namespace spartan::scripting
                 // Query it only while the previous frame is not using the SDK.
                 const float scale = cvar_resolution_scale.GetValue() < 1.0f && graphics_ready()
                     ? Renderer::GetResolutionScale() : 1.0f;
-                return sol::state_view(state).create_table_with(
+                return luau::create_table_with(state,
                     "width",           Renderer::GetScaledDimension(static_cast<uint32_t>(render.x), scale),
                     "height",          Renderer::GetScaledDimension(static_cast<uint32_t>(render.y), scale),
                     "requestedWidth",  static_cast<uint32_t>(requested.x),
                     "requestedHeight", static_cast<uint32_t>(requested.y));
             };
-            graphics["SetRenderResolution"] = [](uint32_t width, uint32_t height, sol::optional<bool> resize_targets)
+            graphics["SetRenderResolution"] = [](uint32_t width, uint32_t height, std::optional<bool> resize_targets)
             {
                 if (width < 64 || height < 64 || !RHI_Device::IsValidResolution(width, height) || !graphics_ready())
                     return false;
@@ -198,10 +196,9 @@ namespace spartan::scripting
                 return true;
             };
 
-            graphics["GetUpscalers"] = [](sol::this_state state)
+            graphics["GetUpscalers"] = [](lua_State* lua)
             {
-                sol::state_view lua(state);
-                sol::table options = lua.create_table();
+                luau::Table options = luau::create_table(lua);
                 if (!graphics_ready())
                     return options;
 
@@ -209,7 +206,7 @@ namespace spartan::scripting
                 const auto add = [&](Upscaler method, const char* label)
                 {
                     if (supports_upscaler(method))
-                        options[++count] = lua.create_table_with("id", static_cast<uint32_t>(method), "label", label);
+                        options.set(++count, luau::create_table_with(lua, "id", static_cast<uint32_t>(method), "label", label));
                 };
                 add(Upscaler::AA_Off_Upscale_Linear,      "Off (bilinear)");
                 add(Upscaler::AA_Fxaa_Upscale_Linear,     "FXAA");
@@ -256,22 +253,21 @@ namespace spartan::scripting
             };
         }
 
-        void companion_call(const char* callback, sol::optional<float> dt = sol::nullopt)
+        void companion_call(const char* callback, std::optional<float> dt = std::nullopt)
         {
             if (!companion.valid())
             {
                 return;
             }
-            sol::protected_function function = companion[callback];
+            auto function = companion.get<luau::Function>(callback);
             if (!function.valid())
             {
                 return;
             }
-            sol::protected_function_result result = dt ? function(companion, *dt) : function(companion);
+            luau::Result result = dt ? function(companion, *dt) : function(companion);
             if (!result.valid())
             {
-                sol::error error = result;
-                SP_LOG_ERROR("world script %s failed: %s", callback, error.what());
+                SP_LOG_ERROR("world script %s failed: %s", callback, result.error.c_str());
             }
         }
     }
@@ -287,68 +283,40 @@ namespace spartan::scripting
         companion_clear();
         if (!lua_state)
         {
-            lua_state = std::make_unique<sol::state>();
+            lua_state.reset(luaL_newstate());
+            luaL_openlibs(lua_state.get());
+            register_libraries(lua_state.get());
+            luau::register_objects(lua_state.get());
         }
         else
         {
-            lua_state->collect_gc();
+            collect_garbage();
         }
 
-        // Avoid a synchronous major collection in the middle of a vehicle or
-        // particle update. Start a cycle at 120% of the live heap and do frequent
-        // small steps (2^11 bytes of allocations) as temporary wrappers expire.
-        lua_gc(lua_state->lua_state(), LUA_GCINC, 120, 200, 11);
-
-        lua_state->open_libraries(
-            sol::lib::base,
-            sol::lib::package,
-            sol::lib::coroutine,
-            sol::lib::string,
-            sol::lib::math,
-            sol::lib::table,
-            sol::lib::io);
-
-        sol::state_view state_view(*lua_state);
-
-        visual::global_function(state_view, "print", [&](sol::this_state s, const sol::variadic_args& args)
+        lua_State* state_view = lua_state.get();
+        const lua_CFunction print = [](lua_State* state)
         {
-            sol::state_view lua(s);
-            sol::protected_function tostring_function =
-                lua["tostring"];
-
+            const int count = lua_gettop(state);
             std::string line;
-            line.reserve(256);
-            for (size_t i = 0; i < args.size(); ++i)
+            for (int i = 1; i <= count; ++i)
             {
-                sol::protected_function_result stringified =
-                    tostring_function(args[i]);
-                if (stringified.valid())
-                {
-                    if (sol::optional<const char*> text = stringified)
-                    {
-                        line += *text;
-                    }
-                    else
-                    {
-                        line += "[tostring error]";
-                    }
-                }
-                else
-                {
-                    sol::error error = stringified;
-                    line += "[error: ";
-                    line += error.what();
-                    line += "]";
-                }
-
-                if (i < args.size() - 1)
-                {
-                    line += "\t";
-                }
+                if (i > 1) line += "\t";
+                lua_getglobal(state, "tostring");
+                lua_pushvalue(state, i);
+                const int status = lua_pcall(state, 1, 1, 0);
+                const char* text = lua_tostring(state, -1);
+                line += status == LUA_OK && text ? text : "[tostring error]";
+                lua_pop(state, 1);
             }
-
             SP_LOG_INFO("[Lua] %s", line.c_str());
-        });
+            return 0;
+        };
+        lua_pushcfunction(state_view, print, "print");
+        lua_setglobal(state_view, "print");
+        visual::detail::ParameterCapture args;
+        args.type.primitive = "any";
+        args.variadic = args.optional = true;
+        visual::detail::add_function_raw("", "print", visual::ApiKind::Function, nullptr, &args, 1, nullptr, 0);
 
         visual::table Timer(state_view, "Timer");
         Timer["SetFPSLimit"]                    = &Timer::SetFpsLimit;
@@ -441,7 +409,7 @@ namespace spartan::scripting
 
         visual::table SequencerTable(state_view, "Sequencer");
         SequencerTable["IsAvailable"] = []() { return static_cast<bool>(sequencer_hooks.play); };
-        SequencerTable["Play"] = [](const std::string& name, sol::optional<Entity*> car) -> bool
+        SequencerTable["Play"] = [](const std::string& name, std::optional<Entity*> car) -> bool
         {
             if (!sequencer_hooks.play)
             {
@@ -465,14 +433,14 @@ namespace spartan::scripting
         {
             return ConsoleRegistry::Get().SetValueFromString(name, value);
         };
-        ConsoleTable["Get"] = [](const std::string& name) -> sol::object
+        ConsoleTable["Get"] = [](const std::string& name) -> luau::Value
         {
             optional<string> value = ConsoleRegistry::Get().GetValueAsString(name);
             if (!value || !lua_state)
             {
-                return sol::lua_nil;
+                return {};
             }
-            return sol::make_object(*lua_state, *value);
+            return luau::make_value(lua_state.get(), *value);
         };
 
         register_graphics(state_view);
@@ -488,7 +456,7 @@ namespace spartan::scripting
     {
         if (lua_state)
         {
-            lua_state->collect_gc();
+            lua_gc(lua_state.get(), LUA_GCCOLLECT, 0);
         }
     }
 
@@ -499,15 +467,15 @@ namespace spartan::scripting
         visual::detail::reset();
         if (lua_state)
         {
-            lua_state->collect_gc();
+            lua_gc(lua_state.get(), LUA_GCCOLLECT, 0);
             lua_state.reset();
         }
     }
 
-    sol::state_view get_state()
+    lua_State* get_state()
     {
         SP_ASSERT(lua_state != nullptr);
-        return sol::state_view(*lua_state);
+        return lua_state.get();
     }
 
     bool execute_snippet(const std::string& code, std::optional<std::string>& out_result, std::string& out_error)
@@ -521,27 +489,18 @@ namespace spartan::scripting
             return false;
         }
 
-        sol::state_view lua(*lua_state);
-        sol::protected_function_result result = lua.safe_script(code, sol::script_pass_on_error);
+        luau::Result result = luau::run_source(lua_state.get(), code);
         if (!result.valid())
         {
-            const sol::error error = result;
-            out_error = error.what();
+            out_error = result.error;
             return false;
         }
-
-        const sol::object return_value = result;
-        if (return_value.valid() && return_value.get_type() != sol::type::lua_nil)
+        if (result.value.valid())
         {
-            const sol::protected_function to_string = lua["tostring"];
-            const sol::protected_function_result to_string_result = to_string(return_value);
-            if (to_string_result.valid())
-            {
-                if (const sol::optional<std::string> as_string = to_string_result)
-                {
-                    out_result = *as_string;
-                }
-            }
+            auto to_string = luau::globals(lua_state.get()).get<luau::Function>("tostring");
+            luau::Result text = to_string(result.value);
+            if (text.value.is<std::string>())
+                out_result = text.value.as<std::string>();
         }
 
         return true;
@@ -554,17 +513,16 @@ namespace spartan::scripting
             return;
         }
 
-        sol::protected_function_result result = sol::state_view(*lua_state).safe_script_file(script_path);
+        luau::Result result = luau::run_file(lua_state.get(), script_path);
         if (!result.valid())
         {
-            sol::error error = result;
-            SP_LOG_ERROR("world script %s failed: %s", script_path.c_str(), error.what());
+            SP_LOG_ERROR("world script %s failed: %s", script_path.c_str(), result.error.c_str());
             return;
         }
-        sol::object returned = result;
-        if (returned.is<sol::table>())
+        const auto& returned = result.value;
+        if (returned.is<luau::Table>())
         {
-            companion = returned.as<sol::table>();
+            companion = returned.as<luau::Table>();
         }
         SP_LOG_INFO("world script %s configured the world", script_path.c_str());
     }
@@ -582,7 +540,7 @@ namespace spartan::scripting
     {
         companion_stop();
         clear_car_tuning();
-        companion = sol::lua_nil;
+        companion = {};
     }
 
     void companion_input()
@@ -620,18 +578,12 @@ namespace spartan::scripting
         {
             return false;
         }
-        sol::state_view lua(*lua_state);
-        if (!lua.lua_state())
+        auto motion = luau::globals(lua_state.get()).get<luau::Table>("CarDriver");
+        if (!motion.valid())
         {
             return false;
         }
-        sol::object object = lua["CarDriver"];
-        if (!object.is<sol::table>())
-        {
-            return false;
-        }
-        sol::table motion     = object.as<sol::table>();
-        sol::object car_field = motion["car"];
+        auto car_field = motion.get<luau::Value>("car");
         uint64_t motion_car_id = 0;
         if (car_field.is<std::string>())
         {
@@ -645,7 +597,7 @@ namespace spartan::scripting
         {
             return false;
         }
-        sol::object seated_field = motion["seated"];
+        auto seated_field = motion.get<luau::Value>("seated");
         if (!seated_field.is<float>())
         {
             return false;

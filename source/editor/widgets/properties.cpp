@@ -1558,7 +1558,7 @@ void Properties::ShowScript(spartan::Script* script) const
     if (component_begin("Script", design::accent_script(), script))
     {
         // script file path with browse
-        property_resource("Script File", &script->file_path, "lua script file", [script](const std::string& path)
+        property_resource("Script File", &script->file_path, "Luau script file", [script](const std::string& path)
         {
             if (FileSystem::IsEngineLuaFile(path))
             {
@@ -1583,11 +1583,11 @@ void Properties::ShowScript(spartan::Script* script) const
         }
         else if (script->file_path.empty())
         {
-            layout::note("Pick a .lua file, or drop one here from the asset browser.", ImGui::Style::color_text_muted);
+            layout::note("Pick a .lua or .luau file, or drop one here from the asset browser.", ImGui::Style::color_text_muted);
         }
         else
         {
-            layout::note("The file did not load, check the console for the Lua error and reload.", ImGui::Style::color_error);
+            layout::note("Check the console for the Luau error and reload the script.", ImGui::Style::color_error);
         }
 
         // visual scripts are edited as graphs, the file check is cached since it reads from disk
@@ -5939,7 +5939,7 @@ void Properties::ComponentContextMenu_Add() const
     {
         if (Entity* entity = get_selected_entity())
         {
-            // scripting (Lua support)
+            // scripting (Luau support)
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::Style::color_text_muted);
             ImGui::TextUnformatted("SCRIPTING");
             ImGui::PopStyleColor();

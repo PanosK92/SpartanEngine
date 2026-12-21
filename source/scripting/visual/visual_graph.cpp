@@ -292,9 +292,32 @@ namespace spartan::scripting::visual
         return extract_graph_xml(lua_source, xml);
     }
 
+    void upgrade_legacy_source(string& code)
+    {
+        // Older visual graphs emitted ;(expr):Method() to separate calls.
+        // Luau rejects empty statements at the beginning of a block.
+        if (code.find(";(") != std::string::npos && is_visual_script_source(code))
+        {
+            size_t line = code.find("</visual_script>");
+            while (line != std::string::npos)
+            {
+                const size_t first = code.find_first_not_of(" \t", line);
+                if (first != std::string::npos && code.compare(first, 2, ";(") == 0)
+                {
+                    code.replace(first, 1, "do ");
+                    const size_t end = code.find_first_of("\r\n", first);
+                    code.insert(end == std::string::npos ? code.size() : end, " end");
+                }
+                line = code.find('\n', line);
+                if (line != std::string::npos)
+                    ++line;
+            }
+        }
+    }
+
     bool is_visual_script_file(const string& path)
     {
-        if (FileSystem::GetExtensionFromFilePath(path) != ".lua" || !FileSystem::Exists(path))
+        if (!FileSystem::IsEngineLuaFile(path) || !FileSystem::Exists(path))
         {
             return false;
         }

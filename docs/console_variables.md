@@ -1,6 +1,6 @@
 # Console variables
 
-Console variables (cvars) are the engine's settings: renderer features, debug views, physics threading, weather effects. They are defined in C++, set from the console, Lua, the MCP bridge or a world file, and persisted to `settings/spartan.xml`.
+Console variables (cvars) are the engine's settings: renderer features, debug views, physics threading, weather effects. They are defined in C++, set from the console, Luau, the MCP bridge or a world file, and persisted to `settings/spartan.xml`.
 
 ## Declaring
 
@@ -25,7 +25,7 @@ std::string value = ConsoleRegistry::Get().GetValueAsString("r.bloom");
 | ---- | --- |
 | Editor console | `r.bloom` prints the value, `r.bloom 0.1` sets it |
 | Renderer Options panel | Toggles and sliders for most `r.*` cvars |
-| Lua | `Console.Set("r.bloom", "0.1")` (the value is a string), `Console.Get("r.bloom")` |
+| Luau | `Console.Set("r.bloom", "0.1")` (the value is a string), `Console.Get("r.bloom")` |
 | MCP bridge | `cvar_get`, `cvar_set`, `cvar_list` |
 | A world | `<ConsoleVariables><Variable name="r.bloom" value="0.1"/></ConsoleVariables>`, applied on load |
 | `settings/spartan.xml` | Loaded at start-up, before the GPU device exists; saved on exit |

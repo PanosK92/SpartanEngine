@@ -50,7 +50,7 @@ namespace game_build
         };
 
         // text formats that name other assets, binary formats (meshes, textures, audio) never do
-        const char* scannable_extensions[] = { ".world", ".xml", ".lua", ".car", ".json", ".prefab", ".particle", ".txt" };
+        const char* scannable_extensions[] = { ".world", ".xml", ".lua", ".luau", ".car", ".json", ".prefab", ".particle", ".txt" };
         constexpr uintmax_t scan_size_limit = 64ull * 1024ull * 1024ull;
 
         // assets the engine loads by hardcoded path when a world uses the matching component
@@ -208,7 +208,7 @@ namespace game_build
 
             destination = source.lexically_relative(plan.project_directory).generic_string();
             return paths::is_content(destination)
-                || (destination.starts_with("worlds/") && source.extension() == ".world")
+                || (destination.starts_with("worlds/") && (source.extension() == ".world" || spartan::FileSystem::IsEngineLuaFile(destination)))
                 || (plan.include_cache && is_within(source, plan.project_directory / "cache/generated"));
         }
 
@@ -622,6 +622,11 @@ namespace game_build
                 }
 
                 const string stem = world.stem().string();
+                const auto companion = paths::companion_script(world, plan.project_directory / paths::resources(stem));
+                if (!companion.empty())
+                {
+                    add_file(plan, companion);
+                }
                 add_path(plan, "timelines", false);
                 if (options.include_cache)
                 {

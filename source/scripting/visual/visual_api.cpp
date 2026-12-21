@@ -7,7 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ==========
 #include "pch.h"
-#include <sol/sol.hpp>
+#include "../luau.h"
 #include "visual_api.h"
 #include <algorithm>
 #include <map>
@@ -143,16 +143,13 @@ namespace spartan::scripting::visual
             { "ResourceCache.LoadMesh",        "path, flags -> mesh" },
         };
 
-        // functions lua ships with, the scan leaves them to the node library's own lua nodes
+        // Standard libraries and compatibility functions have their own visual nodes.
         const set<string> lua_globals =
         {
-            "_G", "_VERSION", "assert", "collectgarbage", "dofile", "error", "getmetatable", "ipairs", "load", "loadfile", "next", "pairs", "pcall",
-            "print", "rawequal", "rawget", "rawlen", "rawset", "require", "select", "setmetatable", "tonumber", "tostring", "type", "xpcall", "warn",
-            "coroutine", "string", "math", "table", "io", "os", "package", "utf8", "debug"
+            "_G", "_VERSION", "assert", "dofile", "error", "gcinfo", "getfenv", "getmetatable", "ipairs", "newproxy", "next", "pairs", "pcall",
+            "print", "rawequal", "rawget", "rawlen", "rawset", "select", "setfenv", "setmetatable", "tonumber", "tostring", "type", "typeof", "unpack", "xpcall",
+            "bit32", "buffer", "class", "coroutine", "debug", "io", "math", "os", "string", "table", "utf8", "vector"
         };
-
-        // sol2 puts these on usertypes for its own casting
-        const set<string> sol_internal = { "class_check", "class_cast", "new", "__type" };
 
         vector<string> split(const string& text, char separator)
         {
@@ -280,15 +277,17 @@ namespace spartan::scripting::visual
             return function;
         }
 
-        void collect_lua_functions(const sol::table& table, set<string>& names)
+        set<string> collect_lua_functions(const luau::Table& table)
         {
-            for (auto& [key, value] : table)
+            set<string> names;
+            table.for_each([&](const luau::Value& key, const luau::Value& value)
             {
-                if (key.get_type() == sol::type::string && value.get_type() == sol::type::function)
+                if (key.is<string>() && value.is<luau::Function>())
                 {
                     names.insert(key.as<string>());
                 }
-            }
+            });
+            return names;
         }
     }
 
@@ -470,22 +469,6 @@ namespace spartan::scripting::visual
             pending_functions.push_back(move(function));
         }
 
-        void add_unreflected_raw(const char* owner, const char* name, ApiKind kind)
-        {
-            FunctionCapture function;
-            function.owner     = owner ? owner : "";
-            function.name      = name ? name : "";
-            function.kind      = kind;
-            function.reflected = false;
-            ParameterCapture any;
-            any.type.primitive = "any";
-            any.variadic       = true;
-            any.optional       = true;
-            function.parameters.push_back(any);
-            function.returns.push_back(any);
-            pending_functions.push_back(move(function));
-        }
-
         void add_property_raw(const char* owner, const char* name, TypeCapture field_type)
         {
             ParameterCapture value;
@@ -501,19 +484,16 @@ namespace spartan::scripting::visual
             add_function_raw(owner, name, ApiKind::Constant, nullptr, nullptr, 0, &value, 1, true);
         }
 
-        void add_enum(sol::state_view state, const char* name, type_index cpp, vector<pair<string, int64_t>>&& values)
+        void add_enum(lua_State* state, const char* name, type_index cpp, vector<pair<string, int64_t>>&& values)
         {
-            sol::table target = state.create_table(0, static_cast<int>(values.size()));
+            lua_createtable(state, 0, static_cast<int>(values.size()));
             for (const auto& [key, value] : values)
             {
-                target.set(key, value);
+                lua_pushnumber(state, static_cast<double>(value));
+                lua_rawsetfield(state, -2, key.c_str());
             }
-            sol::table metatable = state.create_table_with(
-                sol::meta_function::new_index, sol::detail::fail_on_newindex,
-                sol::meta_function::index, target,
-                sol::meta_function::pairs, sol::stack::stack_detail::readonly_pairs
-            );
-            state.create_named_table(name, sol::metatable_key, metatable);
+            lua_setreadonly(state, -1, true);
+            lua_setglobal(state, name);
 
             PendingEnum entry;
             entry.name   = name;
@@ -522,19 +502,7 @@ namespace spartan::scripting::visual
             pending_enums.push_back(move(entry));
         }
 
-        void add_enum_value(const string& name, const string& key, int64_t value)
-        {
-            for (PendingEnum& entry : pending_enums)
-            {
-                if (entry.name == name)
-                {
-                    entry.values.emplace_back(key, value);
-                    return;
-                }
-            }
-        }
-
-        void finalize(sol::state_view state)
+        void finalize(lua_State* state)
         {
             unordered_map<type_index, string> usertype_names;
             unordered_map<type_index, string> enum_names;
@@ -690,28 +658,18 @@ namespace spartan::scripting::visual
             }
 
             coverage = ApiCoverage();
+            const luau::Table globals = luau::globals(state);
             for (const ApiOwner& owner : owners)
             {
-                sol::object object = state[owner.name];
-                if (object.get_type() != sol::type::table)
+                const luau::Table table = globals.get<luau::Table>(owner.name);
+                if (!table.valid())
                 {
                     continue;
                 }
 
-                set<string> names;
-                sol::table table = object.as<sol::table>();
-                collect_lua_functions(table, names);
-                if (sol::optional<sol::table> metatable = table[sol::metatable_key])
+                for (const string& name : collect_lua_functions(table))
                 {
-                    if (sol::optional<sol::table> index = (*metatable)[sol::meta_function::index])
-                    {
-                        collect_lua_functions(*index, names);
-                    }
-                }
-
-                for (const string& name : names)
-                {
-                    if (name.rfind("__", 0) == 0 || sol_internal.count(name) || known.count(owner.name + "." + name))
+                    if ((owner.is_usertype && name == "new") || known.count(owner.name + "." + name))
                     {
                         continue;
                     }
@@ -720,37 +678,30 @@ namespace spartan::scripting::visual
                 }
             }
 
-            for (auto& [key, value] : state.globals())
+            globals.for_each([&](const luau::Value& key, const luau::Value& value)
             {
-                if (key.get_type() != sol::type::string)
+                if (!key.is<string>())
                 {
-                    continue;
+                    return;
                 }
 
-                // sol keeps its own bookkeeping under "sol.*" keys and the base library aliases _G as "base"
                 const string name = key.as<string>();
-                if (lua_globals.count(name) || owner_lookup.count(name) || enum_lookup.count(name) || name.rfind("sol.", 0) == 0)
+                if (lua_globals.count(name) || owner_lookup.count(name) || enum_lookup.count(name))
                 {
-                    continue;
+                    return;
                 }
 
-                if (value.get_type() == sol::type::table && value.as<sol::table>() == state.globals())
-                {
-                    continue;
-                }
-
-                if (value.get_type() == sol::type::function && !known.count("." + name))
+                if (value.is<luau::Function>() && !known.count("." + name))
                 {
                     functions.push_back(make_unreflected("", name, false));
                     coverage.unreflected.push_back(name);
                 }
-                else if (value.get_type() == sol::type::table)
+                else if (value.is<luau::Table>())
                 {
-                    set<string> names;
-                    collect_lua_functions(value.as<sol::table>(), names);
+                    const auto names = collect_lua_functions(value.as<luau::Table>());
                     if (names.empty())
                     {
-                        continue;
+                        return;
                     }
 
                     ApiOwner owner;
@@ -763,7 +714,7 @@ namespace spartan::scripting::visual
                         coverage.unreflected.push_back(name + "." + function_name);
                     }
                 }
-            }
+            });
 
             function_lookup.clear();
             for (size_t i = 0; i < functions.size(); i++)
@@ -783,11 +734,11 @@ namespace spartan::scripting::visual
 
             revision++;
 
-            SP_LOG_INFO("Visual scripting: %u lua functions reflected across %u usertypes, %u tables and %u enums, %u without a signature",
+            SP_LOG_INFO("Visual scripting: %u Luau functions reflected across %u usertypes, %u tables and %u enums, %u without a signature",
                 coverage.functions_reflected, coverage.usertypes, coverage.tables, coverage.enums, coverage.functions_unreflected);
             for (const string& name : coverage.unreflected)
             {
-                SP_LOG_WARNING("Visual scripting: %s is exposed to lua without a recorded signature, register it through visual_api_reflection.h", name.c_str());
+                SP_LOG_WARNING("Visual scripting: %s is exposed to Luau without a recorded signature, register it through visual_api_reflection.h", name.c_str());
             }
         }
     }

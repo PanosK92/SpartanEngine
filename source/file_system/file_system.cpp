@@ -697,7 +697,8 @@ namespace spartan
 
     bool FileSystem::IsEngineLuaFile(const std::string& path)
     {
-        return GetExtensionFromFilePath(path) == EXTENSION_LUA;
+        const string extension = GetExtensionFromFilePath(path);
+        return extension == EXTENSION_LUA || extension == EXTENSION_LUAU;
     }
 
     bool FileSystem::IsEngineMeshFile(const string& path)

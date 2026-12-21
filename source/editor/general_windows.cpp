@@ -26,11 +26,9 @@ SP_WARNINGS_OFF
 #include <FreeImage/FreeImage.h>
 #include <freetype/freetype.h>
 #include <SDL3/SDL_version.h>
-#include <lua/lua.h>
 #include <meshoptimizer/meshoptimizer.h>
 #include <openxr/openxr.h>
 #include <physx/foundation/PxPhysicsVersion.h>
-#include <sol/forward.hpp>
 #include <renderdoc/replay/version.h>
 #include "../../third_party/pugixml/pugixml.hpp"
 #if defined(_WIN32) && !defined(API_GRAPHICS_WEBGPU)
@@ -388,10 +386,7 @@ license.)";
                 v.push_back({ "NVIDIA DLSS 4.5", "310.9.1", "https://github.com/NVIDIA/DLSS" });
 #endif
 
-                {
-                    std::string ver = LUA_VERSION_MAJOR "." LUA_VERSION_MINOR "." LUA_VERSION_RELEASE;
-                    v.push_back({ "Lua", ver, "https://www.lua.org/" });
-                }
+                v.push_back({ "Luau", "0.751", "https://luau.org/" });
 
                 // packed as major times 1000 plus minor times 10 plus patch
                 {
@@ -447,8 +442,6 @@ license.)";
                                       SP_VERSION_XSTR(SDL_MICRO_VERSION);
                     v.push_back({ "SDL", ver, "https://www.libsdl.org/" });
                 }
-
-                v.push_back({ "Sol2", SOL_VERSION_STRING, "https://github.com/ThePhD/sol2" });
 
                 // no version macro in the redistributable headers
                 v.push_back({ "Steamworks", "1.64", "https://partner.steamgames.com/" });

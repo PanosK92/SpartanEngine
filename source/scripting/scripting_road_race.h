@@ -30,7 +30,7 @@ namespace spartan::scripting
         race["Sample"]           = &road_race::Sample;
         race["Recover"]          = &road_race::Recover;
         race["Leave"]            = &road_race::Leave;
-        race["Begin"] = [](Entity* course, const sol::table& options, const sol::table& grid)
+        race["Begin"] = [](Entity* course, const luau::Table& options, const luau::Table& grid)
         {
             road_race::Settings settings;
             settings.laps                = options.get_or("laps", 1);
@@ -46,13 +46,13 @@ namespace spartan::scripting
             settings.puddles             = options.get_or("puddles", 0.f);
             for (size_t i = 1; i <= grid.size(); ++i)
             {
-                const auto row = grid.get<sol::optional<sol::table>>(i);
+                const auto row = grid.get<std::optional<luau::Table>>(i);
                 if (!row) return false;
                 auto& entry    = settings.grid.emplace_back();
                 entry.setback  = row->get_or("setback", 0.f);
                 entry.lateral  = row->get_or("lateral", 0.f);
                 entry.model    = row->get_or("model", std::string{});
-                entry.paint    = row->get<sol::optional<math::Vector3>>("paint").value_or(math::Vector3(1.f, 1.f, 1.f));
+                entry.paint    = row->get<std::optional<math::Vector3>>("paint").value_or(math::Vector3(1.f, 1.f, 1.f));
                 auto& ai       = entry.driver;
                 const std::string difficulty = row->get_or("difficulty", std::string{});
                 if (!difficulty.empty() && !AiDifficultyFromString(difficulty, ai.difficulty))
@@ -65,11 +65,11 @@ namespace spartan::scripting
             }
             return road_race::Begin(course, settings);
         };
-        race["GetStatus"] = [](sol::this_state state) -> sol::object
+        race["GetStatus"] = [](lua_State* state) -> luau::Value
         {
             road_race::Status status;
-            if (!road_race::GetStatus(status)) return sol::lua_nil;
-            return sol::state_view(state).create_table_with(
+            if (!road_race::GetStatus(status)) return luau::Value{};
+            return luau::create_table_with(state,
                 "phase", status.phase, "name", status.name, "detail", status.detail,
                 "clock", status.clock, "time", status.time, "start", status.start, "finish", status.finish,
                 "place", status.place, "drivers", status.drivers, "lap", status.lap, "laps", status.laps,

@@ -7,7 +7,6 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ========================================
 #include "pch.h"
-#include <sol/sol.hpp>
 #include "scripting.h"
 #include "scripting_internal.h"
 #include "visual/visual_api_reflection.h"
@@ -26,7 +25,7 @@ namespace spartan::scripting
 {
     namespace
     {
-        void register_physics(sol::state_view State)
+        void register_physics(lua_State* State)
         {
             visual::enumeration<BodyType>(State, "BodyType", {
                 {"Box",          BodyType::Box},
@@ -37,6 +36,7 @@ namespace spartan::scripting
                 {"MeshConvex",   BodyType::MeshConvex},
                 {"Controller",   BodyType::Controller},
                 {"Custom",       BodyType::Custom},
+                {"Vehicle",      BodyType::Custom},
                 {"Cloth",        BodyType::Cloth},
                 {"Heightfield",  BodyType::Heightfield},
                 {"Max",          BodyType::Max}
@@ -49,8 +49,7 @@ namespace spartan::scripting
                 {"None",          ClothPinMode::None}
             });
 
-            visual::usertype<Physics>(State, "Physics",
-                sol::base_classes,              sol::bases<Component>(),
+            visual::usertype<Physics, Component>(State, "Physics",
                 "GetMass",                      &Physics::GetMass,
                 "SetMass",                      &Physics::SetMass,
                 "GetFriction",                  &Physics::GetFriction,
@@ -102,7 +101,7 @@ namespace spartan::scripting
             );
         }
 
-        void register_animator(sol::state_view state)
+        void register_animator(lua_State* state)
         {
             visual::enumeration<IkLimb>(state, "IkLimb", {
                 {"HandLeft",  IkLimb::HandLeft},
@@ -111,11 +110,14 @@ namespace spartan::scripting
                 {"FootRight", IkLimb::FootRight}
             });
 
-            visual::usertype<Animator>(state, "Animator",
-                sol::base_classes, sol::bases<Component>(),
+            visual::usertype<Animator, Component>(state, "Animator",
                 "SetLimbIk",              &Animator::SetLimbIk,
                 "SetLimbIkPole",          &Animator::SetLimbIkPole,
-                "SetHandGrip",            &Animator::SetHandGrip,
+                "SetHandGrip",            [](Animator& self, IkLimb limb, float tube, float closure, float weight, std::optional<float> rim)
+                {
+                    if (rim) self.SetHandGrip(limb, tube, closure, weight, *rim);
+                    else self.SetHandGrip(limb, tube, closure, weight);
+                },
                 "ClearLimbIk",            &Animator::ClearLimbIk,
                 "GetLimbIkWeight",        &Animator::GetLimbIkWeight,
                 "GetJointPosition",       &Animator::GetJointPosition,
@@ -144,13 +146,13 @@ namespace spartan::scripting
                 "GetFootIkGroundOffset",  &Animator::GetFootIkGroundOffset,
                 "HasFootIkSupportGround", &Animator::HasFootIkSupportGround,
                 "GetFootIkSupportGroundY", &Animator::GetFootIkSupportGroundY,
-                "SetLookAtTarget", sol::overload(
+                "SetLookAtTarget", visual::overload(
                     [](Animator& self, const Vector3& target) { self.SetLookAtTarget(target, 1.0f); },
                     [](Animator& self, const Vector3& target, float weight) { self.SetLookAtTarget(target, weight); }
                 ),
                 "ClearLookAtTarget",      &Animator::ClearLookAtTarget,
                 "GetLookAtWeight",        &Animator::GetLookAtWeight,
-                "SetEmotion", sol::overload(
+                "SetEmotion", visual::overload(
                     [](Animator& self, const std::string& name) { self.SetEmotion(name, 1.0f); },
                     [](Animator& self, const std::string& name, float intensity) { self.SetEmotion(name, intensity); }
                 ),
@@ -169,7 +171,7 @@ namespace spartan::scripting
                 "GetHairStiffness",       &Animator::GetHairStiffness,
                 "SetHairWetness",         &Animator::SetHairWetness,
                 "GetHairWetness",         &Animator::GetHairWetness,
-                "SetHairColor", sol::overload(
+                "SetHairColor", visual::overload(
                     [](Animator& self, const Vector3& c) { self.SetHairColor(c); },
                     [](Animator& self, float r, float g, float b) { self.SetHairColor(Vector3(r, g, b)); }
                 ),
@@ -179,10 +181,9 @@ namespace spartan::scripting
             );
         }
 
-        void register_ragdoll(sol::state_view state)
+        void register_ragdoll(lua_State* state)
         {
-            visual::usertype<Ragdoll>(state, "Ragdoll",
-                sol::base_classes,   sol::bases<Component>(),
+            visual::usertype<Ragdoll, Component>(state, "Ragdoll",
                 "IsDead",            &Ragdoll::IsDead,
                 "IsFrozen",          &Ragdoll::IsFrozen,
                 "Activate",          &Ragdoll::Activate,
@@ -193,7 +194,7 @@ namespace spartan::scripting
         }
     }
 
-    void register_components_physics(sol::state_view state)
+    void register_components_physics(lua_State* state)
     {
         register_physics(state);
         register_animator(state);

@@ -195,7 +195,7 @@ jobs:
           & "$env:USERPROFILE\emsdk\emsdk.bat" install $env:EMSDK_VERSION
           & "$env:USERPROFILE\emsdk\emsdk.bat" activate $env:EMSDK_VERSION
 
-      # physx, assimp, lua and freeimage sources, the libraries themselves rebuild with the engine
+      # physx, assimp and freeimage sources, the libraries themselves rebuild with the engine
       - name: Cache web dependency sources
         uses: actions/cache@v4
         with:

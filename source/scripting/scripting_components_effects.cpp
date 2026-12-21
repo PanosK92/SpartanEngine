@@ -7,7 +7,6 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ========================================
 #include "pch.h"
-#include <sol/sol.hpp>
 #include "scripting.h"
 #include "scripting_internal.h"
 #include "visual/visual_api_reflection.h"
@@ -25,7 +24,7 @@ namespace spartan::scripting
 {
     namespace
     {
-        void register_light(sol::state_view State)
+        void register_light(lua_State* State)
         {
             visual::enumeration<LightType>(State, "LightType", {
                 {"Directional",              LightType::Directional},
@@ -69,11 +68,10 @@ namespace spartan::scripting
                 {"custom",                   LightPreset::custom}
             });
 
-            visual::usertype<Light>(State, "Light",
-                sol::base_classes,              sol::bases<Component>(),
+            visual::usertype<Light, Component>(State, "Light",
                 "SetTemperature",               &Light::SetTemperature,
                 "GetTemperature",               &Light::GetTemperature,
-                "SetColor",                     sol::overload(
+                "SetColor",                     visual::overload(
                     [](Light& Self, const Color& c) { Self.SetColor(c); },
                     [](Light& Self, float r, float g, float b) { Self.SetColor(Color(r, g, b, 1.0f)); }
                 ),
@@ -83,7 +81,7 @@ namespace spartan::scripting
                 "GetIntensityUnit",             &Light::GetIntensityUnit,
                 "GetIntensityRadiometric",      &Light::GetIntensityRadiometric,
                 "GetIntensityWatt",             &Light::GetIntensityWatt,
-                "SetIntensity",                 sol::overload(
+                "SetIntensity",                 visual::overload(
                     [](Light& Self, float Lumens) { Self.SetIntensity(Lumens); },
                     [](Light& Self, LightIntensity Intensity) { Self.SetIntensity(Intensity); }),
                 "SetAngle",                     &Light::SetAngle,
@@ -124,10 +122,9 @@ namespace spartan::scripting
             );
         }
 
-        void register_particle_system(sol::state_view state)
+        void register_particle_system(lua_State* state)
         {
-            visual::usertype<ParticleSystem>(state, "ParticleSystem",
-                sol::base_classes,        sol::bases<Component>(),
+            visual::usertype<ParticleSystem, Component>(state, "ParticleSystem",
                 "GetEmissionRate",        &ParticleSystem::GetEmissionRate,
                 "SetEmissionRate",        &ParticleSystem::SetEmissionRate,
                 "GetMaxParticles",        &ParticleSystem::GetMaxParticles,
@@ -207,14 +204,14 @@ namespace spartan::scripting
                 "SaveEffect",             &ParticleSystem::SaveEffect,
                 "SetStartColor",          [](ParticleSystem& self, float r, float g, float b, float a) { self.SetStartColor(Color(r, g, b, a)); },
                 "SetEndColor",            [](ParticleSystem& self, float r, float g, float b, float a) { self.SetEndColor(Color(r, g, b, a)); },
-                "SetTexture",             sol::overload(
+                "SetTexture",             visual::overload(
                     [](ParticleSystem& self, const string& file_path) { self.SetTexture(file_path); },
                     [](ParticleSystem& self) { self.SetTexture(""); })
             );
         }
     }
 
-    void register_components_effects(sol::state_view state)
+    void register_components_effects(lua_State* state)
     {
         register_light(state);
         register_particle_system(state);

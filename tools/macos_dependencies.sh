@@ -22,7 +22,6 @@ freetype_tag="VER-2-14-3"
 meshoptimizer_tag="v1.3"
 openxr_tag="release-1.1.62"
 physx_commit="b97365c6ddb32fda8469bc788ec18024862b0368" # 5.12.0, untagged on main
-lua_version="5.4.8"
 dxc_tag="v1.9.2607"
 premake_url="https://github.com/premake/premake-core/releases/download/v5.0.0/premake-5.0.0-macosx.tar.gz"
 
@@ -123,16 +122,6 @@ build_openxr()
     collect_static_libraries "$work/openxr/build/src/loader"
 }
 
-build_lua()
-{
-    local dir="$work/lua-$lua_version"
-    if [ ! -d "$dir" ]; then
-        curl -fsSL "https://www.lua.org/ftp/lua-$lua_version.tar.gz" | tar -xz -C "$work"
-    fi
-    make -C "$dir/src" liblua.a SYSCFLAGS="-DLUA_USE_MACOSX" MYCFLAGS="-mmacosx-version-min=26.0" -j"$jobs"
-    cp "$dir/src/liblua.a" "$out"
-}
-
 build_physx()
 {
     clone_commit https://github.com/NVIDIA-Omniverse/PhysX.git "$physx_commit" "$work/physx"
@@ -194,7 +183,6 @@ step assimp        build_assimp
 step freetype      build_freetype
 step meshoptimizer build_meshoptimizer
 step openxr        build_openxr
-step lua           build_lua
 step dxc_1_9      build_dxc
 step physx_5_12    build_physx
 

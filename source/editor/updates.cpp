@@ -642,7 +642,7 @@ namespace
                 if (path.parent_path() == stage)
                     roots.push_back(path);
                 const auto ext = path.extension();
-                if (ext == ".xml" || ext == ".lua" || ext == ".json" || ext == ".car" ||
+                if (ext == ".xml" || ext == spartan::EXTENSION_LUA || ext == spartan::EXTENSION_LUAU || ext == ".json" || ext == ".car" ||
                     ext == ".prefab" || ext == ".particle" || ext == ".py")
                     documents.push_back(path);
             }
@@ -706,6 +706,55 @@ namespace
             }
         }
 
+        // Only the two verified pre-Luau packages need these Lua 5.4 expressions
+        // converted. Work in the staging area, never on the user's edited scripts.
+        void import_luau_scripts(const fs::path& stage)
+        {
+            for (const string name : { "dreamcore_example", "liminal_space_example", "human_example", "physics_example" })
+            {
+                const fs::path root = stage / "resources" / name;
+                const fs::path path = root / "scripts" / (name + ".lua");
+                if (!fs::is_regular_file(path))
+                    continue;
+                if (IsLink(root) || IsLink(path.parent_path()) || IsLink(path))
+                    throw runtime_error("Unexpected link in example archive");
+
+                string code;
+                if (!spartan::FileSystem::ReadFile(path.generic_string(), code))
+                    throw runtime_error("Could not read " + path.generic_string());
+                const string original = code;
+                const auto convert = [&](string_view from, string_view to)
+                {
+                    if (const size_t pos = code.find(from); pos != string::npos)
+                        code.replace(pos, from.size(), to);
+                };
+
+                convert("flags = flags & ~MeshFlags.PostProcessNormalizeScale", "flags = bit32.band(flags, bit32.bnot(MeshFlags.PostProcessNormalizeScale))");
+                convert("flags = flags & ~MeshFlags.PostProcessOptimize", "flags = bit32.band(flags, bit32.bnot(MeshFlags.PostProcessOptimize))");
+                convert("flags = flags | MeshFlags.PreserveSourceGeometry", "flags = bit32.bor(flags, MeshFlags.PreserveSourceGeometry)");
+                convert("flags = flags & ~MeshFlags.PostProcessGenerateLods", "flags = bit32.band(flags, bit32.bnot(MeshFlags.PostProcessGenerateLods))");
+                convert("flags = flags | MeshFlags.PostProcessPreserveLod0", "flags = bit32.bor(flags, MeshFlags.PostProcessPreserveLod0)");
+                convert("local state = math.floor(seed) & 0xffffffff", "local state = math.floor(seed) % 4294967296");
+                convert("local state = seed & 0xffffffff", "local state = seed % 4294967296");
+                convert("layout_seed = liminal.seed & 0xffffffff", "layout_seed = liminal.seed % 4294967296");
+                convert("v = math.floor(v) & 0xffffffff", "v = math.floor(v) % 4294967296");
+                // FNV prime = 2^24 + 403. Split the product to retain all low bits in a double.
+                convert("h = ((h ~ ((v >> (i * 8)) & 0xff)) * 16777619) & 0xffffffff",
+                        "h = bit32.bxor(h, bit32.extract(v, i * 8, 8))\n            h = (h * 403 + bit32.lshift(h, 24)) % 4294967296");
+                convert("state = (state ~ (state << 13)) & 0xffffffff", "state = bit32.bxor(state, bit32.lshift(state, 13))");
+                convert("state = (state ~ (state >> 17)) & 0xffffffff", "state = bit32.bxor(state, bit32.rshift(state, 17))");
+                convert("state = (state ~ (state << 5)) & 0xffffffff", "state = bit32.bxor(state, bit32.lshift(state, 5))");
+                convert("state = (state ~ ((state << 13) & 0xffffffff)) & 0xffffffff", "state = bit32.bxor(state, bit32.lshift(state, 13))");
+                convert("state = state ~ (state >> 17)", "state = bit32.bxor(state, bit32.rshift(state, 17))");
+                convert("state = (state ~ ((state << 5) & 0xffffffff)) & 0xffffffff", "state = bit32.bxor(state, bit32.lshift(state, 5))");
+                convert("local entropy = math.randomseed()", "local entropy = math.random() * 4294967296");
+                convert("local a, b = math.randomseed()", "local a, b = math.random() * 4294967296, math.random() * 4294967296");
+
+                if (code != original && !spartan::FileSystem::WriteFile(path.generic_string(), code))
+                    throw runtime_error("Could not convert " + path.generic_string());
+            }
+        }
+
         // The package owns just the listed folders. The editor, code and worlds share this root.
         bool replace_examples(const fs::path& stage, const string& archive, const string& sha256)
         {
@@ -723,6 +772,9 @@ namespace
                     return false;
                 }
             }
+
+            if (sha256 == import_sha256 || sha256 == "119aea0165e42565c61eb4b9d876e8628c35ecde92fc7a83d29daf68d170300a")
+                import_luau_scripts(stage);
 
             Manifest manifest;
             manifest.installed = sha256;
@@ -938,7 +990,7 @@ namespace
                 }
 
                 const string extension = lowercase_copy(spartan::FileSystem::GetExtensionFromFilePath(file.name));
-                if (extension == spartan::EXTENSION_WORLD || extension == spartan::EXTENSION_LUA || extension == ".md")
+                if (extension == spartan::EXTENSION_WORLD || extension == spartan::EXTENSION_LUA || extension == spartan::EXTENSION_LUAU || extension == ".md")
                 {
                     files.push_back(file);
                 }

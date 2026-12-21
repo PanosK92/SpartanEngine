@@ -70,7 +70,7 @@ The MCP bridge works as on the other backends (`--mcp-control --mcp-port=<port>`
 
 | Command | What it does |
 | ------- | ------------ |
-| `python tools/web_build.py deps` | Fetches and builds the wasm32 libraries (PhysX, Assimp, FreeImage, Lua, meshoptimizer) into `third_party/libraries/web`; sources go to `~/spartan_web_deps` (`SPARTAN_WEB_DEPS` overrides it) |
+| `python tools/web_build.py deps` | Builds the wasm32 libraries (PhysX, Assimp, FreeImage, Luau, meshoptimizer) into `third_party/libraries/web`. Luau comes from `third_party/luau`. Downloaded sources go to `~/spartan_web_deps` (`SPARTAN_WEB_DEPS` overrides it) |
 | `python tools/web_build.py engine --world <name>.world` | Fetches and builds anything `deps` hasn't yet, generates `build/web/build.ninja`, compiles the engine and links `web/spartan.html`, `.js`, `.wasm` and `.data`; without `--world` the package has no world |
 | `python tools/web_build.py serve [--port 8080]` | Serves `web` with the cross-origin isolation headers |
 | `python tools/web_build.py all` | `deps`, `engine`, then `serve` |

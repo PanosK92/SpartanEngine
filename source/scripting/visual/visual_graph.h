@@ -76,6 +76,7 @@ namespace spartan::scripting::visual
 
     // a visual script is a lua file: the graph rides in a comment block at its top and the generated code follows,
     // so the script component, game builds and drag and drop treat it like any other script
+    void upgrade_legacy_source(std::string& code);
     bool is_visual_script_source(const std::string& lua_source);
     bool is_visual_script_file(const std::string& path);
     bool extract_graph_xml(const std::string& lua_source, std::string& xml);

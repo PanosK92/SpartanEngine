@@ -7,7 +7,6 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ================
 #include "pch.h"
-#include <sol/sol.hpp>
 #include "scripting_internal.h"
 #include "visual/visual_api_reflection.h"
 #include "../math/quaternion.h"
@@ -20,11 +19,10 @@ using namespace spartan::math;
 
 namespace spartan::scripting
 {
-    void register_math_rotation(sol::state_view state)
+    void register_math_rotation(lua_State* state)
     {
         visual::usertype<Vector4>(state, "Vector4",
-            sol::call_constructor,
-            sol::constructors<Vector4(), Vector4(const Vector4&), Vector4(float, float, float, float)>(),
+            "new", visual::Constructors<Vector4(), Vector4(const Vector4&), Vector4(float, float, float, float)>{},
 
             "x", &Vector4::x,
             "y", &Vector4::y,
@@ -32,46 +30,46 @@ namespace spartan::scripting
             "w", &Vector4::w,
 
             // Addition
-            sol::meta_function::addition, sol::overload(
+            visual::meta::addition, visual::overload(
                 [](const Vector4& LHS, const Vector4& RHS) { return LHS + RHS; },
                 [](const Vector4& LHS, float RHS) { return LHS + RHS; }
             ),
 
             // Subtraction
-            sol::meta_function::subtraction, sol::overload(
+            visual::meta::subtraction, visual::overload(
                 [](const Vector4& LHS, const Vector4& RHS) { return LHS - RHS; },
                 [](const Vector4& LHS, float RHS) { return LHS - RHS; }
             ),
 
             // Multiplication
-            sol::meta_function::multiplication, sol::overload(
+            visual::meta::multiplication, visual::overload(
                 [](const Vector4& LHS, const Vector4& RHS) { return LHS * RHS; },
                 [](const Vector4& LHS, float RHS) { return LHS * RHS; }
             ),
 
             // Division
-            sol::meta_function::division, sol::overload(
+            visual::meta::division, visual::overload(
                 [](const Vector4& LHS, const Vector4& RHS) { return LHS / RHS; },
                 [](const Vector4& LHS, float RHS) { return LHS / RHS; }
             ),
 
             // Unary minus
-            sol::meta_function::unary_minus, [](const Vector4& V) { return -V; },
+            visual::meta::unary_minus, [](const Vector4& V) { return -V; },
 
             // Equality
-            sol::meta_function::equal_to, [](const Vector4& LHS, const Vector4& RHS) { return LHS == RHS; },
+            visual::meta::equal_to, [](const Vector4& LHS, const Vector4& RHS) { return LHS == RHS; },
 
             // To string
-            sol::meta_function::to_string, [](const Vector4& V)
+            visual::meta::to_string, [](const Vector4& V)
             {
                 return "Vector4(" + std::to_string(V.x) + ", " + std::to_string(V.y) + ", " + std::to_string(V.z) + ", " + std::to_string(V.w) + ")";
             },
 
             // Length
-            sol::meta_function::length, [](const Vector4& V) { return 4; },
+            visual::meta::length, [](const Vector4& V) { return 4; },
 
             // Index access
-            sol::meta_function::index, [](const Vector4& V, int index) -> float {
+            visual::meta::index, [](const Vector4& V, int index) -> float {
                 if (index == 1)
                 {
                     return V.x;
@@ -91,7 +89,7 @@ namespace spartan::scripting
                 throw std::out_of_range("Vector4 index out of range (1-4)");
             },
 
-            sol::meta_function::new_index, [](Vector4& V, int index, float value) {
+            visual::meta::new_index, [](Vector4& V, int index, float value) {
                 if (index == 1)
                 {
                     V.x = value;
@@ -124,16 +122,17 @@ namespace spartan::scripting
         );
 
         visual::usertype<Quaternion>(state, "Quaternion",
-            sol::call_constructor,
-            sol::constructors<Quaternion(), Quaternion(float, float, float, float)>(),
+            "new", visual::Constructors<Quaternion(), Quaternion(float, float, float, float)>{},
 
             "x", &Quaternion::x,
             "y", &Quaternion::y,
             "z", &Quaternion::z,
             "w", &Quaternion::w,
 
+            visual::meta::equal_to, [](const Quaternion& a, const Quaternion& b) { return a == b; },
+
             // a * b applies b first, a * v rotates the vector
-            sol::meta_function::multiplication, sol::overload(
+            visual::meta::multiplication, visual::overload(
                 [](const Quaternion& a, const Quaternion& b) { return a * b; },
                 [](const Quaternion& q, const Vector3& v) { return q * v; }
             ),
@@ -151,7 +150,7 @@ namespace spartan::scripting
             {
                 return Quaternion::Lerp(a, b, t);
             },
-            "Identity",        sol::var(Quaternion::Identity)
+            "Identity",        Quaternion::Identity
         );
     }
 }

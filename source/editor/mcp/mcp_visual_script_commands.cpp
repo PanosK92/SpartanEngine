@@ -366,7 +366,7 @@ namespace editor_mcp
                 const string* path = find_any(request, { "path", "file", "file_path" });
                 if (!path || path->empty())
                 {
-                    return failure("pass path, a .lua file, create=true makes a new one");
+                    return failure("Pass a .lua or .luau file path. Use create=true to make a new script.");
                 }
 
                 string error;

@@ -7,7 +7,6 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ========================================
 #include "pch.h"
-#include <sol/sol.hpp>
 #include "scripting.h"
 #include "scripting_internal.h"
 #include "visual/visual_api_reflection.h"
@@ -27,10 +26,9 @@ namespace spartan::scripting
 {
     namespace
     {
-        void register_network_sync(sol::state_view state)
+        void register_network_sync(lua_State* state)
         {
-            visual::usertype<NetworkSync>(state, "NetworkSync",
-                sol::base_classes, sol::bases<Component>(),
+            visual::usertype<NetworkSync, Component>(state, "NetworkSync",
                 "GetNetworkId",   &NetworkSync::GetNetworkId,
                 "SetNetworkId",   &NetworkSync::SetNetworkId,
                 "GetOwner",       &NetworkSync::GetOwner,
@@ -41,7 +39,7 @@ namespace spartan::scripting
             );
         }
 
-        void register_destructible(sol::state_view state)
+        void register_destructible(lua_State* state)
         {
             visual::enumeration<FracturePattern>(state, "FracturePattern", {
                 {"Uniform",      FracturePattern::Uniform},
@@ -50,8 +48,7 @@ namespace spartan::scripting
                 {"LayeredStone", FracturePattern::LayeredStone}
             });
 
-            visual::usertype<Destructible>(state, "Destructible",
-                sol::base_classes, sol::bases<Component>(),
+            visual::usertype<Destructible, Component>(state, "Destructible",
                 "GetPattern",            &Destructible::GetPattern,
                 "SetPattern",            &Destructible::SetPattern,
                 "GetPatternIndex",       &Destructible::GetPatternIndex,
@@ -86,7 +83,7 @@ namespace spartan::scripting
                 "GetStructuralIntegrity", &Destructible::GetStructuralIntegrity,
                 "HasTopSupport",          &Destructible::HasTopSupport,
                 "Reset",                  &Destructible::Reset,
-                "Fracture", sol::overload(
+                "Fracture", visual::overload(
                     [](Destructible& self, const Vector3& impact_pos) { return self.Fracture(impact_pos); },
                     [](Destructible& self, const Vector3& impact_pos, const Vector3& impact_vel) { return self.Fracture(impact_pos, impact_vel); },
                     [](Destructible& self, const Vector3& impact_pos, const Vector3& impact_vel, float radius) { return self.Fracture(impact_pos, impact_vel, radius); },
@@ -98,7 +95,7 @@ namespace spartan::scripting
             );
         }
 
-        void register_camera(sol::state_view state)
+        void register_camera(lua_State* state)
         {
             visual::enumeration<CameraExposureMode>(state, "CameraExposureMode", {
                 {"manual",    CameraExposureMode::manual},
@@ -130,14 +127,13 @@ namespace spartan::scripting
                 "GetShutterSpeed",                 &Camera::GetShutterSpeed,
                 "SetShutterSpeed",                 &Camera::SetShutterSpeed,
                 "GetFlag",                         &Camera::GetFlag,
-                "SetFlag",                         &Camera::SetFlag
+                "SetFlag",                         [](Camera& self, CameraFlags flag, std::optional<bool> enabled) { self.SetFlag(flag, enabled.value_or(true)); }
             );
         }
 
-        void register_water(sol::state_view state)
+        void register_water(lua_State* state)
         {
-            visual::usertype<Water>(state, "Water",
-                sol::base_classes, sol::bases<Component>(),
+            visual::usertype<Water, Component>(state, "Water",
                 "GetWaveSize",          &Water::GetWaveSize,
                 "SetWaveSize",          &Water::SetWaveSize,
                 "GetSurfSize",          &Water::GetSurfSize,
@@ -162,7 +158,7 @@ namespace spartan::scripting
         }
     }
 
-    void register_components_world(sol::state_view state)
+    void register_components_world(lua_State* state)
     {
         register_network_sync(state);
         register_destructible(state);

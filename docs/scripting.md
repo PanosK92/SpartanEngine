@@ -1,22 +1,26 @@
-# Lua scripting
+# Luau scripting
 
-Gameplay in Spartan is written in **Lua 5.4**, bound with sol2. There is one Lua state for the whole engine. All bindings are registered in [`source/scripting`](../source/scripting), which is the authoritative reference for anything not listed here.
+Spartan runs gameplay scripts in [Luau](https://luau.org/). The engine builds the [compiler and VM](../third_party/luau/version.txt) from source. Entity scripts, world scripts and editor commands share one state and the same [C++ bindings](../source/scripting). Use `local` for values that belong to one script.
 
-There are two ways to run Lua:
+**Keep existing `.lua` filenames.** Spartan compiles both `.lua` and `.luau` as Luau. You can use optional type annotations in either file. The engine compiles scripts on load and does not run a static type checker.
 
-- A **Script component** on an entity, for behavior that belongs to that entity.
-- A **world companion script**, `resources/<world>/scripts/<world>.lua`, for world-wide setup and game flow.
+- Attach a [Script component](#script-components) to an entity for its own behavior. The same component runs [visual scripts](visual_scripting.md).
+- Use a [world companion script](#world-companion-scripts) for setup and game flow across the world.
 
-For `worlds/game.world` use `scripts/game.lua` and keep game scripts under `scripts/`. Additional worlds use `resources/<world>/scripts/`. The example scripts ship in `project.7z`.
+## Porting existing scripts
 
-Script components can also run [visual scripts](visual_scripting.md): node graphs built in the editor that compile to Lua.
+The engine keeps the same callback names and script paths. [Luau differs from Lua 5.4](https://luau.org/compatibility/) in syntax, numeric precision and the [available libraries](#libraries-and-file-access).
+
+- Use `bit32` for 32-bit bitwise operations. Replace `goto` with structured control flow such as `continue` inside loops.
+- Luau numbers are doubles. Keep 64-bit entity IDs as strings, as in `World.GetEntityById(entity:GetObjectID())`.
+- Load shared files with `dofile("scripts/helpers.lua")`. Supply the full path relative to the project root, including the extension. Each call executes the file again and returns its results.
 
 ## Script components
 
-Add a **Script** component to an entity and point its `file_path` at a `.lua` file (paths are relative to the project root, e.g. `resources/my_world/scripts/my_world_door.lua`). Right-clicking in the **Assets** panel and choosing **New Lua script** creates this template:
+Add a **Script** component to an entity and point its `file_path` at a `.lua` or `.luau` file relative to the project root, such as `resources/my_world/scripts/my_world_door.lua`. Right-click in **Assets** and choose **New Luau script** to create a `.lua` template.
 
 ```lua
-MyScript = {
+local MyScript = {
     -- Values here will be exposed to component details.
     -- bMyValue = true,
     -- MyString = "Hello, World!",
@@ -55,7 +59,7 @@ end
 return MyScript
 ```
 
-The file **must return a table**. Every callback receives that table as `self` and the owning `Entity`.
+The file **must return a table**. Keep it writable so the inspector can edit properties. The engine also finds callbacks inherited through `__index`. Every callback receives that table as `self` and the owning `Entity`.
 
 | Callback | When |
 | -------- | ---- |
@@ -78,11 +82,13 @@ There are no collision callbacks. Query state from `Physics` or use `World.Rayca
 
 ### Errors
 
-Every callback runs in protected mode. A Lua error is logged to the console with the callback name and entity id, and the engine carries on. `print(...)` writes to the console with a `[Lua]` prefix.
+Every callback runs in protected mode. The console logs component errors with the callback name, script path and entity id. `print(...)` keeps the `[Lua]` prefix.
 
 ## World companion scripts
 
-The engine looks for `resources/<world>/scripts/<world>.lua` when an additional world loads. For example, `physics_example.world` uses `resources/physics_example/scripts/physics_example.lua`. Top-level code runs before entity scripts and road generation. If the script returns a table, its callbacks run during play.
+For `worlds/game.world`, put the companion in `scripts/game.lua`. Additional worlds use `resources/<world>/scripts/<world>.lua`. The engine looks for `.lua` first, then `.luau` in the same directory. Older packages can also keep a companion beside the world file.
+
+Top-level code runs before entity scripts and road generation. If the script returns a table, its callbacks run during play.
 
 | Callback | When |
 | -------- | ---- |
@@ -92,15 +98,17 @@ The engine looks for `resources/<world>/scripts/<world>.lua` when an additional 
 | `Draw()` | After the world and player updates, including while paused |
 | `Stop()` | When play stops |
 
-```lua
-local scene = {}
+This companion measures play time using [Luau syntax](https://luau.org/syntax/) with a typed `dt` parameter and the `+=` operator.
+
+```luau
+local scene = { elapsed = 0 }
 
 function scene:Start()
     self.elapsed = 0
 end
 
-function scene:Tick(dt)
-    self.elapsed = self.elapsed + dt
+function scene:Tick(dt: number)
+    self.elapsed += dt
 end
 
 function scene:Stop()
@@ -110,7 +118,7 @@ end
 return scene
 ```
 
-Split large worlds into `<world>_<part>.lua` files loaded with `dofile`. If an entity in the world already uses the companion file as a Script component, it is not loaded a second time.
+Split large worlds into `<world>_<part>.lua` files loaded with `dofile`. If a Script component already references the companion, the engine skips the separate world load of that script. The examples below ship in `project.7z`.
 
 `resources/physics_example/scripts/physics_example.lua` is a small, self-contained companion script to read first. It moves kinematic bodies with `SetPosition` and `SetRotation`, fires a ball with `Physics:SetBodyTransform` and `SetLinearVelocity`, spawns animated ragdoll dummies, and records the dynamic bodies in `Start` so it can put them back later. It also shows how to make something clickable: `World.Pick` finds the podium button under the cursor, `World.SetHighlight` outlines it, and a left click resets and replays that experiment. The world is described in [Physics and vehicles](physics_and_vehicles.md#example-world).
 
@@ -118,7 +126,7 @@ Split large worlds into `<world>_<part>.lua` files loaded with `dofile`. If an e
 
 `resources/multiplayer_example/scripts/multiplayer_example.lua` drives [`multiplayer_example.world`](../worlds/multiplayer_example.world), a server and client in one script. Run two instances and press play in both: H calls `Network.Host`, J calls `Network.Connect`. The server spawns a player for each `connected` event from `Network.Poll` and tells everyone with reliable `"spawn|id|x|z"` messages. Every peer clones the player template and adds a `NetworkSync` whose owner is that player's id. The owner moves its player with WASD and everyone else receives the transform. Space sends a pulse that the server relays to the other clients with `Network.Broadcast(data, true, peer)`. See [Networking](../source/network/readme.md).
 
-A few more small worlds each show one system from Lua, with the keys listed at the top of their scripts:
+These smaller worlds each demonstrate one system. The scripts list their controls at the top.
 
 - [`ui_example.world`](../worlds/ui_example.world): game UI. `Hud` draws a health bar with a damage trail, prompts, a death screen and a Tab menu driven by the arrow keys. `Text3D:SetText` rewrites a score board, `Entity:SetActive` hides the 3D labels, and the training dummy's health bar is a cube scaled from one end.
 - [`cinematic_example.world`](../worlds/cinematic_example.world): `Sequencer.Play`, `Stop`, `IsPlaying`, `GetTime` and `GetDuration` around a five-shot cutscene.
@@ -128,11 +136,25 @@ A few more small worlds each show one system from Lua, with the keys listed at t
 - [`particles_example.world`](../worlds/particles_example.world): `ParticleSystem:SetEmissionRate` fades and burst pulses.
 - [`destruction_example.world`](../worlds/destruction_example.world): `Destructible` 3D Voronoi fracture patterns, structural support checks (`HasTopSupport`), timed `Destructible.ApplyExplosion` chains, weapon switching (1–4), slow-motion (`T`) and full scene reset (`Destructible.ResetAll`).
 
+## Libraries and file access
+
+Spartan opens [Luau's standard libraries](../third_party/luau/VM/src/linit.cpp), including `bit32`, `buffer`, `coroutine`, `math`, `string`, `table`, `utf8` and `vector`. The [engine extensions](../source/scripting/luau_libraries.cpp) provide `dofile`, two-argument `math.atan(y, x)`, `math.tointeger` and a subset of Lua file I/O. Spartan does not provide `package`, `require` or `loadfile`.
+
+**Run trusted scripts only.** File access uses the engine process's permissions. Relative paths start at the project root. `io.open(path, mode)` accepts `r` (default), `w` or `a`, optionally followed by `b` for binary mode. On failure it returns `nil`, an error message and an error number.
+
+| File method | Behavior |
+| ----------- | -------- |
+| `file:read()` or `file:read("*l")` | Read one line without the newline, or return `nil` at end of file |
+| `file:read("*a")` | Read the remaining contents |
+| `file:lines()` | Iterate over the remaining lines |
+| `file:write(...)` | Write values without adding separators or newlines |
+| `file:close()` | Close the file, including after a `lines()` loop |
+
 ## API reference
 
-The standard libraries `base`, `package`, `coroutine`, `string`, `math`, `table` and `io` are available.
-
 ### Math
+
+For engine calls use Spartan's `Vector3(x, y, z)`. Luau's built-in `vector.create` produces a different type.
 
 | Type | Members |
 | ---- | ------- |
@@ -145,7 +167,7 @@ The standard libraries `base`, `package`, `coroutine`, `string`, `math`, `table`
 | Table | Functions |
 | ----- | --------- |
 | `World` | `GetName`, `GetFilePath`, `GetBoundingBox`, `GetEntities`, `GetEntitiesWithTag(tag, prefix)`, `GetEntitiesLights`, `CreateEntity`, `RemoveEntity`, `GetEntityByName`, `GetEntityById`, `GetCameraEntity`, `SetActiveCamera`, `GetActiveCameraOverride`, `GetDirectionalLight`, `GetDaylightIlluminance`, `GetLightCount`, `GetAudioSourceCount`, `Raycast(origin, direction, max_distance)` returning `{ entity, position }` or `nil` |
-| `World` (environment) | `Get/SetTimeOfDay`, `Get/SetWind`, `Get/SetPuddliness`, `Get/SetRain`, `Get/SetCloudCoverage`, `SetDateUtc`, `GetAirTemperature`, `GetRoadTemperature` |
+| `World` (environment) | `GetTimeOfDay(real_time)` (defaults to world time), `SetTimeOfDay`, `Get/SetWind`, `Get/SetPuddliness`, `Get/SetRain`, `Get/SetCloudCoverage`, `SetDateUtc`, `GetAirTemperature`, `GetRoadTemperature` |
 | `WorldSystems` | [World configuration](#world-configuration) for populations, roads, traffic and materials |
 | `WorldMap`, `RoadRace` | [World maps and road races](#world-maps-and-road-races) |
 | `Input` | `GetKey(key)`, `GetKeyDown(key)`, `GetKeyUp(key)`, `GetMouseDelta`, `GetMouseWheelDelta`, `GetGamepadThumbStickLeft` |
@@ -169,7 +191,7 @@ The standard libraries `base`, `package`, `coroutine`, `string`, `math`, `table`
 | State | `IsActive`, `GetActive`, `SetActive`, `IsDynamic` |
 | Components | `GetComponent(ComponentType.X)`, `AddComponent(ComponentType.X)`, `RemoveComponent(ComponentType.X)`, `GetAllComponents`, `GetComponentCount` |
 
-`ComponentType` values reachable from Lua: `AudioSource`, `Camera`, `Light`, `Physics`, `Destructible`, `Render`, `Terrain`, `Volume`, `Script`, `ParticleSystem`, `Spline`, `Text3D`, `Animator`, `Ragdoll`, `Navigation`, `NetworkSync`. `GetComponent` returns the typed component or `nil`.
+The `ComponentType` enum includes `AudioSource`, `Camera`, `Light`, `Physics`, `Destructible`, `Render`, `Terrain`, `Volume`, `Script`, `ParticleSystem`, `Spline`, `Text3D`, `Animator`, `Ragdoll`, `Navigation`, `NetworkSync` and `Water`. `GetComponent` returns the typed component or `nil`.
 
 ### Components
 
@@ -196,6 +218,8 @@ The standard libraries `base`, `package`, `coroutine`, `string`, `math`, `table`
 `ResourceCache.LoadMesh(path, flags)` returns a `Mesh`. `Mesh.GetDefaultFlags()` gives the import flags to start from, `GetRootEntity()` is the imported entity hierarchy, and `GetVertexCount` and `GetIndexCount` report its size. For several animated copies of one skinned model, call `mesh:InstantiateSkinned()` once per copy: it returns a new hierarchy that draws its own skinned instance. `Entity:Clone()` copies share one skinning palette and render a broken pose. Deactivate the template root, give each copy an `Animator`, and call `SetBoneEntitiesEnabled(false)` on it, as `physics_example.lua` does for its dummies.
 
 ### Enums
+
+The engine exposes enums as read-only tables. Access a value with `BodyType.Vehicle` or iterate with `pairs(BodyType)`.
 
 `KeyCode` (keyboard `A`–`Z`, `Alpha0`–`Alpha9`, `F1`–`F12`, modifiers, arrows, `Click_Left/Middle/Right`, gamepad `Button_South/East/West/North`, `DPad_*`, shoulders, sticks), `ComponentType`, `BodyType` (plus `BodyType.Vehicle`), `FracturePattern` (`Uniform`, `RadialGlass`, `SplinterWood`, `LayeredStone`), `WheelIndex`, `LightType`, `LightFlags`, `LightIntensity`, `LightIntensityUnit`, `LightPreset`, `CameraExposureMode`, `CameraFlags`, `MaterialProperty`, `MaterialTextureType`, `MeshType`, `MeshFlags`, `RenderFlags`, `Text3DAlignment`, `Intersection`.
 
@@ -269,7 +293,7 @@ Stage zero means stock. Only unlocked, explicitly set values appear in `settings
 Use a preset `field`, a forward `gear` starting at 1 or a numeric `default` for
 each setting's readout. Keep keys stable across releases since saves use them.
 The engine checks the resulting gearing, preserves shift RPM and rebuilds the
-vehicle. Physics steps use the resulting native values without calling Lua.
+vehicle. Physics steps use the resulting native values without calling Luau.
 
 ### Graphics menus
 
@@ -282,7 +306,7 @@ Check `Graphics.IsAetherSupported()` before using `Graphics.GetAether()` and `Gr
 ## Example: a spinning, bobbing pickup
 
 ```lua
-Pickup = {
+local Pickup = {
     spin_speed = 90.0,
     bob_height = 0.25,
 }
@@ -314,10 +338,10 @@ return Pickup
 
 ## Visual scripting
 
-Scripts can also be built as node graphs in the editor's **Visual Script** window. A visual script is an ordinary `.lua` file: the graph is stored as XML in a comment block at the top, and the Lua generated from it follows. The Script component runs it like any other script, with no interpreter at runtime, and its variables show up in the inspector like the values in the example above. Every function in the API reference is also a node.
+The editor's **Visual Script** window saves the graph as an XML comment followed by generated Luau code. The Script component runs that code like any other script, and its variables appear in the inspector.
 
 See **[Visual scripting](visual_scripting.md)** for the editor, the node library, variables and the tutorial world, `worlds/visual_scripting_example.world`.
 
-## Running Lua from tools
+## Running Luau from tools
 
-The [MCP bridge](mcp.md) command `execute_lua` runs a snippet in the engine's Lua state (edit mode only), which is handy for testing bindings without writing a file.
+The [MCP bridge](mcp.md) command `execute_lua` runs Luau in the engine's shared state in edit mode. Try `local n: number = 2; n += 3; return n` to verify that the command returns `5`.

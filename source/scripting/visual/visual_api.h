@@ -13,13 +13,14 @@ Commercial use requires written permission and negotiated payment terms.
 #include <typeindex>
 #include <utility>
 #include <vector>
-#include <sol/forward.hpp>
+
+struct lua_State;
 //=====================
 
 // the lua api as the node graph sees it
 //
 // every binding in source/scripting registers through visual_api_reflection.h, which records the c++ signature next to
-// the sol2 call, so the node library is the exposed lua api by construction rather than a list kept in sync by hand.
+// the Luau binding, so the node library is the exposed lua api by construction rather than a list kept in sync by hand.
 // types are lua names: a primitive ("boolean", "number", "integer", "string", "table", "function", "any") or the name
 // a usertype or enum was registered under ("Vector3", "Entity", "KeyCode")
 namespace spartan::scripting::visual
@@ -92,7 +93,7 @@ namespace spartan::scripting::visual
     const ApiOwner* find_owner(const std::string& name);
     bool is_usertype(const std::string& type);
     bool is_enum(const std::string& type);
-    // true when a value of type can be passed where base is expected through the usertype's sol::bases
+    // true when a value of type can be passed where base is expected through the registered base types
     bool derives_from(const std::string& type, const std::string& base);
     const ApiCoverage& get_coverage();
     // bumps whenever the registry changes, caches built from it compare against it
@@ -131,15 +132,13 @@ namespace spartan::scripting::visual
         void add_base(const char* owner, std::type_index base);
         void add_function(FunctionCapture&& function);
         void add_function_raw(const char* owner, const char* name, ApiKind kind, const char* op, const ParameterCapture* params, size_t param_count, const ParameterCapture* rets, size_t ret_count, bool reflected = true);
-        void add_unreflected_raw(const char* owner, const char* name, ApiKind kind);
         void add_property_raw(const char* owner, const char* name, TypeCapture field_type);
         void add_constant_raw(const char* owner, const char* name, TypeCapture value_type);
-        void add_enum(sol::state_view state, const char* name, std::type_index cpp, std::vector<std::pair<std::string, int64_t>>&& values);
-        void add_enum_value(const std::string& name, const std::string& key, int64_t value);
+        void add_enum(lua_State* state, const char* name, std::type_index cpp, std::vector<std::pair<std::string, int64_t>>&& values);
 
         // forgets everything, the lua state is about to be registered again
         void reset();
         // resolves captured c++ types into lua names and scans the lua state for anything registered around the recorder
-        void finalize(sol::state_view state);
+        void finalize(lua_State* state);
     }
 }

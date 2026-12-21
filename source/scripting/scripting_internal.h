@@ -7,25 +7,36 @@ Commercial use requires written permission and negotiated payment terms.
 
 #pragma once
 
-#include <sol/forward.hpp>
+struct lua_State;
+
+namespace spartan
+{
+    class Component;
+}
 
 namespace spartan::scripting
 {
-    void register_math(sol::state_view state);
-    void register_math_rotation(sol::state_view state);
-    void register_entity(sol::state_view state);
-    void register_components(sol::state_view state);
-    void register_components_world(sol::state_view state);
-    void register_components_rendering(sol::state_view state);
-    void register_components_effects(sol::state_view state);
-    void register_components_physics(sol::state_view state);
-    void register_world_helpers(sol::state_view state);
-    void register_world(sol::state_view state);
-    void register_world_systems(sol::state_view state);
-    void register_hud(sol::state_view state);
-    void register_network(sol::state_view state);
-    void register_car_tuning(sol::state_view state);
+    namespace luau { class Value; }
+
+    // Return nil for components that have no script binding.
+    luau::Value to_lua(lua_State* state, Component* component);
+
+    void register_math(lua_State* state);
+    void register_math_rotation(lua_State* state);
+    void register_entity(lua_State* state);
+    void register_components(lua_State* state);
+    void register_components_world(lua_State* state);
+    void register_components_rendering(lua_State* state);
+    void register_components_effects(lua_State* state);
+    void register_components_physics(lua_State* state);
+    void register_world_helpers(lua_State* state);
+    void register_world(lua_State* state);
+    void register_world_systems(lua_State* state);
+    void register_hud(lua_State* state);
+    void register_network(lua_State* state);
+    void register_car_tuning(lua_State* state);
     void clear_car_tuning();
-    // extends the Physics usertype and the BodyType enum, so it runs after register_components
-    void register_car_physics(sol::state_view state);
+
+    // Extends Physics after register_components has created the type.
+    void register_car_physics(lua_State* state);
 }

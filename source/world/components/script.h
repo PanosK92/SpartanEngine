@@ -9,9 +9,11 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include "component.h"
 #include <memory>
-SP_WARNINGS_OFF
-#include <sol/forward.hpp>
-SP_WARNINGS_ON
+
+namespace spartan::scripting::luau
+{
+    class Table;
+}
 
 namespace spartan
 {
@@ -45,7 +47,7 @@ namespace spartan
         };
 
         bool IsScriptLoaded() const;
-        sol::table& GetScriptTable();
+        scripting::luau::Table& GetScriptTable();
         void GetProperties(std::vector<Property>& out_properties, std::vector<std::string>& out_code_members) const;
         void SetPropertyBool(const std::string& key, bool value);
         void SetPropertyInt(const std::string& key, int value);

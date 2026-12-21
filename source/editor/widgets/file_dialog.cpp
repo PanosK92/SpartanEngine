@@ -2050,9 +2050,10 @@ void FileDialog::ItemContextMenu(FileDialogItem* item)
                 {
                     if (Script* script = entity->GetComponent<Script>())
                     {
-                        if (script->file_path == item->GetPath())
+                        std::error_code error;
+                        if (std::filesystem::equivalent(script->file_path, item->GetPath(), error))
                         {
-                            script->LoadScriptFile(item->GetPath());
+                            script->LoadScriptFile(script->file_path);
                         }
                     }
                 }
@@ -2416,7 +2417,7 @@ void FileDialog::EmptyAreaContextMenu()
             m_is_dirty = true;
         }
 
-        if (ImGui::MenuItem("New Lua script"))
+        if (ImGui::MenuItem("New Luau script"))
         {
             FileSystem::WriteFile(m_current_path + "/new_lua_script" + EXTENSION_LUA, NewLuaScriptContents);
             m_is_dirty = true;

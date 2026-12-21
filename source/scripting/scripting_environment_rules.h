@@ -31,7 +31,7 @@ namespace spartan::scripting
             rules.push_back({fragment, {strength, stiffness, density, anchorage}});
         };
 
-        table["SetMarinePopulation"] = [](const std::string& species, sol::table settings)
+        table["SetMarinePopulation"] = [](const std::string& species, luau::Table settings)
         {
             world_systems::MarinePopulation rule;
             rule.asset = settings.get_or("asset", std::string(species));
@@ -45,7 +45,7 @@ namespace spartan::scripting
             world_systems::GetMutableConfig().marine_populations[species] = std::move(rule);
         };
 
-        table["SetTrafficRules"] = [](sol::table settings)
+        table["SetTrafficRules"] = [](luau::Table settings)
         {
             world_systems::TrafficRules rules;
             rules.directory = settings.get_or("directory", std::string{});
@@ -66,7 +66,7 @@ namespace spartan::scripting
             world_systems::GetMutableConfig().traffic_rules = std::move(rules);
         };
 
-        table["SetTrafficFleet"] = [](sol::table entries)
+        table["SetTrafficFleet"] = [](luau::Table entries)
         {
             auto& fleet = world_systems::GetMutableConfig().traffic_fleet;
             fleet.clear();
@@ -74,17 +74,17 @@ namespace spartan::scripting
             const size_t count = std::min<size_t>(entries.size(), 64);
             for (size_t i = 1; i <= count; ++i)
             {
-                const sol::optional<sol::table> entry = entries[i];
+                const auto entry = entries.get<std::optional<luau::Table>>(i);
                 if (!entry) continue;
                 const std::string file = entry->get_or("file", std::string{});
                 if (!file.ends_with(".car")) continue;
                 const auto channel = [&](const char* key) { return std::clamp(entry->get_or(key, 1.0f), 0.0f, 1.0f); };
                 fleet.push_back({file, channel("r"), channel("g"), channel("b"), entry->get_or("metallic", false), {}});
-                if (const sol::optional<sol::table> indicators = (*entry)["indicators"])
+                if (const auto indicators = entry->get<std::optional<luau::Table>>("indicators"))
                 {
                     const auto lens = [&](const char* name) -> world_systems::TrafficLens
                     {
-                        const sol::optional<sol::table> values = (*indicators)[name];
+                        const auto values = indicators->get<std::optional<luau::Table>>(name);
                         if (!values || values->size() != 5) return {};
                         const float x = values->get_or(1, 0.0f), y = values->get_or(2, 0.0f), z = values->get_or(3, 0.0f);
                         const float w = values->get_or(4, 0.0f), h = values->get_or(5, 0.0f);

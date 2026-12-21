@@ -18,7 +18,7 @@ Key files: [`world.h`](../source/world/world.h), [`entity.h`](../source/world/en
 | Resources | `GetResourceDirectory()` returns the folder this world's assets belong in |
 | Metadata | `GetName()`, `GetFilePath()`, `GetDescription()` |
 
-There is no find-by-name on `World` in C++; walk `GetEntities()` or use `Entity::GetDescendantByName`. Lua has `World.GetEntityByName`.
+There is no find-by-name on `World` in C++; walk `GetEntities()` or use `Entity::GetDescendantByName`. Luau has `World.GetEntityByName`.
 
 ### Loading
 
@@ -90,7 +90,7 @@ Editable fields are registered as **attributes** (`SP_REGISTER_ATTRIBUTE_*` macr
 | `Light` | `light` | Directional, point, spot and area lights, photometric units, IES profiles, shadows |
 | `Physics` | `physics` | PhysX body: box, sphere, plane, capsule, mesh, convex, character controller, vehicle, cloth, heightfield |
 | `Destructible` | `destructible` | Real-time 3D Voronoi mesh fracture, structural connectivity collapse, secondary fracturing and explosions ([Physics and vehicles](physics_and_vehicles.md#destruction)) |
-| `Script` | `script` | A Lua script; see [Lua scripting](scripting.md) |
+| `Script` | `script` | A Luau script; see [Luau scripting](scripting.md) |
 | `AudioSource` | `audio_source` | Clip playback or procedural synthesis, 3D attenuation, Doppler, reverb, mixer group |
 | `Animator` | `animator` | Skeletal clip playback, blending, foot IK |
 | `Ragdoll` | `ragdoll` | Physics-driven skeleton |
@@ -152,7 +152,7 @@ On save the world records the native assets it references in `OwnedResources` an
 
 ## World companion scripts and world systems
 
-If a world companion script exists (`scripts/game.lua` for `game.world` or `resources/<name>/scripts/<name>.lua` for other worlds), it runs on every load, before the entity scripts and before roads are built. If it returns a table, the engine calls its optional `Start`, `Input`, `Tick(dt)`, `Draw` and `Stop` methods during play. Enable optional systems at the top level of the script.
+The [companion script](scripting.md#world-companion-scripts) runs on every load before entity scripts and road generation. Spartan looks for `scripts/game.lua` for `game.world` or `resources/<name>/scripts/<name>.lua` for other worlds. If the `.lua` file is absent, it tries `.luau`. If the script returns a table, the engine calls its optional `Start`, `Input`, `Tick(dt)`, `Draw` and `Stop` methods during play. Enable optional systems at the top level of the script.
 
 ```lua
 WorldSystems.SetAmbientWildlife(true)

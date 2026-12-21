@@ -41,7 +41,8 @@ void ScriptEditor::OnTickVisible()
         {
             if (Script* script = Entity->GetComponent<Script>())
             {
-                if (script->file_path != script_file)
+                std::error_code error;
+                if (!std::filesystem::equivalent(script->file_path, script_file, error))
                 {
                     continue;
                 }
@@ -60,23 +61,26 @@ void ScriptEditor::OnTickVisible()
 
     ImGui::SameLine();
 
-    ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "VSCode with sumneko's Lua extension is the preferred lua-editor");
-
+    ImGui::TextDisabled("Luau scripts (.lua, .luau)");
 
     if (ImGui::BeginChild("##script_selector_source", size, ImGuiChildFlags_Borders))
     {
         for (const auto& directory : std::filesystem::recursive_directory_iterator(std::filesystem::current_path()))
         {
-            if (!directory.is_directory() && directory.path().extension() == ".lua")
+            const auto extension = directory.path().extension();
+            if ((extension == EXTENSION_LUA || extension == EXTENSION_LUAU) && directory.is_regular_file())
             {
-                if (ImGui::Selectable(directory.path().stem().string().c_str()))
+                const std::string path = directory.path().string();
+                ImGui::PushID(path.c_str());
+                if (ImGui::Selectable(directory.path().filename().string().c_str(), path == script_file))
                 {
-                    script_file = directory.path().string();
+                    script_file = path;
                     std::string script_contents;
                     FileSystem::ReadFile(script_file, script_contents);
 
                     TextEditor.SetText(script_contents);
                 }
+                ImGui::PopID();
             }
         }
     }

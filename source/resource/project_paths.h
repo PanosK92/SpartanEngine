@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #pragma once
 
+#include <filesystem>
 #include <string>
 #include <string_view>
 
@@ -37,6 +38,23 @@ namespace spartan::project_paths
     inline std::string resources(std::string_view stem)
     {
         return stem == "game" ? "./" : "resources/" + std::string(stem) + "/";
+    }
+
+    // Existing projects use .lua. Older packages stored companions beside the world.
+    inline std::filesystem::path companion_script(const std::filesystem::path& world, const std::filesystem::path& resource_directory)
+    {
+        std::error_code error;
+        for (const auto& directory : {resource_directory / "scripts", world.parent_path()})
+        {
+            for (const char* extension : {".lua", ".luau"})
+            {
+                auto path = directory / world.stem();
+                path += extension;
+                if (std::filesystem::is_regular_file(path, error))
+                    return path;
+            }
+        }
+        return {};
     }
 
     inline std::string timeline(const std::string& name)

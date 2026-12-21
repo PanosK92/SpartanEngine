@@ -7,7 +7,6 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ===========================
 #include "pch.h"
-#include <sol/sol.hpp>
 #include "scripting.h"
 #include "scripting_internal.h"
 #include "visual/visual_api_reflection.h"
@@ -74,11 +73,11 @@ namespace spartan::scripting
         }
 
         // the nearest front facing triangle of root or its descendants along the ray, instanced renderables are skipped
-        sol::object pick(const Vector3& origin, const Vector3& direction, float max_distance, Entity* root)
+        luau::Value pick(const Vector3& origin, const Vector3& direction, float max_distance, Entity* root)
         {
             if (!root || direction.LengthSquared() == 0.0f)
             {
-                return sol::lua_nil;
+                return {};
             }
 
             // stale entries belong to removed entities, they are only memory, so a full cache is simply dropped
@@ -146,56 +145,56 @@ namespace spartan::scripting
 
             if (!best_entity)
             {
-                return sol::lua_nil;
+                return {};
             }
 
-            sol::state_view lua = get_state();
-            sol::table result   = lua.create_table();
-            result["entity"]    = best_entity;
-            result["position"]  = origin + world_direction * best_distance;
-            result["distance"]  = best_distance;
+            lua_State* lua = get_state();
+            auto result = luau::create_table(lua);
+            result.set("entity", best_entity);
+            result.set("position", origin + world_direction * best_distance);
+            result.set("distance", best_distance);
             return result;
         }
     }
 
-    void register_world(sol::state_view state)
+    void register_world(lua_State* state)
     {
         visual::table WorldTable(state, "World");
         WorldTable["GetName"]                   = &World::GetName;
         WorldTable["GetFilePath"]               = &World::GetFilePath;
         WorldTable["GetBoundingBox"]            = &World::GetBoundingBox;
-        WorldTable["GetEntities"]               = []() -> sol::table
+        WorldTable["GetEntities"]               = []() -> luau::Table
         {
-            sol::state_view lua = get_state();
-            sol::table result = lua.create_table();
+            lua_State* lua = get_state();
+            auto result = luau::create_table(lua);
             const std::vector<Entity*>& entities = World::GetEntities();
             for (size_t i = 0; i < entities.size(); i++)
             {
-                result[i + 1] = entities[i];
+                result.set(i + 1, entities[i]);
             }
             return result;
         };
-        WorldTable["GetEntitiesWithTag"] = [](const string& tag, sol::optional<bool> prefix) -> sol::table
+        WorldTable["GetEntitiesWithTag"] = [](const string& tag, std::optional<bool> prefix) -> luau::Table
         {
             SP_PROFILE_CPU_START("script_find_tag");
-            sol::table result = get_state().create_table();
+            auto result = luau::create_table(get_state());
             size_t index = 1;
             for (Entity* entity : World::GetEntitiesWithTag(tag, prefix.value_or(false)))
-                result[index++] = entity;
+                result.set(index++, entity);
             SP_PROFILE_CPU_END();
             return result;
         };
-        WorldTable["GetEntitiesLights"]         = []() -> sol::table
+        WorldTable["GetEntitiesLights"]         = []() -> luau::Table
         {
-            sol::state_view lua = get_state();
-            sol::table result = lua.create_table();
+            lua_State* lua = get_state();
+            auto result = luau::create_table(lua);
             const std::vector<Entity*>& entities = World::GetEntitiesLights();
             size_t out_index = 1;
             for (Entity* entity : entities)
             {
                 if (entity && entity->GetActive())
                 {
-                    result[out_index++] = entity;
+                    result.set(out_index++, entity);
                 }
             }
             return result;
@@ -204,7 +203,7 @@ namespace spartan::scripting
         WorldTable["RemoveEntity"]              = &World::RemoveEntity;
         WorldTable["GetLightCount"]             = &World::GetLightCount;
         WorldTable["GetAudioSourceCount"]       = &World::GetAudioSourceCount;
-        WorldTable["GetTimeOfDay"]              = &World::GetTimeOfDay;
+        WorldTable["GetTimeOfDay"] = [](std::optional<bool> real_time) { return World::GetTimeOfDay(real_time.value_or(false)); };
         WorldTable["SetTimeOfDay"]              = &World::SetTimeOfDay;
         WorldTable["GetWind"]                   = &World::GetWind;
         WorldTable["SetWind"]                   = &World::SetWind;
@@ -221,14 +220,14 @@ namespace spartan::scripting
         WorldTable["GetRoadTemperature"] = []() { return World::GetEnvironment().road_temperature; };
         WorldTable["GetDirectionalLight"]       = &World::GetDirectionalLight;
         WorldTable["GetDaylightIlluminance"]    = &World::GetDaylightIlluminance;
-        WorldTable["GetOceanHeight"]            = [](float x, float z) -> sol::optional<float>
+        WorldTable["GetOceanHeight"]            = [](float x, float z) -> std::optional<float>
         {
             float height = 0.0f;
             if (Renderer::GetOceanHeight(x, z, height))
             {
                 return height;
             }
-            return sol::nullopt;
+            return std::nullopt;
         };
         WorldTable["GetCameraEntity"]           = []() -> Entity*
         {
@@ -236,7 +235,7 @@ namespace spartan::scripting
             return camera ? camera->GetEntity() : nullptr;
         };
         // an entity with a camera component takes over the view until SetActiveCamera(nil)
-        WorldTable["SetActiveCamera"] = [](sol::optional<Entity*> entity)
+        WorldTable["SetActiveCamera"] = [](std::optional<Entity*> entity)
         {
             World::SetActiveCamera(entity.value_or(nullptr));
         };
@@ -258,42 +257,42 @@ namespace spartan::scripting
         {
             return World::GetEntityById(std::strtoull(id.c_str(), nullptr, 10));
         };
-        WorldTable["Raycast"] = [](const Vector3& origin, const Vector3& direction, float max_distance) -> sol::object
+        WorldTable["Raycast"] = [](const Vector3& origin, const Vector3& direction, float max_distance) -> luau::Value
         {
             Vector3 hit_position;
             Entity* hit_entity = nullptr;
             if (PhysicsWorld::RaycastStatic(origin, direction, max_distance, hit_position, hit_entity) && hit_entity)
             {
-                sol::state_view lua = get_state();
-                sol::table result = lua.create_table();
-                result["entity"]   = hit_entity;
-                result["position"] = hit_position;
+                lua_State* lua = get_state();
+                auto result = luau::create_table(lua);
+                result.set("entity", hit_entity);
+                result.set("position", hit_position);
                 return result;
             }
-            return sol::lua_nil;
+            return {};
         };
         // the ray from the camera through the mouse cursor, nil while the cursor is outside the viewport
-        WorldTable["GetCursorRay"] = []() -> tuple<sol::object, sol::object>
+        WorldTable["GetCursorRay"] = []() -> tuple<luau::Value, luau::Value>
         {
             Camera* camera = World::GetCamera();
             if (!camera || !camera->GetEntity() || !Input::GetMouseIsInViewport())
             {
-                return { sol::lua_nil, sol::lua_nil };
+                return { luau::Value{}, luau::Value{} };
             }
 
             // the ray carries a far plane point in its direction field
             const Ray ray           = camera->ComputeRay(Input::GetMousePositionRelativeToEditorViewport());
             const Vector3 direction = (ray.GetDirection() - ray.GetStart()).Normalized();
-            sol::state_view lua     = get_state();
-            return { sol::make_object(lua, ray.GetStart()), sol::make_object(lua, direction) };
+            lua_State* lua     = get_state();
+            return { luau::make_value(lua, ray.GetStart()), luau::make_value(lua, direction) };
         };
         // triangle exact, against the rendered meshes of root and its descendants: { entity, position, distance } or nil
-        WorldTable["Pick"] = [](const Vector3& origin, const Vector3& direction, float max_distance, Entity* root) -> sol::object
+        WorldTable["Pick"] = [](const Vector3& origin, const Vector3& direction, float max_distance, Entity* root) -> luau::Value
         {
             return pick(origin, direction, max_distance, root);
         };
         // outlines an entity and its descendants while playing, nil clears it
-        WorldTable["SetHighlight"] = [](sol::optional<Entity*> entity)
+        WorldTable["SetHighlight"] = [](std::optional<Entity*> entity)
         {
             Renderer::SetGameplayHighlight(entity && entity.value() ? entity.value()->GetObjectId() : 0);
         };
@@ -315,7 +314,7 @@ namespace spartan::scripting
         };
     }
 
-    void register_world_systems(sol::state_view lua)
+    void register_world_systems(lua_State* lua)
     {
         visual::table map(lua, "WorldMap");
         map["IsOpen"]           = &world_map::IsOpen;
@@ -330,7 +329,7 @@ namespace spartan::scripting
         map["Unproject"]        = &world_map::Unproject;
         map["DrawRoute"]        = &world_map::DrawRoute;
         map["DrawSurface"]      = [](const Vector4& rect, const Vector2& center, const Vector2& up,
-                                     float scale, float ui_scale, sol::table palette)
+                                     float scale, float ui_scale, luau::Table palette)
         {
             return world_map::DrawSurface(rect, center, up, scale, ui_scale, {
                 palette.get<Vector4>("ocean"), palette.get<Vector4>("building"), palette.get<Vector4>("outline"),
@@ -343,27 +342,29 @@ namespace spartan::scripting
         race["IsActive"] = &road_race::ConsumesCarInput;
         race["SetEventInfo"] = &road_race::SetEventInfo;
         race["SetResultInfo"] = &road_race::SetResultInfo;
-        race["ConsumeResult"] = [](sol::this_state state) -> sol::object
+        race["ConsumeResult"] = [](lua_State* state) -> luau::Value
         {
             road_race::Result result;
-            if (!road_race::ConsumeResult(result)) return sol::lua_nil;
-            return sol::state_view(state).create_table_with("id", result.id, "place", result.place, "time", result.time);
+            if (!road_race::ConsumeResult(result)) return {};
+            return luau::create_table_with(state, "id", result.id, "place", result.place, "time", result.time);
         };
 
         register_road_race(race);
         visual::table table(lua, "WorldSystems");
         register_environment_rules(table);
         table["SetAmbientWildlife"]   = [](bool enabled) { world_systems::GetMutableConfig().ambient_wildlife = enabled; };
-        table["SetWildlifePopulation"] = [](const std::string& species, int count, sol::optional<float> radius, sol::optional<sol::table> tags)
+        table["SetWildlifePopulation"] = [](const std::string& species, int count, std::optional<float> radius, std::optional<luau::Table> tags)
         {
             auto& population = world_systems::GetMutableConfig().wildlife[species];
             population.count = std::clamp(count, 0, 12);
             population.radius = std::max(0.0f, radius.value_or(0.0f));
             population.habitat_tags.clear();
             if (tags)
-                for (const auto& [key, value] : *tags)
+                tags->for_each([&](const luau::Value&, const luau::Value& value)
+                {
                     if (value.is<std::string>())
                         population.habitat_tags.push_back(value.as<std::string>());
+                });
         };
         table["ControlWildlife"]      = &world_systems::ControlWildlife;
         table["SetAmbientAtmosphere"] = [](bool enabled) { world_systems::GetMutableConfig().ambient_atmosphere = enabled; };
@@ -376,7 +377,7 @@ namespace spartan::scripting
         table["GetPlayerStrideSpeed"]     = &player_motion::speed;
         table["GetPlayerStrideDirection"] = &player_motion::direction;
         table["SetWatermarkText"]     = [](const std::string& text) { world_systems::GetMutableConfig().watermark_text = text; };
-        table["SetLayeredRoads"]      = [](const std::string& parent_name, const std::string& material_dir, sol::optional<std::string> material_prefix)
+        table["SetLayeredRoads"]      = [](const std::string& parent_name, const std::string& material_dir, std::optional<std::string> material_prefix)
         {
             world_systems::Config& config        = world_systems::GetMutableConfig();
             config.layered_roads_parent          = parent_name;

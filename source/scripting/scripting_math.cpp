@@ -7,7 +7,6 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ================
 #include "pch.h"
-#include <sol/sol.hpp>
 #include "scripting_internal.h"
 #include "visual/visual_api_reflection.h"
 #include "../math/quaternion.h"
@@ -20,7 +19,7 @@ using namespace spartan::math;
 
 namespace spartan::scripting
 {
-    void register_math(sol::state_view state)
+    void register_math(lua_State* state)
     {
         visual::enumeration<Intersection>(state, "Intersection", {
             {"Outside", Intersection::Outside},
@@ -29,9 +28,11 @@ namespace spartan::scripting
             });
 
         visual::usertype<BoundingBox>(state, "BoundingBox",
-            sol::call_constructor,      sol::constructors<BoundingBox(), BoundingBox(Vector3, Vector3)>(),
+            "new", visual::Constructors<BoundingBox(), BoundingBox(Vector3, Vector3)>{},
 
-            "Intersects",               sol::overload(
+            visual::meta::equal_to, [](const BoundingBox& a, const BoundingBox& b) { return a == b; },
+
+            "Intersects",               visual::overload(
                 [](const BoundingBox& Self, const Vector3& Point) { return Self.Intersects(Point); },
                 [](const BoundingBox& Self, const BoundingBox& Other) { return Self.Intersects(Other); }),
 
@@ -51,53 +52,52 @@ namespace spartan::scripting
         // The float constructor also accepts Lua integers. An int overload can round
         // fractional arguments before the float overload is tried in optimized builds.
         visual::usertype<Vector2>(state, "Vector2",
-            sol::call_constructor,
-            sol::constructors<Vector2(), Vector2(const Vector2&), Vector2(float, float)>(),
+            "new", visual::Constructors<Vector2(), Vector2(const Vector2&), Vector2(float, float)>{},
 
             "x", &Vector2::x,
             "y", &Vector2::y,
 
             // Addition
-            sol::meta_function::addition, sol::overload(
+            visual::meta::addition, visual::overload(
                 [](const Vector2& LHS, const Vector2& RHS) { return LHS + RHS; },
                 [](const Vector2& LHS, float RHS) { return LHS + RHS; }
             ),
 
             // Subtraction
-            sol::meta_function::subtraction, sol::overload(
+            visual::meta::subtraction, visual::overload(
                 [](const Vector2& LHS, const Vector2& RHS) { return LHS - RHS; },
                 [](const Vector2& LHS, float RHS) { return LHS - RHS; }
             ),
 
             // Multiplication
-            sol::meta_function::multiplication, sol::overload(
+            visual::meta::multiplication, visual::overload(
                 [](const Vector2& LHS, const Vector2& RHS) { return LHS * RHS; },
                 [](const Vector2& LHS, float RHS) { return LHS * RHS; }
             ),
 
             // Division
-            sol::meta_function::division, sol::overload(
+            visual::meta::division, visual::overload(
                 [](const Vector2& LHS, const Vector2& RHS) { return LHS / RHS; },
                 [](const Vector2& LHS, float RHS) { return LHS / RHS; }
             ),
 
             // Unary minus
-            sol::meta_function::unary_minus, [](const Vector2& V) { return -V; },
+            visual::meta::unary_minus, [](const Vector2& V) { return -V; },
 
             // Equality
-            sol::meta_function::equal_to, [](const Vector2& LHS, const Vector2& RHS) { return LHS == RHS; },
+            visual::meta::equal_to, [](const Vector2& LHS, const Vector2& RHS) { return LHS == RHS; },
 
             // To string
-            sol::meta_function::to_string, [](const Vector2& V)
+            visual::meta::to_string, [](const Vector2& V)
             {
                 return "Vector2(" + std::to_string(V.x) + ", " + std::to_string(V.y) + ")";
             },
 
             // Length
-            sol::meta_function::length, [](const Vector2& V) { return 2; },
+            visual::meta::length, [](const Vector2& V) { return 2; },
 
             // Index access
-            sol::meta_function::index, [](const Vector2& V, int index) -> float {
+            visual::meta::index, [](const Vector2& V, int index) -> float {
                 if (index == 1)
                 {
                     return V.x;
@@ -109,7 +109,7 @@ namespace spartan::scripting
                 throw std::out_of_range("Vector2 index out of range (1-2)");
             },
 
-            sol::meta_function::new_index, [](Vector2& V, int index, float value) {
+            visual::meta::new_index, [](Vector2& V, int index, float value) {
                 if (index == 1)
                 {
                     V.x = value;
@@ -135,54 +135,53 @@ namespace spartan::scripting
 
 
         visual::usertype<Vector3>(state, "Vector3",
-            sol::call_constructor,
-            sol::constructors<Vector3(), Vector3(const Vector3&), Vector3(float, float, float)>(),
+            "new", visual::Constructors<Vector3(), Vector3(const Vector3&), Vector3(float, float, float)>{},
 
             "x", &Vector3::x,
             "y", &Vector3::y,
             "z", &Vector3::z,
 
             // Addition
-            sol::meta_function::addition, sol::overload(
+            visual::meta::addition, visual::overload(
                 [](const Vector3& LHS, const Vector3& RHS) { return LHS + RHS; },
                 [](const Vector3& LHS, float RHS) { return LHS + RHS; }
             ),
 
             // Subtraction
-            sol::meta_function::subtraction, sol::overload(
+            visual::meta::subtraction, visual::overload(
                 [](const Vector3& LHS, const Vector3& RHS) { return LHS - RHS; },
                 [](const Vector3& LHS, float RHS) { return LHS - RHS; }
             ),
 
             // Multiplication
-            sol::meta_function::multiplication, sol::overload(
+            visual::meta::multiplication, visual::overload(
                 [](const Vector3& LHS, const Vector3& RHS) { return LHS * RHS; },
                 [](const Vector3& LHS, float RHS) { return LHS * RHS; }
             ),
 
             // Division
-            sol::meta_function::division, sol::overload(
+            visual::meta::division, visual::overload(
                 [](const Vector3& LHS, const Vector3& RHS) { return LHS / RHS; },
                 [](const Vector3& LHS, float RHS) { return LHS / RHS; }
             ),
 
             // Unary minus
-            sol::meta_function::unary_minus, [](const Vector3& V) { return -V; },
+            visual::meta::unary_minus, [](const Vector3& V) { return -V; },
 
             // Equality
-            sol::meta_function::equal_to, [](const Vector3& LHS, const Vector3& RHS) { return LHS == RHS; },
+            visual::meta::equal_to, [](const Vector3& LHS, const Vector3& RHS) { return LHS == RHS; },
 
             // To string
-            sol::meta_function::to_string, [](const Vector3& V)
+            visual::meta::to_string, [](const Vector3& V)
             {
                 return "Vector3(" + std::to_string(V.x) + ", " + std::to_string(V.y) + ", " + std::to_string(V.z) + ")";
             },
 
             // Length
-            sol::meta_function::length, [](const Vector3& V) { return 3; },
+            visual::meta::length, [](const Vector3& V) { return 3; },
 
             // Index access
-            sol::meta_function::index, [](const Vector3& V, int index) -> float
+            visual::meta::index, [](const Vector3& V, int index) -> float
             {
                 if (index == 1)
                 {
@@ -199,7 +198,7 @@ namespace spartan::scripting
                 throw std::out_of_range("Vector3 index out of range (1-3)");
             },
 
-            sol::meta_function::new_index, [](Vector3& V, int index, float value)
+            visual::meta::new_index, [](Vector3& V, int index, float value)
             {
                 if (index == 1)
                 {

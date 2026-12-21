@@ -21,6 +21,8 @@ Hardware ray tracing is optional. Supported GPUs can run [Aether, ReSTIR PT and 
 
 Project files are generated with [Premake](https://premake.github.io/) via [`tools/premake.lua`](../tools/premake.lua) and [`tools/setup.lua`](../tools/setup.lua). Run the launcher script for your platform with **no arguments** for the interactive menu, or pass `<action> <api>` directly for scripts and CI.
 
+If you already had a checkout before the switch to Luau, regenerate your project files once before rebuilding. Spartan compiles the [bundled Luau sources](../third_party/luau) directly. No separate scripting SDK is required.
+
 ### Interactive launcher
 
 Double-click **`generate_project_files.bat`** (Windows) or run **`./generate_project_files.sh`** (Linux / macOS).
@@ -118,7 +120,7 @@ Open `spartan.xcworkspace` in Xcode and build.
 3. **Build the WebAssembly dependencies, package a world, and serve locally** (requires `emsdk`, CMake, Ninja, Git and Python 3):
 
    ```powershell
-   python tools/web_build.py deps                                        # once: wasm32 PhysX, Assimp, FreeImage, Lua, meshoptimizer
+   python tools/web_build.py deps                                        # once: wasm32 PhysX, Assimp, FreeImage, Luau, meshoptimizer
    python tools/web_build.py engine --world pbr_materials_example.world  # outputs web/spartan.html, .js, .wasm, .data
    python tools/web_build.py serve                                       # serves http://localhost:8080/spartan.html
    ```
@@ -216,13 +218,13 @@ A packaged game is the same executable placed next to a `game.xml` manifest ([`s
 
 ## Project layout
 
-A game opens from its root. For `worlds/game.world`, the companion script is `scripts/game.lua` and assets such as `meshes/`, `materials/`, `textures/` and `cars/` live beside `scripts/`. Additional worlds keep private assets in `resources/<name>/`.
+A game opens from its root. For `worlds/game.world`, use `scripts/game.lua` or `scripts/game.luau` as the [companion script](scripting.md#world-companion-scripts). Assets such as `meshes/`, `materials/`, `textures/` and `cars/` live beside `scripts/`. Additional worlds keep private assets in `resources/<name>/`.
 
 | Path | Contents |
 | ---- | -------- |
 | Project root | Executable, `game.xml` for a packaged game, `tint.exe` for WebGPU and optional `steam_appid.txt` |
 | `worlds/` | World definitions |
-| `models/`, `scripts/`, `audio/`, `surfaces/` | Models, Lua scripts, sounds and shared surface textures |
+| `models/`, `scripts/`, `audio/`, `surfaces/` | Models, Luau scripts, sounds and shared surface textures |
 | `resources/<name>/` | Private assets and scripts for an additional world |
 | `previews/`, `timelines/` | World thumbnails and named sequences |
 | `data/` | Engine shaders, fonts, icons and textures |
@@ -241,4 +243,4 @@ A game opens from its root. For `worlds/game.world`, the companion script is `sc
 - [Rendering](rendering.md) — frame pass order, bindless GPU-driven rendering, RHI backends and shaders.
 - [WebGPU and the web](webgpu.md) — native Dawn builds, WGSL caching and Emscripten browser packaging.
 - [Worlds, entities and components](world.md) — authoring scenes, prefabs and assets.
-- [Lua scripting](scripting.md) and [Visual scripting](visual_scripting.md) — writing gameplay.
+- [Luau scripting](scripting.md) and [Visual scripting](visual_scripting.md) — writing gameplay.

@@ -8,7 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 import fs from "node:fs/promises";
 import path from "node:path";
 
-const source_extensions = new Set([".h", ".hpp", ".cpp", ".c", ".mjs", ".js", ".lua", ".cs", ".md"]);
+const source_extensions = new Set([".h", ".hpp", ".cpp", ".c", ".mjs", ".js", ".lua", ".luau", ".cs", ".md"]);
 // The index starts at source/ and tools/mcp/spartan_engine/. The unity files in
 // source/build/ are inputs, while generated project files live in the root build/.
 const skipped_directories = new Set([".git", ".vs", "node_modules", "third_party"]);

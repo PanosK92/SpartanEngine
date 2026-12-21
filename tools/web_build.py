@@ -34,8 +34,6 @@ PHYSX_REPO     = "https://github.com/NVIDIA-Omniverse/PhysX.git"
 PHYSX_REF      = "b97365c6ddb32fda8469bc788ec18024862b0368" # 5.12, the commit third_party/physx headers come from
 ASSIMP_REPO    = "https://github.com/assimp/assimp.git"
 ASSIMP_REF     = "v6.0.5"
-LUA_REPO       = "https://github.com/lua/lua.git"
-LUA_REF        = "v5.4.8"
 FREEIMAGE_URL  = "https://downloads.sourceforge.net/project/freeimage/Source%20Distribution/3.18.0/FreeImage3180.zip"
 
 IS_WINDOWS = os.name == "nt"
@@ -193,11 +191,13 @@ def write_rules(ninja):
 
 # dependencies -----------------------------------------------------------------------------------
 
-def lua_library(ninja, object_root):
-    lua = DEPS_SRC / "lua_src"
-    excluded = {"lua.c", "luac.c", "onelua.c", "ltests.c"}
-    sources = [s for s in sorted(lua.glob("*.c")) if s.name not in excluded]
-    return add_library(ninja, "lua", sources, COMMON_FLAGS + ["-DLUA_USE_POSIX", "-w"], object_root)
+LUAU_INCLUDES = [THIRD / "luau" / module / "include" for module in ("VM", "Compiler", "Common", "Ast", "Bytecode")]
+
+
+def luau_library(ninja, object_root):
+    sources = sorted((THIRD / "luau").rglob("*.cpp"))
+    flags = COMMON_FLAGS + ["-std=c++20", "-w", "-fno-math-errno"] + ["-I" + str(d) for d in LUAU_INCLUDES]
+    return add_library(ninja, "luau", sources, flags, object_root)
 
 
 def meshoptimizer_library(ninja, object_root):
@@ -331,7 +331,6 @@ def fetch_dependencies():
     DEPS_SRC.mkdir(parents=True, exist_ok=True)
     git_checkout(PHYSX_REPO, PHYSX_REF, DEPS_SRC / "physx_src")
     git_checkout(ASSIMP_REPO, ASSIMP_REF, DEPS_SRC / "assimp_src")
-    git_checkout(LUA_REPO, LUA_REF, DEPS_SRC / "lua_src")
     download_freeimage()
 
 
@@ -399,7 +398,7 @@ def engine_include_dirs():
         source, source / "core", source / "editor",
         THIRD / "assimp", THIRD / "physx", THIRD / "physx" / "physx", THIRD / "free_image",
         THIRD / "renderdoc", THIRD / "meshoptimizer", THIRD / "dxc", THIRD / "openxr",
-        THIRD / "lua", THIRD / "lua" / "lua", THIRD / "spirv_cross", THIRD / "lzma_sdk" / "spartan",
+        *LUAU_INCLUDES, THIRD / "spirv_cross", THIRD / "lzma_sdk" / "spartan",
         THIRD / "recast" / "Recast" / "Include", THIRD / "recast" / "Detour" / "Include", THIRD / "recast" / "DetourCrowd" / "Include",
         THIRD / "mimalloc" / "include"
     ]
@@ -532,6 +531,7 @@ def stage_data(world, shader_cache, game):
 
 
 MODEL_EXTENSIONS = {".gltf", ".glb", ".obj", ".fbx", ".dae", ".blend"}
+SCRIPT_EXTENSIONS = {".lua", ".luau"}
 # Same project asset roots as source/resource/project_paths.h.
 CONTENT_FOLDERS = {
     "atmosphere", "audio", "cars", "environment", "guardrail", "height_maps", "locations", "materials",
@@ -544,7 +544,8 @@ def project_references(world_path, scripts, companions):
     # Only follow runtime asset paths. The desktop project root also contains the engine source and SDKs.
     pattern = re.compile(r"""["'](?:\./)?([a-z_]+/[^"'<>\r\n:*?]+?\.[a-zA-Z0-9]+)["']""")
     found = {path for path in companions if (ROOT / path).is_file()}
-    pending = [world_path] + sorted(scripts.rglob("*.lua")) + [ROOT / path for path in found if path.suffix == ".xml"]
+    pending = [world_path] + [ROOT / path for path in found if path.suffix == ".xml"]
+    pending += sorted(p for p in scripts.rglob("*") if p.suffix.lower() in SCRIPT_EXTENSIONS and p.is_file())
     visited = set()
     while pending:
         file = pending.pop()
@@ -556,7 +557,7 @@ def project_references(world_path, scripts, companions):
             if path.parts[0] not in CONTENT_FOLDERS or ".." in path.parts or path in found or not (ROOT / path).is_file():
                 continue
             found.add(path)
-            if path.suffix.lower() in {".lua", ".xml", ".prefab", ".car"}:
+            if path.suffix.lower() in SCRIPT_EXTENSIONS or path.suffix.lower() in {".xml", ".prefab", ".car"}:
                 pending.append(ROOT / path)
     for match in sorted(found):
         print(f"packaging {match}", flush=True)
@@ -577,7 +578,7 @@ def generate(world, shader_cache, game):
     write_rules(ninja)
     object_root = BUILD_DIR / "obj"
     libraries = [
-        lua_library(ninja, object_root),
+        luau_library(ninja, object_root),
         meshoptimizer_library(ninja, object_root),
         physx_library(ninja, object_root),
         freeimage_library(ninja, object_root),

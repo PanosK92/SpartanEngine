@@ -28,6 +28,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../car/car_particle_wake.h"
 #include "../car/car_particle_fluid.h"
 #include "../physics/physics_collision_policy.h"
+#include "../resource/project_paths.h"
 #include "../scripting/scripting.h"
 #include "../ui/world_map.h"
 #include "environment/breakable_trees.h"
@@ -84,16 +85,10 @@ namespace spartan::world_systems
             const std::string& world_path = World::GetFilePath();
             if (world_path.empty())
                 return;
-            const std::string script_name = FileSystem::GetFileNameWithoutExtensionFromFilePath(world_path) + ".lua";
-            std::string script_path       = World::GetResourceDirectory() + "scripts/" + script_name;
-            if (!FileSystem::Exists(script_path))
-            {
-                // project packages from before the scripts moved keep it next to the world file
-                script_path = FileSystem::GetDirectoryFromFilePath(world_path) + script_name;
-            }
-            if (!FileSystem::Exists(script_path) || references_script(world_node, script_name))
+            const auto script = project_paths::companion_script(world_path, World::GetResourceDirectory());
+            if (script.empty() || references_script(world_node, script.filename().string()))
                 return;
-            World::AddDeferredScriptInit(-1, [script_path]()
+            World::AddDeferredScriptInit(-1, [script_path = script.generic_string()]()
             {
                 scripting::companion_load(script_path);
             });

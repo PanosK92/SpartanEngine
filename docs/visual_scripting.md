@@ -1,6 +1,6 @@
 # Visual scripting
 
-Visual scripts are node graphs that compile to Lua. You build behavior by wiring events, flow control and engine calls together in the editor's **Visual Script** window, and the result runs through the same Script component, with the same speed, as a hand-written [Lua script](scripting.md). There is no graph interpreter at runtime.
+In the **Visual Script** window, wire events, flow control and engine calls into a node graph. The editor generates Luau code that runs through the same Script component as a hand-written [Luau script](scripting.md).
 
 The fastest way to learn it is the tutorial world, [`worlds/visual_scripting_example.world`](../worlds/visual_scripting_example.world). It has four stations, each an object with a small commented graph:
 
@@ -15,7 +15,7 @@ The graphs ship in the project package, in `resources/visual_scripting_example/s
 
 ## How it works
 
-A visual script is a normal `.lua` file with two parts:
+Visual scripts use `.lua` by default. You can also open or create `.luau` files. Both store the graph and the generated code together.
 
 ```lua
 -- A visual script. Spartan generated this file from the graph below, ...
@@ -31,6 +31,7 @@ A visual script is a normal `.lua` file with two parts:
 
 local script = {}
 script.speed = 90
+local vs = {}
 
 function script:Tick(entity)
     vs.delta = Timer.GetDeltaTimeSec()
@@ -41,18 +42,18 @@ end
 return script
 ```
 
-- **The graph** is XML inside a Lua block comment, so Lua ignores it.
+- **The graph** is XML inside a block comment that Luau ignores.
 - **The generated code** follows it. Each statement carries a `-- Title [node id]` comment that points back to its node.
 
 Saving the graph recompiles it and rewrites the code. Script components that use the file reload automatically. The graph is the source of truth: hand edits to the generated part are replaced on the next save.
 
-Because the output is plain Lua, everything in the [Lua scripting guide](scripting.md) applies: the callbacks, saved values, reloading and error reporting.
+The [Luau scripting guide](scripting.md#script-components) covers callbacks, saved values, reloading and error reporting. Existing graph files can keep their names. The loader handles the older `;(expression):Method()` form in generated code, and saving the graph regenerates it using Luau syntax.
 
 ## The editor
 
 Open it from an entity's Script component (**Edit graph**), or from the window's **New** and **Open** buttons. The window has three parts:
 
-- **Toolbar.** Save, Attach to selected, New, Open, Undo, Redo, Frame, plus toggles for the side panel and the generated Lua. A status pill on the right shows whether the graph compiles, or how many problems it has.
+- **Toolbar.** Save, Attach to selected, New, Open, Undo, Redo, Frame, plus toggles for the side panel and the generated Luau. A status pill on the right shows whether the graph compiles, or how many problems it has.
 - **Canvas.** The graph itself. Wires are colored by type, and the wires touching the selection light up.
 - **Side panel.** The selected node's description, the graph's variables, and a **Problems** list. Clicking a problem focuses its node.
 
@@ -75,7 +76,7 @@ Unconnected inputs show an inline field for their value. An unconnected `target`
 
 ## Nodes
 
-The library has about 740 node types. Most are generated from the Lua bindings in [`source/scripting`](../source/scripting), so every function the [Lua API](scripting.md#api-reference) exposes is also a node and new bindings appear without extra work.
+Spartan builds most nodes from [C++ binding signatures](../source/scripting/visual/visual_api_reflection.h). Registering a new [engine API](scripting.md#api-reference) function through the same bindings adds it to the node library.
 
 | Category | Nodes |
 | -------- | ----- |
@@ -109,9 +110,9 @@ The [MCP bridge](mcp.md) can build and edit graphs in a running editor through `
 | Path | Contents |
 | ---- | -------- |
 | [`source/scripting/visual/visual_graph.*`](../source/scripting/visual) | The graph model and its XML format |
-| [`source/scripting/visual/visual_api*`](../source/scripting/visual) | Reflection of the Lua bindings: every binding records its C++ signature |
-| [`source/scripting/visual/visual_nodes.*`](../source/scripting/visual) | Node definitions, built from the reflected Lua API |
-| [`source/scripting/visual/visual_compiler.*`](../source/scripting/visual) | Graph to Lua compilation and diagnostics |
+| [`source/scripting/visual/visual_api*`](../source/scripting/visual) | Registration and reflection of Luau bindings and their C++ signatures |
+| [`source/scripting/visual/visual_nodes.*`](../source/scripting/visual) | Node definitions, built from the reflected Luau API |
+| [`source/scripting/visual/visual_compiler.*`](../source/scripting/visual) | Graph to Luau compilation and diagnostics |
 | [`source/scripting/visual/visual_edit.*`](../source/scripting/visual) | Graph edits shared by the editor and the MCP bridge |
 | [`source/scripting/visual/visual_script.*`](../source/scripting/visual) | Reading and writing visual script files |
 | [`source/editor/widgets/visual_script_editor.*`](../source/editor/widgets/visual_script_editor.cpp) | The editor window |

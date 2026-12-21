@@ -44,13 +44,13 @@ To play a saved clip, call `Play(path)` once. The decoder sends audio to the def
 
 ## Navigation
 
-A streamed Recast/Detour navigation mesh around the camera: 64 m tiles in an 11×11 window, built from terrain and static geometry, with DetourCrowd for pedestrian avoidance. Add a `Navigation` component; `Pedestrians` can use it. `Refresh()` rebuilds installed tiles in place after static geometry moves, such as a door opening. Lua scripts can query paths and drive crowd agents, see [`navigation_example.world`](../worlds/navigation_example.world). Details in [`source/navigation/readme.md`](../source/navigation/readme.md).
+A streamed Recast/Detour navigation mesh around the camera: 64 m tiles in an 11×11 window, built from terrain and static geometry, with DetourCrowd for pedestrian avoidance. Add a `Navigation` component; `Pedestrians` can use it. `Refresh()` rebuilds installed tiles in place after static geometry moves, such as a door opening. Luau scripts can query paths and drive crowd agents, see [`navigation_example.world`](../worlds/navigation_example.world). Details in [`source/navigation/readme.md`](../source/navigation/readme.md).
 
 ## Networking
 
 [`source/network`](../source/network) is a small UDP layer with no dependencies: one server and its clients (8 by default), on a LAN or the same machine. Sessions exist only while playing and close when play stops.
 
-- **Sessions**: `Network.Host(port, max_clients)` and `Network.Connect(address, port)` from Lua. The server is peer 0 and clients get ids from 1. Peers that go quiet for 5 seconds time out.
+- **Sessions**: `Network.Host(port, max_clients)` and `Network.Connect(address, port)` from Luau. The server is peer 0 and clients get ids from 1. Peers that go quiet for 5 seconds time out.
 - **Messages**: strings of up to 1024 bytes, reliable and ordered by default, or unreliable. `Send` targets one peer and `Broadcast` targets everyone. `Network.Poll()` returns connect, disconnect, failure and message events.
 - **Replication**: a [`NetworkSync`](../source/world/components/network_sync.h) component replicates its entity's transform. Its owner (0 for the server, or a client id) sends 20 snapshots a second. The server relays client-owned entities to the other clients, and receivers interpolate 100 ms behind. Each peer creates its own entities, so matching objects need the same network id on every peer.
 
@@ -70,7 +70,7 @@ There is no lobby, NAT traversal, encryption, prediction or physics replication.
 
 The [`Spline`](../source/world/components/spline.h) component is a Catmull-Rom spline that can extrude a profile into a road, wall or tube, conform to terrain, form junctions and place instanced props. `SplineFollower` moves an entity along a spline. Layered road materials and road details (markings, props) are optional world systems enabled from the companion script. The MCP bridge can author roads (`spline_create_road`, `spline_connect`, `spline_junction`, `spline_decorate`) and block out districts and cities.
 
-[`worlds/roads_example.world`](../worlds/roads_example.world) is a ring road and four avenues meeting at a junction. Its companion script enables layered asphalt and markings with `WorldSystems.SetLayeredRoads("roads", "surfaces/island_roads/", "roads_example")`, which applies to every spline under the `roads` entity. Lua cars drive the ring with `Spline:GetTAtDistance`, `GetPoint` and `GetTangent` and keep their distance, and a bus runs on a `SplineFollower` with no script.
+[`worlds/roads_example.world`](../worlds/roads_example.world) is a ring road and four avenues meeting at a junction. Its companion script enables layered asphalt and markings with `WorldSystems.SetLayeredRoads("roads", "surfaces/island_roads/", "roads_example")`, which applies to every spline under the `roads` entity. Luau cars drive the ring with `Spline:GetTAtDistance`, `GetPoint` and `GetTangent` and keep their distance, and a bus runs on a `SplineFollower` with no script.
 
 ## Terrain and vegetation
 
@@ -99,7 +99,7 @@ The editor's **Sequencer** ([`source/editor/widgets/sequencer.h`](../source/edit
 - **Channels** animate time scale, mixer gains, time of day, rain, clouds, wind, puddles, fades and letterboxing.
 - **Capture** renders frame sequences offline at a fixed timestep.
 
-Sequences are saved as `timelines/<name>.xml` and played from Lua with `Sequencer.Play(name, entity)`. See the five-shot sequence in [cinematic_example.world](../worlds/cinematic_example.world). The sequencer lives in the editor, so `Sequencer.IsAvailable()` is false in builds without it.
+Sequences are saved as `timelines/<name>.xml` and played from Luau with `Sequencer.Play(name, entity)`. See the five-shot sequence in [cinematic_example.world](../worlds/cinematic_example.world). The sequencer lives in the editor, so `Sequencer.IsAvailable()` is false in builds without it.
 
 [`worlds/cinematic_example.world`](../worlds/cinematic_example.world) is a five-shot cutscene around a dusk monument: a crane in, an orbit, a chase behind a glider on a `SplineFollower`, a shallow depth of field tilt up and a crane out. Its companion script plays `timelines/cinematic_example.xml` shortly after play starts.
 

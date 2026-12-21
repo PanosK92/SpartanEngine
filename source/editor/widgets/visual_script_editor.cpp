@@ -653,7 +653,7 @@ void VisualScriptEditor::OnTickVisible()
         const ImVec2 size     = ImGui::GetWindowSize();
         ImDrawList* draw      = ImGui::GetWindowDrawList();
         const char* title     = "No visual script is open";
-        const char* body      = "Wire events to actions instead of writing Lua. A graph compiles to an ordinary script you can attach to any entity.";
+        const char* body      = "Wire events to actions instead of writing Luau. A graph compiles to an ordinary script you can attach to any entity.";
         const float wrap      = std::min(size.x - ImGui::EditorUi::scaled(40.0f), ImGui::GetFontSize() * 30.0f);
         const ImVec2 title_sz = Editor::font_bold->CalcTextSizeA(ImGui::GetFontSize() * 1.3f, FLT_MAX, 0.0f, title);
         const ImVec2 body_sz  = ImGui::CalcTextSize(body, nullptr, false, wrap);
@@ -770,7 +770,7 @@ void VisualScriptEditor::DrawToolbar()
         m_show_side = !m_show_side;
     }
     ImGui::SameLine(0.0f, gap);
-    if (toolbar::pill("Lua", m_show_lua, ImGui::Style::color_accent_1, "The script the graph compiles to"))
+    if (toolbar::pill("Luau", m_show_lua, ImGui::Style::color_accent_1, "The script the graph compiles to"))
     {
         m_show_lua = !m_show_lua;
     }
@@ -2399,7 +2399,8 @@ void VisualScriptEditor::DrawOpenPopup()
             error_code code;
             for (filesystem::recursive_directory_iterator it(root, filesystem::directory_options::skip_permission_denied, code), end; it != end && !code; it.increment(code))
             {
-                if (it->is_regular_file(code) && it->path().extension() == ".lua")
+                const auto extension = it->path().extension();
+                if ((extension == EXTENSION_LUA || extension == EXTENSION_LUAU) && it->is_regular_file(code))
                 {
                     const string path = filesystem::weakly_canonical(it->path(), code).generic_string();
                     if (seen.insert(path).second && is_visual_script_file(path))
@@ -2438,9 +2439,9 @@ void VisualScriptEditor::DrawOpenPopup()
             directory += "/";
         }
         string path = directory + m_new_name;
-        if (FileSystem::GetExtensionFromFilePath(path) != ".lua")
+        if (!FileSystem::IsEngineLuaFile(path))
         {
-            path += ".lua";
+            path += EXTENSION_LUA;
         }
         FileSystem::CreateDirectory_(directory);
         string error;
@@ -2482,7 +2483,7 @@ void VisualScriptEditor::DrawLuaWindow()
     }
 
     ImGui::SetNextWindowSize(ImVec2(700.0f, 700.0f), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Generated Lua", &m_show_lua))
+    if (ImGui::Begin("Generated Luau", &m_show_lua))
     {
         // the graph block is for the editor, the code below it is what runs
         const string& source = m_compiled.source;

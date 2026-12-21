@@ -165,7 +165,9 @@ namespace spartan::project_health
                     throw runtime_error("Expected a local project directory.");
                 walk(roots.worlds, [&](const fs::path& file)
                 {
-                    if (key(file.extension()) == ".world") add(file, "worlds/" + text(file.lexically_relative(roots.worlds)));
+                    const string extension = key(file.extension());
+                    if (extension == ".world" || extension == EXTENSION_LUA || extension == EXTENSION_LUAU)
+                        add(file, "worlds/" + text(file.lexically_relative(roots.worlds)));
                 });
                 for (const auto* folder : project_paths::content_folders)
                 {
@@ -309,7 +311,7 @@ namespace spartan::project_health
             void scan_files()
             {
                 static const unordered_set<string> documents = {
-                    ".world", ".prefab", ".xml", ".lua", ".car", ".particle", ".gltf", ".glb", ".json",
+                    ".world", ".prefab", ".xml", ".lua", ".luau", ".car", ".particle", ".gltf", ".glb", ".json",
                     ".obj", ".mtl", ".py", ".mjs", ".js", ".txt", ".md", ".ini", ".csv", ".bat", ".ps1"
                 };
                 // Adding unresolved paths can reallocate the asset array, so keep no references across parse().
@@ -353,7 +355,8 @@ namespace spartan::project_health
                         if (it != files.end() && report.assets[it->second].exists) edge(id, it->second, reason);
                     };
                     const auto stem = text(world.stem());
-                    link(dir / "scripts" / (world.stem() += ".lua"), "World companion script");
+                    if (const auto script = project_paths::companion_script(world, dir); !script.empty())
+                        link(script, "World companion script");
                     link(report.roots.project / "previews" / (world.stem() += ".png"), "World launcher preview");
                     link(report.roots.project / from_utf8(project_paths::timeline(stem)), "World timeline");
                     for (const char* file : {"terrain_cache.bin", "terrain_maps_cache.bin", "terrain_sculpt.bin"})
@@ -506,7 +509,7 @@ namespace spartan::project_health
                              asset.path.starts_with("timelines/") || asset.path.find("/sources/") != string::npos ||
                              asset.path.find("/concept/") != string::npos || asset.path.ends_with(".car") ||
                              asset.path.ends_with(".blend") || asset.path.ends_with(".md") || asset.path.ends_with(".py") ||
-                             asset.path.ends_with(".txt") || asset.path.ends_with(".json") || asset.path.ends_with(".lua"))
+                             asset.path.ends_with(".txt") || asset.path.ends_with(".json") || FileSystem::IsEngineLuaFile(asset.path))
                         mark(Status::protected_asset, "Source, script or library asset. It may be loaded by convention.");
                     else
                         mark(Status::unused, "No static reference found. Review manually because the world does not own this file.");

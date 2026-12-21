@@ -7,7 +7,6 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ===========================
 #include "pch.h"
-#include <sol/sol.hpp>
 #include "scripting.h"
 #include "scripting_internal.h"
 #include "visual/visual_api_reflection.h"
@@ -24,76 +23,71 @@ using namespace spartan::math;
 
 namespace spartan::scripting
 {
-    void register_entity(sol::state_view State)
+    void register_entity(lua_State* State)
     {
         visual::usertype<Entity>(State, "Entity",
-            "GetComponent", [](Entity* Self, ComponentType Type) -> sol::object
+            "GetComponent", [](Entity* Self, ComponentType Type) -> luau::Value
             {
-                if (Component* comp = Self->GetComponentByType(Type))
-                {
-                    return to_lua(get_state(), comp);
-                }
-
-                return sol::lua_nil;
+                return to_lua(get_state(), Self->GetComponentByType(Type));
             },
-            "AddComponent", [](Entity* Self, ComponentType Type) -> sol::object
+            "AddComponent", [](Entity* Self, ComponentType Type) -> luau::Value
             {
-                if (Component* comp = Self->AddComponent(Type))
-                {
-                    return to_lua(get_state(), comp);
-                }
-
-                return sol::lua_nil;
+                return to_lua(get_state(), Self->AddComponent(Type));
             },
             "RemoveComponent", [](Entity* Self, ComponentType Type)
             {
                 Self->RemoveComponentByType(Type);
             },
-            "ForEachChild",    [](Entity* Self, const sol::function& Callback)
+            "ForEachChild",    [](Entity* Self, const luau::Function& Callback)
             {
                 for (Entity* Child : Self->GetChildren())
                 {
-                    Callback(Child);
+                    if (auto result = Callback(Child); !result.valid())
+                        throw std::runtime_error(result.error);
                 }
             },
-            "ForEachDescendant", [](Entity* Self, const sol::function& Callback)
+            "ForEachDescendant", [](Entity* Self, const luau::Function& Callback)
             {
                 std::vector<Entity*> descendants;
                 Self->GetDescendants(&descendants);
                 for (Entity* descendant : descendants)
                 {
-                    Callback(descendant);
+                    if (auto result = Callback(descendant); !result.valid())
+                        throw std::runtime_error(result.error);
                 }
             },
-            "GetDescendants", [](Entity* Self) -> sol::table
+            "GetDescendants", [](Entity* Self) -> luau::Table
             {
-                sol::state_view lua = get_state();
-                sol::table result   = lua.create_table();
+                lua_State* lua = get_state();
+                auto result = luau::create_table(lua);
                 std::vector<Entity*> descendants;
                 Self->GetDescendants(&descendants);
                 for (size_t i = 0; i < descendants.size(); i++)
                 {
-                    result[i + 1] = descendants[i];
+                    result.set(i + 1, descendants[i]);
                 }
                 return result;
             },
 
             "GetAllComponents", [](Entity* self)
             {
-                // Lua observes components; their lifetime belongs to the entity.
-                std::array<Component*, static_cast<uint32_t>(ComponentType::Max)> components{};
-                for (size_t i = 0; i < components.size(); ++i)
-                    components[i] = self->GetComponentByType(static_cast<ComponentType>(i));
+                // Keep the fixed component slots (Lua indices start at one).
+                auto components = luau::create_table(get_state(), static_cast<int>(ComponentType::Max));
+                for (uint32_t i = 0; i < static_cast<uint32_t>(ComponentType::Max); ++i)
+                {
+                    if (Component* component = self->GetComponentByType(static_cast<ComponentType>(i)))
+                        components.set(i + 1, to_lua(get_state(), component));
+                }
                 return components;
             },
             "GetComponentCount",        &Entity::GetComponentCount,
             "GetName",                  &Entity::GetObjectName,
             "HasTag",                   &Entity::HasTag,
-            "GetTagValue", [](Entity* self, const std::string& prefix) -> sol::optional<std::string>
+            "GetTagValue", [](Entity* self, const std::string& prefix) -> std::optional<std::string>
             {
                 for (const std::string& tag : self->GetTags())
                     if (tag.starts_with(prefix)) return tag.substr(prefix.size());
-                return sol::nullopt;
+                return std::nullopt;
             },
             "SetName",                  &Entity::SetObjectName,
             "GetObjectSize",            &Entity::GetObjectSize,
@@ -108,28 +102,28 @@ namespace spartan::scripting
             "GetActive",                &Entity::GetActive,
             "SetActive",                &Entity::SetActive,
             "IsDynamic",                &Entity::IsDynamic,
-            "GetChildren", [](Entity* Self) -> sol::table
+            "GetChildren", [](Entity* Self) -> luau::Table
             {
-                sol::state_view lua = get_state();
-                sol::table result = lua.create_table();
+                lua_State* lua = get_state();
+                auto result = luau::create_table(lua);
                 const std::vector<Entity*> children = Self->GetChildren();
                 for (size_t i = 0; i < children.size(); i++)
                 {
-                    result[i + 1] = children[i];
+                    result.set(i + 1, children[i]);
                 }
                 return result;
             },
             // Keep source order and include tagged events even outside the active radius.
-            "GetNearbyChildren", [](Entity* self, const Vector3& center, float radius, sol::optional<std::string> always_include) -> sol::table
+            "GetNearbyChildren", [](Entity* self, const Vector3& center, float radius, std::optional<std::string> always_include) -> luau::Table
             {
-                sol::table result = get_state().create_table();
+                auto result = luau::create_table(get_state());
                 const float limit = radius * radius;
                 size_t count = 0;
                 for (Entity* child : self->GetChildren())
                 {
                     if ((child->IsActive() && Vector3::DistanceSquared(child->GetPosition(), center) <= limit) ||
                         (always_include && child->HasTag(*always_include)))
-                        result[++count] = child;
+                        result.set(++count, child);
                 }
                 return result;
             },
@@ -172,7 +166,7 @@ namespace spartan::scripting
         );
     }
 
-    void register_world_helpers(sol::state_view state)
+    void register_world_helpers(lua_State* state)
     {
         // material texture types
         visual::enumeration<MaterialTextureType>(state, "MaterialTextureType", {
@@ -228,12 +222,12 @@ namespace spartan::scripting
         });
 
         visual::usertype<Material>(state, "Material",
-            "New",             sol::factories([]() { return make_shared<Material>(); }),
+            "New",             []() { return make_shared<Material>(); },
             "SetProperty",     &Material::SetProperty,
             "SetPropertyRuntime", &Material::SetPropertyRuntime,
             "GetProperty",     &Material::GetProperty,
             "SetColor",        [](Material& self, float r, float g, float b, float a) { self.SetColor(Color(r, g, b, a)); },
-            "SetTexture",      [](Material& self, MaterialTextureType type, const string& path, sol::optional<int> slot)
+            "SetTexture",      [](Material& self, MaterialTextureType type, const string& path, std::optional<int> slot)
             {
                 self.SetTexture(type, path, static_cast<uint8_t>(slot.value_or(0)));
             },
@@ -242,7 +236,7 @@ namespace spartan::scripting
 
         // resource cache helpers
         visual::table resource_cache(state, "ResourceCache");
-        resource_cache["LoadMesh"] = sol::overload(
+        resource_cache["LoadMesh"] = visual::overload(
             [](const string& path) -> Mesh*
             {
                 shared_ptr<Mesh> mesh = ResourceCache::Load<Mesh>(path);

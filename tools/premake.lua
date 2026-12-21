@@ -143,7 +143,7 @@ end
 local lzma_sdk = dofile(path.join(_MAIN_SCRIPT_DIR or _SCRIPT_DIR, "lzma_sdk.lua"))
 
 -- third party libraries, debug builds link the same names with a _debug suffix
-local LIBS_COMMON = { "assimp", "FreeImageLib", "freetype", "SDL3", "meshoptimizer", "openxr_loader", "lua" }
+local LIBS_COMMON = { "assimp", "FreeImageLib", "freetype", "SDL3", "meshoptimizer", "openxr_loader" }
 local LIBS_PHYSX  = {
     "PhysX_static_64", "PhysXCommon_static_64", "PhysXFoundation_static_64", "PhysXExtensions_static_64",
     "PhysXPvdSDK_static_64", "PhysXVehicle_static_64", "PhysXCharacterKinematic_static_64"
@@ -306,6 +306,25 @@ function spartan_project_configuration()
         filter {}
         files { "../third_party/pugixml/**.hpp" }
         files(lzma_sdk.sources())
+        -- Build the Luau compiler and VM together so every platform runs the same bytecode version.
+        files { "../third_party/luau/**.h", "../third_party/luau/**.cpp" }
+        includedirs {
+            "../third_party/luau/VM/include", "../third_party/luau/Compiler/include",
+            "../third_party/luau/Common/include", "../third_party/luau/Ast/include", "../third_party/luau/Bytecode/include"
+        }
+        filter { "files:**/luau/**.cpp" }
+            enablepch "Off"
+            warnings "Off"
+            exceptionhandling "On"
+        filter { "files:**/luau/**.cpp", "system:windows" }
+            defines { "_CRT_SECURE_NO_WARNINGS" }
+        -- Match upstream's interpreter optimizations.
+        filter { "files:**/luau/VM/src/lvmexecute.cpp", "system:windows" }
+            buildoptions { "/d2ssa-pre-" }
+        filter { "files:**/luau/VM/**.cpp", "system:not windows" }
+            buildoptions { "-fno-math-errno" }
+        filter {}
+
         -- Recast bakes tiles, Detour queries them, DetourCrowd handles pedestrian avoidance.
         includedirs {
             "../third_party/recast/Recast/Include",
@@ -394,7 +413,6 @@ function spartan_project_configuration()
                 "../third_party/sdl", "../third_party/assimp", "../third_party/physx", "../third_party/physx/physx", "../third_party/free_image",
                 "../third_party/free_type", "../third_party/renderdoc",
                 "../third_party/meshoptimizer", "../third_party/dxc", "../third_party/openxr",
-                "../third_party/lua", "../third_party/lua/lua",
                 "../third_party/nrd/Include", "../third_party/nrd/Integration", "../third_party/nri/Include",
                 "../third_party/dlss", "../third_party/xess", "../third_party/fidelityfx",
                 "../third_party/steamworks/public",
@@ -431,7 +449,6 @@ function spartan_project_configuration()
                 "../third_party/sdl", "../third_party/assimp", "../third_party/physx", "../third_party/free_image",
                 "../third_party/free_type", "../third_party/renderdoc",
                 "../third_party/meshoptimizer", "../third_party/dxc", "../third_party/openxr",
-                "../third_party/lua", "../third_party/lua/lua",
                 "../third_party/spirv_cross", "../third_party/vulkan", "../third_party/vulkan_memory_allocator",
                 "../third_party/lzma_sdk/spartan",
                 -- physx headers include each other relative to this root, msvc finds them via the includer chain, gcc does not
@@ -439,7 +456,7 @@ function spartan_project_configuration()
             }
             libdirs { LIBRARY_DIR .. "/linux" }
             linkgroups "On"
-            links { "SDL3", "assimp", "zlibstatic", "freetype", "freeimage", "meshoptimizer", "openxr_loader", "lua" }
+            links { "SDL3", "assimp", "zlibstatic", "freetype", "freeimage", "meshoptimizer", "openxr_loader" }
             links(LIBS_PHYSX)
             links(LIBS_SPIRV)
             links { "spirv-cross-msl", "spirv-cross-reflect", "spirv-cross-util" }
@@ -458,11 +475,11 @@ function spartan_project_configuration()
                 "../third_party/sdl", "../third_party/assimp", "../third_party/physx", "../third_party/physx/physx",
                 "../third_party/free_image", "../third_party/free_type", "../third_party/renderdoc",
                 "../third_party/meshoptimizer", "../third_party/dxc", "../third_party/openxr",
-                "../third_party/lua", "../third_party/lua/lua", "../third_party/metal_cpp", "../third_party/sse2neon",
+                "../third_party/metal_cpp", "../third_party/sse2neon",
                 "../third_party/lzma_sdk/spartan", LIBRARY_DIR .. "/macos/include"
             }
             libdirs { LIBRARY_DIR .. "/macos", "/opt/homebrew/opt/freeimage/lib" }
-            links { "SDL3", "assimp", "freetype", "freeimage", "meshoptimizer", "openxr_loader", "lua", "dxcompiler", "metalirconverter", "z", "iconv" }
+            links { "SDL3", "assimp", "freetype", "freeimage", "meshoptimizer", "openxr_loader", "dxcompiler", "metalirconverter", "z", "iconv" }
             links {
                 "PhysX_static", "PhysXCommon_static", "PhysXFoundation_static", "PhysXExtensions_static",
                 "PhysXPvdSDK_static", "PhysXVehicle_static", "PhysXCharacterKinematic_static"

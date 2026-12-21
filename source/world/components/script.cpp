@@ -8,36 +8,47 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "../../profiling/profiler.h"
 #include "script.h"
-SP_WARNINGS_OFF
-#include <sol/sol.hpp>
-SP_WARNINGS_ON
+#include "../../scripting/luau.h"
 #include "../../../third_party/pugixml/pugixml.hpp"
 #include "world/entity.h"
 #include "world/world.h"
 #include "light.h"
 #include "../../scripting/scripting.h"
+#include <cmath>
+#include <limits>
 
 using namespace spartan;
+namespace luau = spartan::scripting::luau;
 
 struct Script::ScriptInstance
 {
-    sol::table table;
+    luau::Table table;
 };
 
 namespace
 {
-    void invoke_lifecycle(sol::table& script, const char* callback, Entity* entity, const std::string& path)
+    template <typename... Args>
+    luau::Value invoke_lifecycle(luau::Table& script, const char* callback, Entity* entity, const std::string& path, const Args&... args)
     {
-        if (!script.valid()) return;
-        sol::protected_function function = script[callback];
-        if (!function.valid()) return; // optional lifecycle callback
-        sol::protected_function_result result = function(script, entity);
+        if (!script.valid())
+        {
+            return {};
+        }
+
+        luau::Function function = script.get<luau::Function>(callback);
+        if (!function.valid())
+        {
+            return {};
+        }
+
+        luau::Result result = function(script, entity, args...);
         if (!result.valid())
         {
-            sol::error error = result;
-            SP_LOG_ERROR("Lua %s failed (%s, entity %llu): %s", callback, path.c_str(),
-                static_cast<unsigned long long>(entity->GetObjectId()), error.what());
+            SP_LOG_ERROR("Luau %s failed (%s, entity %llu): %s", callback, path.c_str(),
+                static_cast<unsigned long long>(entity->GetObjectId()), result.error.c_str());
+            return {};
         }
+        return std::move(result.value);
     }
 
     bool is_simulation_active()
@@ -45,9 +56,9 @@ namespace
         return Engine::IsPlayingUnpaused();
     }
 
-    void save_lua_value(pugi::xml_node& node, const std::string& key_name, const sol::object& value)
+    void save_lua_value(pugi::xml_node& node, const std::string& key_name, const luau::Value& value)
     {
-        if (key_name.empty() || key_name == "file_path")
+        if (key_name.empty() || key_name == "file_path" || !(value.is<double>() || value.is<bool>() || value.is<std::string>()))
         {
             return;
         }
@@ -58,12 +69,9 @@ namespace
             attr = node.append_attribute(key_name.c_str());
         }
 
-        // sol reports every lua number as an int, so a fraction like 0.25 has to be written from the double
-        if (value.get_type() == sol::type::number)
+        if (value.is<double>())
         {
-            char text[32];
-            snprintf(text, sizeof(text), "%.15g", value.as<double>());
-            attr.set_value(text);
+            attr.set_value(value.as<double>(), 15);
         }
         else if (value.is<bool>())
         {
@@ -76,17 +84,15 @@ namespace
         }
     }
 
-    void save_lua_table(pugi::xml_node& node, const sol::table& table)
+    void save_lua_table(pugi::xml_node& node, const luau::Table& table)
     {
-        for (auto& [key, value] : table)
+        table.for_each([&](const luau::Value& key, const luau::Value& value)
         {
-            if (!key.is<std::string>())
+            if (key.is<std::string>())
             {
-                continue;
+                save_lua_value(node, key.as<std::string>(), value);
             }
-
-            save_lua_value(node, key.as<std::string>(), value);
-        }
+        });
     }
 
     // deferred inits outlive their component when a builder or a clear removes it first,
@@ -135,7 +141,7 @@ bool Script::IsScriptLoaded() const
     return m_instance && m_instance->table.valid();
 }
 
-sol::table& Script::GetScriptTable()
+luau::Table& Script::GetScriptTable()
 {
     return m_instance->table;
 }
@@ -149,65 +155,54 @@ void Script::GetProperties(std::vector<Property>& out_properties, std::vector<st
         return;
     }
 
-    const sol::table& script_table = m_instance->table;
-    for (auto&& [K, V] : script_table)
+    m_instance->table.for_each([&](const luau::Value& key, const luau::Value& value)
     {
-        if (!K.is<std::string>())
+        if (!key.is<std::string>())
         {
-            continue;
+            return;
         }
-        const std::string key = K.as<std::string>();
 
-        if (V.is<bool>())
+        Property prop;
+        prop.key = key.as<std::string>();
+        if (value.is<bool>())
         {
-            Property prop;
-            prop.key        = key;
             prop.type       = Property::Type::Bool;
-            prop.bool_value = V.as<bool>();
-            out_properties.push_back(std::move(prop));
+            prop.bool_value = value.as<bool>();
         }
-        else if (V.get_type() == sol::type::number)
+        else if (value.is<double>())
         {
-            // sol calls every number an int, lua itself knows whether 0.25 is a float
-            lua_State* state = V.lua_state();
-            V.push(state);
-            const bool is_integer = lua_isinteger(state, -1) != 0;
-            lua_pop(state, 1);
-
-            Property prop;
-            prop.key = key;
-            if (is_integer)
+            // Luau numbers share one representation. Only use the integer widget for an exact fit.
+            const double number = value.as<double>();
+            if (number >= std::numeric_limits<int>::min() && number <= std::numeric_limits<int>::max() && std::trunc(number) == number)
             {
                 prop.type      = Property::Type::Integer;
-                prop.int_value = V.as<int>();
+                prop.int_value = static_cast<int>(number);
             }
             else
             {
                 prop.type         = Property::Type::Number;
-                prop.double_value = V.as<double>();
+                prop.double_value = number;
             }
-            out_properties.push_back(std::move(prop));
         }
-        else if (V.is<std::string>())
+        else if (value.is<std::string>())
         {
-            Property prop;
-            prop.key          = key;
             prop.type         = Property::Type::String;
-            prop.string_value = V.as<std::string>();
-            out_properties.push_back(std::move(prop));
+            prop.string_value = value.as<std::string>();
         }
         else
         {
-            out_code_members.push_back(key);
+            out_code_members.push_back(std::move(prop.key));
+            return;
         }
-    }
+        out_properties.push_back(std::move(prop));
+    });
 }
 
 void Script::SetPropertyBool(const std::string& key, bool value)
 {
     if (IsScriptLoaded())
     {
-        m_instance->table[key] = value;
+        m_instance->table.set(key, value);
     }
 }
 
@@ -215,7 +210,7 @@ void Script::SetPropertyInt(const std::string& key, int value)
 {
     if (IsScriptLoaded())
     {
-        m_instance->table[key] = value;
+        m_instance->table.set(key, value);
     }
 }
 
@@ -223,7 +218,7 @@ void Script::SetPropertyDouble(const std::string& key, double value)
 {
     if (IsScriptLoaded())
     {
-        m_instance->table[key] = value;
+        m_instance->table.set(key, value);
     }
 }
 
@@ -231,37 +226,40 @@ void Script::SetPropertyString(const std::string& key, const std::string& value)
 {
     if (IsScriptLoaded())
     {
-        m_instance->table[key] = value;
+        m_instance->table.set(key, value);
     }
 }
 
 void Script::LoadScriptFile(std::string_view path)
 {
-    if (!FileSystem::Exists(std::string(path)))
+    const std::string script_path(path);
+    if (!FileSystem::Exists(script_path))
     {
-        SP_LOG_ERROR("Script file does not exist: %s", std::string(path).c_str());
+        SP_LOG_ERROR("Script file does not exist: %s", script_path.c_str());
         return;
     }
 
-    sol::protected_function_result Result = scripting::get_state().safe_script_file(std::string(path.data(), path.size()));
-    if (!Result.valid())
+    luau::Result result = luau::run_file(scripting::get_state(), script_path);
+    if (!result.valid())
     {
-        sol::error error = Result;
-        SP_LOG_ERROR("Failed to load script %s: %s", std::string(path).c_str(), error.what());
+        SP_LOG_ERROR("Failed to load script %s: %s", script_path.c_str(), result.error.c_str());
         return;
     }
 
-    sol::object ReturnValue = Result;
-    if (!ReturnValue.is<sol::table>())
+    if (!result.value.is<luau::Table>())
     {
-        SP_LOG_ERROR("Script must return a table: %s", std::string(path).c_str());
+        SP_LOG_ERROR("Script must return a table: %s", script_path.c_str());
         return;
     }
 
-    file_path.assign(path.data(), path.size());
-
-    m_instance->table = ReturnValue;
-
+    auto table = result.value.as<luau::Table>();
+    if (table.read_only())
+    {
+        SP_LOG_ERROR("Script properties require a writable table: %s", script_path.c_str());
+        return;
+    }
+    file_path         = script_path;
+    m_instance->table = std::move(table);
 }
 
 void Script::Initialize()
@@ -301,33 +299,14 @@ void Script::Save(pugi::xml_node& node)
 {
     node.append_attribute("file_path") = file_path.c_str();
 
-    sol::table& script = m_instance->table;
+    luau::Table& script = m_instance->table;
     if (script.valid())
     {
-        sol::protected_function TickFunction = script["Save"];
-        if (TickFunction.valid())
+        luau::Value saved = invoke_lifecycle(script, "Save", GetEntity(), file_path);
+        save_lua_table(node, script);
+        if (saved.is<luau::Table>())
         {
-            sol::protected_function_result Result = TickFunction(script, GetEntity());
-            if (!Result.valid())
-            {
-                sol::error Error = Result;
-                SP_LOG_ERROR("[LUA SCRIPT ERROR] - %s", Error.what())
-                save_lua_table(node, script);
-            }
-            else
-            {
-                save_lua_table(node, script);
-
-                sol::object ReturnValue = Result;
-                if (ReturnValue.is<sol::table>())
-                {
-                    save_lua_table(node, ReturnValue.as<sol::table>());
-                }
-            }
-        }
-        else
-        {
-            save_lua_table(node, script);
+            save_lua_table(node, saved.as<luau::Table>());
         }
     }
 }
@@ -362,84 +341,46 @@ void Script::Load(pugi::xml_node& node)
 
 void Script::LoadInternal(pugi::xml_node& node)
 {
-    file_path        = node.attribute("file_path").as_string("N/A");
+    file_path = node.attribute("file_path").as_string("N/A");
     LoadScriptFile(file_path);
 
-    sol::table& script = m_instance->table;
-    if (script.valid())
+    luau::Table& script = m_instance->table;
+    if (!script.valid())
     {
-        sol::table saved_data = scripting::get_state().create_table();
-        for (pugi::xml_attribute attr = node.first_attribute(); attr; attr = attr.next_attribute())
+        return;
+    }
+
+    luau::Table saved_data = luau::create_table(scripting::get_state());
+    for (pugi::xml_attribute attr = node.first_attribute(); attr; attr = attr.next_attribute())
+    {
+        const std::string key = attr.name();
+        if (key == "file_path")
         {
-            std::string attr_name = attr.name();
-            if (attr_name != "file_path")
-            {
-                saved_data[attr_name] = attr.value();
-            }
+            continue;
         }
 
-        for (auto& [key, value] : script)
+        // Script defaults supply the types. Extra fields from Save are passed to Load as strings.
+        const luau::Value value = script.get<luau::Value>(key);
+        if (value.is<double>())
         {
-            if (!key.is<std::string>())
-            {
-                continue;
-            }
-
-            std::string key_name = key.as<std::string>();
-            auto attr = node.attribute(key_name.c_str());
-            if (attr.empty())
-            {
-                continue;
-            }
-
-            if (value.get_type() == sol::type::number)
-            {
-                // whole numbers stay lua integers, anything with a fraction or exponent stays a double
-                const std::string text = attr.as_string();
-                if (text.find_first_of(".eEnN") != std::string::npos)
-                {
-                    script[key_name] = attr.as_double();
-                    saved_data[key_name] = attr.as_double();
-                }
-                else
-                {
-                    script[key_name] = attr.as_llong();
-                    saved_data[key_name] = attr.as_llong();
-                }
-            }
-            else if (value.is<bool>())
-            {
-                script[key_name] = attr.as_bool();
-                saved_data[key_name] = attr.as_bool();
-            }
-            else if (value.is<std::string>())
-            {
-                script[key_name] = attr.as_string();
-                saved_data[key_name] = attr.as_string();
-            }
+            script.set(key, attr.as_double());
+            saved_data.set(key, attr.as_double());
         }
-
-        // run the load-time builder hook now that the script file and its properties are in place
-        sol::protected_function InitializeFunction = script["Initialize"];
-        if (InitializeFunction.valid())
+        else if (value.is<bool>())
         {
-            sol::protected_function_result Result = InitializeFunction(script, GetEntity());
-            if (!Result.valid())
-            {
-                sol::error Error = Result;
-                SP_LOG_ERROR("[LUA SCRIPT ERROR] - %s", Error.what())
-            }
+            script.set(key, attr.as_bool());
+            saved_data.set(key, attr.as_bool());
         }
-
-        sol::protected_function TickFunction = script["Load"];
-        if (TickFunction.valid())
+        else
         {
-            sol::protected_function_result Result = TickFunction(script, GetEntity(), saved_data);
-            if (!Result.valid())
+            if (value.is<std::string>())
             {
-                sol::error Error = Result;
-                SP_LOG_ERROR("[LUA SCRIPT ERROR] - %s", Error.what())
+                script.set(key, attr.value());
             }
+            saved_data.set(key, attr.value());
         }
     }
+
+    invoke_lifecycle(script, "Initialize", GetEntity(), file_path);
+    invoke_lifecycle(script, "Load", GetEntity(), file_path, saved_data);
 }

@@ -30,7 +30,7 @@ void Renderer::Pass_Example(RHI_CommandList* cmd_list)
 | Locals, parameters, free functions | snake_case | `world_file_path`, `parse_request` |
 | Helper namespaces | snake_case | `world_systems`, `editor_history` |
 | Console variables | `cvar_` prefix; registered names are dotted lowercase | `cvar_bloom`, `"r.bloom"` |
-| Lua and world scripts | snake_case file names, `<world>_<part>.lua` | `liminal_space_stalker.lua` |
+| Luau and world scripts | snake_case file names, `<world>_<part>.lua` | `liminal_space_stalker.lua` |
 
 New code uses snake_case for anything that is not part of an existing PascalCase API.
 
@@ -47,7 +47,7 @@ Comments state constraints the code cannot show: why an order matters, which thr
 
 ## Architecture rules
 
-- No game-specific logic in engine systems. Game behavior is components, world systems and Lua.
-- The main thread owns the world, the renderer and the Lua state. Worker threads build data and hand it over (`World::EntityBatch`, `McpQueue`).
+- No game-specific logic in engine systems. Game behavior is components, world systems and Luau.
+- The main thread owns the world, the renderer and the Luau state. Worker threads build data and hand it over (`World::EntityBatch`, `McpQueue`).
 - Expose new tunables as console variables, and editable component fields as attributes so they get the inspector, undo and serialization for free.
 - Anything an agent might need to do in the editor should also be reachable through the [MCP bridge](mcp.md).

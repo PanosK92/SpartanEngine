@@ -1,6 +1,6 @@
 # Architecture
 
-Spartan is a single C++20 executable. Everything lives in `namespace spartan`, most subsystems are static classes with `Initialize`, `Tick` and `Shutdown`, and there is no C++ game layer: gameplay is components and [Lua](scripting.md).
+Spartan is a single C++20 executable. Everything lives in `namespace spartan`, most subsystems are static classes with `Initialize`, `Tick` and `Shutdown`, and there is no C++ game layer: gameplay is components and [Luau](scripting.md).
 
 ## Source layout
 
@@ -14,7 +14,7 @@ Engine directories and files use lowercase snake_case. Keep the original spellin
 | [`rhi`](../source/rhi) | Render hardware interface with `d3d12/`, `vulkan/`, `metal/` and `webgpu/` backends, shader compilation, texture streaming, upscalers |
 | [`physics`](../source/physics) | PhysX world, fixed-step scheduling, queries, contact reporting |
 | [`car`](../source/car) | Vehicle simulation, AI drivers, car audio, HUD, telemetry, car weather effects |
-| [`scripting`](../source/scripting) | Lua 5.4 state and all bindings (sol2) |
+| [`scripting`](../source/scripting) | Shared Luau state, [C++ bindings](../source/scripting/luau_bindings.h) and [visual script compiler](../source/scripting/visual/visual_compiler.cpp) |
 | [`resource`](../source/resource) | `ResourceCache`, project paths and model, image and font importers |
 | [`geometry`](../source/geometry) | `Mesh`, procedural geometry, tree generator, generated cache |
 | [`animation`](../source/animation) | Skeletons, clips, pose evaluation, IK and [animation file formats](../source/animation/io) |
@@ -59,7 +59,7 @@ On Windows, the [recorder panel](editor.md#video-recorder), keyboard shortcuts a
 2. `Log`, then `Settings::LoadPreInitSettings()` so persisted cvars apply before the GPU exists.
 3. Font and image importers, `Window` (SDL3), `Display`, `Timer`, `Input`, `ThreadPool`, `ResourceCache`, `Profiler`.
 4. On worker threads: `PhysicsWorld::Initialize()` and editor icon decoding. In parallel, on the main thread: `Renderer::Initialize()`.
-5. `World::Initialize()` (which creates the Lua state), `Settings::Initialize()`, `SmokeTest::Initialize()`.
+5. `World::Initialize()` (which creates the Luau state), `Settings::Initialize()`, `SmokeTest::Initialize()`.
 6. `McpServer::Initialize(args)` when `--mcp-control` is passed (never in packaged games).
 7. `Steam::Initialize()` unless `--no-steam` or headless.
 8. Join the worker tasks, apply GPU-based default cvars on first run, load default resources.
@@ -149,7 +149,7 @@ ThreadPool::ParallelLoop([&](uint32_t start, uint32_t end)
 
 `ParallelLoop` called from a worker runs inline, so nested parallelism is safe. `ThreadPool::Flush()` waits for all tasks. Entities created on a worker must be wrapped in a `World::EntityBatch` and published with `Commit()`; see [World](world.md#creating-entities-off-the-main-thread).
 
-The main thread owns the world, the renderer and the Lua state. Bridge commands are marshalled onto it by `McpQueue`.
+The main thread owns the world, the renderer and the Luau state. Bridge commands are marshalled onto it by `McpQueue`.
 
 ## Timing
 
@@ -167,7 +167,7 @@ SP_LOG_WARNING("...");
 SP_LOG_ERROR("...");
 ```
 
-Messages go to the editor console, and to `logs/log.txt` when `debug.log_to_file` is on. Lua `print` routes to `SP_LOG_INFO` with a `[Lua]` prefix.
+Messages go to the editor console, and to `logs/log.txt` when `debug.log_to_file` is on. Luau `print` routes to `SP_LOG_INFO` with a `[Lua]` prefix.
 
 ## Profiling
 

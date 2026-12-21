@@ -373,7 +373,7 @@ namespace spartan::project_health::detail
                     out.add(value, detail, Kind::optional);
                     out.add(value.substr(value.find_last_of('/') + 1), detail, Kind::fallback);
                 }
-                else if (value.find('/') != string::npos || value.ends_with(".lua") || value.ends_with(".prefab") || value.ends_with(".car"))
+                else if (value.find('/') != string::npos || FileSystem::IsEngineLuaFile(value) || value.ends_with(".prefab") || value.ends_with(".car"))
                     out.add(value, detail, Kind::optional);
             }
         }
@@ -433,7 +433,7 @@ namespace spartan::project_health::detail
                 const string_view line = trim(text.substr(0, end));
                 text.remove_prefix(end == string_view::npos ? text.size() : end + 1);
                 if (line.empty()) continue;
-                if (extension == ".lua")
+                if (extension == EXTENSION_LUA || extension == EXTENSION_LUAU)
                     lua_line(out, line, "line " + to_string(number), comment, constants);
                 else if (extension == ".obj" || extension == ".mtl")
                 {

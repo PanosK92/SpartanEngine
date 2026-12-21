@@ -30,7 +30,7 @@ Code that must run once per physics step (vehicles, buoyancy, kinematic bodies) 
 | `Mesh`, `MeshConvex` | Triangle mesh (static) or convex hull from the entity's `Render` mesh |
 | `Heightfield` | Terrain |
 | `Controller` | Kinematic character controller with grounding, crouch and jump |
-| `Custom` | A body provided by a factory; this is how vehicles are created (`BodyType.Vehicle` in Lua) |
+| `Custom` | A body provided by a factory; this is how vehicles are created (`BodyType.Vehicle` in Luau) |
 | `Cloth` | A deformable sheet made from the entity's `Render` mesh; see [Cloth](#cloth) |
 
 Settings include mass, friction, rolling friction, restitution, static or kinematic, center of mass and per-axis position and rotation locks. Forces and velocities are set through `ApplyForce`, `SetLinearVelocity` and `SetAngularVelocity`. Static colliders far from the camera can be streamed out (`distance_streaming`).
@@ -83,7 +83,7 @@ Changing the pin mode or direction rebuilds the cloth. `ReleaseCloth` drops the 
 
 **Rendering.** The deformed vertices are written into the mesh in place every frame. Meshlet bounds, the LOD bounding box and the entity's bounding box are recomputed from the particles, so culling follows the cloth wherever it moves. The ray tracing acceleration structure is refit rather than rebuilt. A cloth renders with any material; for see-through fabric that bends what is behind it, use a glass material (see [Rendering](rendering.md#materials)).
 
-From Lua, `Physics` has `Get/Set` pairs for `ClothStiffness`, `ClothBending`, `ClothDamping`, `ClothIterations`, `ClothWindEnabled`, `ClothPinDirection` and `ClothPinMode` (`ClothPinMode.Edge`, `OppositeEdges`, `Border`, `None`), plus `ReleaseCloth` and `ResetCloth`.
+From Luau, `Physics` has `Get/Set` pairs for `ClothStiffness`, `ClothBending`, `ClothDamping`, `ClothIterations`, `ClothWindEnabled`, `ClothPinDirection` and `ClothPinMode` (`ClothPinMode.Edge`, `OppositeEdges`, `Border`, `None`), plus `ReleaseCloth` and `ResetCloth`.
 
 ### Destruction
 
@@ -127,7 +127,7 @@ The [`Destructible`](../source/world/components/destructible.h) component turns 
 
 ### Queries and contacts
 
-- `PhysicsWorld::RaycastStatic`, `BoxCastStatic` and `SphereCast` for C++; `World.Raycast` for Lua.
+- `PhysicsWorld::RaycastStatic`, `BoxCastStatic` and `SphereCast` for C++; `World.Raycast` for Luau.
 - Contacts from the last step are available through `PhysicsWorld::GetFrameContacts()`. Vehicles install a contact observer for chassis impacts.
 - [`physics_collision_policy.cpp`](../source/physics/physics_collision_policy.cpp) defines which groups (characters, vehicles, pedestrians, ragdolls) collide and report contacts.
 - Large worlds rebase the PhysX origin around the camera ([`physics_scene_origin.h`](../source/physics/physics_scene_origin.h)).
@@ -205,9 +205,9 @@ A race meet is a drive-up entry point. Each course under the meet uses ordered a
 
 AI driving is [`AiDriver`](../source/car/ai_driver.cpp): racing line following, skill, overtaking and following.
 
-### Tuning from Lua
+### Tuning from Luau
 
-The `CarTuning` table and the vehicle methods on `Physics` expose parts, setup, service, wear and telemetry; see [Lua scripting](scripting.md#cartuning).
+The `CarTuning` table and the vehicle methods on `Physics` expose parts, setup, service, wear and telemetry; see [Luau scripting](scripting.md#cartuning).
 
 ### Tools
 
