@@ -256,8 +256,8 @@ namespace spartan
         for (pugi::xml_node child_node = prefab_node.child("Entity"); child_node; child_node = child_node.next_sibling("Entity"))
         {
             Entity* child = World::CreateEntity();
-            child->Load(child_node);
             child->SetParent(parent);
+            child->Load(child_node);
         }
 
         // overrides last, they target parts the code factory and the children above built

@@ -4011,7 +4011,7 @@ namespace spartan
                         return;
                     }
 
-                    // flatten the entity tree so every node can load in parallel
+                    // Flatten in parent-first order so component loads see the complete transform.
                     // parent_index is into this same vector, UINT32_MAX means root
                     struct FlatEntity
                     {
@@ -4045,7 +4045,6 @@ namespace spartan
                     // defer script lua execution, lua is single threaded and cannot run across the worker threads below
                     io.defer_scripts.store(true, memory_order_release);
 
-                    // create and load every entity without hierarchy, children are wired after
                     // keep this sequential on the load worker, component Initialize/Load is not safe
                     // across the pool (audio cache, water gpu buffers, renderer ocean state)
                     vector<Entity*> loaded_entities(entity_count, nullptr);
@@ -4055,6 +4054,12 @@ namespace spartan
                         {
                             Entity* entity = World::CreateEntity();
                             const Stopwatch entity_timer;
+                            const uint32_t parent_index = flat_entities[i].parent_index;
+                            if (parent_index != UINT32_MAX)
+                            {
+                                SP_ASSERT(parent_index < i && loaded_entities[parent_index]);
+                                entity->SetParent(loaded_entities[parent_index]);
+                            }
                             entity->Load(flat_entities[i].node, false);
                             if (entity_timer.GetElapsedTimeMs() > 100.0)
                             {
@@ -4062,21 +4067,6 @@ namespace spartan
                             }
                             loaded_entities[i] = entity;
                             world_progress.SetFraction(static_cast<float>(i + 1) / static_cast<float>(entity_count));
-                        }
-
-                        // wire parents in document order so each parent exists before its children attach
-                        for (uint32_t i = 0; i < entity_count; i++)
-                        {
-                            const uint32_t parent_index = flat_entities[i].parent_index;
-                            if (parent_index == UINT32_MAX)
-                            {
-                                continue;
-                            }
-
-                            SP_ASSERT(parent_index < loaded_entities.size());
-                            SP_ASSERT(loaded_entities[i] != nullptr);
-                            SP_ASSERT(loaded_entities[parent_index] != nullptr);
-                            loaded_entities[i]->SetParent(loaded_entities[parent_index]);
                         }
                     }
 

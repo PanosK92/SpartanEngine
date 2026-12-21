@@ -86,9 +86,6 @@ namespace spartan
         // create entity and load from xml
         Entity* entity = World::CreateEntity();
         pugi::xml_node entity_node = doc.child("Entity");
-        entity->Load(entity_node, true, &m_sculpt_snapshots);
-
-        // restore parent relationship
         if (m_parent_id != 0)
         {
             if (Entity* parent = World::GetEntityById(m_parent_id))
@@ -96,5 +93,6 @@ namespace spartan
                 entity->SetParent(parent);
             }
         }
+        entity->Load(entity_node, true, &m_sculpt_snapshots);
     }
 }

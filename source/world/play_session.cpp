@@ -212,7 +212,6 @@ namespace spartan
                     continue;
                 }
                 Entity* restored = World::CreateEntity();
-                restored->Load(node, true);
                 if (it->parent_id != 0)
                 {
                     if (Entity* parent = World::GetEntityById(it->parent_id))
@@ -220,6 +219,7 @@ namespace spartan
                         restored->SetParent(parent);
                     }
                 }
+                restored->Load(node, true);
             }
             World::ProcessPendingAdditions();
         }

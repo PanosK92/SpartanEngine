@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ======================
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -24,6 +25,88 @@ Commercial use requires written permission and negotiated payment terms.
 // oriented box and pad math shared by the terrain translation units
 namespace spartan::terrain_common
 {
+    // Use the same spatial lookup and seating rules for initial scatter and live road edits.
+    // The footprints are immutable and outlive every tile in a batch.
+    struct PlatformGrid
+    {
+        using Pad = Terrain::PlatformFootprint;
+        enum class Coverage { Clear, Ring, Blocked };
+        static constexpr uint32_t axis = 16;
+        math::Vector3 origin, scale;
+        bool has_pads = false;
+        std::array<std::vector<const Pad*>, axis * axis> pads;
+
+        uint32_t Cell(float x, float z) const
+        {
+            auto bin = [](float value) { return static_cast<uint32_t>(std::clamp(value, 0.0f, float(axis - 1))); };
+            return bin((z - origin.z) * scale.z) * axis + bin((x - origin.x) * scale.x);
+        }
+
+        void Build(const math::BoundingBox& box, const std::vector<Pad>& footprints)
+        {
+            const bool bounded = !box.IsInfinite() && box.GetMin().IsFinite() && box.GetMax().IsFinite();
+            origin = bounded ? box.GetMin() : math::Vector3::Zero;
+            scale = bounded ? math::Vector3(axis / std::max(1.0f, box.GetSize().x), 0.0f, axis / std::max(1.0f, box.GetSize().z)) : math::Vector3::Zero;
+            for (const Pad& pad : footprints)
+            {
+                if (bounded && (pad.max_x < box.GetMin().x || pad.min_x > box.GetMax().x ||
+                                pad.max_z < box.GetMin().z || pad.min_z > box.GetMax().z))
+                    continue;
+                has_pads = true;
+                const uint32_t first = Cell(pad.min_x, pad.min_z);
+                const uint32_t last = Cell(pad.max_x, pad.max_z);
+                for (uint32_t z = first / axis; z <= last / axis; ++z)
+                    for (uint32_t x = first % axis; x <= last % axis; ++x)
+                        pads[z * axis + x].push_back(&pad);
+            }
+        }
+
+        Coverage Query(const math::Vector3& position) const
+        {
+            if (!has_pads) return Coverage::Clear;
+            Coverage result = Coverage::Clear;
+            for (const Pad* pad : pads[Cell(position.x, position.z)])
+            {
+                if (position.x < pad->min_x || position.x > pad->max_x ||
+                    position.z < pad->min_z || position.z > pad->max_z)
+                    continue;
+                const float dx = position.x - pad->x;
+                const float dz = position.z - pad->z;
+                const float lx = fabsf(dx * pad->cos_yaw + dz * pad->sin_yaw);
+                const float lz = fabsf(-dx * pad->sin_yaw + dz * pad->cos_yaw);
+                if (lx <= pad->half_x && lz <= pad->half_z) return Coverage::Blocked;
+                if (lx <= pad->deform_hx && lz <= pad->deform_hz) result = Coverage::Ring;
+            }
+            return result;
+        }
+
+        bool KeepInstance(const Terrain& terrain, const math::Matrix& world, const math::Matrix& inverse,
+                          const math::Vector3& offset, const TerrainScatterLayer* surface, Instance& local) const
+        {
+            const math::Vector3 position = world * math::Vector3(local.position_x, local.position_y, local.position_z);
+            const float clearance = surface ? 0.56f * std::max(local.scale_x, local.scale_z) : 0.0f;
+            if (terrain.IsOnRoad(position.x, position.z, clearance)) return false;
+            const Coverage coverage = Query(position);
+            if (coverage == Coverage::Blocked) return false;
+            if (coverage == Coverage::Ring)
+            {
+                float height = position.y;
+                if (terrain.SampleHeight(position.x, position.z, height))
+                {
+                    const math::Vector3 p = inverse * math::Vector3(position.x, height, position.z);
+                    if (fabsf(p.y - local.position_y) > 1e-3f)
+                    {
+                        local.position_x = p.x;
+                        local.position_y = p.y;
+                        local.position_z = p.z;
+                    }
+                }
+            }
+            if (surface) terrain.SeatSurfaceProp(local, offset, *surface);
+            return true;
+        }
+    };
+
     // Begin the fill beyond the shelf. Ramp its gradient from level to the
     // authored slope over one metre, leaving roads without banks unchanged.
     inline float road_fill_distance(float over, float margin)

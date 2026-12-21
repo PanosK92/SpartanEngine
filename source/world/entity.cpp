@@ -609,8 +609,8 @@ namespace spartan
             if (override_name == "Entity")
             {
                 Entity* child = World::CreateEntity();
-                child->Load(override_child);
                 child->SetParent(target);
+                child->Load(override_child);
             }
             else
             {
@@ -682,6 +682,9 @@ namespace spartan
             // Load can also restore an existing entity, whose local matrix is
             // already clean. These deserialized fields bypass the normal setters.
             m_local_matrix_dirty = true;
+            // Components can bake world-space data synchronously in Load. In particular,
+            // terrain projects its building footprints through the inverse world matrix.
+            UpdateTransformSelf();
 
             // components and prefabs
             for (pugi::xml_node component_node = node.first_child(); component_node; component_node = component_node.next_sibling())
@@ -755,14 +758,14 @@ namespace spartan
             }
         }
 
-        // children, skipped when the world loader flattens the hierarchy for parallel load
+        // The world loader handles children separately in document order.
         if (load_children)
         {
             for (pugi::xml_node child_node = node.child("Entity"); child_node; child_node = child_node.next_sibling("Entity"))
             {
                 Entity* child = World::CreateEntity();
-                child->Load(child_node, true, sculpt_snapshots);
                 child->SetParent(this);
+                child->Load(child_node, true, sculpt_snapshots);
             }
         }
 

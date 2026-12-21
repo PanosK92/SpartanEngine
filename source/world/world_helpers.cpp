@@ -15,6 +15,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "components/render.h"
 #include "components/physics.h"
 #include "components/terrain.h"
+#include "components/terrain_common.h"
 #include "components/camera.h"
 #include "terrain/terrain_habitat.h"
 #include "../core/thread_pool.h"
@@ -673,46 +674,17 @@ namespace spartan
         // Clamping also keeps pads that extend beyond the edge of the tile.
         struct ScatterTile
         {
-            static constexpr uint32_t axis = 16;
-            using Pad = Terrain::PlatformFootprint;
             Matrix world, inverse;
             Vector3 offset;
-            Vector3 origin, scale;
-            bool has_pads = false;
-            array<vector<const Pad*>, axis * axis> pads;
+            terrain_common::PlatformGrid grid;
 
-            uint32_t Bin(float value) const
-            {
-                return static_cast<uint32_t>(clamp(value, 0.0f, float(axis - 1)));
-            }
-
-            uint32_t Cell(float x, float z) const
-            {
-                return Bin((z - origin.z) * scale.z) * axis + Bin((x - origin.x) * scale.x);
-            }
-
-            void Build(Entity* tile, const vector<Pad>& footprints)
+            void Build(Entity* tile, const vector<Terrain::PlatformFootprint>& footprints)
             {
                 world = tile->GetMatrix();
                 inverse = world.Inverted();
                 offset = tile->GetPositionLocal();
                 Render* render = tile->GetComponent<Render>();
-                const BoundingBox box = render ? render->GetBoundingBox() : BoundingBox();
-                const bool bounded = !box.IsInfinite() && box.GetMin().IsFinite() && box.GetMax().IsFinite();
-                origin = bounded ? box.GetMin() : Vector3::Zero;
-                scale = bounded ? Vector3(axis / max(1.0f, box.GetSize().x), 0.0f, axis / max(1.0f, box.GetSize().z)) : Vector3::Zero;
-                for (const Pad& pad : footprints)
-                {
-                    if (bounded && (pad.max_x < box.GetMin().x || pad.min_x > box.GetMax().x ||
-                                    pad.max_z < box.GetMin().z || pad.min_z > box.GetMax().z))
-                        continue;
-                    has_pads = true;
-                    const uint32_t first = Cell(pad.min_x, pad.min_z);
-                    const uint32_t last = Cell(pad.max_x, pad.max_z);
-                    for (uint32_t z = first / axis; z <= last / axis; ++z)
-                        for (uint32_t x = first % axis; x <= last % axis; ++x)
-                            pads[z * axis + x].push_back(&pad);
-                }
+                grid.Build(render ? render->GetBoundingBox() : BoundingBox(), footprints);
             }
         };
 
@@ -751,51 +723,9 @@ namespace spartan
                 part.scale_sum += static_cast<double>(local.scale_y);
                 if (!prefilter_terrain) continue;
 
-                const Vector3 position = tile->world * Vector3(local.position_x, local.position_y, local.position_z);
-                const float clearance = follow_surface ? 0.56f * max(local.scale_x, local.scale_z) : 0.0f;
-                bool blocked = prefilter_terrain->IsOnRoad(position.x, position.z, clearance);
-                if (!blocked && tile->has_pads)
-                {
-                    bool in_deform = false;
-                    for (const Terrain::PlatformFootprint* pad : tile->pads[tile->Cell(position.x, position.z)])
-                    {
-                        if (position.x < pad->min_x || position.x > pad->max_x ||
-                            position.z < pad->min_z || position.z > pad->max_z)
-                        {
-                            continue;
-                        }
-                        const float dx = position.x - pad->x;
-                        const float dz = position.z - pad->z;
-                        const float lx = dx * pad->cos_yaw + dz * pad->sin_yaw;
-                        const float lz = -dx * pad->sin_yaw + dz * pad->cos_yaw;
-                        if (fabsf(lx) <= pad->half_x && fabsf(lz) <= pad->half_z)
-                        {
-                            blocked = true;
-                            break;
-                        }
-                        if (fabsf(lx) <= pad->deform_hx && fabsf(lz) <= pad->deform_hz)
-                        {
-                            in_deform = true;
-                        }
-                    }
-                    if (!blocked && in_deform)
-                    {
-                        float height = position.y;
-                        if (prefilter_terrain->SampleHeight(position.x, position.z, height))
-                        {
-                            const Vector3 local_pos = tile->inverse * Vector3(position.x, height, position.z);
-                            if (fabsf(local_pos.y - local.position_y) > 1e-3f)
-                            {
-                                local.position_x = local_pos.x;
-                                local.position_y = local_pos.y;
-                                local.position_z = local_pos.z;
-                            }
-                        }
-                    }
-                }
-                if (blocked) continue;
-                if (follow_surface)
-                    prefilter_terrain->SeatSurfaceProp(local, tile->offset, layer);
+                if (!tile->grid.KeepInstance(*prefilter_terrain, tile->world, tile->inverse, tile->offset,
+                                             follow_surface ? &layer : nullptr, local))
+                    continue;
                 part.filtered.push_back(local);
             }
 

@@ -3740,7 +3740,6 @@ void Properties::ShowSpline(spartan::Spline* spline) const
         bool embankment_enabled           = spline->GetEmbankmentEnabled();
         float embankment_slope_degrees    = spline->GetEmbankmentSlopeDegrees();
         float embankment_max_height       = spline->GetEmbankmentMaxHeight();
-        bool carve_terrain                = spline->GetCarveTerrain();
         float carve_bed_drop              = spline->GetCarveBedDrop();
         float carve_fill_slope_degrees    = spline->GetCarveFillSlopeDegrees();
         float carve_cut_slope_degrees     = spline->GetCarveCutSlopeDegrees();
@@ -4087,34 +4086,38 @@ void Properties::ShowSpline(spartan::Spline* spline) const
                         spline->SetSmoothingLength(smoothing_length);
                     }
                 }
+            }
 
-                if (current_profile == spartan::SplineProfile::Road)
+            if (current_profile == spartan::SplineProfile::Road && (conform_to_terrain || !spline->IsAttached()))
+            {
+                bool carve_terrain = spline->GetCarveTerrain();
+                if (property_toggle("Carve Terrain", &carve_terrain, "grade the ground to meet the road, leave off for bridges"))
                 {
-                    if (property_toggle("Carve Terrain", &carve_terrain, "grade the ground to meet the road, moving or deleting the road puts it back"))
-                    {
-                        spline->SetCarveTerrain(carve_terrain);
-                    }
+                    spline->SetCarveTerrain(carve_terrain);
+                }
 
-                    if (carve_terrain)
+                if (carve_terrain)
+                {
+                    if (property_float("Bed Drop", &carve_bed_drop, 0.01f, 0.0f, 2.0f, "how far the graded bed sits below the road surface", "%.2f m"))
                     {
-                        if (property_float("Bed Drop", &carve_bed_drop, 0.01f, 0.0f, 2.0f, "how far the graded bed sits below the road surface", "%.2f m"))
-                        {
-                            spline->SetCarveBedDrop(carve_bed_drop);
-                        }
-                        if (property_float("Fill Slope", &carve_fill_slope_degrees, 0.5f, 5.0f, 85.0f, "angle of the embankment where the road stands above the ground", "%.1f deg"))
-                        {
-                            spline->SetCarveFillSlopeDegrees(carve_fill_slope_degrees);
-                        }
-                        if (property_float("Cut Slope", &carve_cut_slope_degrees, 0.5f, 5.0f, 85.0f, "angle of the cut face where the road sits below the ground", "%.1f deg"))
-                        {
-                            spline->SetCarveCutSlopeDegrees(carve_cut_slope_degrees);
-                        }
-                        if (property_float("Max Shoulder", &carve_max_shoulder, 1.0f, 0.0f, 300.0f, "how far the cut and fill faces may reach out from the road", "%.0f m"))
-                        {
-                            spline->SetCarveMaxShoulder(carve_max_shoulder);
-                        }
+                        spline->SetCarveBedDrop(carve_bed_drop);
                     }
+                    if (property_float("Fill Slope", &carve_fill_slope_degrees, 0.5f, 5.0f, 85.0f, "angle of the embankment where the road stands above the ground", "%.1f deg"))
+                    {
+                        spline->SetCarveFillSlopeDegrees(carve_fill_slope_degrees);
+                    }
+                    if (property_float("Cut Slope", &carve_cut_slope_degrees, 0.5f, 5.0f, 85.0f, "angle of the cut face where the road sits below the ground", "%.1f deg"))
+                    {
+                        spline->SetCarveCutSlopeDegrees(carve_cut_slope_degrees);
+                    }
+                    if (property_float("Max Shoulder", &carve_max_shoulder, 1.0f, 0.0f, 300.0f, "how far the cut and fill faces may reach out from the road", "%.0f m"))
+                    {
+                        spline->SetCarveMaxShoulder(carve_max_shoulder);
+                    }
+                }
 
+                if (conform_to_terrain)
+                {
                     if (property_toggle("Embankment", &embankment_enabled, "fill the gap between a raised deck and the ground with sloped banks"))
                     {
                         spline->SetEmbankmentEnabled(embankment_enabled);

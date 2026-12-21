@@ -184,8 +184,12 @@ namespace spartan
         void SetSmoothingLength(float meters)         { m_smoothing_length = meters; }
 
         // terrain carving, the ground is graded to meet the road instead of the road chasing the ground
-        bool GetCarveTerrain() const                  { return m_carve_terrain; }
-        void SetCarveTerrain(bool carve)              { m_carve_terrain = carve; }
+        bool GetCarveTerrain() const                  { return m_conform_to_terrain ? m_carve_terrain : m_carve_fixed_height; }
+        void SetCarveTerrain(bool carve)
+        {
+            if (m_conform_to_terrain) SetCarveConforming(carve);
+            else SetCarveFixedHeight(carve);
+        }
         float GetCarveBedDrop() const                 { return m_carve_bed_drop; }
         void SetCarveBedDrop(float meters)            { m_carve_bed_drop = meters; }
         float GetCarveFillMargin() const;
@@ -292,6 +296,9 @@ namespace spartan
 
         // keep the finished deck in world space so the terrain can grade itself to it
         void CacheCarveSamples(const std::vector<SplineFrame>& frames);
+        // Component copies preserve both choices even when only one is active.
+        void SetCarveConforming(bool carve)  { m_carve_terrain = carve; }
+        void SetCarveFixedHeight(bool carve) { m_carve_fixed_height = carve; }
 
         // whether the current profile forms a closed loop cross-section (e.g. tube)
         bool IsProfileClosed() const;
@@ -407,6 +414,9 @@ namespace spartan
 
         // terrain carving
         bool m_carve_terrain              = true;
+        // Older worlds saved carve_terrain even on bridges where it was ignored.
+        // Fixed decks must explicitly opt in to grading the ground beneath them.
+        bool m_carve_fixed_height         = false;
         float m_carve_bed_drop            = 0.15f;
         float m_carve_fill_slope_degrees  = 33.0f;
         float m_carve_cut_slope_degrees   = 45.0f;

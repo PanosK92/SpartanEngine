@@ -539,7 +539,8 @@ namespace spartan
         SP_REGISTER_ATTRIBUTE_VALUE_SET(m_embankment_enabled, SetEmbankmentEnabled, bool);
         SP_REGISTER_ATTRIBUTE_VALUE_SET(m_embankment_slope_degrees, SetEmbankmentSlopeDegrees, float);
         SP_REGISTER_ATTRIBUTE_VALUE_SET(m_embankment_max_height, SetEmbankmentMaxHeight, float);
-        SP_REGISTER_ATTRIBUTE_VALUE_SET(m_carve_terrain, SetCarveTerrain, bool);
+        SP_REGISTER_ATTRIBUTE_VALUE_SET(m_carve_terrain, SetCarveConforming, bool);
+        SP_REGISTER_ATTRIBUTE_VALUE_SET(m_carve_fixed_height, SetCarveFixedHeight, bool);
         SP_REGISTER_ATTRIBUTE_VALUE_SET(m_carve_bed_drop, SetCarveBedDrop, float);
         SP_REGISTER_ATTRIBUTE_VALUE_SET(m_carve_fill_slope_degrees, SetCarveFillSlopeDegrees, float);
         SP_REGISTER_ATTRIBUTE_VALUE_SET(m_carve_cut_slope_degrees, SetCarveCutSlopeDegrees, float);
@@ -613,10 +614,9 @@ namespace spartan
             bool has_input = IsAttached() ? (m_source_spline_entity != nullptr) : (GetControlPointCount() >= 2);
             if (m_mesh_enabled && has_input)
             {
-                // Terrain::CommitGpu regenerates conforming splines after its
-                // surface is installed. Avoid sampling and uploading them here
-                // as well; on an island this repeats hundreds of kilometres.
-                Terrain* terrain = m_conform_to_terrain ? Terrain::FindActive() : nullptr;
+                // Terrain::CommitGpu queues roads that use or grade the surface.
+                // Avoid sampling and uploading these twice during world load.
+                Terrain* terrain = (m_conform_to_terrain || CarvesTerrain()) ? Terrain::FindActive() : nullptr;
                 // Tick's missing-mesh path runs once the road queue has drained.
                 // Avoid uploading a temporary attachment along the ungraded controls.
                 const Spline* source = IsAttached() ? m_source_spline_entity->GetComponent<Spline>() : nullptr;
@@ -671,7 +671,7 @@ namespace spartan
         m_prev_embankment_enabled        = m_embankment_enabled;
         m_prev_embankment_slope_degrees  = m_embankment_slope_degrees;
         m_prev_embankment_max_height     = m_embankment_max_height;
-        m_prev_carve_terrain             = m_carve_terrain;
+        m_prev_carve_terrain             = CarvesTerrain();
         m_prev_carve_bed_drop            = m_carve_bed_drop;
         m_prev_carve_fill_slope_degrees  = m_carve_fill_slope_degrees;
         m_prev_carve_cut_slope_degrees   = m_carve_cut_slope_degrees;
@@ -827,7 +827,7 @@ namespace spartan
                 (m_embankment_enabled         == m_prev_embankment_enabled) &&
                 (m_embankment_slope_degrees   == m_prev_embankment_slope_degrees) &&
                 (m_embankment_max_height      == m_prev_embankment_max_height) &&
-                (m_carve_terrain              == m_prev_carve_terrain) &&
+                (CarvesTerrain()              == m_prev_carve_terrain) &&
                 (m_carve_bed_drop             == m_prev_carve_bed_drop) &&
                 (m_carve_fill_slope_degrees   == m_prev_carve_fill_slope_degrees) &&
                 (m_carve_cut_slope_degrees    == m_prev_carve_cut_slope_degrees) &&
@@ -858,7 +858,7 @@ namespace spartan
                 uint64_t source_hash           = ComputeSourceHash();
 
                 bool transform_dirty = false;
-                if (m_conform_to_terrain && world_transform_changed)
+                if (world_transform_changed && (m_conform_to_terrain || CarvesTerrain()))
                 {
                     transform_dirty =
                         m_entity_ptr->GetPosition() != m_prev_world_position ||
@@ -897,7 +897,7 @@ namespace spartan
                           || (m_embankment_enabled         != m_prev_embankment_enabled)
                           || (m_embankment_slope_degrees   != m_prev_embankment_slope_degrees)
                           || (m_embankment_max_height      != m_prev_embankment_max_height)
-                          || (m_carve_terrain              != m_prev_carve_terrain)
+                          || (CarvesTerrain()              != m_prev_carve_terrain)
                           || (m_carve_bed_drop             != m_prev_carve_bed_drop)
                           || (m_carve_fill_slope_degrees   != m_prev_carve_fill_slope_degrees)
                           || (m_carve_cut_slope_degrees    != m_prev_carve_cut_slope_degrees)
@@ -1125,6 +1125,7 @@ namespace spartan
 
         // terrain carving
         node.append_attribute("carve_terrain")             = m_carve_terrain;
+        if (m_carve_fixed_height) node.append_attribute("carve_fixed_height") = true;
         node.append_attribute("carve_bed_drop")            = m_carve_bed_drop;
         node.append_attribute("carve_fill_slope_degrees")  = m_carve_fill_slope_degrees;
         node.append_attribute("carve_cut_slope_degrees")   = m_carve_cut_slope_degrees;
@@ -1204,6 +1205,7 @@ namespace spartan
         m_embankment_max_height    = node.attribute("embankment_max_height").as_float(8.0f);
 
         m_carve_terrain             = node.attribute("carve_terrain").as_bool(true);
+        m_carve_fixed_height        = node.attribute("carve_fixed_height").as_bool(false);
         m_carve_bed_drop            = node.attribute("carve_bed_drop").as_float(0.15f);
         m_carve_fill_slope_degrees  = node.attribute("carve_fill_slope_degrees").as_float(33.0f);
         m_carve_cut_slope_degrees   = node.attribute("carve_cut_slope_degrees").as_float(45.0f);
@@ -1855,7 +1857,7 @@ namespace spartan
 
     void Spline::JunctionSolve::HashNetwork()
     {
-        network_hash.Add(uint32_t(7)); // terrain-fitted banks include the downhill cut
+        network_hash.Add(uint32_t(9)); // fixed junctions clip terminating fills to the through road
         cache_network = !roads.empty();
         for (const Road& road : roads)
         {
@@ -1868,6 +1870,7 @@ namespace spartan
             network_hash.Add(spline->m_sidewalk_enabled);
             network_hash.Add(spline->UsesEmbankment());
             network_hash.Add(spline->CarvesTerrain());
+            network_hash.Add(spline->m_conform_to_terrain);
             network_hash.Add(spline->m_grade_limit_enabled);
             network_hash.Add(road_surface::Enabled(spline->m_entity_ptr));
             network_hash.Add(spline->m_sidewalk_ranges);
@@ -2355,6 +2358,30 @@ namespace spartan
             }
             spline->FitEmbankments(road.frames);
             spline->CacheCarveSamples(road.frames);
+            if (!spline->m_conform_to_terrain)
+            {
+                // Fixed decks already overlap. At a T, the through road supports the
+                // junction. Limit the round end of the joining fill to that deck so
+                // a wide sidewalk cannot push soil through a quay or retaining wall.
+                auto& samples = spline->m_carve_samples;
+                if (samples.empty() || spline->m_closed_loop) continue;
+                for (const auto& [j, cut] : cuts)
+                {
+                    if (cut.lo != 0 && cut.hi + 1 != count) continue;
+                    for (const Cut& other : junctions[j].cuts)
+                    {
+                        const Road& through = roads[other.road];
+                        if (other.road == r || other.lo == 0 || other.hi + 1 == through.frames.size() ||
+                            !through.spline->CarvesTerrain()) continue;
+                        const float t = through.frames[(other.lo + other.hi) / 2].t;
+                        const float radius = 0.5f * lerp(through.spline->m_road_width, through.spline->m_road_width_end, t);
+                        const size_t end = cut.lo == 0 ? 0 : count - 1;
+                        for (size_t i = cut.lo; i <= cut.hi; ++i)
+                            samples[i].half_width = min(samples[i].half_width, radius + fabsf(road.distance[i] - road.distance[end]));
+                    }
+                }
+                continue;
+            }
             for (const auto& [j, cut] : cuts_by_road[r])
             {
                 // Cover the central polygon, not only the narrow incoming strips.
@@ -3019,10 +3046,8 @@ namespace spartan
 
     bool Spline::CarvesTerrain() const
     {
-        return m_carve_terrain
-            && m_mesh_enabled
-            && m_conform_to_terrain
-            && m_profile == SplineProfile::Road;
+        return m_mesh_enabled && m_profile == SplineProfile::Road
+            && GetCarveTerrain() && (m_conform_to_terrain || !IsAttached());
     }
 
     void Spline::CacheCarveSamples(const vector<SplineFrame>& frames)

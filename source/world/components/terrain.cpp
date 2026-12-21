@@ -1848,19 +1848,8 @@ namespace spartan
 
     float Terrain::GetEntityY() const
     {
-        // during load the world matrix can still be identity, local y is already authored
-        float terrain_y = 0.0f;
-        if (Entity* entity = GetEntity())
-        {
-            terrain_y = entity->GetPositionLocal().y;
-            const float world_y = entity->GetMatrix().GetTranslation().y;
-            if (world_y != 0.0f)
-            {
-                terrain_y = world_y;
-            }
-        }
-
-        return terrain_y;
+        const Entity* entity = GetEntity();
+        return entity ? entity->GetMatrix().GetTranslation().y : 0.0f;
     }
 
     float Terrain::ResolveSeaLevelWorld() const
@@ -2769,9 +2758,11 @@ namespace spartan
 
                 if (Spline* spline = entity->GetComponent<Spline>())
                 {
-                    if (spline->GetConformToTerrain())
+                    // A new heightfield also needs the fixed roads' cut and fill.
+                    const bool conform = spline->GetConformToTerrain();
+                    if (conform || spline->CarvesTerrain())
                     {
-                        spline->QueueRoadRegeneration(road_surface_hash.value);
+                        spline->QueueRoadRegeneration(conform ? road_surface_hash.value : 0);
                         ++queued;
                     }
                 }
@@ -5458,31 +5449,9 @@ namespace spartan
             return;
         }
 
-        auto on_road = [&](float world_x, float world_z) { return IsOnRoad(world_x, world_z); };
-
-        // Cache footprint rotations once, rather than evaluating sin/cos for
-        // every instance against every pad in the world.
-        struct Footprint { float x, z, half_x, half_z, c, s; };
-        vector<Footprint> footprints;
-        auto add_footprint = [&](const TerrainPlatform& pad)
-        {
-            footprints.push_back({pad.center_x, pad.center_z, pad.half_x, pad.half_z, cosf(pad.yaw), sinf(pad.yaw)});
-        };
-        if (m_live_pad_active) add_footprint(m_live_pad);
-        for (const TerrainPlatform& pad : m_platforms) add_footprint(pad);
-        auto on_pad = [&](float world_x, float world_z) -> bool
-        {
-            for (const Footprint& pad : footprints)
-            {
-                const float dx = world_x - pad.x, dz = world_z - pad.z;
-                const float lx = dx * pad.c + dz * pad.s;
-                const float lz = -dx * pad.s + dz * pad.c;
-                const float ox = max(fabsf(lx) - pad.half_x, 0.0f);
-                const float oz = max(fabsf(lz) - pad.half_z, 0.0f);
-                if (sqrtf(ox * ox + oz * oz) <= 0.0f) return true;
-            }
-            return false;
-        };
+        if (m_prop_instance_seed.empty() && m_prop_entity_seed.empty()) return;
+        const vector<PlatformFootprint> footprints = GetPlatformFootprints();
+        deque<PlatformGrid> grids;
 
         float local_min_x = min_x;
         float local_min_z = min_z;
@@ -5539,10 +5508,11 @@ namespace spartan
             Matrix world;
             shared_ptr<const vector<Instance>> seed;
             const TerrainScatterLayer* surface;
+            const PlatformGrid* grid;
             vector<Instance> kept;
         };
         vector<PropFilter> filters;
-        function<void(Entity*, bool)> visit = [&](Entity* entity, bool inside_prop)
+        function<void(Entity*, bool, const PlatformGrid&)> visit = [&](Entity* entity, bool inside_prop, const PlatformGrid& grid)
         {
             if (!entity)
             {
@@ -5558,20 +5528,22 @@ namespace spartan
                     auto seed = m_prop_instance_seed.find(id);
                     if (seed != m_prop_instance_seed.end())
                     {
-                        filters.push_back({render, entity->GetMatrix(), seed->second, SurfacePropLayer(entity), {}});
+                        filters.push_back({render, entity->GetMatrix(), seed->second, SurfacePropLayer(entity), &grid, {}});
                     }
                     else if (entity->GetChildrenCount() == 0)
                     {
                         auto active = m_prop_entity_seed.find(id);
-                        const bool blocked = on_road(entity->GetPosition().x, entity->GetPosition().z) ||
-                                             on_pad(entity->GetPosition().x, entity->GetPosition().z);
-                        if (blocked)
+                        Vector3 position = entity->GetPosition();
+                        const auto coverage = grid.Query(position);
+                        if (coverage == PlatformGrid::Coverage::Blocked || IsOnRoad(position.x, position.z))
                         {
                             entity->SetActive(false);
                         }
-                        else if (active != m_prop_entity_seed.end())
+                        else
                         {
-                            entity->SetActive(active->second);
+                            if (active != m_prop_entity_seed.end()) entity->SetActive(active->second);
+                            if (coverage == PlatformGrid::Coverage::Ring && SampleHeight(position.x, position.z, position.y))
+                                entity->SetPosition(position);
                         }
                     }
                 }
@@ -5580,7 +5552,7 @@ namespace spartan
             const uint32_t child_count = entity->GetChildrenCount();
             for (uint32_t i = 0; i < child_count; i++)
             {
-                visit(entity->GetChildByIndex(i), prop);
+                visit(entity->GetChildByIndex(i), prop, grid);
             }
         };
 
@@ -5592,7 +5564,11 @@ namespace spartan
                 continue;
             }
 
-            visit(child, false);
+            if (child->GetChildrenCount() == 0) continue;
+            Render* render = child->GetComponent<Render>();
+            PlatformGrid& grid = grids.emplace_back();
+            grid.Build(render ? render->GetBoundingBox() : BoundingBox(), footprints);
+            visit(child, false, grid);
         }
 
         // Scene lookup and publication stay on the main thread. Workers only
@@ -5605,15 +5581,12 @@ namespace spartan
             {
                 PropFilter& filter = filters[i];
                 const Vector3 offset = (filter.world * terrain_inverse).GetTranslation();
+                const Matrix inverse = filter.world.Inverted();
                 filter.kept.reserve(filter.seed->size());
-                for (const Instance& local : *filter.seed)
+                for (Instance local : *filter.seed)
                 {
-                    const Vector3 position = filter.world * Vector3(local.position_x, local.position_y, local.position_z);
-                    const float clearance = filter.surface ? 0.56f * max(local.scale_x, local.scale_z) : 0.0f;
-                    if (IsOnRoad(position.x, position.z, clearance) || on_pad(position.x, position.z))
-                        continue;
-                    filter.kept.push_back(local);
-                    if (filter.surface) SeatSurfaceProp(filter.kept.back(), offset, *filter.surface);
+                    if (filter.grid->KeepInstance(*this, filter.world, inverse, offset, filter.surface, local))
+                        filter.kept.push_back(local);
                 }
             }
         }, static_cast<uint32_t>(filters.size()));
@@ -5626,36 +5599,6 @@ namespace spartan
                 filter.render->SetInstances(filter.kept);
         }
         SP_LOG_INFO("Vegetation road filtering: %.2f ms, publish %.2f ms", filter_ms, filter_timer.GetElapsedTimeMs() - filter_ms);
-
-        // the seed holds the props at their original ground, a pad ring lowered or raised that ground
-        // and snapped them to it, the rewrite above put the seed back so snap the rings again
-        const float cell = max(max(mapping.scale_x, mapping.scale_z), 1.0f);
-        for (const TerrainPlatform& pad : m_platforms)
-        {
-            float deform_hx = 0.0f;
-            float deform_hz = 0.0f;
-            pad_deform_extents(pad, cell, deform_hx, deform_hz);
-
-            float pad_min_x = 0.0f;
-            float pad_min_z = 0.0f;
-            float pad_max_x = 0.0f;
-            float pad_max_z = 0.0f;
-            obb_write_aabb(pad.center_x, pad.center_z, deform_hx, deform_hz, pad.yaw, pad_min_x, pad_min_z, pad_max_x, pad_max_z);
-            if (pad_max_x < min_x || pad_min_x > max_x || pad_max_z < min_z || pad_min_z > max_z)
-            {
-                continue;
-            }
-
-            SnapPropsToSurface(
-                pad.center_x,
-                pad.center_z,
-                deform_hx,
-                deform_hz,
-                pad.half_x,
-                pad.half_z,
-                pad.yaw
-            );
-        }
     }
 
     void Terrain::RebuildMeshData(bool update_placement)
