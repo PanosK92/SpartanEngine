@@ -3887,7 +3887,7 @@ namespace spartan
                 for (const char* name : { "r.atmosphere.mist_density", "r.atmosphere.mist_height",
                                          "r.atmosphere.ground_mist", "r.atmosphere.mist_variation",
                                          "r.atmosphere.cloud_motion",
-                                         "r.grade.exposure", "r.grade.warmth", "r.grade.tint", "r.grade.contrast",
+                                         "r.grade.exposure", "r.grade.local_exposure", "r.grade.warmth", "r.grade.tint", "r.grade.contrast",
                                          "r.grade.highlights", "r.grade.saturation", "r.grass_dryness" })
                 {
                     if (ConsoleVariable* cvar = ConsoleRegistry::Get().Find(name))

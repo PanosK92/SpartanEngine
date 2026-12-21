@@ -1473,8 +1473,12 @@ namespace spartan
 
         if (!at(view_targets(), Renderer_RenderTarget::auto_exposure))
         {
-            at(view_targets(), Renderer_RenderTarget::auto_exposure)          = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 1, 1, 1, 1, RHI_Format::R32_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit, "auto_exposure_1");
-            at(view_targets(), Renderer_RenderTarget::auto_exposure_previous) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 1, 1, 1, 1, RHI_Format::R32_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit, "auto_exposure_2");
+            // Applied multiplier, long-term reference and adapted log luminance. Lighting reads only texel zero.
+            at(view_targets(), Renderer_RenderTarget::auto_exposure)          = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 3, 1, 1, 1, RHI_Format::R32_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit, "auto_exposure_1");
+            at(view_targets(), Renderer_RenderTarget::auto_exposure_previous) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 3, 1, 1, 1, RHI_Format::R32_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit, "auto_exposure_2");
+            at(view_targets(), Renderer_RenderTarget::local_exposure) = make_shared<RHI_Texture>(
+                RHI_Texture_Type::Type3D, exposure_grid::width, exposure_grid::height, exposure_grid::slices, 1,
+                RHI_Format::R16_Float, RHI_Texture_Uav | RHI_Texture_Srv, "local_exposure");
             at(view_targets(), Renderer_RenderTarget::dof_focus)              = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 1, 1, 1, 1, RHI_Format::R32_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit, "dof_focus_1");
             at(view_targets(), Renderer_RenderTarget::dof_focus_previous)     = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 1, 1, 1, 1, RHI_Format::R32_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit, "dof_focus_2");
         }
@@ -1746,6 +1750,7 @@ namespace spartan
             { Renderer_Shader::dithering_c,                           RHI_Shader_Type::Compute, "dithering.hlsl"                                                             },
             { Renderer_Shader::reflections_apply_c,                   RHI_Shader_Type::Compute, "reflections_apply.hlsl"                                                     },
             { Renderer_Shader::auto_exposure_c,                       RHI_Shader_Type::Compute, "auto_exposure.hlsl"                                                         },
+            { Renderer_Shader::local_exposure_c,                      RHI_Shader_Type::Compute, "local_exposure.hlsl"                                                        },
             { Renderer_Shader::preview_studio_c,                      RHI_Shader_Type::Compute, "preview_studio.hlsl"                                                        },
 
             // ray tracing, only compiled when supported

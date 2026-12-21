@@ -87,7 +87,7 @@ All shaders are HLSL in [`data/shaders`](../data/shaders):
 | Ray tracing | `rt_gi_*.hlsl`, `common_radiance_cache.hlsl`, `reflections_*.hlsl`, `ray_traced_shadows.hlsl`, `restir_*.hlsl`, `path_tracing.hlsl`, `nrd/` |
 | Atmosphere | `sky/`, `fog*.hlsl`, `particles*.hlsl` |
 | Ocean | `ocean/` |
-| Post | `taau.hlsl`, `bloom.hlsl`, `auto_exposure.hlsl`, `output.hlsl`, `amd_fidelity_fx/` |
+| Post | `taau.hlsl`, `bloom.hlsl`, `auto_exposure.hlsl`, `local_exposure.hlsl`, `output.hlsl`, `amd_fidelity_fx/` |
 
 Shaders compile asynchronously at start-up; compiled results are cached in `cache/`. They hot reload: edit a file (in the editor's **Shader Editor**, or externally followed by the MCP `shader_reload` command) and the new version is swapped in at the start of the next frame. ReSTIR shaders reload as a group and reset their history.
 
@@ -187,7 +187,11 @@ Lighting, emissive materials, reflections and bloom use linear Rec.709 RGB. Spar
 
 ## Camera
 
-The [manual camera](../source/world/components/camera.cpp) uses `EV100 = log2(f_number² / shutter_seconds × 100 / ISO)`. The [automatic meter](../data/shaders/auto_exposure.hlsl) selects the centre-weighted 50th–90th percentile band, downweights sky and uses its geometric mean luminance L in nits. Its reflected-light calibration is `EV100 = log2(L × 100 / 12.5)`. Both use [the same saturation exposure](../data/shaders/shared_lighting.h), `1 / (1.2 × 2^EV100)`. A uniform 128-nit field meters at EV100 10, equivalent to f/4, 1/64 s, ISO 100. Automatic mode limits the meter to 20,000 nits and the maximum multiplier to 0.30 before compensation. Adding one stop doubles the target multiplier. Adaptation interpolates in stops.
+The [manual camera](../source/world/components/camera.cpp) uses `EV100 = log2(f_number² / shutter_seconds × 100 / ISO)`. The [automatic meter](../data/shaders/auto_exposure.hlsl) samples the pre-bloom scene on a fixed 128 × 72 grid. It favours the centre, downweights sky when depth is available and averages log luminance between the 40th and 90th percentiles. In daylight the fog pass supplies a reference from sunlight, clouds and sky. Ray-traced sky visibility near the camera helps distinguish shelter from open ground. This keeps a camera turn from shifting exposure as much as moving into sunlight. With no probe, the meter uses the image alone.
+
+Adaptation tracks the environmental reference and allows up to one stop of fast adjustment around it. Set the camera's **Adaptation** to zero for an instant response. The adapted luminance L in nits gives `EV100 = log2(L × 100 / 12.5)`. Both camera modes use [the same saturation exposure](../data/shaders/shared_lighting.h), `1 / (1.2 × 2^EV100)`. Automatic mode limits the meter to 20,000 nits and the maximum multiplier to 0.30 before compensation. Adding one stop doubles the multiplier.
+
+**Render Options → Colour grading → Local exposure** (`r.grade.local_exposure`, default 0.8) controls [edge-aware highlight and shadow recovery](../data/shaders/local_exposure.hlsl) on automatic cameras. Each eye builds a 32 × 18 × 16 bilateral grid from the scene before bloom. The output pass samples it once per pixel to compress broad lighting differences while retaining fine contrast. Set the slider to zero to skip the grid and use global exposure alone. Manual cameras bypass both automatic adjustments.
 
 The output pass applies camera exposure and the scene grade once. For the default [GT7 ICtCp operator](https://blog.selfshadow.com/publications/s2025-shading-course/pdi/supplemental/gt7_tone_mapping.cpp), relative white maps to 2.5 linear Rec.2020 framebuffer units (250 nits at 100 nits per unit). Highlights can exceed this input reference white.
 

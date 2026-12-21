@@ -3273,17 +3273,7 @@ void Properties::ShowCamera(Camera* camera) const
             if (automatic)
             {
                 property_slider("Compensation", &exposure_compensation, -5.0f, 5.0f, "%+.1f EV", "brighter or darker than the meter wants, one ev doubles or halves the light", ImGuiSliderFlags_AlwaysClamp);
-                // the shader eases exposure in ev space at 6x speed toward brighter scenes and 2x toward darker ones, 90% settles after ln(10) time constants
-                char adaptation_format[96];
-                if (adaptation_speed <= 0.0f)
-                {
-                    snprintf(adaptation_format, sizeof(adaptation_format), "%%.1f  \xC2\xB7  instant");
-                }
-                else
-                {
-                    snprintf(adaptation_format, sizeof(adaptation_format), "%%.1f  \xC2\xB7  %.1f s to brighten, %.1f s to darken", 2.3026f / (adaptation_speed * 6.0f), 2.3026f / (adaptation_speed * 2.0f));
-                }
-                property_slider("Adaptation", &adaptation_speed, 0.0f, 10.0f, adaptation_format, "How quickly the eye adjusts when the scene gets brighter or darker. The times are how long it takes to get 90% of the way there, 0 is instant.", ImGuiSliderFlags_AlwaysClamp);
+                property_slider("Adaptation", &adaptation_speed, 0.0f, 10.0f, adaptation_speed <= 0.0f ? "Instant" : "%.1f", "Speed of eye adaptation to changes in light. Higher values settle faster. Zero is instant.", ImGuiSliderFlags_AlwaysClamp);
             }
 
             static vector<string> camera_presets = { "Custom", "Daylight", "Overcast", "Golden hour", "Interior", "Night", "Cinematic" };

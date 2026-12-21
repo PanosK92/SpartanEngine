@@ -446,6 +446,31 @@ float3 linear_rec709_to_hdr10(float3 color)
     return linear_rec2020_to_hdr10(gt7_to_rec2020(color));
 }
 
+// Slice the bilateral grid at the pixel's own luminance. Compress the broad
+// lighting difference, leaving the detail residual and RGB ratios intact.
+float local_exposure_scale(float3 nits, float2 uv)
+{
+    float strength = pass_float(pass_output::local_exposure);
+    if (strength <= 0.0f)
+        return 1.0f;
+
+    float ev = log2(max(luminance(nits), exp2(exposure_grid::min_ev)));
+    float slice = (ev - exposure_grid::min_ev) / exposure_grid::step_ev;
+    float3 uvw = float3(uv, (slice + 0.5f) / exposure_grid::slices);
+    float filtered = tex3d.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), uvw, 0).r;
+    float center = tex_effective_exposure.Load(int3(2, 0, 0)).r;
+    if (!isfinite(center))
+        return 1.0f;
+    float base = filtered - center;
+    float excess = max(abs(base) - 1.0f, 0.0f);
+    float knee = excess * excess / (excess + 0.75f);
+    float highlights = -min(0.85f * knee, 4.0f);
+    float shadows = min(0.62f * knee, 2.5f);
+    // Fade recovery out at night, when the camera already limits its gain.
+    strength *= smoothstep(-1.5f, 2.0f, center);
+    return exp2(strength * (base > 0.0f ? highlights : shadows));
+}
+
 // Grade the exposed scene once, before the HDR and SDR display transforms.
 // Both adjustments scale luminance, keeping the hue of bright paint and lights.
 float3 grade_scene(float3 color)
@@ -485,7 +510,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     color.rgb = radiometric_to_photometric(color.rgb);
 
     // apply the camera exposure once before tone mapping
-    color.rgb = grade_scene(color.rgb * get_effective_exposure());
+    float2 uv = (thread_id.xy + 0.5f) / float2(size);
+    color.rgb = grade_scene(color.rgb * (get_effective_exposure() * local_exposure_scale(color.rgb, uv)));
     
     // check hdr state, 1 = hdr10 pq, 2 = scrgb linear (1.0 = 80 nits)
     bool is_hdr    = buffer_frame.hdr_enabled != 0.0f && !force_sdr;

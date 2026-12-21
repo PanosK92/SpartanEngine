@@ -463,6 +463,7 @@ namespace spartan
         icon_p,
         dithering_c,
         auto_exposure_c,
+        local_exposure_c,
         preview_studio_c,
         // shared ray tracing stages
         ray_miss_r,
@@ -697,6 +698,7 @@ namespace spartan
         shadow_atlas,
         auto_exposure,
         auto_exposure_previous,
+        local_exposure,
         // cinematic dof focus pull history, 1x1 meters
         dof_focus,
         dof_focus_previous,
