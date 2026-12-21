@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES =========
 #define CACHE_MESH_TREE_WIND
+#define RASTER_INTERIORS
 #include "common_meshlet.hlsl"
 //====================
 

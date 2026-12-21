@@ -13,7 +13,31 @@ Commercial use requires written permission and negotiated payment terms.
 #include "common_rain.hlsl"
 #include "common_car_dirt.hlsl"
 #include "grass_patch.hlsl"
+#include "common_interior.hlsl"
 //=================================
+
+#if defined(INDIRECT_DRAW) && !defined(GRASS_SPECIALIZED) && !defined(IMPOSTOR_SPECIALIZED) && !defined(ALPHA_SPECIALIZED) && !defined(MATERIAL_BIN_TERRAIN) && !defined(MATERIAL_BIN_ROAD)
+#define RESOLVE_INTERIORS
+#ifdef VISIBILITY_RESOLVE
+static float4 vis_pane;
+static float2 vis_pane_uv;
+static float vis_pane_scale;
+#else
+// For either axis with endpoints a,b the interpolated second moment is
+// q = (a+b)*x - a*b. Its slope gives the centre, its variance the span.
+float4 raster_pane(float2 xy, float2 q, float2 uv, out float2 uv_center)
+{
+    float2 dx = ddx(xy);
+    float2 dy = ddy(xy);
+    float2 center = 0.5f * (dx * ddx(q) + dy * ddy(q)) / max(dx * dx + dy * dy, 1e-12f);
+    float2 offset = xy - center;
+    float det = dx.x * dy.y - dx.y * dy.x;
+    float2 shift = (offset.x * float2(dy.y, -dx.y) + offset.y * float2(-dy.x, dx.x)) / (abs(det) > 1e-12f ? det : 1.0f);
+    uv_center = uv - ddx(uv) * shift.x - ddy(uv) * shift.y;
+    return float4(offset, 2.0f * sqrt(max(0.0f, q - xy * xy + offset * offset)));
+}
+#endif
+#endif
 
 struct gbuffer
 {
@@ -1057,6 +1081,10 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     float face_normal_length_sq = dot(face_normal, face_normal);
     face_normal = face_normal_length_sq > 0.0f ? face_normal * rsqrt(face_normal_length_sq) : normalize(vertex.normal);
     face_normal *= dot(face_normal, camera_to_pixel) > 0.0f ? -1.0f : 1.0f;
+#ifdef RESOLVE_INTERIORS
+    float2 pane_uv;
+    float4 pane = raster_pane(vertex.ocean_world_xz, float2(vertex.uv_misc.z, vertex.width_percent), vertex.uv_misc.xy, pane_uv);
+#endif
 #endif
 
     const bool meadow_scan = (surface.is_grass_blade() || surface.is_flower()) &&
@@ -2411,6 +2439,30 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             occlusion    *= lerp(1.0f, 0.7f, saturate(depth / 0.2f)) * lerp(1.0f, 0.85f, wall) * (1.0f - tread * 0.15f);
         }
     }
+
+#ifdef RESOLVE_INTERIORS
+    [branch]
+    if (material.texture_indices[interior_atlas] != 0u && distance < 95.0f && abs(vertex.normal.y) < 0.01f)
+    {
+        float3 pane_normal = dot(vertex.normal, camera_to_pixel) > 0.0f ? -vertex.normal : vertex.normal;
+#ifdef VISIBILITY_RESOLVE
+        float4 pane = vis_pane;
+        float2 pane_uv = vis_pane_uv;
+        float pane_scale = vis_pane_scale;
+#else
+        float pane_scale = length(_draw.transform[1].xyz);
+        if (_draw.instance_offset != 0u)
+            pane_scale *= abs(geometry_instances[_draw.instance_offset + (uint)round(vertex.uv_misc.w)].scale_y);
+        if (dot(packed.normal, pane_normal) < 0.0f)
+            pane.x = -pane.x;
+#endif
+        float3 radiance = 0.0f;
+        interior_shade(material.texture_indices[interior_atlas], material.texture_indices[interior_mask],
+            pane_uv, pane, pane_scale, position_world, pane_normal, camera_to_pixel / max(distance, 1e-4f),
+            max(length(dpdx_world), length(dpdy_world)), distance, albedo.rgb, radiance);
+        emission += radiance / photometric_to_radiometric(lighting_emissive_nits_texture);
+    }
+#endif
 
     float decal_coverage = apply_decals(vertex.decal_range, position_world, normalize(vertex.normal), camera_to_pixel / max(distance, 1e-4f), dpdx_world, dpdy_world,
         albedo.rgb, normal, roughness, metalness, occlusion, emission);

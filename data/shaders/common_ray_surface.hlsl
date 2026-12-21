@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "common_decals.hlsl"
 #include "common_puddles.hlsl"
 #include "common_ray_hit.hlsl"
+#include "common_interior.hlsl"
 #include "common_radiance_cache.hlsl"
 #include "rt_visibility.hlsl"
 #include "sky/cloud_shadow.hlsl"
@@ -245,6 +246,16 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
     else if (mat.has_emissive_color())
     {
         emission = mat.emissive_color.rgb * photometric_to_radiometric(lighting_emissive_nits_texture);
+    }
+
+    [branch]
+    if (mat.texture_indices[interior_atlas] != 0u && abs(geometric.y) < 0.01f && ray_t < 95.0f)
+    {
+        float3 right = float3(-geometric.z, 0, geometric.x);
+        float4 pane = interior_pane(right, edge1_world, edge2_world, bary.yz);
+        float2 uv_center = interior_uv_center(uv0, uv1, uv2) * geo.uv_tiling + geo.uv_offset;
+        interior_shade(mat.texture_indices[interior_atlas], mat.texture_indices[interior_mask],
+            uv_center, pane, length(obj_to_world[1]), hit_pos, geometric, ray.Direction, footprint / cosine, ray_t, albedo, emission);
     }
 
     // At a secondary hit the aggregate averages out. Match the dry deck

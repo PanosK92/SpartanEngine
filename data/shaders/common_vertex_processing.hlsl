@@ -1886,6 +1886,21 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
     // kilometre-scale world translation. This keeps small ripples stable.
     vertex.ocean_world_xz = surface.is_pool() ? mul(position_local.xyz, (float3x3)transform).xz : position.xz;
 
+#ifdef RASTER_INTERIORS
+    // The raster fallback has no triangle corners in the pixel shader.
+    // Reuse the water and vegetation varyings for the first two moments of
+    // each facade coordinate. Keep the coordinates near the mesh centre.
+    if (material.texture_indices[material_texture_index_emission + 1] != 0u)
+    {
+        float3 offset = input.position - (_draw.geometry_bounds_min + _draw.geometry_bounds_extent * 0.5f);
+        float3 local = mul(offset, (float3x3)transform);
+        float2 xy = float2(dot(local, float3(-vertex.normal.z, 0, vertex.normal.x)), local.y);
+        vertex.ocean_world_xz = xy;
+        vertex.uv_misc.z = xy.x * xy.x;
+        vertex.width_percent = xy.y * xy.y;
+    }
+#endif
+
     if (surface.is_flower() && (_draw.flags & draw_flag_impostor) == 0u)
     {
         // Keep the calyx, petals and pollen disc together at the tip. Form

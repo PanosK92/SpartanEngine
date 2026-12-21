@@ -413,6 +413,19 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
     float3 interp_n    = v0.normal + dn10 * bd.lambda.y + dn20 * bd.lambda.z;
     float3 face_normal = tri_len_sq > 0.0f ? tri_face_n * rsqrt(tri_len_sq) : normalize(interp_n);
 
+#ifdef RESOLVE_INTERIORS
+    vis_pane = 0.0f;
+    vis_pane_uv = 0.0f;
+    vis_pane_scale = 1.0f;
+    if (material.texture_indices[interior_atlas] != 0u && abs(face_normal.y) < 0.01f)
+    {
+        float3 n = dot(face_normal, v0.rel) > 0.0f ? -face_normal : face_normal;
+        vis_pane = interior_pane(float3(-n.z, 0, n.x), e10_rel, e20_rel, bd.lambda.yz);
+        vis_pane_uv = interior_uv_center(v0.uv_h.xy, v1.uv_h.xy, v2.uv_h.xy);
+        vis_pane_scale = length(xform[1].xyz);
+    }
+#endif
+
     float3 pos_rel_prev = v0.rel_prev + (v1.rel_prev - v0.rel_prev) * bd.lambda.y + (v2.rel_prev - v0.rel_prev) * bd.lambda.z;
 
     gbuffer_vertex vertex;

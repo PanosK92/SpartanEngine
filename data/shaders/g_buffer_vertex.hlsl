@@ -5,6 +5,9 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+#ifdef INDIRECT_DRAW
+#define RASTER_INTERIORS
+#endif
 #include "common_vertex_processing.hlsl"
 
 #ifdef INDIRECT_DRAW
