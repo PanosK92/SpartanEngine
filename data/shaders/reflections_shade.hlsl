@@ -213,9 +213,13 @@ void reflections_feed_cache(float3 position, float3 normal, uint2 pixel, inout u
     else
         incoming = tex4.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(bounce), mip_count * 0.5f).rgb;
     bool emissive = far_end.hit && any(far_end.emission > 1e-4f);
+    // Reflection and probe rays update the same cell. Preserve the same
+    // diffuse daylight range while limiting specular and sky outliers.
+    float bounce_sun_luma = far_end.hit
+        ? luminance(far_end.albedo * (1.0f - far_end.metallic) * radiance_cache_sun_diffuse(far_end.normal)) : 0.0f;
     if (!emissive)
-        incoming = reflections_compress_luminance(max(incoming, 0.0f), 2.0f, 4.0f);
-    radiance_cache_update(position, normal, 0.0f, incoming, far_end.hit ? 0.0f : 1.0f, direct, emissive);
+        incoming = reflections_compress_luminance(max(incoming, 0.0f), max(2.0f, bounce_sun_luma), 4.0f);
+    radiance_cache_update(position, normal, 0.0f, incoming, far_end.hit ? 0.0f : 1.0f, direct, emissive, bounce_sun_luma);
 }
 
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]

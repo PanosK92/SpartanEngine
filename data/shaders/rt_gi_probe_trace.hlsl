@@ -30,7 +30,8 @@ float4 rt_gi_trace_single_ray(
     float     paper_white,
     uint      feedback_slot,
     inout uint seed,
-    out float2 coverage)
+    out float2 coverage,
+    out float sun_luma)
 {
     // hardware rt inline ray query against tlas (100% view-independent: zero screen-edge pops, zero specular leakage)
     RayDesc ray;
@@ -58,6 +59,7 @@ float4 rt_gi_trace_single_ray(
     float3 radiance = 0.0f;
     float  hit_dist = rt_gi_max_trace_dist;
 
+    sun_luma = 0.0f;
     bool emitter_hit = hit.hit && any(hit.emission > 1e-4f);
     coverage = float2(!hit.hit, emitter_hit);
     if (!hit.hit)
@@ -122,6 +124,9 @@ float4 rt_gi_trace_single_ray(
                 }
                 indirect = lerp(ray_sky_ambient(tex, mip_count, hit.normal) * sky_vis, cache_bounced, cache_weight);
             }
+            // Shield only measured direct energy up to the Lambert limit. A ray
+            // alternating between shade and a lit surface must retain both samples.
+            sun_luma = luminance(hit_diffuse * min(direct_at_hit, radiance_cache_sun_diffuse(hit.normal)));
             radiance = hit.emission + hit_diffuse * (direct_at_hit + indirect);
 
             // Seed cold hits at 1/8 and refresh converged cells at 1/32.
@@ -141,23 +146,22 @@ float4 rt_gi_trace_single_ray(
                 bounce_ray.TMax      = 40.0f;
 
                 RaySurface far_end  = ray_surface_trace(bounce_ray, float2(0.02f, 0.5f));
-                float3     incoming = 0.0f;
+                float3     incoming;
+                float      bounce_sun_luma = 0.0f;
+                bool emissive_bounce = far_end.hit && any(far_end.emission > 1e-4f);
                 if (!far_end.hit)
                 {
                     incoming = tex.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(bounce_dir), mip_count * 0.55f).rgb;
+                    incoming = rt_gi_compress_radiance(max(incoming, 0.0f), min(3.0f, paper_white * 12.0f), min(6.0f, paper_white * 24.0f));
                 }
                 else
                 {
                     incoming = ray_surface_shade_secondary_gi(far_end, -bounce_dir, tex, mip_count, ray_seed_px + float2(31.0f, 47.0f), light_count);
+                    float3 diffuse = far_end.albedo * (1.0f - far_end.metallic);
+                    bounce_sun_luma = luminance(diffuse * radiance_cache_sun_diffuse(far_end.normal));
                 }
-                // A known mesh emitter is a real sample of incoming light. The cache
-                // bounds it separately from indirect outliers and isolated sky hits.
-                bool emissive_bounce = far_end.hit && any(far_end.emission > 1e-4f);
-                if (!emissive_bounce)
-                {
-                    incoming = rt_gi_compress_radiance(max(incoming, 0.0f), min(3.0f, paper_white * 12.0f), min(6.0f, paper_white * 24.0f));
-                }
-                radiance_cache_update(hit.position, hit.normal, 0.0f, incoming, far_end.hit ? 0.0f : 1.0f, direct_at_hit, emissive_bounce);
+                radiance_cache_update(hit.position, hit.normal, 0.0f, incoming, far_end.hit ? 0.0f : 1.0f,
+                    direct_at_hit, emissive_bounce, bounce_sun_luma);
             }
         }
 
@@ -165,7 +169,7 @@ float4 rt_gi_trace_single_ray(
         // history is available, including on a probe's first trace.
         float knee        = min(8.0f,  paper_white * 20.0f);
         float shoulder    = min(16.0f, paper_white * 40.0f);
-        radiance = rt_gi_compress_radiance(max(radiance - hit.emission, 0.0f), knee, shoulder)
+        radiance = rt_gi_compress_radiance(max(radiance - hit.emission, 0.0f), max(knee, sun_luma), shoulder)
                  + hit.emission;
     }
 
@@ -538,6 +542,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         if (fraction > 0.02f && fraction < 0.98f)
             sample_count = 4u;
     }
+    float sun_luma = 0.0f;
     float4 sample_ray = 0.0f;
     float2 coverage = 0.0f;
     float paper_white = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
@@ -550,13 +555,16 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         float2 sub_uv = stratum + (frac(jitter + offset) - 0.5f) * float2(0.5f, 0.25f);
         float2 uv01   = (float2(local_id.xy) + frac(sub_uv + offset)) / float(rt_gi_oct_res);
         float3 dir    = rt_gi_hemi_decode(uv01, basis_t, basis_b, probe.normal);
+        float ray_sun;
         float2 ray_coverage;
         sample_ray += rt_gi_trace_single_ray(ray_origin, dir, origin_bias, ray_seed_px, light_count, mip_count, paper_white,
-            i == 0u ? feedback_slot : 1u, seed, ray_coverage);
+            i == 0u ? feedback_slot : 1u, seed, ray_coverage, ray_sun);
+        sun_luma += ray_sun;
         coverage += ray_coverage;
     }
     sample_ray /= float(sample_count);
     coverage /= float(sample_count);
+    sun_luma /= float(sample_count);
     bool emitter_hit = coverage.y > 0.0f;
     float3 final_rad  = sample_ray.rgb;
     float  final_dist = sample_ray.a;
@@ -686,7 +694,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                 float spike_cap   = stable_receiver
                     ? max(prev_luma * 2.2f + paper_white * 0.15f, paper_white * 0.25f)
                     : max(prev_luma * 3.0f + paper_white * 0.25f, paper_white * 0.40f);
-                final_rad         = rt_gi_compress_radiance(max(final_rad, 0.0f), spike_cap, spike_cap);
+                final_rad         = rt_gi_compress_radiance(max(final_rad, 0.0f), max(spike_cap, sun_luma), spike_cap);
             }
             // A stationary tile traces on 1/3 + 2/3 * 1/8 of frames. Preserve
             // the previous time constant (0.97 raised to 12/5 updates).
@@ -717,7 +725,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         {
             // freshly allocated / disoccluded probe with zero temporal history: bound raw 1-ray spikes on frame 0
             // so thin-geometry adaptive probes popping under TAA jitter never inject 40x single-ray blobs
-            final_rad         = rt_gi_compress_radiance(max(final_rad, 0.0f), min(4.0f, paper_white * 5.0f), min(8.0f, paper_white * 8.0f));
+            final_rad         = rt_gi_compress_radiance(max(final_rad, 0.0f), max(sun_luma, min(4.0f, paper_white * 5.0f)), min(8.0f, paper_white * 8.0f));
         }
     }
 

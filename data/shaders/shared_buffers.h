@@ -653,6 +653,8 @@ namespace pass_fog
     static const SHARED_UINT mist_height    = 2; // float, inject
     static const SHARED_UINT ground_mist    = 3; // float, inject
     static const SHARED_UINT mist_variation = 4; // float, inject
+    static const SHARED_UINT trace_shadows  = 5; // bool, sky visibility and inject
+    static const SHARED_UINT sample_atlas   = 6; // bool, inject
     static const SHARED_UINT debug_mode     = 0; // float, composite
 }
 

@@ -12,6 +12,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "common_ray_surface.hlsl"
 #include "restir_reservoir.hlsl"
 #include "rt_visibility.hlsl"
+#include "fog_camera.hlsl"
 
 #ifdef PATH_TRACING_GUIDES
 #include "nrd/NRD.hlsli"
@@ -379,6 +380,9 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     bool has_bounce1           = false;
     bool primary_opaque        = false;
     bool primary_is_dielectric = false;
+    bool primary_sky           = true;
+    bool primary_ocean         = false;
+    float3 primary_position    = 0.0f;
     uint bounce = 0;
     uint transparent_hits = 0;
     while (bounce <= max_bounces)
@@ -416,6 +420,11 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
         }
         if (bounce == 0)
         {
+            // Use the first accepted surface, after stochastic alpha rejection.
+            primary_sky = false;
+            primary_position = surface.position;
+            primary_ocean = buffer_frame.ocean_enabled > 0.5f && get_camera_position().y >= buffer_frame.ocean_sea_level &&
+                material_is_open_water(mat);
             primary_emission = throughput * surface.emission;
         }
         radiance += throughput * surface.emission;
@@ -491,6 +500,8 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
         ++bounce;
     }
     if (!all(isfinite(radiance))) radiance = 0.0f;
+    // Apply the camera segment to this sample only, never to the running mean.
+    FogTransport fog = sample_camera_fog(uv, random_float2(seed), primary_sky, primary_position, primary_ocean);
 #ifdef PATH_TRACING_GUIDES
     uint denoiser_samples = pass_uint(pass_path_tracing::denoiser_samples);
     float3 diff_irrad     = 0.0f;
@@ -524,9 +535,10 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     if (!all(isfinite(diff_irrad))) diff_irrad = 0.0f;
     if (!all(isfinite(spec_irrad))) spec_irrad = 0.0f;
 
-    float4 diff_accum = float4(diff_irrad, diff_hit_dist);
-    float4 spec_accum = float4(spec_irrad, spec_hit_dist);
-    float3 emit_accum = emit_sample;
+    // In-scattering is independent of the material and bypasses NRD demodulation.
+    float4 diff_accum = float4(diff_irrad * fog.transmittance, diff_hit_dist);
+    float4 spec_accum = float4(spec_irrad * fog.transmittance, spec_hit_dist);
+    float3 emit_accum = emit_sample * fog.transmittance + fog.scattering;
     if (denoiser_samples > 0)
     {
         float weight = rcp(float(denoiser_samples) + 1.0f);
@@ -540,6 +552,7 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     tex_uav4[pixel] = RELAX_FrontEnd_PackRadianceAndHitDist(diff_accum.rgb, diff_accum.a, true);
     tex_uav5[pixel] = RELAX_FrontEnd_PackRadianceAndHitDist(spec_accum.rgb, spec_accum.a, true);
 #endif
+    radiance = radiance * fog.transmittance + fog.scattering;
     if (samples == 0 && phase == 0)
     {
         // Navigation preview. Each following phase overwrites its own pixel before any averaging.

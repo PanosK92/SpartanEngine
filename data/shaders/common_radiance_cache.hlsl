@@ -452,11 +452,22 @@ float3 radiance_cache_lookup_smooth(float3 position, float3 normal, float3 jitte
     return 0.0f;
 }
 
+// A sunlit patch is a valid diffuse sample even if the previous ray hit shade.
+// Bound the protected energy by the unoccluded Lambert response at this normal.
+float3 radiance_cache_sun_diffuse(float3 normal)
+{
+    if (buffer_frame.cluster_light_count == 0u || (light_parameters[0].flags & 1u) == 0u)
+        return 0.0f;
+
+    return get_sun_radiance() * (INV_PI * saturate(dot(normal, -light_parameters[0].direction)));
+}
+
 // Direct light changes as headlights pass. A sparse refresh should replace
 // more of the old sample than multiple measurements in the same frame.
-void radiance_cache_write_direct(uint base, float3 direct, float count)
+void radiance_cache_write_direct(uint base, float3 direct, float count, float3 normal)
 {
-    direct = radiance_cache_compress(max(direct, 0.0f), 8.0f, 16.0f);
+    float sun = luminance(radiance_cache_sun_diffuse(normal));
+    direct = radiance_cache_compress(max(direct, 0.0f), max(8.0f, sun), 16.0f);
     if (count > 0.0f)
     {
         uint elapsed;
@@ -465,7 +476,7 @@ void radiance_cache_write_direct(uint base, float3 direct, float count)
         {
             if (count >= 2.0f)
             {
-                float limit = max(luminance(lit) * 1.8f + 0.15f, 0.50f);
+                float limit = max(luminance(lit) * 1.8f + 0.15f, max(0.50f, sun));
                 float dl    = luminance(direct);
                 direct     *= dl > limit ? limit / dl : 1.0f;
             }
@@ -495,14 +506,15 @@ void radiance_cache_update_direct(float3 position, float3 normal, float3 jitter,
         if (stored == key.checksum && radiance_cache_fresh(base))
         {
             float count = float((radiance_cache[radiance_cache_payload(base) + 1u] >> 16u) & 63u);
-            radiance_cache_write_direct(base, direct, count);
+            radiance_cache_write_direct(base, direct, count, normal);
             return;
         }
     }
 }
 
 // folds one sample into the entry at base, an entry that was just claimed starts from nothing
-void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_openness, float3 direct, bool emissive, bool bounce_only)
+void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_openness, float3 direct, bool emissive,
+    bool bounce_only, float3 normal, float bounce_sun_luma)
 {
     float  count = 0.0f;
     float3 value = 0.0f;
@@ -519,7 +531,7 @@ void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_op
 
     if (!bounce_only)
     {
-        radiance_cache_write_direct(base, direct, count);
+        radiance_cache_write_direct(base, direct, count, normal);
     }
     else if (count == 0.0f || radiance_cache_direct_elapsed(radiance_cache[radiance_cache_payload(base) + 3u]) > radiance_cache_lit_age)
     {
@@ -529,14 +541,16 @@ void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_op
         radiance_cache[radiance_cache_payload(base) + 3u] = (buffer_frame.frame - radiance_cache_lit_age - 1u) << 16u;
     }
 
+    // The bounce is already reflected at the far hit, so its daylight bound
+    // includes that surface's albedo. Sky and emitter samples keep their own limits.
     radiance = max(radiance, 0.0f);
-    radiance = emissive ? radiance_limit_emitter(radiance, value) : radiance_cache_compress(radiance, 4.0f, 8.0f);
+    radiance = emissive ? radiance_limit_emitter(radiance, value) : radiance_cache_compress(radiance, max(4.0f, bounce_sun_luma), 8.0f);
 
     // start running outlier suppression early (count >= 2) so sparse 1-spp fireflies never bake into 0.25m ceiling/floor cells
     if (count >= 2.0f)
     {
         float value_luminance = luminance(value);
-        float limit           = max(value_luminance * 1.8f + 0.15f, 1.0f);
+        float limit           = max(value_luminance * 1.8f + 0.15f, max(1.0f, bounce_sun_luma));
         float l               = luminance(radiance);
         if (!emissive && l > limit)
             radiance *= limit / l;
@@ -558,7 +572,8 @@ void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_op
 }
 
 // sky_openness is 1 when the bounce ray that gathered the radiance left the scene, 0 when it hit something
-void radiance_cache_update(float3 position, float3 normal, float3 jitter, float3 radiance, float sky_openness, float3 direct, bool emissive = false, bool bounce_only = false)
+void radiance_cache_update(float3 position, float3 normal, float3 jitter, float3 radiance, float sky_openness, float3 direct, bool emissive = false,
+    float bounce_sun_luma = 0.0f, bool bounce_only = false)
 {
     // Keep tracing the current scene while the sky panorama converges, but
     // don't feed transitional lighting back into the long-lived cache.
@@ -602,7 +617,7 @@ void radiance_cache_update(float3 position, float3 normal, float3 jitter, float3
             claimed = true;
         }
 
-        radiance_cache_write(base, claimed, radiance, sky_openness, direct, emissive, bounce_only);
+        radiance_cache_write(base, claimed, radiance, sky_openness, direct, emissive, bounce_only, normal, bounce_sun_luma);
         return;
     }
 
@@ -615,7 +630,7 @@ void radiance_cache_update(float3 position, float3 normal, float3 jitter, float3
         InterlockedCompareExchange(radiance_cache[idle_base], idle_key, key.checksum, evicted);
         if (evicted == idle_key)
         {
-            radiance_cache_write(idle_base, true, radiance, sky_openness, direct, emissive, bounce_only);
+            radiance_cache_write(idle_base, true, radiance, sky_openness, direct, emissive, bounce_only, normal, bounce_sun_luma);
         }
     }
 }
@@ -624,7 +639,7 @@ void radiance_cache_update(float3 position, float3 normal, float3 jitter, float3
 // claiming an empty or expired cell so matte surfaces untouched by reflections also populate the cache
 void radiance_cache_update_bounced(float3 position, float3 normal, float3 jitter, float3 radiance, float sky_openness)
 {
-    radiance_cache_update(position, normal, jitter, radiance, sky_openness, 0.0f, false, true);
+    radiance_cache_update(position, normal, jitter, radiance, sky_openness, 0.0f, false, 0.0f, true);
 }
 
 #endif

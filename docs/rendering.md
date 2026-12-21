@@ -30,7 +30,7 @@ Before recording, `Renderer::Tick` streams textures, uploads changed geometry an
 
 1. **Shader hot reload** applies any recompiled shaders.
 2. **Compute A**: update ray tracing acceleration structures, assign lights to clusters, update sky and cloud LUTs.
-3. If `r.path_tracing` is on, the **reference path tracer** replaces everything below.
+3. If `r.path_tracing` is on, the **reference path tracer** prepares the sky, ocean when present, and volumetric fog, then traces camera paths and skips the hybrid pipeline below.
 4. **Simulation passes**: wind field, vegetation interaction, terrain deformation (tire ruts), ocean wake, car rain, FFT ocean.
 5. **Variable rate shading** image.
 6. **Sky**.
@@ -167,6 +167,8 @@ Open [the lighting example](../worlds/lighting_example.world), which starts in *
 - **Aether** estimates indirect diffuse light for the deferred renderer. Look at the red and green tint on the white blocks in the center. Reflections and shadows have separate controls.
 - **ReSTIR PT** (`r.restir_pt`) traces paths from the G-buffer and reuses samples across nearby pixels and frames. It handles direct light, diffuse bounces, glossy reflections and transmission together. The **Resolution** slider trades detail and noise for speed.
 - **Reference Path Tracing** (`r.path_tracing`) progressively averages independent camera paths. Hold the camera still and watch the sample count rise. Disable **NRD denoised preview** where available to inspect the raw accumulation. **Max bounces** controls this tracer only.
+
+The reference applies the [same fog and atmospheric scattering](../data/shaders/fog_camera.hlsl) as the other methods between the camera and the first visible surface. Sky rays receive local fog only because the sky already includes the atmosphere. Changing mist settings restarts accumulation. Secondary rays do not sample the fog volume.
 
 Use the fins on the left to compare shadow edges and the spheres on the right to compare reflection width. Differences on the spheres also depend on the reflection pipeline, so the center exhibit is the clearest test of diffuse color transfer.
 

@@ -1958,8 +1958,12 @@ namespace spartan
             }
         }
 
+        // A reference view never renders a shadow atlas. A sky-only scene has no TLAS either.
+        const bool sample_atlas = !IsRayTracedShadowsActive() && !IsRestirActive() && !IsPathTracingActive();
+        const bool trace_shadows = !sample_atlas && tlas;
         {
             RenderPass pass("fog_sky_visibility", shader_sky);
+            pass.Set(pass_fog::trace_shadows, trace_shadows);
             pass.Bind("tex_fog_sky_visibility_uav", tex_sky_visibility);
             pass.Bind(Renderer_BindingsUav::tex, tex_sky_probe);
             pass.Bind(Renderer_BindingsSrv::tex, GetLightingEnvironment());
@@ -2014,6 +2018,8 @@ namespace spartan
             }
 
             pass.Set(pass_fog::reset_history, !use_history);
+            pass.Set(pass_fog::trace_shadows, trace_shadows);
+            pass.Set(pass_fog::sample_atlas, sample_atlas);
             pass.Set(pass_fog::mist_density, max(cvar_mist_density.GetValue(), 0.0f));
             pass.Set(pass_fog::mist_height, max(cvar_mist_height.GetValue(), 1.0f));
             pass.Set(pass_fog::ground_mist, max(cvar_ground_mist.GetValue(), 0.0f));

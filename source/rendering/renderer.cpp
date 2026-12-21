@@ -10163,7 +10163,8 @@ namespace spartan
         RHI_Texture* output = GetRenderTarget(Renderer_RenderTarget::frame_output);
         const bool has_scene = m_tlas && m_tlas->GetRhiResource();
         RHI_Shader* shader = GetShader(has_scene ? Renderer_Shader::path_tracing_c : Renderer_Shader::path_tracing_sky_c);
-        if (!GetViewCamera() || (!has_scene && frame_is_loading) || m_pass_state.skip_rt_trace || !shader || !shader->IsCompiled())
+        if (!GetViewCamera() || (!has_scene && frame_is_loading) || m_pass_state.skip_rt_trace ||
+            !m_pass_state.atmosphere_lut_produced || !shader || !shader->IsCompiled())
         {
             ResetPathTracing();
             RHI_CommandList::ClearTexture(output, Color::standard_black);
@@ -10197,14 +10198,23 @@ namespace spartan
             }
             return true;
         };
+        // Camera transport is part of every sample, so changing the medium starts a new mean.
+        uint64_t shader_hash = shader->GetHash();
+        for (Renderer_Shader id : { Renderer_Shader::fog_sky_visibility_c, Renderer_Shader::fog_inject_c, Renderer_Shader::fog_integrate_c })
+        {
+            RHI_Shader* fog_shader = GetShader(id);
+            shader_hash = rhi_hash_combine(shader_hash, fog_shader && fog_shader->IsCompiled() ? fog_shader->GetHash() : 0);
+        }
+        for (float value : { cvar_mist_density.GetValue(), cvar_mist_height.GetValue(), cvar_ground_mist.GetValue(), cvar_mist_variation.GetValue() })
+            shader_hash = rhi_hash_combine(shader_hash, std::hash<float>{}(value));
         if (!matrices_close(history.camera, camera) || history.accumulated_revision != history.scene_revision ||
-            history.shader_hash != shader->GetHash() || history.bounces != bounces || history.subsurface != subsurface || sky_changed)
+            history.shader_hash != shader_hash || history.bounces != bounces || history.subsurface != subsurface || sky_changed)
         {
             ResetPathTracing();
         }
         history.camera = camera;
         history.accumulated_revision = history.scene_revision;
-        history.shader_hash = shader->GetHash();
+        history.shader_hash = shader_hash;
         history.bounces = bounces;
         history.subsurface = subsurface;
 
@@ -10286,6 +10296,14 @@ namespace spartan
             const uint32_t stride = history.stride;
             auto blocks = [&](uint32_t pixels) { return (pixels + stride - 1) / stride; };
 
+            // Reproject only within the same reference view. The primary ray supplies
+            // the endpoint for composition, so there is no raster depth dependency.
+            if (history.samples == 0 && history.phase == 0)
+                m_pass_state.ResetCameraHistory();
+            if (m_pass_state.ocean)
+                Pass_Ocean();
+            Pass_Fog(0);
+
             bool traced = false;
             {
                 RenderPass pass("path_tracing", use_denoiser ? guided_shader : shader);
@@ -10314,6 +10332,13 @@ namespace spartan
                     GetBuffer(Renderer_Buffer::GeometryInfo)->ResetOffset();
                     pass.Bind(Renderer_BindingsUav::geometry_info, Renderer_Buffer::GeometryInfo);
                 }
+                pass.Bind(Renderer_BindingsSrv::tex, Renderer_RenderTarget::lut_atmosphere_transmittance);
+                pass.Bind(Renderer_BindingsSrv::tex2, Renderer_RenderTarget::lut_atmosphere_multiscatter);
+                pass.Bind("tex_fog_extinction", Renderer_RenderTarget::fog_extinction);
+                pass.Bind("tex_fog_air_source", m_pass_state.fog_source);
+                pass.Bind("tex_fog_water_source", m_pass_state.fog_water_source);
+                pass.Bind("tex_fog_scattering", Renderer_RenderTarget::fog_integrated);
+                pass.Bind("tex_fog_transmittance", Renderer_RenderTarget::fog_transmittance);
                 pass.Bind(Renderer_BindingsSrv::tex3, history.environment ? history.environment.get() : GetLightingEnvironment());
                 pass.Bind(Renderer_BindingsSrv::tex6, Renderer_RenderTarget::cloud_shadow);
                 pass.Set(pass_path_tracing::environment_scale, sky_scale);
@@ -10396,7 +10421,6 @@ namespace spartan
         m_taau_reset_history = true;
         m_pass_state.hiz_history_valid = false;
         m_pass_state.restir.history_invalid = true;
-        m_pass_state.ResetCameraHistory();
     }
 
     void Renderer::ProduceFrame()
@@ -10599,6 +10623,8 @@ namespace spartan
         }
         if (!secondary_render_root_active)
         {
+            if (m_pass_state.path_tracing.accumulation)
+                m_pass_state.ResetCameraHistory();
             m_pass_state.path_tracing.denoiser = {};
             m_pass_state.path_tracing.accumulation.reset();
             m_pass_state.path_tracing.environment.reset();
