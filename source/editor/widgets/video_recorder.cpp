@@ -20,6 +20,7 @@ namespace ui = ImGui::EditorUi;
 
 namespace
 {
+    constexpr float meter_width = 64;
     void mic_meter();
 
     string timecode(double seconds, bool precise = false)
@@ -166,7 +167,7 @@ namespace
     {
         float peak = Video::MicLevel();
         const float level = clamp(1.0f + log10f(max(peak, 0.001f)) / 3.0f, 0.0f, 1.0f);
-        const float width = ui::scaled(64);
+        const float width = ui::scaled(meter_width);
         ImGui::Dummy(ImVec2(width, ImGui::GetFrameHeight()));
         const auto p = ImGui::GetItemRectMin();
         const float y = p.y + ImGui::GetFrameHeight() * 0.5f;
@@ -234,10 +235,21 @@ void VideoRecorder::DrawCapture()
     ImGui::SameLine();
     ImGui::Checkbox("Microphone", &Video::microphone);
     ImGuiSp::tooltip("Use the default microphone when recording starts.");
+
+    // Keep room for the live mic meter and settings in narrow panels.
+    ImGui::SameLine();
+    const bool show_meter = Video::IsMicrophoneActive();
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float cursor_width = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Mouse cursor").x;
+    const float controls_width = ui::toolbar_button_size().x + (show_meter ? ui::scaled(meter_width) + spacing : 0.0f);
+    if (ImGui::GetContentRegionAvail().x < cursor_width + spacing + controls_width)
+        ImGui::NewLine();
+    ImGui::Checkbox("Mouse cursor", &Video::capture_cursor);
+    ImGuiSp::tooltip("Include the mouse cursor in the recording when it is visible over the viewport.");
     ImGui::EndDisabled();
 
     ImGui::SameLine();
-    if (Video::IsMicrophoneActive() && ImGui::GetContentRegionAvail().x > ui::scaled(115))
+    if (show_meter)
     {
         mic_meter();
         ImGui::SameLine();

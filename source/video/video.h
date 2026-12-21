@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 #include "../math/quaternion.h"
@@ -22,6 +23,7 @@ namespace spartan
         // Session preferences. Never open an input device until the user starts recording.
         inline bool game_audio = true;
         inline bool microphone = true;
+        inline bool capture_cursor = true;
         inline bool duck_game_audio = true;
         inline bool level_microphone = true;
         inline float max_reduction_db = 24.0f;
@@ -72,10 +74,17 @@ namespace spartan
         void Seek(double seconds);
         RHI_Texture* Preview();
 
-        // Only the renderer calls these. Timestamps identify the source frame,
-        // even when GPU readback finishes several frames after the request.
-        bool RequestFrame(uint32_t& width, uint32_t& height, uint64_t& timestamp);
-        void SubmitFrame(const uint8_t* bgra, uint32_t width, uint32_t height, uint64_t timestamp);
+        // Keep the cursor and timestamp with the source frame until GPU readback completes.
+        struct CursorSnapshot;
+        struct FrameRequest
+        {
+            uint32_t width = 0, height = 0;
+            uint64_t timestamp = 0;
+            std::shared_ptr<CursorSnapshot> cursor;
+        };
+
+        bool RequestFrame(FrameRequest& request);
+        void SubmitFrame(const uint8_t* bgra, const FrameRequest& request);
 
         void Tick();
         void Shutdown();

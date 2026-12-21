@@ -13,11 +13,13 @@ Commercial use requires written permission and negotiated payment terms.
 #include "video_edit.h"
 #include "../core/window.h"
 #include "../audio/audio_capture.h"
+#include "../input/input.h"
 #include "../world/entity.h"
 #include "../world/components/camera.h"
 #include "../rendering/renderer.h"
 #include "../rendering/render_thread.h"
 #include "../rhi/texture.h"
+#include "../rhi/viewport.h"
 #include <thread>
 
 SP_WARNINGS_OFF
@@ -29,6 +31,18 @@ using Microsoft::WRL::ComPtr;
 
 namespace spartan::Video
 {
+    struct CursorSnapshot
+    {
+        HICON icon = nullptr;
+        math::Vector2 position, scale;
+
+        ~CursorSnapshot()
+        {
+            if (icon)
+                DestroyIcon(icon);
+        }
+    };
+
     namespace
     {
         using media::check;
@@ -94,10 +108,93 @@ namespace spartan::Video
             return type;
         }
 
+        shared_ptr<CursorSnapshot> snapshot_cursor(uint32_t width, uint32_t height)
+        {
+            if (!capture_cursor || Engine::IsHeadless() || !Input::GetMouseCursorVisible() || !SDL_GetMouseFocus())
+                return {};
+
+            const bool editor = Engine::IsFlagSet(EngineMode::EditorVisible);
+            // A game HUD can block gameplay input while still showing the pointer.
+            if (editor && !Input::GetMouseIsInViewport())
+                return {};
+
+            const float w = editor ? Renderer::GetViewport().width : static_cast<float>(Window::GetWidth());
+            const float h = editor ? Renderer::GetViewport().height : static_cast<float>(Window::GetHeight());
+            const auto position = editor ? Input::GetMousePositionRelativeToEditorViewport() : Input::GetMousePositionRelativeToWindow();
+            if (position.x < 0 || position.y < 0 || position.x >= w || position.y >= h)
+                return {};
+
+            CURSORINFO info = { sizeof(CURSORINFO) };
+            if (!GetCursorInfo(&info) || !(info.flags & CURSOR_SHOWING) || !info.hCursor)
+                return {};
+
+            auto cursor = make_shared<CursorSnapshot>();
+            cursor->icon = CopyIcon(info.hCursor);
+            cursor->position = position;
+            cursor->scale = { width / w, height / h };
+            return cursor;
+        }
+
+        // Draw on the encoder thread. Only the pixels under the cursor need to
+        // visit GDI, which handles both alpha cursors and monochrome XOR masks.
+        void draw_cursor(const CursorSnapshot& cursor, uint8_t* pixels, int width, int height)
+        {
+            ICONINFO info = {};
+            if (!cursor.icon || !GetIconInfo(cursor.icon, &info))
+                return;
+
+            BITMAP bitmap = {};
+            GetObjectW(info.hbmColor ? info.hbmColor : info.hbmMask, sizeof(bitmap), &bitmap);
+            if (info.hbmColor)
+                DeleteObject(info.hbmColor);
+            else
+                bitmap.bmHeight /= 2; // monochrome cursors stack two masks
+            DeleteObject(info.hbmMask);
+
+            const int x = lround((cursor.position.x - info.xHotspot) * cursor.scale.x);
+            const int y = lround((cursor.position.y - info.yHotspot) * cursor.scale.y);
+            const int w = lround(bitmap.bmWidth * cursor.scale.x);
+            const int h = lround(bitmap.bmHeight * cursor.scale.y);
+            const int left = max(0, x), top = max(0, y);
+            const int cols = min(width, x + w) - left, rows = min(height, y + h) - top;
+            if (cols <= 0 || rows <= 0)
+                return;
+
+            BITMAPINFO dib = {};
+            dib.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            dib.bmiHeader.biWidth = cols;
+            dib.bmiHeader.biHeight = -rows;
+            dib.bmiHeader.biPlanes = 1;
+            dib.bmiHeader.biBitCount = 32;
+            void* bits = nullptr;
+            HBITMAP patch = CreateDIBSection(nullptr, &dib, DIB_RGB_COLORS, &bits, nullptr, 0);
+            if (!patch)
+                return;
+
+            HDC dc = CreateCompatibleDC(nullptr);
+            if (dc && SelectObject(dc, patch))
+            {
+                auto frame_row = [&](int i) { return pixels + ((top + i) * width + left) * 4; };
+                auto patch_row = [&](int i) { return static_cast<uint8_t*>(bits) + i * cols * 4; };
+                for (int i = 0; i < rows; ++i)
+                    memcpy(patch_row(i), frame_row(i), cols * 4);
+                if (DrawIconEx(dc, x - left, y - top, cursor.icon, w, h, 0, nullptr, DI_NORMAL))
+                {
+                    GdiFlush();
+                    for (int i = 0; i < rows; ++i)
+                        memcpy(frame_row(i), patch_row(i), cols * 4);
+                }
+            }
+            if (dc)
+                DeleteDC(dc);
+            DeleteObject(patch);
+        }
+
         struct Frame
         {
             int64_t time = 0;
             vector<uint8_t> pixels;
+            shared_ptr<CursorSnapshot> cursor;
         };
 
         struct Recorder
@@ -266,6 +363,9 @@ namespace spartan::Video
                     this_thread::sleep_for(chrono::milliseconds(3));
                     continue;
                 }
+
+                if (next.cursor)
+                    draw_cursor(*next.cursor, next.pixels.data(), recorder.width, recorder.height);
 
                 // Hold the previous image for the real gap between frames. This
                 // avoids speeding up a walkthrough when the game dips below 30 Hz.
@@ -722,7 +822,7 @@ namespace spartan::Video
         }
     }
 
-    bool RequestFrame(uint32_t& width, uint32_t& height, uint64_t& timestamp)
+    bool RequestFrame(FrameRequest& request)
     {
         if (!IsRecording())
             return false;
@@ -735,24 +835,25 @@ namespace spartan::Video
 
         // Bake pauses into the source timestamp. Readback can arrive after a resume.
         recorder.last_request = elapsed * fps / second;
-        timestamp = static_cast<uint64_t>(recorder.start + elapsed);
-        width = recorder.width;
-        height = recorder.height;
+        request.timestamp = static_cast<uint64_t>(recorder.start + elapsed);
+        request.width = recorder.width;
+        request.height = recorder.height;
+        request.cursor = snapshot_cursor(request.width, request.height);
         return true;
     }
 
-    void SubmitFrame(const uint8_t* bgra, uint32_t width, uint32_t height, uint64_t timestamp)
+    void SubmitFrame(const uint8_t* bgra, const FrameRequest& request)
     {
         lock_guard lock(recorder.queue_mutex);
         const int64_t start = recorder.start;
-        const int64_t elapsed = static_cast<int64_t>(timestamp) - start;
+        const int64_t elapsed = static_cast<int64_t>(request.timestamp) - start;
         if (recorder.state == Recorder::State::idle || !start || elapsed < 0 ||
-            width != recorder.width || height != recorder.height || elapsed * fps / second <= recorder.last_received)
+            request.width != recorder.width || request.height != recorder.height || elapsed * fps / second <= recorder.last_received)
             return;
 
         recorder.last_received = elapsed * fps / second;
         if (recorder.frames.size() < 3)
-            recorder.frames.push_back({ elapsed, vector<uint8_t>(bgra, bgra + width * height * 4) });
+            recorder.frames.push_back({ elapsed, vector<uint8_t>(bgra, bgra + request.width * request.height * 4), request.cursor });
     }
 
     bool ReadThumbnail(const string& path, double& duration, vector<uint8_t>& rgba, uint32_t& width, uint32_t& height)

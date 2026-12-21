@@ -847,9 +847,7 @@ namespace spartan
         struct VideoReadback
         {
             shared_ptr<RHI_Buffer> buffer;
-            uint32_t width = 0;
-            uint32_t height = 0;
-            uint64_t timestamp = 0;
+            Video::FrameRequest request;
             bool pending = false;
         };
 
@@ -870,9 +868,10 @@ namespace spartan
             VideoReadback& slot = video.slots[index];
             if (slot.pending)
             {
-                Video::SubmitFrame(static_cast<const uint8_t*>(slot.buffer->GetMappedData()), slot.width, slot.height, slot.timestamp);
+                Video::SubmitFrame(static_cast<const uint8_t*>(slot.buffer->GetMappedData()), slot.request);
                 slot.pending = false;
             }
+            slot.request = {};
 
             video.sdr_frame = nullptr;
             video.requested = false;
@@ -886,7 +885,7 @@ namespace spartan
 
             video.requested = render_world && !Xr::IsSessionRunning() &&
                 RHI_CommandList::PrepareColorBlit(RHI_Format::B8R8G8A8_Unorm) &&
-                Video::RequestFrame(slot.width, slot.height, slot.timestamp);
+                Video::RequestFrame(slot.request);
             video.include_hud = !Engine::IsFlagSet(EngineMode::EditorVisible) && !Renderer::m_present_in_renderer;
         }
 #endif
@@ -9015,11 +9014,12 @@ namespace spartan
         video.requested = false;
         RHI_Texture* source = composited ? composited : (video.sdr_frame ? video.sdr_frame : Renderer::GetRenderTarget(Renderer_RenderTarget::frame_output));
         VideoReadback& slot = video.slots[index];
+        const auto& request = slot.request;
         if (!source || !source->GetRhiResource() ||
-            !ensure_ui_target(video.output, slot.width, slot.height, RHI_Format::B8R8G8A8_Unorm, "video_bgra"))
+            !ensure_ui_target(video.output, request.width, request.height, RHI_Format::B8R8G8A8_Unorm, "video_bgra"))
             return;
 
-        const size_t bytes = static_cast<size_t>(slot.width) * slot.height * 4;
+        const size_t bytes = static_cast<size_t>(request.width) * request.height * 4;
         if (!slot.buffer || slot.buffer->GetObjectSize() < bytes)
             slot.buffer = make_shared<RHI_Buffer>(RHI_Buffer_Type::Readback, bytes, 1, nullptr, true, "video_readback");
         if (!slot.buffer->GetRhiResource() || !slot.buffer->GetMappedData())
