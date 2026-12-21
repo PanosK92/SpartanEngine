@@ -75,6 +75,7 @@ namespace spartan
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_model_file, string);
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_count, uint32_t);
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_follow_roads, bool);
+        SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_building_radius, float);
         SP_REGISTER_ATTRIBUTE_VALUE_SET(m_use_navigation, SetUseNavigation, bool);
         SP_REGISTER_ATTRIBUTE_GET_SET(GetNavigationEntityId, SetNavigationEntityId, uint64_t);
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_max_animated, uint32_t);
@@ -129,7 +130,7 @@ namespace spartan
             m_crowd_geometry = m_source_mesh->CreateCrowdGeometry();
         if (m_follow_roads)
         {
-            m_road_network = road_traffic::BuildWorldNetwork(true);
+            m_road_network = road_traffic::BuildWorldNetwork(true, m_building_radius);
             m_road_network_revision = Spline::GetRoadNetworkRevision();
         }
         return true;
@@ -161,7 +162,7 @@ namespace spartan
         m_physics_ready = false;
         if (m_follow_roads && (m_road_network.edges.empty() || m_road_network_revision != Spline::GetRoadNetworkRevision()))
         {
-            m_road_network = road_traffic::BuildWorldNetwork(true);
+            m_road_network = road_traffic::BuildWorldNetwork(true, m_building_radius);
             m_road_network_revision = Spline::GetRoadNetworkRevision();
         }
         BeginSpawn();
@@ -1202,6 +1203,7 @@ namespace spartan
     void Pedestrians::Save(pugi::xml_node& node)
     {
         node.append_attribute("follow_roads") = m_follow_roads;
+        if (m_building_radius > 0.0f) node.append_attribute("building_radius") = m_building_radius;
         node.append_attribute("use_navigation") = m_use_navigation;
         node.append_attribute("navigation_entity_id") = m_navigation_entity_id;
         node.append_attribute("count") = m_count;
@@ -1220,6 +1222,7 @@ namespace spartan
     void Pedestrians::Load(pugi::xml_node& node)
     {
         m_follow_roads = node.attribute("follow_roads").as_bool(false);
+        m_building_radius = node.attribute("building_radius").as_float(0.0f);
         m_use_navigation = node.attribute("use_navigation").as_bool(false);
         m_navigation_entity_id = node.attribute("navigation_entity_id").as_ullong(0);
         m_count = node.attribute("count").as_uint(m_count);

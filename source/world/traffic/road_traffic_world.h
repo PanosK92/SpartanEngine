@@ -73,13 +73,13 @@ namespace spartan::road_traffic
         generated_cache::Save(path, key, nodes, edges, points, distances);
     }
 
-    inline Network BuildWorldNetwork(bool pedestrians = false)
+    inline Network BuildWorldNetwork(bool pedestrians = false, float building_radius = 0.0f)
     {
         const Stopwatch timer;
         Network network;
         Spline::RebuildRoadJunctions();
         generated_cache::Hash hash;
-        hash.Add(uint32_t(3)); // lane sampling, sidewalk clearance and binary format
+        hash.Add(uint32_t(pedestrians && building_radius > 0.0f ? 4 : 3)); // keep existing traffic and unrestricted sidewalk bakes
         hash.Add(sizeof(BakedEdge)); hash.Add(pedestrians);
         const auto& entities = World::GetEntities();
         std::vector<uint64_t> obstacle_keys;
@@ -87,6 +87,7 @@ namespace spartan::road_traffic
         WalkingObstacles obstacles;
         if (pedestrians)
         {
+            if (building_radius > 0.0f) hash.Add(building_radius);
             for (Entity* entity : entities)
             {
                 Physics* physics = entity->GetComponent<Physics>();
@@ -99,8 +100,19 @@ namespace spartan::road_traffic
                 {
                     generated_cache::Hash obstacle;
                     obstacle.Add(bounds.GetMin()); obstacle.Add(bounds.GetMax());
+                    std::optional<float> building_base;
+                    if (building_radius > 0.0f)
+                    {
+                        const float base = entity->GetPosition().y;
+                        const Vector3 size = render->GetBoundingBoxMesh().GetSize() * entity->GetScale().Abs();
+                        if (WalkingObstacles::IsBuilding(size, bounds.GetMax().y - base))
+                        {
+                            building_base = base;
+                            obstacle.Add(base);
+                        }
+                    }
                     obstacle_keys.push_back(obstacle.value);
-                    obstacles.Add(bounds.GetMin(), bounds.GetMax());
+                    obstacles.Add(bounds.GetMin(), bounds.GetMax(), building_base);
                 }
             }
         }
@@ -147,10 +159,6 @@ namespace spartan::road_traffic
             return network;
         }
         obstacles.Build();
-        auto blocked = [&](const Vector3& a, const Vector3& b)
-        {
-            return obstacles.Blocked(a, b);
-        };
         for (const auto& [road_key, entity] : roads)
         {
             Spline* spline = entity->GetComponent<Spline>();
@@ -166,7 +174,12 @@ namespace spartan::road_traffic
                 for (float side : {-1.0f, 1.0f})
                 {
                     Path path;
-                    auto flush = [&]() { network.AddSidewalk(entity->GetObjectId(), path); path = Path{}; };
+                    auto flush = [&]()
+                    {
+                        network.AddSidewalk(entity->GetObjectId(), path);
+                        path.points.clear();
+                        path.distances.clear();
+                    };
                     for (size_t i = 0; i < frames.size(); ++i)
                     {
                         const auto& f = frames[i];
@@ -180,8 +193,15 @@ namespace spartan::road_traffic
                         const float road_width = spline->GetRoadWidth() + (spline->GetRoadWidthEnd() - spline->GetRoadWidth()) * f.t;
                         const float height = spline->GetCurbHeight() * paving_width / std::max(spline->GetSidewalkWidth(), 0.001f);
                         const Vector3 position = entity->GetMatrix() * (f.position + f.right * (side * (road_width + paving_width) * 0.5f) + f.up * height);
-                        if (blocked(position, position)) { flush(); continue; }
-                        if (!path.points.empty() && blocked(path.points.back(), position)) flush();
+                        // Split here so spawning, turnarounds and race relocation all use
+                        // the same stretches, even on a spline that runs out of town.
+                        if (!path.points.empty())
+                        {
+                            const Vector3& previous = path.points.back();
+                            if ((building_radius > 0.0f && !obstacles.NearBuildings(previous, position, building_radius)) ||
+                                obstacles.Blocked(previous, position))
+                                flush();
+                        }
                         path.Add(position);
                     }
                     flush();

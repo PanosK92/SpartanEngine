@@ -34,6 +34,25 @@ RWStructuredBuffer<ParticleFluidRecord> particle_fluid_scene : register(u81);
 static const uint fluid_body_offset = 0u; // shape and motion records per body
 #endif
 
+// The ground layer moves more slowly than the free stream. Use the same
+// wind for the solved air, its departing tracers and the volumetric detail.
+float3 fluid_ambient_velocity()
+{
+    return buffer_frame.wind * 0.48f;
+}
+
+// A light breeze carries the plume. Faster crossflow entrains clean air.
+// Keep the first few centimetres dense while the jet leaves the tread.
+float smoke_mixing()
+{
+    return saturate((length(buffer_frame.wind.xz) - 0.8f) / 6.2f);
+}
+
+float smoke_dilution_rate(float mixing, float seconds)
+{
+    return mixing * 0.82f * smoothstep(0.12f, 0.85f, seconds);
+}
+
 float3 fluid_origin()
 {
     return pass_float3(pass_particles_fluid::origin);

@@ -281,15 +281,10 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float3 rem_avg     = (rad_sum - max1_rad * max1_w) / rem_w;
             float  rem_luma    = luminance(rem_avg);
             float  trim        = smoothstep(rem_luma * 2.0f + paper_white * 0.15f, rem_luma * 3.5f + paper_white * 0.40f, max1_luma);
-            // Preserve finite, temporally averaged light from small panels. A bright
-            // direction can legitimately be present in only one neighboring probe.
-            trim *= smoothstep(1.0f, 4.0f, max1_luma);
-            if (trim > 0.0f)
-            {
-                float drop = max1_w * trim;
-                rad_sum   -= max1_rad * drop;
-                w_sum     -= drop;
-            }
+            // One probe can be the only one that sees a sunlit patch. Limit
+            // its excess above the angular filter's floor without deleting the tap.
+            float excess = saturate(1.0f - 4.0f / max(max1_luma, 1e-5f));
+            rad_sum -= max1_rad * (max1_w * trim * excess);
         }
 
         float3 filtered_rad = max(rad_sum / max(w_sum, 1e-4f), 0.0f);
@@ -300,7 +295,8 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     // phase 3: exact 3rd-order spherical harmonics (sh3) band-limited irradiance conversion
     // The average distance of alternating sky and wall hits is neither.
     // Integrate their observed sky fraction independently of parallax distance.
-    float  center_open = tex2[atlas_px].r;
+    float2 coverage    = tex2[atlas_px].rg;
+    float  center_open = coverage.x;
     float3 local_d     = float3(dot(dir, basis_t), dot(dir, basis_b), max(dot(dir, probe.normal), 0.0f));
     float  len_ld      = length(local_d);
     local_d            = len_ld > 1e-4f ? (local_d / len_ld) : float3(0.0f, 0.0f, 1.0f);
@@ -341,9 +337,13 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     // neighbor-relative angular cap: multi-cell windows have high ang_mean and pass at full daylight energy,
     // while isolated 1-cell bulb/LED/1-over-r2 spikes surrounded by dark walls are suppressed cleanly
     float  ang_cap     = min(6.0f, max(ang_mean * 3.5f + paper_white * 0.30f, paper_white * 0.90f));
-    // After spatial filtering a single direction may still contain an entire
-    // local area light. Keep the stricter angular limit for distant sky samples.
-    ang_cap = max(ang_cap, 4.0f * (1.0f - center_open));
+    // Keep reflected sunlight up to the white diffuse response. Sky and
+    // emissive rays have separate limits and do not contribute to this allowance.
+    float surface_fraction = saturate(1.0f - coverage.x - coverage.y);
+    float daylight = 0.0f;
+    if (buffer_frame.cluster_light_count > 0u && (light_parameters[0].flags & 1u) != 0u)
+        daylight = luminance(get_sun_radiance()) * INV_PI;
+    ang_cap = max(ang_cap, max(4.0f * (1.0f - center_open), daylight * surface_fraction));
     float3 clamped_r = rt_gi_compress_radiance(center_rad, ang_cap, ang_cap);
 
     gs_rad[lane] = float4(clamped_r, center_open);

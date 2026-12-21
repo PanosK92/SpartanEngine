@@ -632,10 +632,11 @@ float ray_trace_shadow_deterministic(LightParameters light_p, float3 hit_positio
 
 // zero-variance direct lighting for secondary diffuse gi bounces: evaluates the sun plus up to 6 strongest
 // shadowed local lights deterministically (completely eliminating multi-lamp reservoir boiling in indoor scenes)
-float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, uint light_count)
+float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, uint light_count, out float3 sunlight)
 {
     float3 direct      = 0.0f;
     uint   first_local = 0u;
+    sunlight           = 0.0f;
 
     if (light_count > 0u && (light_parameters[0].flags & 1u) != 0u)
     {
@@ -656,6 +657,7 @@ float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, ui
             }
 #endif
         }
+        sunlight    = incoming * INV_PI;
         direct     += incoming;
         first_local = 1u;
     }
@@ -729,6 +731,12 @@ float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, ui
     }
 
     return direct * INV_PI;
+}
+
+float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, uint light_count)
+{
+    float3 sunlight;
+    return ray_direct_light_diffuse(position, normal, pixel, light_count, sunlight);
 }
 
 // what the analytic lights deliver to a lambert surface at a hit, as the radiance it multiplies its albedo

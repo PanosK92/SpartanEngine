@@ -44,6 +44,16 @@ namespace spartan
         SP_LOG_INFO("Packaged game: %s %s, start world: %s", manifest.name.c_str(), manifest.version.c_str(), manifest.start_world.c_str());
     }
 
+    // Preview a source project with the same player startup as a packaged game,
+    // without installing a game.xml beside the development executable.
+    void GameManifest::LoadProject(const string& world)
+    {
+        manifest.name        = FileSystem::GetFileNameFromFilePath(FileSystem::GetWorkingDirectory());
+        manifest.start_world = world;
+        manifest.window_mode = GameWindowMode::Maximized;
+        is_packaged          = true;
+    }
+
     bool GameManifest::IsCrashReportEmailValid(const string& email)
     {
         // Accept one plain ASCII mailbox. Keep URI parameters, escapes, address

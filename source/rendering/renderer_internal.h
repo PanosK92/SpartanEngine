@@ -357,7 +357,7 @@ namespace spartan
                 float cell_size        = 0.0f; // zero while the fluid is not running
                 uint32_t current       = 0;    // which velocity and scalar pair holds the latest step
                 bool valid             = false;
-                float quiet_time       = 0.0f; // seconds since an emitter last fed it
+                float quiet_time       = 0.0f; // wind-adjusted seconds since the last deposit
                 // where each emitter was when it last fed the fluid, so a fast one deposits along its path
                 std::unordered_map<uint64_t, math::Vector3> source_positions;
                 // latest resolved froxel density volume from Pass_Particles_Simulate, read by Pass_Light for ground-cast shadows

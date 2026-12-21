@@ -15,7 +15,7 @@ static const uint  thread_count            = 256;
 static const uint  histogram_bin_count     = 256;
 static const float histogram_log2_min      = -8.0f;  // log2 nits, histogram floor
 static const float histogram_log2_max      = 18.0f;  // log2 nits, histogram ceiling
-static const float percentile_low          = 0.4f;   // keep shaded subjects in the meter
+static const float percentile_low          = 0.5f;   // don't let deep shadows brighten the whole frame
 static const float percentile_high         = 0.9f;   // reject the brightest tail so the sun doesn't darken the frame
 static const float avg_nits_min            = 0.01f;  // adaptation floor, keeps night scenes dark
 static const float avg_nits_max            = 20000.0f; // adaptation ceiling, sun drenched scene
@@ -41,7 +41,7 @@ float environment_reference(float meter)
 
     float daylight = smoothstep(1.0f, 6.0f, log2(ground));
     float open_sky = 0.5f;
-    float confidence = 0.45f;
+    float shelter = 0.0f;
     if (is_ray_traced_shadows_enabled() || is_restir_pt_enabled())
     {
         open_sky = 0.0f;
@@ -52,13 +52,15 @@ float environment_reference(float meter)
             open_sky += 0.25f * tex_fog_sky_visibility.SampleLevel(
                 GET_SAMPLER(sampler_trilinear_clamp), float3(uv, fog_distance_to_slice(0.45f)), 0);
         }
-        confidence = 1.0f;
+        shelter = smoothstep(0.2f, 0.95f, tex4.Load(int3(3, 0, 0)).a);
     }
 
-    // Ground is horizontal and fully lit. A typical subject receives less,
-    // particularly under cover. Bound the bias for tunnels and artificial light.
-    float reference = log2(ground) - lerp(4.85f, 1.5f, open_sky);
-    return clamp(meter + daylight * confidence * clamp(reference - meter, -2.5f, 2.5f), log2(avg_nits_min), log2(avg_nits_max));
+    // Foliage can shade a subject, but only solid shelter should lock the
+    // camera to interior light when a bright opening moves through the view.
+    float outdoor = lerp(3.2f, 1.8f, open_sky);
+    float reference = log2(ground) - lerp(outdoor, 4.85f, shelter);
+    float limit = lerp(0.85f, 2.5f, shelter);
+    return clamp(meter + daylight * clamp(reference - meter, -limit, limit), log2(avg_nits_min), log2(avg_nits_max));
 }
 
 [numthreads(16, 16, 1)]
@@ -68,14 +70,24 @@ void main_cs(uint group_index : SV_GroupIndex)
     g_bin_fraction[group_index] = 0;
     GroupMemoryBarrierWithGroupSync();
 
-    // Fixed stratified taps work at every output size without building a mip chain.
-    for (uint i = group_index; i < meter_size.x * meter_size.y; i += thread_count)
+    // Average a small patch in linear light before taking the logarithm.
+    // A sunlit gap between leaves should contribute to its surroundings even
+    // when the gap would be trimmed from the bright end of the histogram.
+    const uint2 cells = meter_size / 2u;
+    for (uint i = group_index; i < cells.x * cells.y; i += thread_count)
     {
-        uint seed = hash_mix(i);
-        float2 jitter = float2(seed & 65535u, seed >> 16u) / 65536.0f;
-        float2 uv = (uint2(i % meter_size.x, i / meter_size.x) + jitter) / float2(meter_size);
-        float3 color = tex.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), uv, 0).rgb;
-        color = max(select(isfinite(color), color, 0.0f), 0.0f);
+        uint2 cell = uint2(i % cells.x, i / cells.x);
+        float2 uv = (cell + 0.5f) / float2(cells);
+        float3 color = 0.0f;
+        [unroll]
+        for (uint tap = 0; tap < 4u; ++tap)
+        {
+            uint seed = hash_mix(i * 4u + tap);
+            float2 jitter = float2(seed & 65535u, seed >> 16u) / 65536.0f;
+            float2 offset = uint2(tap & 1u, tap >> 1u) + jitter - 1.0f;
+            float3 sample_rgb = tex.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), uv + offset / float2(meter_size), 0).rgb;
+            color += 0.25f * max(select(isfinite(sample_rgb), sample_rgb, 0.0f), 0.0f);
+        }
         float lum_nits = luminance(radiometric_to_photometric(color));
 
         // photographic center weighted metering mask
@@ -95,7 +107,7 @@ void main_cs(uint group_index : SV_GroupIndex)
         float log2_lum   = log2(max(lum_nits, exp2(histogram_log2_min)));
         float normalized = saturate((log2_lum - histogram_log2_min) / (histogram_log2_max - histogram_log2_min));
         // Retain the mean within each bin so a uniform patch meters continuously
-        // instead of jumping by 0.1 EV. 128x72 samples * 1024 * 255 fits in uint.
+        // instead of jumping by 0.1 EV. 64x36 patches * 1024 * 255 fits in uint.
         float position = normalized * (histogram_bin_count - 1);
         uint bin = (uint)position;
         uint sample_weight = (uint)(weight * weight_fixed_point);

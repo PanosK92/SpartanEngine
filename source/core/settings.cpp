@@ -74,7 +74,7 @@ namespace spartan
 
         void resolve_file_path()
         {
-            file_path = Engine::IsProjectMode() ? "settings/editor.xml" : "settings/spartan.xml";
+            file_path = Engine::IsProjectMode() && !GameManifest::IsPackaged() ? "settings/editor.xml" : "settings/spartan.xml";
         }
 
         // helper to convert cvar name to xml-safe name (e.g., "r.bloom" -> "r_bloom")

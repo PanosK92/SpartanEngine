@@ -107,6 +107,7 @@ namespace spartan
         float m_population_timer = 0.0f;
         float m_recycle_timer = 0.0f;
         bool m_follow_roads = false;
+        float m_building_radius = 0.0f; // metres, zero allows all sidewalks
         bool m_use_navigation = false;
         uint64_t m_navigation_entity_id = 0; // 0 chooses the first active Navigation component
         std::shared_ptr<NavigationWorld> m_navigation; // consumer reference, never ticks the provider

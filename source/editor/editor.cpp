@@ -184,7 +184,7 @@ Editor::Editor(const vector<string>& args)
     else
         SP_LOG_INFO("Startup smoke test: editor initialized, entering idle loop");
 
-    if (!world_path.empty())
+    if (!spartan::GameManifest::IsPackaged() && !world_path.empty())
         spartan::World::LoadFromFile(world_path);
 }
 

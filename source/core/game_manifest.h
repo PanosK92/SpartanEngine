@@ -26,7 +26,7 @@ namespace spartan
         std::string name           = "Spartan Game";
         std::string version        = "1.0.0";
         std::string company;
-        std::string start_world;   // relative to the executable
+        std::string start_world;   // relative to the game root
         GameWindowMode window_mode = GameWindowMode::FullscreenBorderless;
         uint32_t window_width      = 1920;
         uint32_t window_height     = 1080;
@@ -43,6 +43,7 @@ namespace spartan
         static constexpr const char* file_name = "game.xml";
 
         static void Load();
+        static void LoadProject(const std::string& world);
         static bool Save(const std::string& file_path, const GameManifestData& data);
         static bool Read(const std::string& file_path, GameManifestData& data);
         static bool IsCrashReportEmailValid(const std::string& email);

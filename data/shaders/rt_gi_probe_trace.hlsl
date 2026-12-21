@@ -10,7 +10,33 @@ Commercial use requires written permission and negotiated payment terms.
 #define RAY_SHADOW_ATLAS
 #include "common_ray_surface.hlsl"
 #include "rt_gi_common.hlsl"
+#include "brdf.hlsl"
 //=============================
+
+// Sunlight returned by ray_direct_light_diffuse already includes N.L / pi.
+// Match the reference's Frostbite diffuse and GGX lobes at the ray hit. Only
+// the probe sees this directional response, the cache stores incident light.
+float3 rt_gi_reflected_sun(RaySurface hit, float3 diffuse, float3 view_dir, float3 sunlight)
+{
+    float3 light_dir = -light_parameters[0].direction;
+    float nl = saturate(dot(hit.normal, light_dir));
+    float nv = saturate(dot(hit.normal, view_dir));
+    if (nl <= 0.0f || nv <= 0.0f)
+        return 0.0f;
+
+    float3 h = normalize(light_dir + view_dir);
+    float nh = saturate(dot(hit.normal, h));
+    float vh = saturate(dot(view_dir, h));
+    float f90 = hit.roughness * (0.5f + 2.0f * vh * vh);
+    float scatter = F_Schlick(1.0f, f90, nl) * F_Schlick(1.0f, f90, nv) * lerp(1.0f, 1.0f / 1.51f, hit.roughness);
+
+    // A lobe narrower than a directional cell aliases into isolated bright probes.
+    float alpha = max(D_GGX_Alpha(hit.roughness), rcp(float(rt_gi_oct_res)));
+    float a2 = alpha * alpha;
+    float3 f = F_Schlick(lerp(0.04f, hit.albedo, hit.metallic), 1.0f, vh);
+    float3 specular = f * (PI * D_GGX(nh, a2) * V_SmithGGX(nv, nl, a2));
+    return sunlight * (diffuse * scatter + specular);
+}
 
 // tex     = skysphere
 // tex2    = raster shadow atlas
@@ -23,7 +49,7 @@ Commercial use requires written permission and negotiated payment terms.
 float4 rt_gi_trace_single_ray(
     float3    ray_origin,
     float3    dir,
-    float     origin_bias,
+    float2    cone,
     float2    ray_seed_px,
     uint      light_count,
     float     mip_count,
@@ -40,8 +66,6 @@ float4 rt_gi_trace_single_ray(
     ray.TMin      = 0.01f;
     ray.TMax      = rt_gi_max_trace_dist;
 
-    // wide diffuse ray cone keeps texture lookups at coarse mips for cache efficiency
-    float2 cone    = float2(origin_bias, 0.25f);
     // A thin panel can catch a probe behind its own surface. Keep the one
     // retry in the same loop so it shares the large material evaluation.
     RaySurface hit;
@@ -83,6 +107,14 @@ float4 rt_gi_trace_single_ray(
         if (!has_diffuse)
         {
             radiance = hit.emission;
+            // A conductor can still reflect sunlight into the receiving probe.
+            if (any(radiance_cache_sun_diffuse(hit.normal) > 0.0f))
+            {
+                float3 sunlight = ray_direct_light_diffuse(hit.position, hit.normal, ray_seed_px, 1u);
+                float3 reflected_sun = rt_gi_reflected_sun(hit, hit_diffuse, -dir, sunlight);
+                radiance += reflected_sun;
+                sun_luma = luminance(reflected_sun);
+            }
         }
         else
         {
@@ -106,11 +138,18 @@ float4 rt_gi_trace_single_ray(
             float reuse = (feed_cache || light_count == 0u) ? 0.0f :
                 smoothstep(8.0f, 12.0f, hit_dist) * smoothstep(0.5f, 0.85f, direct_conf);
             float3 direct_at_hit = cache_direct;
+            // The cache stores the sum of all lights. If a fully reused cell
+            // might contain sunlight and lamps, check only the sun's visibility.
+            float3 sun_bound = min(cache_direct, radiance_cache_sun_diffuse(hit.normal));
+            float3 sunlight = sun_bound;
             [branch]
-            if (reuse < 1.0f)
+            if (reuse < 1.0f || (light_count > 1u && any(sun_bound > 0.0f)))
             {
-                float3 fresh = ray_direct_light_diffuse(hit.position, hit.normal, ray_seed_px, light_count);
+                float3 fresh_sun;
+                uint count = reuse < 1.0f ? light_count : 1u;
+                float3 fresh = ray_direct_light_diffuse(hit.position, hit.normal, ray_seed_px, count, fresh_sun);
                 direct_at_hit = lerp(fresh, cache_direct, reuse);
+                sunlight = lerp(fresh_sun, min(fresh_sun, cache_direct), reuse);
             }
             float  cache_weight  = saturate(cache_conf * 4.0f);
             float3 indirect      = cache_bounced;
@@ -124,10 +163,16 @@ float4 rt_gi_trace_single_ray(
                 }
                 indirect = lerp(ray_sky_ambient(tex, mip_count, hit.normal) * sky_vis, cache_bounced, cache_weight);
             }
-            // Shield only measured direct energy up to the Lambert limit. A ray
-            // alternating between shade and a lit surface must retain both samples.
-            sun_luma = luminance(hit_diffuse * min(direct_at_hit, radiance_cache_sun_diffuse(hit.normal)));
-            radiance = hit.emission + hit_diffuse * (direct_at_hit + indirect);
+            radiance = hit.emission + hit_diffuse * (max(direct_at_hit - sunlight, 0.0f) + indirect);
+            if (any(sunlight > 0.0f))
+            {
+                float3 reflected_sun = rt_gi_reflected_sun(hit, hit_diffuse, -dir, sunlight);
+                radiance += reflected_sun;
+                sun_luma = luminance(reflected_sun);
+            }
+            // Retain the diffuse history allowance across filtered shadow edges.
+            if (light_count > 1u)
+                sun_luma = max(sun_luma, reuse * luminance(hit_diffuse * sun_bound));
 
             // Seed cold hits at 1/8 and refresh converged cells at 1/32.
             if (feed_cache)
@@ -145,7 +190,7 @@ float4 rt_gi_trace_single_ray(
                 bounce_ray.TMin      = 0.01f;
                 bounce_ray.TMax      = 40.0f;
 
-                RaySurface far_end  = ray_surface_trace(bounce_ray, float2(0.02f, 0.5f));
+                RaySurface far_end  = ray_surface_trace(bounce_ray, ray_cone_propagate(cone, hit_dist));
                 float3     incoming;
                 float      bounce_sun_luma = 0.0f;
                 bool emissive_bounce = far_end.hit && any(far_end.emission > 1e-4f);
@@ -485,7 +530,10 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     // can be reused. Stagger refreshes over three frames to visit all eight ray
     // phases. Always trace cache feedback, new surfaces and moving probes.
     uint frame         = buffer_frame.frame;
-    uint feedback_slot = (pcg_hash(probe.screen_packed) + frame + (frame >> 5u)) & 31u;
+    // Rotate the refresh within each eight-frame cycle so cache updates
+    // sample different subcells without clustering at the cycle boundary.
+    uint feedback_frame = (frame & ~7u) | ((frame + (frame >> 3u) + (frame >> 5u)) & 7u);
+    uint feedback_slot = (pcg_hash(probe.screen_packed) + feedback_frame) & 31u;
     if (exact_lock && (feedback_slot & 7u) != 0u && (sub_tile.x + sub_tile.y + frame) % 3u != 0u)
     {
         uint2 prev_origin = rt_gi_probe_atlas_origin(locked_prev_idx, atlas_probes_x);
@@ -516,6 +564,10 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     float3 to_cam      = normalize(get_camera_position() - probe.position);
     float  origin_bias = max(0.015f, max(cam_dist * 0.004f, rt_lod_offset(cam_dist) * 1.5f));
     float3 ray_origin  = probe.position + probe.normal * origin_bias + to_cam * (origin_bias * 0.5f);
+    // Each ray samples one path. The probe integrates directions separately,
+    // so the material footprint follows a camera pixel along that path.
+    float pixel_angle = 2.0f * tan(buffer_frame.camera_fov * 0.5f) / active_res.y;
+    float2 cone = float2(cam_dist * pixel_angle, pixel_angle);
 
     // Advance the R2 sequence once per cycle inside the 2x4 stratum.
     uint   scramble    = pcg_hash(probe.screen_packed ^ (cell_idx * 0x9e3779b9u));
@@ -557,7 +609,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         float3 dir    = rt_gi_hemi_decode(uv01, basis_t, basis_b, probe.normal);
         float ray_sun;
         float2 ray_coverage;
-        sample_ray += rt_gi_trace_single_ray(ray_origin, dir, origin_bias, ray_seed_px, light_count, mip_count, paper_white,
+        sample_ray += rt_gi_trace_single_ray(ray_origin, dir, cone, ray_seed_px, light_count, mip_count, paper_white,
             i == 0u ? feedback_slot : 1u, seed, ray_coverage, ray_sun);
         sun_luma += ray_sun;
         coverage += ray_coverage;

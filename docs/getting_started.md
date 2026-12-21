@@ -185,7 +185,7 @@ By default, the executable's directory is the project root. To edit another game
 | -------- | ------ |
 | `--world <file>` | Opens a world at startup. Relative paths start at the project root. |
 | `--project-root=<directory>` | Opens a project containing `worlds/`. Relative project paths are resolved from the directory where the command was run. |
-| `-game` | Starts with editor panels hidden (editor code stays in the binary) |
+| `-game` | Hides the editor. With `--project-root` and `--world`, starts the project directly in Play mode using player settings. |
 | `--headless`, `-headless` | Hidden window, no editor UI, no Steam, does not overwrite `spartan.xml`, logs to `logs/log_headless.txt` |
 | `--headless-size=2560x1440` | Sets the hidden window size for captures. Accepts widths of 320–8192 and heights of 180–8192. Requires `--headless`. |
 | `--trace-streaming` | Logs changes to the camera's selection of detailed instances, including the placement file, active count and first root index. |

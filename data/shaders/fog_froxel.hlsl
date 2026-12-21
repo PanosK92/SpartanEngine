@@ -87,7 +87,7 @@ bool fog_air_light_visible(uint3 group_id, uint index)
 static const float3 fog_ground_albedo = float3(0.15f, 0.15f, 0.13f);
 
 // Sample three elevation bands, issuing all azimuth samples together.
-groupshared float3 fog_ring_samples[18];
+groupshared float4 fog_ring_samples[18];
 
 void fog_sample_sky_band(uint index)
 {
@@ -95,12 +95,32 @@ void fog_sample_sky_band(uint index)
     uint band = index / 6u;
     float azimuth = (float(index % 6u) + 0.5f * float(band)) * (PI2 / 6.0f);
     float3 dir = float3(cos(azimuth) * cos(elevation[band]), sin(elevation[band]), sin(azimuth) * cos(elevation[band]));
-    fog_ring_samples[index] = min(tex.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(dir), 7).rgb, 50.0f);
+    float3 sky = min(tex.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(dir), 7).rgb, 50.0f);
+
+    // The fog volume treats leaf cards as solid. Check for a roof separately
+    // in 18 fixed world directions per camera, independent of the view angle.
+    float covered = 0.0f;
+    #ifdef RAY_TRACING_ENABLED
+    if (pass_bool(pass_fog::trace_shadows))
+    {
+        RayDesc ray;
+        ray.Origin = get_camera_position();
+        ray.Direction = normalize(dir + float3(0.0f, 1.0f, 0.0f));
+        ray.TMin = 0.8f; // ignore nearby geometry such as a car headliner
+        ray.TMax = 12.0f;
+        RayQuery<RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+        query.TraceRayInline(tlas, RAY_FLAG_NONE, 0x11, ray);
+        query.Proceed();
+        covered = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 1.0f : 0.0f;
+    }
+    #endif
+    fog_ring_samples[index] = float4(sky, covered);
 }
 
 // The probe is identical for every cell in the dispatch.
-FogSkyProbe fog_build_sky_probe(out float ground_nits)
+FogSkyProbe fog_build_sky_probe(out float ground_nits, out float cover)
 {
+    cover = 0.0f;
     const uint sky_mip = 7;
     FogSkyProbe probe;
     probe.light_dir = float3(0.0f, 1.0f, 0.0f);
@@ -144,7 +164,9 @@ FogSkyProbe fog_build_sky_probe(out float ground_nits)
         [unroll]
         for (uint i = 0u; i < 6u; i++)
         {
-            ring += fog_ring_samples[band * 6u + i];
+            float4 sample_value = fog_ring_samples[band * 6u + i];
+            ring += sample_value.rgb;
+            cover += sample_value.a / 18.0f;
         }
         ring         /= 6.0f;
         sky_mean     += ring * band_solid[band];
@@ -702,12 +724,12 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
         GroupMemoryBarrierWithGroupSync();
         if (group_index == 0u)
         {
-            float ground_nits;
-            FogSkyProbe probe = fog_build_sky_probe(ground_nits);
+            float ground_nits, cover;
+            FogSkyProbe probe = fog_build_sky_probe(ground_nits, cover);
             tex_uav[uint2(0, 0)] = float4(probe.sun, 0.0f);
             tex_uav[uint2(1, 0)] = float4(probe.zenith, 0.0f);
             tex_uav[uint2(2, 0)] = float4(probe.isotropic, ground_nits);
-            tex_uav[uint2(3, 0)] = float4(probe.light_dir, 0.0f);
+            tex_uav[uint2(3, 0)] = float4(probe.light_dir, cover);
         }
     }
 

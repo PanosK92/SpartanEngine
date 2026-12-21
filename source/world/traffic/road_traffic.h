@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -50,8 +51,11 @@ namespace spartan::road_traffic
     class WalkingObstacles
     {
     public:
-        struct Bounds { Vector3 minimum, maximum; };
-        void Add(const Vector3& lo, const Vector3& hi) { bounds.push_back({lo, hi}); }
+        struct Bounds { Vector3 minimum, maximum; std::optional<float> building_base; };
+        void Add(const Vector3& lo, const Vector3& hi, std::optional<float> building_base = {})
+        {
+            bounds.push_back({lo, hi, building_base});
+        }
         void Build()
         {
             nodes.clear();
@@ -63,7 +67,53 @@ namespace spartan::road_traffic
             if (nodes.empty()) return false;
             const Vector3 lo(std::min(a.x,b.x)-0.45f, std::min(a.y,b.y), std::min(a.z,b.z)-0.45f);
             const Vector3 hi(std::max(a.x,b.x)+0.45f, std::max(a.y,b.y)+1.8f, std::max(a.z,b.z)+0.45f);
-            return Query(0, lo, hi, a, b);
+            return Query(0, lo, hi, [&](const Bounds& box)
+            {
+                return WalkingSegmentBlocked(a, b, box.minimum, box.maximum);
+            });
+        }
+
+        // Use the unrotated footprint since a thin wall can have a large world AABB.
+        // Measure above the placement origin so deep foundations don't count as floors.
+        // Reject broad, low surfaces such as car parks (footprint over 4:1 to height).
+        static bool IsBuilding(const Vector3& size, float height)
+        {
+            return size.x >= 6.0f && size.z >= 6.0f && size.y >= 4.0f && height >= 4.5f &&
+                   sqrtf(size.x * size.z) <= 4.0f * height;
+        }
+
+        // The same buildings must be in range of both ends. This covers the
+        // entire segment, including the space between sparse spline samples.
+        bool NearBuildings(const Vector3& a, const Vector3& b, float radius) const
+        {
+            if (nodes.empty()) return false;
+            const Vector3 extent(radius, 6.0f, radius);
+            const float radius_sq = radius * radius;
+            constexpr size_t minimum_buildings = 3;
+            Vector3 centres[minimum_buildings];
+            size_t count = 0;
+            bool nearby_frontage = false;
+            return Query(0, a - extent, a + extent, [&](const Bounds& box)
+            {
+                if (!box.building_base || fabsf(*box.building_base - a.y) > extent.y ||
+                    fabsf(*box.building_base - b.y) > extent.y) return false;
+                Vector3 centre = (box.minimum + box.maximum) * 0.5f;
+                centre.y = *box.building_base;
+                const float distance_sq = std::max(Vector3::DistanceSquared(a, centre), Vector3::DistanceSquared(b, centre));
+                if (distance_sq > radius_sq) return false;
+
+                // Require a nearby frontage as well as a cluster. A house split
+                // into several material meshes should contribute only once.
+                nearby_frontage |= distance_sq <= radius_sq * 0.25f;
+                if (count < minimum_buildings)
+                {
+                    centre.y = 0.0f;
+                    for (size_t i = 0; i < count; ++i)
+                        if ((centres[i] - centre).LengthSquared() < 36.0f) return false;
+                    centres[count++] = centre;
+                }
+                return nearby_frontage && count == minimum_buildings;
+            });
         }
     private:
         struct Node { Bounds box; size_t begin, end, left = invalid, right = invalid; };
@@ -96,16 +146,17 @@ namespace spartan::road_traffic
             nodes[index].right = right;
             return index;
         }
-        bool Query(size_t index, const Vector3& lo, const Vector3& hi, const Vector3& a, const Vector3& b) const
+        template<typename Test>
+        bool Query(size_t index, const Vector3& lo, const Vector3& hi, const Test& test) const
         {
             const Node& node = nodes[index];
             if (hi.x < node.box.minimum.x || lo.x > node.box.maximum.x ||
                 hi.y < node.box.minimum.y || lo.y > node.box.maximum.y ||
                 hi.z < node.box.minimum.z || lo.z > node.box.maximum.z) return false;
             if (node.left != invalid)
-                return Query(node.left,lo,hi,a,b) || Query(node.right,lo,hi,a,b);
+                return Query(node.left, lo, hi, test) || Query(node.right, lo, hi, test);
             for (size_t i = node.begin; i < node.end; ++i)
-                if (WalkingSegmentBlocked(a,b,bounds[i].minimum,bounds[i].maximum)) return true;
+                if (test(bounds[i])) return true;
             return false;
         }
     };

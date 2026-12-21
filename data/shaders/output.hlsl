@@ -461,11 +461,14 @@ float local_exposure_scale(float3 nits, float2 uv)
     float center = tex_effective_exposure.Load(int3(2, 0, 0)).r;
     if (!isfinite(center))
         return 1.0f;
+
+    // Keep normal sun, shade and wet reflections on the camera's own curve.
+    // Start recovering highlights a little earlier than lifting deep shadows.
     float base = filtered - center;
-    float excess = max(abs(base) - 1.0f, 0.0f);
-    float knee = excess * excess / (excess + 0.75f);
+    float excess = max(abs(base) - (base > 0.0f ? 2.25f : 2.5f), 0.0f);
+    float knee = excess * excess / (excess + 0.4f);
     float highlights = -min(0.85f * knee, 4.0f);
-    float shadows = min(0.62f * knee, 2.5f);
+    float shadows = min(0.75f * knee, 2.5f);
     // Fade recovery out at night, when the camera already limits its gain.
     strength *= smoothstep(-1.5f, 2.0f, center);
     return exp2(strength * (base > 0.0f ? highlights : shadows));

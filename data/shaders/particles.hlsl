@@ -939,7 +939,7 @@ static const float wake_pair_length    = 4.0;
 // the tread also drags a boundary layer around itself by no slip, but that layer is thin and the
 // tarmac blocks the bottom of the loop while separation kills it over the crown, so it is confined to
 // the rear lower quadrant rather than being a free orbit around the axle
-float3 apply_tire_aerodynamics(inout Particle p, EmitterParams emitter, float age_seconds)
+float3 apply_tire_aerodynamics(inout Particle p, EmitterParams emitter, float age_seconds, float3 air_velocity, float3 wind_velocity)
 {
     if (emitter.vortex_strength == 0.0 &&
         p.birth_effect.z <= 0.0 &&
@@ -954,7 +954,8 @@ float3 apply_tire_aerodynamics(inout Particle p, EmitterParams emitter, float ag
     // the emitter lives in the contact patch, so its own height is the tarmac datum
     float  height     = max(p.position.y - p.wake_origin.y, 0.0);
     float3 axis       = safe_normalize(emitter.vortex_axis, float3(1.0, 0.0, 0.0));
-    float3 horizontal = float3(p.velocity.x, 0.0, p.velocity.z);
+    // Only jet momentum relative to the air can turn upward at the road.
+    float3 horizontal = (p.velocity - air_velocity) * float3(1, 0, 1);
     float  jet_speed  = length(horizontal);
     float  tire_radius = emitter.vortex_radius;
 
@@ -985,7 +986,7 @@ float3 apply_tire_aerodynamics(inout Particle p, EmitterParams emitter, float ag
     // shear rollup, emergent, this is the curl and it needs no hand placed vortex
     if (p.birth_effect.z > 0.0 && jet_speed > 0.001)
     {
-        float ground_prox = saturate(1.0 - height / rollup_layer_height);
+        float ground_prox = saturate(1.0 - height / rollup_layer_height) * (1.0 - smoothstep(0.20, 1.10, age_seconds));
         float lift        = jet_speed * ground_prox * p.birth_effect.z;
         p.velocity.y += lift * dt;
 
@@ -1019,7 +1020,7 @@ float3 apply_tire_aerodynamics(inout Particle p, EmitterParams emitter, float ag
     float3 travel = p.wake_axis.xyz;
     float3 across = safe_normalize(cross(float3(0, 1, 0), travel), float3(1, 0, 0));
     float radius = p.wake_axis.w;
-    float3 origin = p.wake_origin.xyz + buffer_frame.wind * emitter.wind_influence * age_seconds * 0.5;
+    float3 origin = p.wake_origin.xyz + wind_velocity * age_seconds * 0.5;
     float core_radius_sq = radius * radius * 0.30 + age_seconds * 0.045;
     float fade = exp(-age_seconds * 0.65);
     float3 flow = 0.0;
@@ -1506,12 +1507,14 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
 
     // Drag approaches the surrounding air velocity instead of accelerating with wind forever.
     // Exponential relaxation gives the same damping at different frame rates.
-    float3 wind_velocity = buffer_frame.wind * emitter.wind_influence;
+    const bool tread = is_tread_smoke(p, emitter.render_mode);
+    float3 wind_velocity = tread && p.fluid_deposited != 0u ? fluid_ambient_velocity() : buffer_frame.wind * emitter.wind_influence;
     float3 air_velocity  = lerp(wind_velocity + body_flow, fluid_velocity, fluid_weight_here);
+    float mixing = tread ? smoke_mixing() : 0.0;
     if (clipping)
         move_clipping(p, air_velocity, emitter.drag, dt);
     else
-        p.velocity = lerp(air_velocity, p.velocity, exp(-emitter.drag * dt));
+        p.velocity = lerp(air_velocity, p.velocity, exp(-(emitter.drag + mixing * 1.25) * dt));
     if (tracer > 0.0)
     {
         // a parcel of smoke has next to no inertia of its own, it is wherever the air took it
@@ -1533,10 +1536,9 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     bool entrains = !clipping && !jet && p.end_size > p.start_size;
     if (entrains)
     {
-        // the air the parcel moves through, the solved one where it is carried by it, so a parcel riding
-        // the flow entrains by how fast it slips through that flow rather than by how fast the flow goes
-        float3 still    = lerp(wind_velocity, fluid_velocity, fluid_weight_here);
-        float3 relative = p.velocity - still;
+        // Subtract and restore the same air velocity. Omitting the car wake
+        // here added the full wake velocity to the parcel every frame.
+        float3 relative = p.velocity - air_velocity;
         float  size_old = max(p.size, 0.0001);
         float  size_new = size_old + (entrainment_rate * length(relative) + entrainment_diffusion) * dt;
 
@@ -1562,7 +1564,7 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     float3 velocity_free = p.velocity;
     float3 wake_velocity = 0.0;
     if (!clipping)
-        wake_velocity = apply_tire_aerodynamics(p, emitter, age_seconds) * (1.0 - tracer_zone);
+        wake_velocity = apply_tire_aerodynamics(p, emitter, age_seconds, air_velocity, wind_velocity) * (1.0 - tracer_zone);
     p.velocity = lerp(p.velocity, velocity_free, tracer_zone);
 
     // the shoulder pair already models this wake properly, the generic radial push would double it
@@ -1748,6 +1750,14 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     p.size = entrains ? max(p.size, size_ramp) : size_ramp;
     float dilution = entrains ? pow(saturate(p.start_size / max(p.size, 0.001)), 0.65) : 1.0;
     float fade = entrains ? smoothstep(0.45, 1.0, t) : smoothstep(0.0, 1.0, t);
+    // Integrate wind exposure even inside the grid, so a parcel that leaves
+    // the solved region cannot restore density lost during an earlier gust.
+    if (tread)
+        p.birth_color.a *= exp(-smoke_dilution_rate(mixing, age_seconds) * dt);
+    // A demoted emitter can still have density in the grid. Only draw
+    // the part of each tracer that has left it, as in the volume splat.
+    if (tread && emitter.render_mode == 0u)
+        dilution *= 1.0 - tracer_zone;
     p.color.a = hide_streak ? 0.0 : lerp(p.birth_color.a, emitter.end_color.a, fade) * dilution;
 
     particle_buffer_a[index] = p;
@@ -2058,6 +2068,16 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
     // negative marks a leaf drawn in its own plane, minus two when the camera sees its underside
     if (leaf) o.nature_shape.y = dot(p.wake_axis.xyz, get_camera_position() - p.position) < 0.0 ? -2.0 : -1.0;
     float fade_in  = saturate(age_t / (luminous || clipping || jet || emitter.render_mode == 6u ? 0.04 : 0.2));
+    if (is_tread_smoke(p, emitter.render_mode))
+    {
+        // A billboard integrates through the puff. Beyond its reference
+        // diameter, cap optical mass as its projected area grows. The
+        // simulation already accounts for 0.65 of the area exponent.
+        float reference = lerp(p.start_size, p.end_size, 0.60);
+        float spread = saturate(reference / max(p.size, 0.001));
+        float thickness = min(p.size, reference) * pow(spread, 1.35);
+        fade_in = smoothstep(0.0, 0.08, o.nature_shape.y) * saturate(0.17 * emitter.volume_density * thickness);
+    }
     if (leaf) fade_in = saturate(p.ground_plane.w / 0.75);
     float alpha = p.color.a * fade_in * streak_share;
     // Individual drops become visible as the stream breaks up, while

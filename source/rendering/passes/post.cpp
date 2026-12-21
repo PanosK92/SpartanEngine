@@ -1018,8 +1018,9 @@ namespace spartan
             constexpr float particle_fluid_cell_size = 0.14f; // metres, the box comes out about twenty across and under seven tall
             // odd, so the relaxation ends in the texture the projection and the next warm start read
             constexpr uint32_t particle_fluid_pressure_iterations = 7;
-            // seconds without an emitter feeding it before the air is left alone, long enough for the smoke to thin out
+            // Stop solving after the residual cloud has dispersed.
             constexpr float particle_fluid_quiet_limit = 7.0f;
+            constexpr float particle_fluid_max_step    = 1.0f / 30.0f;
             // matches the record layout in particles_fluid.hlsl
             constexpr uint32_t particle_fluid_box_offset      = 0;
             constexpr uint32_t particle_fluid_wheel_offset    = 16;
@@ -1071,7 +1072,14 @@ namespace spartan
                 // nothing has fed it for a while, or there is nobody to follow
                 if (!frozen)
                 {
-                    state.quiet_time = sources.empty() ? state.quiet_time + delta_time : 0.0f;
+                    // Integrate exposure so a gust clears suspended smoke without
+                    // bringing it back when the wind drops. Skip the extended
+                    // calm tail once the car has driven away from its last puff.
+                    const auto& wind = Renderer::view().frame.wind;
+                    const float speed = sqrtf(wind.x * wind.x + wind.z * wind.z);
+                    const float mixing = clamp(0.60f + 0.10f * speed, 0.60f, 1.35f);
+                    const float rate = scene.focus_velocity.LengthSquared() > 16.0f ? max(1.0f, mixing) : mixing;
+                    state.quiet_time = sources.empty() ? state.quiet_time + delta_time * rate : 0.0f;
                 }
                 const bool wanted = ready && scene.valid && (!sources.empty() || (state.valid && state.quiet_time < particle_fluid_quiet_limit));
                 // Rain shares the moving chassis with smoke. Keep the body records current
@@ -1166,6 +1174,9 @@ namespace spartan
                     record.c = Vector4(wheel.velocity.x, wheel.velocity.y, wheel.velocity.z, wheel.spin);
                     record.d = Vector4(wheel.outward, 0.0f, 0.0f, 0.0f);
                 }
+                // The particle count covers the whole frame. Preserve its
+                // mass even when the solver caps the advection step.
+                const float source_scale = max(1.0f, delta_time / particle_fluid_max_step);
                 const uint32_t source_count = min(static_cast<uint32_t>(sources.size()), particle_fluid_source_capacity);
                 unordered_map<uint64_t, Vector3> source_positions;
                 for (uint32_t i = 0; i < source_count; ++i)
@@ -1186,7 +1197,7 @@ namespace spartan
                     const float radius = max(source.radius, cell * 1.15f);
                     Sb_ParticleFluidRecord& record = records[particle_fluid_source_offset + i];
                     record.a = Vector4(source.position.x, source.position.y, source.position.z, radius);
-                    record.b = Vector4(source.velocity.x, source.velocity.y, source.velocity.z, source.density_rate);
+                    record.b = Vector4(source.velocity.x, source.velocity.y, source.velocity.z, source.density_rate * source_scale);
                     record.c = Vector4(source.heat, source.color.x, source.tread ? -18.0f : 18.0f, source.color.y);
                     record.d = Vector4(previous.x, previous.y, previous.z, source.color.z);
                 }
@@ -1204,7 +1215,7 @@ namespace spartan
                     pass.Set(pass_particles_fluid::cell_size, cell);
                     pass.Set(pass_particles_fluid::origin_previous, history ? state.origin : origin);
                     // long frames are stepped short, the air then runs a little slow rather than blowing up
-                    pass.Set(pass_particles_fluid::delta_time, min(delta_time, 1.0f / 30.0f));
+                    pass.Set(pass_particles_fluid::delta_time, min(delta_time, particle_fluid_max_step));
                     pass.Set(pass_particles_fluid::ground_plane, scene.ground_plane);
                     pass.Set(pass_particles_fluid::history_valid, history);
                     pass.Set(pass_particles_fluid::body_count, scene.box_count);

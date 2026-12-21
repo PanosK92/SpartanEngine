@@ -87,6 +87,8 @@ namespace spartan
         arguments = args;
         if (!IsProjectMode())
             GameManifest::Load();
+        else if (HasArgument("-game") && !world_path.empty())
+            GameManifest::LoadProject(world_path);
 
 #ifdef SP_RUNTIME
         SetFlag(EngineMode::EditorVisible, false);

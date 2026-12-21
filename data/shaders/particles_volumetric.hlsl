@@ -561,7 +561,7 @@ float volume_medium(float3 uvw, float3 pos, float time, float footprint, out flo
     float4 air = weight > 0.0f ? fluid_sample_air(pos) : 0.0f;
     if (air.w >= 0.5f)
         return 0.0f;
-    float3 drift = lerp(buffer_frame.wind * 0.35f + float3(0.0f, 0.22f, 0.0f), air.xyz, weight);
+    float3 drift = lerp(fluid_ambient_velocity() + float3(0.0f, 0.22f, 0.0f), air.xyz, weight);
     float age = froxel.a > 0.0f ? tex_volume_age.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), uvw, 0) : 0.0f;
     age = saturate((age * froxel.a + weight * scalar.b) / density);
     float4 turbulence = volume_turbulence(pos, drift, time, age, footprint);

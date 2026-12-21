@@ -38,15 +38,11 @@ Texture3D<float>  tex_fluid_pressure : register(t54);
 static const uint fluid_wheel_offset  = 16u;
 static const uint fluid_source_offset = 32u;
 
-// the share of the wind the air near the ground actually moves with, matches what the particles take
-static const float fluid_wind_influence   = 0.35f;
-// how fast stirred air comes back to rest, the eddies of a burnout die down over a few seconds
-static const float fluid_settle_rate      = 0.22f;
 // heat is stored as the lift it gives in metres per second squared, it mixes away as the plume entrains
 // cold air and the grid already does that on its own, so this is only what radiates and conducts
 static const float fluid_cooling_rate     = 1.1f;
 // smoke thins as it spreads below what the grid can hold, this is the tail of that
-static const float fluid_dissipation_rate = 0.14f;
+static const float fluid_dissipation_rate = 0.095f;
 // the emitters hand over the smoke their particles would have carried, a parcel thins out by fading over
 // its life while the grid keeps what it is given, this is the share of it that stays visible
 static const float fluid_source_gain      = 0.38f;
@@ -94,11 +90,6 @@ float fluid_neighbour_pressure(int3 cell, uint i, uint mask, float centre)
 float3 fluid_cell_center(uint3 cell)
 {
     return fluid_origin() + (float3(cell) + 0.5f) * fluid_cell_size();
-}
-
-float3 fluid_ambient_velocity()
-{
-    return buffer_frame.wind * fluid_wind_influence;
 }
 
 #if defined(FLUID_ADVECT)
@@ -484,7 +475,10 @@ void main_cs(uint3 id : SV_DispatchThreadID)
     scalar.g   *= exp(-fluid_cooling_rate * dt);
 
     velocity += solid.air_motion * (1.0f - exp(-3.5f * dt));
-    velocity = lerp(ambient, velocity, exp(-fluid_settle_rate * dt));
+    // A fresh gust should carry suspended smoke along even after the
+    // source has stopped. Preserve the eddies in sheltered air.
+    float mixing = smoke_mixing();
+    velocity = lerp(ambient, velocity, exp(-(0.22f + 1.25f * mixing) * dt));
 
     // The carried fraction stays young until released into the air.
     scalar.b += scalar.r * dt / fluid_age_span;
@@ -492,7 +486,7 @@ void main_cs(uint3 id : SV_DispatchThreadID)
     if (solid.wheel != 0u)
         capture = fluid_tread_transport(solid.wheel, position, dt, history, velocity, scalar, color_rgb);
 
-    float fade = fluid_dissipation_rate + pass_float(pass_particles_fluid::fade_rate);
+    float fade = fluid_dissipation_rate + smoke_dilution_rate(mixing, age) + pass_float(pass_particles_fluid::fade_rate);
     scalar.rba *= exp(-fade * dt);
 
     // emitters
