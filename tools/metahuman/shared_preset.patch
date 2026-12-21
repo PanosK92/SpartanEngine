@@ -386,8 +386,7 @@
 +        orbit_target_dist    = 4.25
          char_pos             = Vector3(0.0, base_ground_y, 0.0)
          char_vel_x           = 0.0
-@@ -2536,5 +2693,5 @@
-         flags = flags | MeshFlags.PreserveSourceGeometry
+@@ -2537,4 +2694,4 @@
 
 -        local mesh = ResourceCache.LoadMesh(human_model, flags)
 +        local mesh = ResourceCache.LoadMesh(WorldSystems.GetPlayerModel(), flags)
