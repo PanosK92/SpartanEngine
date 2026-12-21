@@ -226,7 +226,6 @@ namespace spartan
             Joint joints[15];
             const Skeleton* skeleton = nullptr;
             int32_t wrist = -1;
-            math::Vector3 palm_forward = math::Vector3::Zero;
             float tube_radius = 0.0f;
             float rim_radius = 0.0f;
             float closure = 0.0f;
@@ -250,7 +249,6 @@ namespace spartan
             bool attached = false;
         };
 
-        void TickPose();
         void CaptureBindPose();
         void ResolveJointEntities(const Skeleton& skeleton);
         void AttachHandsToArms();
@@ -580,6 +578,5 @@ namespace spartan
         bool m_talking_enabled = false;
         StrandHair m_strand_hair;
         bool m_late_placement = false;
-        bool m_pose_pending = false;
     };
 }

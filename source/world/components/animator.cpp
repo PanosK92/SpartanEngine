@@ -1356,11 +1356,6 @@ namespace spartan
 
         const auto& bind = skeleton.bind_global_matrices;
         const Matrix& wrist = bind[grip.wrist];
-        // Measure wrist bend along the middle metacarpal, independently of
-        // the axis convention of the imported wrist joint.
-        const int middle = grip.joints[3].index;
-        grip.palm_forward = middle < 0 ? Vector3::Zero : wrist.GetRotation().Inverse() *
-            (bind[middle].GetTranslation() - wrist.GetTranslation()).Normalized();
         const float side = left ? 1.0f : -1.0f;
         for (int digit = 0; digit < 5; ++digit)
         {
@@ -1490,9 +1485,8 @@ namespace spartan
             }
         }
 
-        for (size_t i = 0; i < size(m_limb_ik); ++i)
+        for (const LimbIk& target : m_limb_ik)
         {
-            const LimbIk& target = m_limb_ik[i];
             if (target.weight <= 0.001f || target.upper < 0 || target.lower < 0 || target.end < 0)
             {
                 continue;
@@ -1506,38 +1500,15 @@ namespace spartan
             // solve reads the pose the one before it left
             skeleton.ComputeGlobalPose(local_matrices, m_ik_globals);
 
-            Vector3 pole = target.has_pole ? target.pole : m_ik_globals[lower].GetTranslation();
-            const HandGrip* grip = i < size(m_grips) ? &m_grips[i] : nullptr;
-            const bool steering = grip && grip->weight > 0.0f && grip->wrist == target.end && grip->palm_forward != Vector3::Zero;
-            if (steering && !target.has_pole)
-            {
-                // Bend down and slightly out from the torso. Let the elbow
-                // follow behind the palm instead of pinning it to the clip.
-                const Vector3 shoulder = m_ik_globals[upper].GetTranslation();
-                const Vector3 down(i == 0 ? 0.45f : -0.45f, -1.0f, 0.15f);
-                const Vector3 behind = down - (target.rotation * grip->palm_forward) * 0.55f;
-                pole = Vector3::Lerp(pole, shoulder + behind * 0.3f, grip->weight);
-            }
+            // the clip's own elbow or knee is the pole unless the script names one, so the limb bends the way it was animated
+            const Vector3 pole = target.has_pole ? target.pole : m_ik_globals[lower].GetTranslation();
             animation_ik::SolveTwoBone(skeleton, local_matrices, upper, lower, end, target.position, pole, target.weight);
 
             // the chain put the end joint in place, its rotation is the target's whatever the forearm or shin did
             skeleton.ComputeGlobalPose(local_matrices, m_ik_globals);
             const int16_t parent        = skeleton.parent_indices[end];
             const Matrix parent_global  = parent < 0 ? Matrix::Identity : m_ik_globals[static_cast<uint32_t>(parent)];
-            Quaternion rotation = Quaternion::Lerp(m_ik_globals[end].GetRotation(), target.rotation, target.weight);
-            if (steering)
-            {
-                // Limit the actual bend after IK and blending, in either
-                // direction. Equal axial and lateral components give 45 degrees.
-                const Vector3 arm = (m_ik_globals[end].GetTranslation() - m_ik_globals[lower].GetTranslation()).Normalized();
-                const Vector3 palm = rotation * grip->palm_forward;
-                const float cosine = arm.Dot(palm);
-                if (cosine < 0.70710678f)
-                {
-                    const Vector3 lateral = (palm - arm * cosine).Normalized();
-                    rotation = Quaternion::FromRotation(palm, arm + lateral) * rotation;
-                }
-            }
+            const Quaternion rotation   = Quaternion::Lerp(m_ik_globals[end].GetRotation(), target.rotation, target.weight);
             const Matrix end_global     = Matrix(m_ik_globals[end].GetTranslation(), rotation, m_ik_globals[end].GetScale());
             local_matrices[end]         = end_global * parent_global.Inverted();
         }
@@ -2147,17 +2118,6 @@ namespace spartan
 
     void Animator::FinalizePlacement()
     {
-        if (m_pose_pending)
-        {
-            // Run the deferred pose once, with this frame's IK targets. Keep
-            // the normal skin cadence and parallel cloth work on the same frame.
-            m_pose_pending = false;
-            const bool own_batch = !batch_skinning;
-            batch_skinning = true;
-            TickPose();
-            if (own_batch)
-                FlushSkinningBatch();
-        }
         PublishPoseBounds(m_mesh);
         StepStrandHair();
     }
@@ -2602,7 +2562,6 @@ namespace spartan
 
     void Animator::Stop()
     {
-        m_pose_pending = false;
         RestoreHands();
         ClearExternalPose();
         m_inertializer.Reset();
@@ -5087,15 +5046,6 @@ namespace spartan
     }
 
     void Animator::Tick()
-    {
-        // Car scripts can turn the wheel after the driver entity ticks.
-        // The seated player's final placement supplies the matching grips.
-        m_pose_pending = batch_skinning && m_late_placement && (m_grips[0].weight > 0.0f || m_grips[1].weight > 0.0f);
-        if (!m_pose_pending)
-            TickPose();
-    }
-
-    void Animator::TickPose()
     {
         SP_PROFILE_CPU();
         if (ProgressTracker::IsLoading())
