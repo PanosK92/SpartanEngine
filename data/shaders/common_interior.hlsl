@@ -37,7 +37,7 @@ float4 interior_sample(uint atlas, float row, float face, float2 uv, float mip)
 {
     float2 tile_uv = (float2(face, row) + (8.0f + saturate(uv) * 240.0f) / 256.0f) / float2(8, 4);
     float4 value = material_textures[NonUniformResourceIndex(atlas)].SampleLevel(
-        GET_SAMPLER(sampler_trilinear_clamp), tile_uv, clamp(mip, 0.0f, 4.0f));
+        GET_SAMPLER(sampler_trilinear_clamp), tile_uv, max(mip, 0.0f));
     return float4(srgb_to_linear(value.rgb), value.a);
 }
 
@@ -56,9 +56,9 @@ void interior_shade(uint atlas, uint mask, float2 uv_center, float4 pane, float 
     {
         // A fan triangle from an arch can span the size of a window but has
         // a different UV centre. Reject it before projecting any room layers.
-        uint width, height, levels;
-        material_textures[NonUniformResourceIndex(mask)].GetDimensions(0, width, height, levels);
-        float2 grid = float2(width, height) / 128.0f;
+        // The facade layout is fixed. Streaming can replace the texture with
+        // a smaller mip chain, but the UVs still address the same 8 x 4 tiles.
+        const float2 grid = float2(8.0f, 4.0f);
         float2 tile = uv_center * grid;
         if (any(abs(frac(tile) - 0.5f) > 0.004f))
             return;
@@ -104,8 +104,14 @@ void interior_shade(uint atlas, uint mask, float2 uv_center, float4 pane, float 
         st.y = delta.y < 0.0f ? 1.0f - z / depth : z / depth;
     }
 
+    // SampleLevel is relative to the first resident mip. Compute the footprint
+    // in the original 2048-wide atlas, then remove the levels already skipped.
+    uint width, height, levels;
+    material_textures[NonUniformResourceIndex(atlas)].GetDimensions(0, width, height, levels);
+    float base_mip = log2(2048.0f / float(width));
     float mip = log2(max(footprint * (240.0f / size.y) / max(scale, 1e-4f), 1e-4f));
-    float3 room = interior_sample(atlas, row, face, st, mip).rgb;
+    float room_mip = min(mip, 4.0f) - base_mip;
+    float3 room = interior_sample(atlas, row, face, st, room_mip).rgb;
     [unroll]
     for (uint i = 0; i < 2; i++)
     {
@@ -113,23 +119,23 @@ void interior_shade(uint atlas, uint mask, float2 uv_center, float4 pane, float 
         if (layer_z < z)
         {
             float2 xy = origin + delta * layer_z;
-            float4 layer = interior_sample(atlas, row, 5.0f + i, float2(xy.x, 1.0f - xy.y), mip);
+            float4 layer = interior_sample(atlas, row, 5.0f + i, float2(xy.x, 1.0f - xy.y), room_mip);
             room = lerp(room, layer.rgb, layer.a);
         }
     }
 
     float2 curtain_uv = (pane.xy + 0.12f * ray.xy / ray.z) / (pane.zw * float2(1.25f, -1.0f)) + 0.5f;
-    float4 curtain = interior_sample(atlas, float((seed >> 3u) & 3u), 7.0f, curtain_uv, mip + 1.2f);
+    float4 curtain = interior_sample(atlas, float((seed >> 3u) & 3u), 7.0f, curtain_uv, min(mip + 1.2f, 4.0f) - base_mip);
     room = lerp(room * (1.0f - 0.45f * z / depth), curtain.rgb, curtain.a);
 
     float brightness = lerp(0.65f, 1.0f, hash_unit_high24(seed));
-    albedo = lerp(albedo, albedo * 0.10f + room * (0.30f * brightness), fade);
+    albedo = lerp(albedo, albedo * 0.10f + room * (0.38f * brightness), fade);
     if (buffer_frame.cluster_light_count > 0u && (light_parameters[0].flags & 1u) != 0u)
     {
         // A little indirect sky light reaches the back wall even when the
         // shutters shade the pane. Some rooms switch on warm lamps at dusk.
         float elevation = -light_parameters[0].direction.y;
-        float3 fill = get_sun_radiance() * saturate(elevation) * 0.004f;
+        float3 fill = get_sun_radiance() * saturate(elevation) * 0.021f;
         if ((seed & 32u) != 0u)
         {
             float dusk = 1.0f - smoothstep(-0.08f, 0.15f, elevation);

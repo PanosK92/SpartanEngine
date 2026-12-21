@@ -130,7 +130,7 @@ namespace spartan
         return true;
     }
 
-    void RHI_TextureStreaming::Request(RHI_Texture* texture, float pixels, uint64_t frame, bool foreground)
+    void RHI_TextureStreaming::Request(RHI_Texture* texture, float pixels, uint64_t frame, bool foreground, bool keep_full_resolution)
     {
         if (!texture)
             return;
@@ -157,6 +157,14 @@ namespace spartan
             entry.target_mip = texture->GetResidentMip();
             entry.target_since = frame;
             inserted = true;
+        }
+
+        // A shared texture must satisfy its most demanding use. Count its full
+        // chain against the same budget, including during eviction and promotion.
+        if (keep_full_resolution && entry.tail != 0)
+        {
+            entry.tail = 0;
+            dirty = true;
         }
 
         uint32_t mip = 0;

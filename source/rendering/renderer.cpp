@@ -2807,13 +2807,18 @@ namespace spartan
                 // removed material, and never keep GPU resources alive past shutdown.
                 if (auto material = demand.material.lock())
                 {
+                    // A single pane can show one small cell of the room atlas.
+                    // The mask is a size lookup whose entries disappear in lower mips.
+                    RHI_Texture* rooms = material->GetTexture(MaterialTextureType::Emission, 1);
+                    RHI_Texture* panes = material->GetTexture(MaterialTextureType::Emission, 2);
                     for (RHI_Texture* texture : material->GetTextures())
                     {
                         if (!texture)
                         {
                             continue;
                         }
-                        RHI_TextureStreaming::Request(texture, demand.pixels, m_frame_num, demand.foreground);
+                        const bool interior = rooms && (texture == rooms || texture == panes);
+                        RHI_TextureStreaming::Request(texture, demand.pixels, m_frame_num, demand.foreground, interior);
                     }
                 }
             }
