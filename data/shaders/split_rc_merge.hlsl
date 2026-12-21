@@ -34,9 +34,12 @@ static uint find_parent(uint key, uint corner, uint upper_level, out float weigh
 groupshared float4 values[32];
 groupshared float3 directions[32];
 
+SPLIT_RC_WAVE_SIZE
 [numthreads(32, 1, 1)]
-void main_cs(uint id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
+void main_cs(uint2 group : SV_GroupID)
 {
+    uint lane    = WaveGetLaneIndex();
+    uint id      = group.x * 32u + lane + group.y * SPLIT_RC_MAX_PROBES;
     uint cascade = pass_uint(pass_split_rc::cascade);
     uint2 grid   = cascade_bin_grid(cascade);
     uint dirs    = grid.x * grid.y;

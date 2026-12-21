@@ -7,6 +7,29 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include "split_rc_common.hlsl"
 
+// Keep exact counts outside the indirect arguments. D3D12 cannot bind the
+// argument buffer as a UAV in the dispatch that consumes it.
+static const uint contact_edge_count  = 17u;
+static const uint ggx_edge_count      = 18u;
+static const uint edge_groups_per_row = 8192u;
+
+void queue_edge(uint index, uint counter, uint args_offset, uint pixels_per_group)
+{
+    uint slot;
+    InterlockedAdd(rc_totals[counter], 1u, slot);
+    rc_edges[slot] = index;
+
+    // Grow X for the first row, then add one row at a time. Y starts at 1.
+    if (slot < edge_groups_per_row * pixels_per_group)
+    {
+        InterlockedMax(rc_args[args_offset], slot / pixels_per_group + 1u);
+    }
+    else if (slot % (edge_groups_per_row * pixels_per_group) == 0u)
+    {
+        InterlockedAdd(rc_args[args_offset + 1u], 1u);
+    }
+}
+
 float3 gather_normal(float3 shading, float3 geometric)
 {
     // the raster and ray tracing meshes can have different silhouettes
@@ -427,10 +450,20 @@ float4 specular_cone(float3 pos, uint lod, int3 corner,
     return 0.0f;
 }
 
-#if defined(RC_ATLAS)
-[numthreads(4, 1, 8)]
-void main_cs(uint3 gid : SV_DispatchThreadID)
+// Each wave covers four pixels with eight corners each. Assign corners by
+// wave lane because the hardware can map local invocations to lanes in any order.
+uint3 gather_coordinates(uint2 group)
 {
+    uint lane = WaveGetLaneIndex();
+    return uint3(group.x * 4u + (lane & 3u), group.y, lane >> 2u);
+}
+
+#if defined(RC_ATLAS)
+SPLIT_RC_WAVE_SIZE
+[numthreads(32, 1, 1)]
+void main_cs(uint2 group : SV_GroupID)
+{
+    uint3 gid = gather_coordinates(group);
     if (gid.x >= rc_width || gid.y >= rc_height)
     {
         return;
@@ -473,7 +506,7 @@ void main_cs(uint3 gid : SV_DispatchThreadID)
         sky      += float2(sky_occlusion(probe), 1.0f) * w;
     }
 
-    // x is the fast axis in a 4x1x8 group, so adjacent corners are four lanes apart
+    // adjacent corners of the same pixel are four lanes apart
     // get_radiance divides once after combining both lods and all corners
     // normalizing earlier gave sparsely sampled probes and newly created lods
     // the same influence as a complete irradiance estimate
@@ -497,15 +530,22 @@ static const uint gather_stride = 3u;
 static const uint gather_stride = 0u;
 #endif
 
+SPLIT_RC_WAVE_SIZE
 [numthreads(32, 1, 1)]
-void main_cs(uint2 group : SV_GroupID, uint lane : SV_GroupIndex)
+void main_cs(uint2 group : SV_GroupID)
 {
+    uint lane = WaveGetLaneIndex();
     // A unit stride is the original full-resolution gather. In adaptive
     // mode the second dispatch visits only pixels rejected by the resolve.
     uint2 pixel = group * gather_stride;
     if (gather_stride == 0u)
     {
-        uint index = rc_edges[group.x];
+        uint edge = group.x + group.y * edge_groups_per_row;
+        if (edge >= rc_totals[contact_edge_count])
+        {
+            return;
+        }
+        uint index = rc_edges[edge];
         pixel      = uint2(index % rc_width, index / rc_width);
     }
     uint grid_width   = (rc_width + SPLIT_RC_CM1_STRIDE - 1u) / SPLIT_RC_CM1_STRIDE;
@@ -713,9 +753,7 @@ void main_cs(uint2 pixel : SV_DispatchThreadID)
     if (total < 0.4f)
     {
         // Only rejected pixels enter the exact gather.
-        uint start;
-        InterlockedAdd(rc_args[0], 1u, start);
-        rc_edges[start] = index;
+        queue_edge(index, contact_edge_count, 0u, 1u);
         return;
     }
     tex_uav[pixel] = half4(sum / total);
@@ -787,13 +825,7 @@ void main_cs(uint2 pixel : SV_DispatchThreadID)
         return;
     }
 
-    // Reserve a contiguous run for the active lanes. The first three
-    // words are Metal's indirect group counts, the fourth is the exact
-    // pixel count. The last group can have fewer than four pixels.
-    uint start;
-    InterlockedAdd(rc_args[7], 1u, start);
-    InterlockedMax(rc_args[4], (start + 4u) / 4u);
-    rc_edges[start] = index;
+    queue_edge(index, ggx_edge_count, 4u, 4u);
 }
 #else
 #if defined(RC_PREVIEW)
@@ -804,25 +836,28 @@ static const uint gather_stride = 3u;
 static const uint gather_stride = 0u;
 #endif
 
-[numthreads(4, 1, 8)]
-void main_cs(uint3 gid : SV_DispatchThreadID)
+SPLIT_RC_WAVE_SIZE
+[numthreads(32, 1, 1)]
+void main_cs(uint2 group : SV_GroupID)
 {
+    uint3 gid = gather_coordinates(group);
     // Specular also runs on paused frames, reset only its argument block.
     if (gather_stride == 3 && all(gid == 0))
     {
-        rc_args[4] = 0;
-        rc_args[7] = 0;
+        rc_args[4]                = 0;
+        rc_args[5]                = 1;
+        rc_totals[ggx_edge_count] = 0;
     }
     uint2 pixel = gid.xy * gather_stride;
     if (gather_stride == 0u)
     {
-        // Four independent pixels per SIMD group. Ignore the padding
-        // in the last group before reading the compacted list.
-        if (gid.x >= rc_args[7])
+        // Four independent pixels per group. Ignore padding in the last row.
+        uint edge = gid.x + gid.y * (4u * edge_groups_per_row);
+        if (edge >= rc_totals[ggx_edge_count])
         {
             return;
         }
-        uint index = rc_edges[gid.x];
+        uint index = rc_edges[edge];
         pixel      = uint2(index % rc_width, index / rc_width);
     }
     if (pixel.x >= rc_width || pixel.y >= rc_height)

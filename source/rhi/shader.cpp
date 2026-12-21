@@ -68,6 +68,7 @@ namespace spartan
         snapshot->m_shader_type = m_shader_type;
         snapshot->m_vertex_type = m_vertex_type;
         snapshot->m_input_layout = m_input_layout;
+        snapshot->m_defines = m_defines;
         snapshot->m_descriptors = m_descriptors;
         snapshot->m_hash = m_hash;
         snapshot->m_is_fast_pass = m_is_fast_pass;

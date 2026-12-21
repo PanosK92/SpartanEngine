@@ -812,7 +812,7 @@ namespace spartan
 
             nrd::IntegrationCreationDesc integration_desc = {};
             strncpy_s(integration_desc.name, pool_name, _TRUNCATE);
-            integration_desc.queuedFrameNum                       = 3;
+            integration_desc.queuedFrameNum                       = renderer_draw_data_buffer_count;
             integration_desc.enableWholeLifetimeDescriptorCaching = false;
             integration_desc.autoWaitForIdle                      = true;
             integration_desc.resourceWidth                        = static_cast<uint16_t>(resource_width);
@@ -1593,6 +1593,13 @@ namespace spartan
     bool RHI_VendorTechnology::MetalFx_Dispatch(RHI_Texture* tex_color, RHI_Texture* tex_depth, RHI_Texture* tex_velocity, RHI_Texture* tex_output)
     {
         return false;
+    }
+
+    void RHI_VendorTechnology::NRD_ReleaseGi()
+    {
+    #ifdef _WIN32
+        nvidia::pool_destroy(nvidia::pool_gi);
+    #endif
     }
 
     bool RHI_VendorTechnology::NRD_Dispatch(

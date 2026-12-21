@@ -28,7 +28,9 @@ void main_cs(uint id : SV_DispatchThreadID)
     uint head   = rc_heads[bin];
     float4 sum  = rc_fluence[bin];
     float count = rc_counts[bin];
+#ifndef __spirv__
     [allow_uav_condition]
+#endif
     while (head != 0)
     {
         uint link = (head & 0x7fffffffu) - 1;

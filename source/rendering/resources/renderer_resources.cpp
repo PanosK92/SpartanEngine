@@ -31,9 +31,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../core/engine.h"
 #include "../../core/timer.h"
 #include <fstream>
-#ifdef _MSC_VER
 #include "../../rhi/vendor_technology.h"
-#endif
 //========================================
 
 //= NAMESPACES ===============
@@ -328,60 +326,6 @@ namespace spartan
             1, nullptr, true, "cluster_stats"
         );
 
-        // Initial allocation; larger scenes grow the pool instead of disabling emissive NEE.
-        // device local, every ReSTIR vertex binary searches it, which over host memory cost
-        // around 100 ms a frame once a world had tens of thousands of emissive triangles
-        at(buffers, Renderer_Buffer::EmissiveTriangles) = make_shared<RHI_Buffer>(
-            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Sb_EmissiveTriangle)),
-            restir_emissive_tri_initial_capacity, nullptr, false, "emissive_triangles"
-        );
-
-        // RestirLightTileEntry: selection/hit words, analytic coordinates, sky direction/PDF.
-        at(buffers, Renderer_Buffer::RestirLightTiles) = make_shared<RHI_Buffer>(
-            RHI_Buffer_Type::Storage, static_cast<uint32_t>(9 * sizeof(uint32_t)),
-            128 * 1024, nullptr, false, "restir_light_tiles"
-        );
-
-        // float2 cell mass/CDF plus one float2 marginal entry per row. Zero initialization
-        // keeps the uniform fallback valid while the asynchronous pipelines compile.
-        vector<float> environment_cdf_zero(2 * 512 * (1024 + 1), 0.0f);
-        at(buffers, Renderer_Buffer::RestirEnvironmentCdf) = make_shared<RHI_Buffer>(
-            RHI_Buffer_Type::Storage, static_cast<uint32_t>(2 * sizeof(float)),
-            512 * (1024 + 1), nullptr, false, "restir_environment_cdf"
-        );
-        at(buffers, Renderer_Buffer::RestirEnvironmentCdf)->UploadSubRegion(
-            environment_cdf_zero.data(), 0, environment_cdf_zero.size() * sizeof(float));
-
-        // three concatenated tileable pairing tables, uploaded once when the restir reservoirs initialize
-        at(buffers, Renderer_Buffer::RestirPairing) = make_shared<RHI_Buffer>(
-            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t)),
-            restir_pairing_element_count, nullptr, true, "restir_pairing"
-        );
-
-        // the current tlas slot of every instance the reservoir history refers to, as many entries as the geometry
-        // info table, device local, written in the compute stream by UpdateAccelerationStructures
-        at(buffers, Renderer_Buffer::RestirInstanceRemap) = make_shared<RHI_Buffer>(
-            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t)),
-            rhi_max_array_size * 4, nullptr, false, "restir_instance_remap"
-        );
-
-        // the same for emissive pool indices, grows with the pool, written by BuildEmissiveTriangleNeePool
-        at(buffers, Renderer_Buffer::RestirPoolRemap) = make_shared<RHI_Buffer>(
-            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t)),
-            restir_emissive_tri_initial_capacity, nullptr, false, "restir_pool_remap"
-        );
-
-        // 2^19 cells of 6 uints each (~12 mb), shared by ray traced gi and reflections, zeroed once so every cell starts empty
-        {
-            const uint32_t radiance_cache_elements = (1u << 19) * 6u;
-            at(buffers, Renderer_Buffer::RadianceCache) = make_shared<RHI_Buffer>(
-                RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t)),
-                radiance_cache_elements, nullptr, false, "radiance_cache"
-            );
-            vector<uint32_t> zeros(radiance_cache_elements, 0u);
-            at(buffers, Renderer_Buffer::RadianceCache)->UploadSubRegion(zeros.data(), 0, zeros.size() * sizeof(uint32_t));
-        }
-
         // volumetric light index list, compact list of light slot indices with the volumetric flag set
         // built each frame on the cpu in UpdateLights, scanned per pixel by the volumetric fog loop
         at(buffers, Renderer_Buffer::VolumetricLightIndices) = make_shared<RHI_Buffer>(
@@ -611,6 +555,52 @@ namespace spartan
         }
     }
 
+    static void create_restir_buffers()
+    {
+        // Initial allocation; larger scenes grow the pool instead of disabling emissive NEE.
+        // device local, every ReSTIR vertex binary searches it, which over host memory cost
+        // around 100 ms a frame once a world had tens of thousands of emissive triangles
+        at(buffers, Renderer_Buffer::EmissiveTriangles) = make_shared<RHI_Buffer>(
+            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Sb_EmissiveTriangle)),
+            restir_emissive_tri_initial_capacity, nullptr, false, "emissive_triangles"
+        );
+
+        // RestirLightTileEntry: selection/hit words, analytic coordinates, sky direction/PDF.
+        at(buffers, Renderer_Buffer::RestirLightTiles) = make_shared<RHI_Buffer>(
+            RHI_Buffer_Type::Storage, static_cast<uint32_t>(9 * sizeof(uint32_t)),
+            128 * 1024, nullptr, false, "restir_light_tiles"
+        );
+
+        // float2 cell mass/CDF plus one float2 marginal entry per row. Zero initialization
+        // keeps the uniform fallback valid while the asynchronous pipelines compile.
+        vector<float> environment_cdf_zero(2 * 512 * (1024 + 1), 0.0f);
+        at(buffers, Renderer_Buffer::RestirEnvironmentCdf) = make_shared<RHI_Buffer>(
+            RHI_Buffer_Type::Storage, static_cast<uint32_t>(2 * sizeof(float)),
+            512 * (1024 + 1), nullptr, false, "restir_environment_cdf"
+        );
+        at(buffers, Renderer_Buffer::RestirEnvironmentCdf)->UploadSubRegion(
+            environment_cdf_zero.data(), 0, environment_cdf_zero.size() * sizeof(float));
+
+        // three concatenated tileable pairing tables, uploaded once when the restir reservoirs initialize
+        at(buffers, Renderer_Buffer::RestirPairing) = make_shared<RHI_Buffer>(
+            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t)),
+            restir_pairing_element_count, nullptr, true, "restir_pairing"
+        );
+
+        // the current tlas slot of every instance the reservoir history refers to, as many entries as the geometry
+        // info table, device local, written in the compute stream by UpdateAccelerationStructures
+        at(buffers, Renderer_Buffer::RestirInstanceRemap) = make_shared<RHI_Buffer>(
+            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t)),
+            rhi_max_array_size * 4, nullptr, false, "restir_instance_remap"
+        );
+
+        // the same for emissive pool indices, grows with the pool, written by BuildEmissiveTriangleNeePool
+        at(buffers, Renderer_Buffer::RestirPoolRemap) = make_shared<RHI_Buffer>(
+            RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t)),
+            restir_emissive_tri_initial_capacity, nullptr, false, "restir_pool_remap"
+        );
+    }
+
     void Renderer::UpdateOptionalRenderTargets()
     {
         uint32_t width         = static_cast<uint32_t>(GetResolutionRender().x);
@@ -787,7 +777,51 @@ namespace spartan
         }
 
         // ray traced reflections gbuffer, concurrent sharing so rt reflections can run on the compute queue
-        bool need_rt_reflections = (cvar_ray_traced_reflections.GetValue() == 1.0f) && can_trace;
+        const bool need_restir         = can_trace && !IsStereoView() && !IsPathTracingActive() && cvar_restir_pt.GetValueAs<bool>();
+        const bool deferred            = can_trace && !need_restir && !IsPathTracingActive();
+        const bool need_rt_reflections = deferred && cvar_ray_traced_reflections.GetValue() == 1.0f;
+        const bool need_rt_gi          = deferred && !IsStereoView() && cvar_ray_traced_gi.GetValue() == 1.0f;
+
+        // Secondary views borrow the primary view's buffers. Never change ownership here for a secondary view.
+        if (can_trace)
+        {
+            if (need_restir && !GetBuffer(Renderer_Buffer::RestirLightTiles))
+            {
+                create_restir_buffers();
+            }
+            else if (!need_restir && GetBuffer(Renderer_Buffer::RestirLightTiles))
+            {
+                at(buffers, Renderer_Buffer::EmissiveTriangles).reset();
+                at(buffers, Renderer_Buffer::RestirLightTiles).reset();
+                at(buffers, Renderer_Buffer::RestirEnvironmentCdf).reset();
+                at(buffers, Renderer_Buffer::RestirPairing).reset();
+                at(buffers, Renderer_Buffer::RestirInstanceRemap).reset();
+                at(buffers, Renderer_Buffer::RestirPoolRemap).reset();
+                m_pass_state.restir.Reset();
+                ReleaseRestirCpuResources();
+                RHI_VendorTechnology::NRD_ReleaseGi();
+            }
+
+            if (!need_rt_gi)
+            {
+                at(buffers, Renderer_Buffer::RtGiProbeData).reset();
+                at(buffers, Renderer_Buffer::RtGiProbeDataPrev).reset();
+                at(buffers, Renderer_Buffer::RtGiProbeAdaptiveGrid).reset();
+            }
+
+            // Forward glass and reflection shaders still declare the cache when tracing is off.
+            // Keep a valid one-word binding until Aether or ordinary RT reflections need the grid.
+            auto& cache = at(buffers, Renderer_Buffer::RadianceCache);
+            const uint32_t elements = need_rt_gi || need_rt_reflections ? (1u << 19) * 6u : 1u;
+            if (!cache || cache->GetElementCount() != elements)
+            {
+                cache = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, sizeof(uint32_t), elements, nullptr, false,
+                    elements == 1 ? "empty_radiance_binding" : "radiance_cache");
+                vector<uint32_t> zeros(elements, 0u);
+                cache->UploadSubRegion(zeros.data(), 0, zeros.size() * sizeof(uint32_t));
+            }
+        }
+
         if (need_rt_reflections && !at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_position))
         {
             at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_position) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R32G32B32A32_Float, flags, "gbuffer_reflections_position");
@@ -804,7 +838,6 @@ namespace spartan
         }
         
         // restir, allocate or free both the reservoirs and the output ring together so the feature is fully on or fully off
-        bool need_restir          = cvar_restir_pt.GetValueAs<bool>() && can_trace;
         float restir_scale        = cvar_restir_pt_scale.GetValue();
         static float last_restir_scale = -1.0f;
         bool restir_scale_changed = need_restir && at(view_targets(), Renderer_RenderTarget::restir_reservoir0) && (last_restir_scale != restir_scale);
@@ -816,9 +849,7 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::restir_shift1)                   = nullptr;
             at(view_targets(), Renderer_RenderTarget::restir_shift2)                   = nullptr;
             at(view_targets(), Renderer_RenderTarget::restir_output)                   = nullptr;
-            at(view_targets(), Renderer_RenderTarget::restir_specular_output)          = nullptr;
-            at(view_targets(), Renderer_RenderTarget::restir_specular_nrd_in)          = nullptr;
-            at(view_targets(), Renderer_RenderTarget::restir_specular_nrd_out)         = nullptr;
+            at(view_targets(), Renderer_RenderTarget::gbuffer_velocity_previous)       = nullptr;
             at(view_targets(), Renderer_RenderTarget::restir_specular_output)          = nullptr;
             at(view_targets(), Renderer_RenderTarget::restir_specular_nrd_in)          = nullptr;
             at(view_targets(), Renderer_RenderTarget::restir_specular_nrd_out)         = nullptr;
@@ -841,6 +872,7 @@ namespace spartan
             uint32_t restir_width  = max(static_cast<uint32_t>(width * restir_scale), renderer_resolution_restir_min);
             uint32_t restir_height = max(static_cast<uint32_t>(height * restir_scale), renderer_resolution_restir_min);
             uint32_t restir_flags  = flags | RHI_Texture_ConcurrentSharing;
+            at(view_targets(), Renderer_RenderTarget::gbuffer_velocity_previous) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R16G16B16A16_Float, flags | RHI_Texture_Rtv, "gbuffer_velocity_previous");
             at(view_targets(), Renderer_RenderTarget::restir_specular_output) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, restir_width, restir_height, 1, 1, RHI_Format::R32G32B32A32_Float, restir_flags, "restir_specular_output");
             at(view_targets(), Renderer_RenderTarget::restir_specular_nrd_in) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, restir_width, restir_height, 1, 1, RHI_Format::R16G16B16A16_Float, restir_flags, "restir_specular_nrd_in");
             at(view_targets(), Renderer_RenderTarget::restir_specular_nrd_out) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, restir_width, restir_height, 1, 1, RHI_Format::R16G16B16A16_Float, restir_flags, "restir_specular_nrd_out");
@@ -940,7 +972,6 @@ namespace spartan
 
         // ray traced global illumination (screen probes + hi-z + shared radiance cache)
         {
-            const bool need_rt_gi = (cvar_ray_traced_gi.GetValue() == 1.0f) && !cvar_restir_pt.GetValueAs<bool>() && RHI_Device::Caps().ray_tracing && !is_secondary_target_set();
             const uint32_t grid_w    = max((width + 15u) / 16u, 1u);
             const uint32_t grid_h    = max((height + 15u) / 16u, 1u);
             const uint32_t uniform_probes  = grid_w * grid_h;
@@ -1228,9 +1259,6 @@ namespace spartan
             // previous frame normals for the same gate, sampling the current normal buffer at
             // prev_uv reads a different surface whenever anything moved
             at(view_targets(), Renderer_RenderTarget::gbuffer_normal_previous) = make_shared<RHI_Texture>(rt_type, width_render, height_render, rt_layers, 1, RHI_Format::R32G32_Uint, gbuffer_color_flags, "gbuffer_normal_previous");
-            // previous frame velocity, restir's temporal pass reads the occluder's motion at the
-            // reprojected position to build a dual motion vector on disocclusion, lin 2026 6.4
-            at(view_targets(), Renderer_RenderTarget::gbuffer_velocity_previous) = make_shared<RHI_Texture>(rt_type, width_render, height_render, rt_layers, 1, RHI_Format::R16G16B16A16_Float, gbuffer_color_flags, "gbuffer_velocity_previous");
 
             // hi-z pyramids, amd depth format restrictions force a separate r32 texture for uav and a manual blit
             // full mip chain so the cull shader can pick a level where the bounds fit in ~1-2 texels
@@ -1790,16 +1818,16 @@ namespace spartan
             { Renderer_Shader::split_rc_trace_secondary_c,               RHI_Shader_Type::Compute,       "split_rc_trace.hlsl",                RHI_Vertex_Type::Max, "RC_TRACE_SECONDARY",      true,  true },
             { Renderer_Shader::split_rc_trace_c,                         RHI_Shader_Type::Compute,       "split_rc_trace.hlsl",                RHI_Vertex_Type::Max, "RC_TRACE",                true,  true },
             { Renderer_Shader::split_rc_reduce_c,                        RHI_Shader_Type::Compute,       "split_rc_deposit.hlsl",              RHI_Vertex_Type::Max, "RC_REDUCE",               true,  true },
-            { Renderer_Shader::split_rc_merge_c,                         RHI_Shader_Type::Compute,       "split_rc_merge.hlsl",                RHI_Vertex_Type::Max, "RC_MERGE",                true,  true },
-            { Renderer_Shader::split_rc_atlas_c,                         RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_ATLAS",                true,  true },
-            { Renderer_Shader::split_rc_contact_c,                       RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_CONTACT",              true,  true },
-            { Renderer_Shader::split_rc_contact_grid_c,                  RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_CONTACT_GRID",         true,  true },
+            { Renderer_Shader::split_rc_merge_c,                         RHI_Shader_Type::Compute,       "split_rc_merge.hlsl",                RHI_Vertex_Type::Max, "RC_MERGE",                true,  true, "SP_WAVE32" },
+            { Renderer_Shader::split_rc_atlas_c,                         RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_ATLAS",                true,  true, "SP_WAVE32" },
+            { Renderer_Shader::split_rc_contact_c,                       RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_CONTACT",              true,  true, "SP_WAVE32" },
+            { Renderer_Shader::split_rc_contact_grid_c,                  RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_CONTACT_GRID",         true,  true, "SP_WAVE32" },
             { Renderer_Shader::split_rc_contact_resolve_c,               RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_CONTACT_RESOLVE",      true,  true },
-            { Renderer_Shader::split_rc_contact_edge_c,                  RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_CONTACT_EDGE",         true,  true },
-            { Renderer_Shader::split_rc_ggx_grid_c,                      RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_GGX_GRID",             true,  true },
+            { Renderer_Shader::split_rc_contact_edge_c,                  RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_CONTACT_EDGE",         true,  true, "SP_WAVE32" },
+            { Renderer_Shader::split_rc_ggx_grid_c,                      RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_GGX_GRID",             true,  true, "SP_WAVE32" },
             { Renderer_Shader::split_rc_ggx_resolve_c,                   RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_GGX_RESOLVE",          true,  true },
-            { Renderer_Shader::split_rc_ggx_edge_c,                      RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_GGX_EDGE",             true,  true },
-            { Renderer_Shader::split_rc_preview_c,                       RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_PREVIEW",              true,  true },
+            { Renderer_Shader::split_rc_ggx_edge_c,                      RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_GGX_EDGE",             true,  true, "SP_WAVE32" },
+            { Renderer_Shader::split_rc_preview_c,                       RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_PREVIEW",              true,  true, "SP_WAVE32" },
             { Renderer_Shader::split_rc_diagnostic_c,                    RHI_Shader_Type::Compute,       "split_rc_diagnostic.hlsl",           RHI_Vertex_Type::Max, "RC_DIAGNOSTIC",           true,  true },
             { Renderer_Shader::restir_pt_ray_generation_r,            RHI_Shader_Type::RayGeneration, "restir_pt.hlsl",                       RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::restir_pt_temporal_c,                  RHI_Shader_Type::Compute,       "restir_pt_temporal.hlsl",              RHI_Vertex_Type::Max, nullptr,                       true,  true },

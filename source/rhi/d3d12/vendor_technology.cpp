@@ -1451,6 +1451,13 @@ namespace spartan
         return false;
     }
 
+    void RHI_VendorTechnology::NRD_ReleaseGi()
+    {
+    #ifdef _WIN32
+        nvidia::pool_destroy(nvidia::pool_gi);
+    #endif
+    }
+
     bool RHI_VendorTechnology::NRD_Dispatch(
         Nrd_Preset preset,
         RHI_Texture* tex_mv,

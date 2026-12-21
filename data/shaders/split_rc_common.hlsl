@@ -12,6 +12,13 @@ Commercial use requires written permission and negotiated payment terms.
 #define SPARTAN_SPLIT_RC
 #include "common.hlsl"
 
+// Merge and gather exchange directional samples across one 32-lane wave.
+#if defined(API_D3D12) && defined(SP_WAVE32)
+    #define SPLIT_RC_WAVE_SIZE [WaveSize(32)]
+#else
+    #define SPLIT_RC_WAVE_SIZE
+#endif
+
 #define SPLIT_RC_NUM_CASCADES (4)
 #define SPLIT_RC_MAX_PROBES (131072)   // c0 capacity and probe array stride
 #define SPLIT_RC_HASH_SLOTS (4 * SPLIT_RC_MAX_PROBES)   // low occupancy for linear probing
@@ -64,10 +71,12 @@ struct SavedHit
     uint back_face;
 };
 
-RWStructuredBuffer<uint>         rc_keys           : register(u66);
+// The RHI looks up structured buffers by slot. Keep these clear of the
+// decals, rain and dirt SRVs used when evaluating ray hits.
+RWStructuredBuffer<uint>         rc_keys           : register(u96);
 RWStructuredBuffer<uint>         rc_indices        : register(u67);
-RWStructuredBuffer<uint>         rc_probes         : register(u68);
-RWStructuredBuffer<uint>         rc_life           : register(u69);
+RWStructuredBuffer<uint>         rc_probes         : register(u97);
+RWStructuredBuffer<uint>         rc_life           : register(u98);
 RWStructuredBuffer<uint>         rc_free_list      : register(u71);
 RWStructuredBuffer<uint>         rc_rays           : register(u72);
 RWStructuredBuffer<uint>         rc_totals         : register(u73);
@@ -77,7 +86,7 @@ RWStructuredBuffer<float>        rc_quality        : register(u76);
 RWStructuredBuffer<uint>         rc_votes          : register(u77);
 RWStructuredBuffer<uint2>        rc_merged         : register(u78);
 RWStructuredBuffer<Receiver>     rc_receivers      : register(u79);
-RWStructuredBuffer<float>        rc_depths         : register(u80);
+RWStructuredBuffer<float>        rc_depths         : register(u99);
 RWStructuredBuffer<SavedHit>     rc_hits           : register(u81);
 RWStructuredBuffer<uint>         rc_heads          : register(u82);
 RWStructuredBuffer<uint2>        rc_links          : register(u83);
@@ -439,7 +448,9 @@ bool claim(uint cascade, uint key, out uint address)
 {
     uint slot = hash_uint(key);
     address   = 0;
+#ifndef __spirv__
     [allow_uav_condition]
+#endif
     for (uint i = 0; i < SPLIT_RC_HASH_SLOTS; ++i)
     {
         address = cascade * SPLIT_RC_HASH_SLOTS + ((slot + i) & (SPLIT_RC_HASH_SLOTS - 1));

@@ -150,8 +150,9 @@ void main_cs(uint2 gid : SV_DispatchThreadID)
 }
 #else
 [numthreads(64, 1, 1)]
-void main_cs(uint id : SV_DispatchThreadID)
+void main_cs(uint2 gid : SV_DispatchThreadID)
 {
+    uint id    = gid.x + gid.y * SPLIT_RC_MAX_PROBES;
     uint c     = pass_uint(pass_split_rc::cascade);
     uint start = c * SPLIT_RC_MAX_PROBES;
     uint index = start + id;

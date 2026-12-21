@@ -84,6 +84,9 @@ namespace spartan
             RHI_Texture* tex_output
         );
 
+        // Release ReSTIR's denoiser after the queues using its history have finished.
+        static void NRD_ReleaseGi();
+
         // nrd, guides + signal in/out, light_direction only for shadows
         // shadow_denoiser_index 0 is the sun, 1-4 are local sigma instances
         // checkerboard means the reflections signal holds one pixel of each horizontal pair, packed into the left half

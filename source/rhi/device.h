@@ -39,10 +39,12 @@ namespace spartan
         float    timestamp_period                         = 0.0f;
         uint64_t min_uniform_buffer_offset_alignment      = 0;
         uint64_t min_storage_buffer_offset_alignment      = 0;
+        uint64_t max_storage_buffer_range                 = UINT64_MAX;
         uint64_t min_acceleration_buffer_offset_alignment = 0;
         uint64_t optimal_buffer_copy_offset_alignment     = 0;
         uint32_t max_texture_2d_dimension                 = 0;
         uint32_t max_push_constant_size                   = 0;
+        uint32_t max_dynamic_storage_buffers              = UINT32_MAX;
         uint32_t max_shading_rate_texel_size_x            = 0;
         uint32_t max_shading_rate_texel_size_y            = 0;
         uint32_t shader_group_handle_size                 = 0;
@@ -53,6 +55,8 @@ namespace spartan
         bool     dlss                                     = false;
         bool     metalfx                                  = false;
         bool     ray_tracing                              = false;
+        bool     inline_ray_tracing                       = false;
+        bool     wave32                                   = false;
         bool     ray_tracing_clusters                     = false;
         bool     gpu_upload_heap                          = false;
         bool     mesh_shaders                             = false;

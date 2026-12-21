@@ -221,6 +221,8 @@ namespace spartan
 
         // features come online as the backend implements them
         m_caps.ray_tracing          = RHI_Context::device->supportsRaytracing();
+        m_caps.inline_ray_tracing   = m_caps.ray_tracing;
+        m_caps.wave32               = true; // Apple GPUs use 32-thread SIMD groups
         m_caps.mesh_shaders         = true; // every metal 4 gpu has mesh shaders
         m_caps.vrs                  = false;
         m_caps.shader_base_instance = false;

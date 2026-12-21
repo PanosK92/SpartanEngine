@@ -1937,6 +1937,9 @@ namespace spartan
                     SP_ASSERT(support.features.samplerAnisotropy == VK_TRUE);
                     features.features.samplerAnisotropy = VK_TRUE;
 
+                    // DXC declares ImageGatherExtended for bloom's offset samples.
+                    features.features.shaderImageGatherExtended = support.features.shaderImageGatherExtended;
+
                     // line and point rendering
                     SP_ASSERT(support.features.fillModeNonSolid == VK_TRUE);
                     features.features.fillModeNonSolid = VK_TRUE;
@@ -2047,10 +2050,8 @@ namespace spartan
                     {
                         features.features.shaderInt16 = VK_TRUE;
                     }
-                    if (support_1_3.subgroupSizeControl == VK_TRUE)
-                    {
-                        features_1_3.subgroupSizeControl = VK_TRUE;
-                    }
+                    features_1_3.subgroupSizeControl  = support_1_3.subgroupSizeControl;
+                    features_1_3.computeFullSubgroups = support_1_3.computeFullSubgroups;
                 }
 
                 // xess
@@ -2406,9 +2407,13 @@ namespace spartan
                 device_properties_1_3.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES;
                 device_properties_1_3.pNext = &acceleration_structure_properties;
 
+                VkPhysicalDeviceSubgroupProperties subgroup = {};
+                subgroup.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+                subgroup.pNext = &device_properties_1_3;
+
                 VkPhysicalDeviceProperties2 properties_device = {};
                 properties_device.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-                properties_device.pNext = &device_properties_1_3;
+                properties_device.pNext = &subgroup;
 
                 vkGetPhysicalDeviceProperties2(static_cast<VkPhysicalDevice>(RHI_Context::device_physical), &properties_device);
 
@@ -2419,12 +2424,21 @@ namespace spartan
                 m_caps.min_acceleration_buffer_offset_alignment = acceleration_structure_properties.minAccelerationStructureScratchOffsetAlignment;
                 m_caps.max_texture_2d_dimension                 = properties_device.properties.limits.maxImageDimension2D;
                 m_caps.max_push_constant_size                   = properties_device.properties.limits.maxPushConstantsSize;
+                m_caps.max_storage_buffer_range                 = properties_device.properties.limits.maxStorageBufferRange;
+                m_caps.max_dynamic_storage_buffers              = properties_device.properties.limits.maxDescriptorSetStorageBuffersDynamic;
                 m_caps.max_shading_rate_texel_size_x            = shading_rate_properties.maxFragmentShadingRateAttachmentTexelSize.width;
                 m_caps.max_shading_rate_texel_size_y            = shading_rate_properties.maxFragmentShadingRateAttachmentTexelSize.height;
                 m_caps.optimal_buffer_copy_offset_alignment     = properties_device.properties.limits.optimalBufferCopyOffsetAlignment;
                 m_caps.shader_group_handle_size                 = ray_tracing_properties.shaderGroupHandleSize;
                 m_caps.shader_group_handle_alignment            = ray_tracing_properties.shaderGroupHandleAlignment;
                 m_caps.shader_group_base_alignment              = ray_tracing_properties.shaderGroupBaseAlignment;
+
+                // A default subgroup size of 32 alone doesn't guarantee one full wave per group.
+                constexpr VkSubgroupFeatureFlags wave_ops = VK_SUBGROUP_FEATURE_ARITHMETIC_BIT |
+                    VK_SUBGROUP_FEATURE_SHUFFLE_BIT | VK_SUBGROUP_FEATURE_VOTE_BIT;
+                m_caps.wave32 = device_properties_1_3.minSubgroupSize <= 32 && device_properties_1_3.maxSubgroupSize >= 32 &&
+                    (device_properties_1_3.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0 &&
+                    (subgroup.supportedOperations & wave_ops) == wave_ops;
 
                 // disable profiler if timestamps are not supported
                 if (cvar_debug_gpu_timing.GetValue())
@@ -2438,6 +2452,9 @@ namespace spartan
 #endif
             vector<const char*> extensions_supported = extensions::get_extensions_device();
             device_features::detect(&m_caps.vrs, &m_caps.xess, &m_caps.ray_tracing, &m_caps.mesh_shaders);
+            m_caps.inline_ray_tracing = device_features::features_ray_query.rayQuery == VK_TRUE;
+            m_caps.wave32 = m_caps.wave32 && device_features::features_1_3.subgroupSizeControl && device_features::features_1_3.computeFullSubgroups;
+
             // SPIR-V InstanceIndex already includes firstInstance.
             m_caps.shader_base_instance = true;
             m_caps.dlss = GetPrimaryPhysicalDevice() && GetPrimaryPhysicalDevice()->IsNvidia();

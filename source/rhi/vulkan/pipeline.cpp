@@ -187,6 +187,17 @@ namespace spartan
             pipeline_info.layout                      = static_cast<VkPipelineLayout>(m_rhi_resource_layout);
             pipeline_info.stage                       = shader_stages[0];
 
+            // SPIR-V uses pipeline state for the wave size requested by HLSL's WaveSize attribute.
+            VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subgroup = {};
+            if (m_state.shaders[RHI_Shader_Type::Compute]->GetDefines().count("SP_WAVE32"))
+            {
+                SP_ASSERT(RHI_Device::Caps().wave32);
+                subgroup.sType                = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO;
+                subgroup.requiredSubgroupSize = 32;
+                pipeline_info.stage.pNext     = &subgroup;
+                pipeline_info.stage.flags    |= VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
+            }
+
             if (const VkResult result = vkCreateComputePipelines(RHI_Context::device, static_cast<VkPipelineCache>(RHI_Device::GetPipelineCache()), 1, &pipeline_info, nullptr, reinterpret_cast<VkPipeline*>(&m_rhi_resource)); result != VK_SUCCESS)
             {
                 SP_LOG_ERROR("Pipeline '%s' compilation failed (%d)", pipeline_state.name, static_cast<int>(result));

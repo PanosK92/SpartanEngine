@@ -840,10 +840,18 @@ namespace spartan
 
         // query feature support for ray tracing, vrs, and timestamp period
         {
+            D3D12_FEATURE_DATA_D3D12_OPTIONS1 options1 = {};
+            if (SUCCEEDED(RHI_Context::device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &options1, sizeof(options1))))
+            {
+                m_caps.wave32 = caps::highest_shader_model >= D3D_SHADER_MODEL_6_6 && options1.WaveOps &&
+                                options1.WaveLaneCountMin <= 32 && options1.WaveLaneCountMax >= 32;
+            }
+
             D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5 = {};
             if (SUCCEEDED(RHI_Context::device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5))))
             {
-                m_caps.ray_tracing = (options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_0);
+                m_caps.ray_tracing        = (options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_0);
+                m_caps.inline_ray_tracing = (options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1);
                 if (m_caps.ray_tracing)
                 {
                     SP_LOG_INFO("DXR raytracing tier %d supported", static_cast<int>(options5.RaytracingTier));

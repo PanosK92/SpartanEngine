@@ -67,11 +67,13 @@ Grouped by subsystem. Each cvar's description string, shown in the console and t
 | --- | --- | --- | --- |
 | Off | 0 | 0 | 0 |
 | [Aether](rendering.md#global-illumination) | 1 | 0 | 0 |
-| Split RC (supported Metal devices) | 2 | 0 | 0 |
+| Split RC (D3D12, Vulkan or Metal) | 2 | 0 | 0 |
 | ReSTIR PT | Unchanged | 1 | 0 |
 | Reference Path Tracing | Unchanged | 0 | 1 |
 
 Use `r.ray_traced_gi_debug` to inspect Aether's irradiance (1), probes (2), world cache (3) or ray hits (4). Set it back to 0 to return to normal lighting.
+
+Split RC requires inline ray tracing and 32-lane waves. D3D12 uses DXR 1.1 and Shader Model 6.6 wave size control. Vulkan requires ray queries, full 32-lane compute subgroups, 14 dynamic storage buffer bindings and a storage buffer range of at least 256 MiB or 32 bytes per render pixel, whichever is larger. Metal uses hardware ray tracing.
 
 Reflections use `r.ray_traced_reflections` (0 Off, 1 Ray Traced, 2 Split RC). Split RC shares one field when selected for both GI and reflections. See the [Split Radiance Cascades reference implementation](https://github.com/entropylost/chandra).
 

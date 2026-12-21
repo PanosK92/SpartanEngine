@@ -26,6 +26,7 @@ namespace spartan
         constexpr uint32_t stride      = 32 * probe_limit;
         constexpr uint32_t bins        = 4 * stride;
         constexpr uint32_t batch_limit = 262144;
+        constexpr uint32_t hit_stride  = 32; // SavedHit in split_rc_common.hlsl
 
         struct SplitField
         {
@@ -86,10 +87,10 @@ namespace spartan
             field.height               = height;
             field.valid                = false;
             field.diffuse              = make_unique<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "split_rc_diffuse");
-            field.specular             = make_unique<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "split_rc_specular");
+            field.specular.reset();
             field.receivers            = make_unique<RHI_Buffer>(RHI_Buffer_Type::Storage, 16, pixels, nullptr, false, "rc_receivers");
             field.depths               = make_unique<RHI_Buffer>(RHI_Buffer_Type::Storage, 4, pixels, nullptr, false, "rc_depths");
-            field.hits                 = make_unique<RHI_Buffer>(RHI_Buffer_Type::Storage, 32, pixels, nullptr, false, "rc_hits");
+            field.hits                 = make_unique<RHI_Buffer>(RHI_Buffer_Type::Storage, hit_stride, pixels, nullptr, false, "rc_hits");
             field.edges                = make_unique<RHI_Buffer>(RHI_Buffer_Type::Storage, 4, pixels, nullptr, false, "rc_edges");
             field.grid                 = make_unique<RHI_Buffer>(RHI_Buffer_Type::Storage, 8, grid_width * grid_height, nullptr, false, "rc_grid");
 
@@ -143,11 +144,10 @@ namespace spartan
 
     bool Renderer::SupportsSplitRc()
     {
-#if defined(API_GRAPHICS_METAL)
-        return RHI_Device::Caps().ray_tracing;
-#else
-        return false;
-#endif
+        const RHI_DeviceCaps& caps = RHI_Device::Caps();
+        // The trace pass binds 14 storage buffers. Fluence is the largest fixed allocation.
+        return caps.inline_ray_tracing && caps.wave32 && caps.max_dynamic_storage_buffers >= 14 &&
+               caps.max_storage_buffer_range >= bins * sizeof(Vector4);
     }
 
     bool Renderer::WantsSplitRc()
@@ -179,7 +179,7 @@ namespace spartan
             diffuse = GetRenderTarget(Renderer_RenderTarget::rt_gi_sky_visibility);
         }
         pass.Bind(Renderer_BindingsSrv::tex, diffuse);
-        pass.Bind(Renderer_BindingsSrv::tex4, available ? field.specular.get() : black);
+        pass.Bind(Renderer_BindingsSrv::tex4, available && field.specular ? field.specular.get() : black);
     }
 
     bool Renderer::IsSplitRcContactOnly()
@@ -200,7 +200,7 @@ namespace spartan
         pass.Set(pass_split_rc::contact, field.contact);
         pass.Bind(Renderer_BindingsSrv::tex, field.diffuse.get());
         pass.Bind(Renderer_BindingsSrv::tex2, Renderer_RenderTarget::lut_brdf_specular);
-        pass.Bind(Renderer_BindingsSrv::tex4, field.specular.get());
+        pass.Bind(Renderer_BindingsSrv::tex4, field.specular ? field.specular.get() : GetStandardTexture(Renderer_StandardTexture::Black));
         RHI_Texture* target = display ? display : GetRenderTarget(Renderer_RenderTarget::frame_render);
         pass.Bind(Renderer_BindingsUav::tex, target);
         pass.Dispatch(target);
@@ -228,6 +228,11 @@ namespace spartan
         const Cb_Frame& frame    = view().frame;
         const uint32_t width     = GetScaledDimension(GetRenderTarget(Renderer_RenderTarget::frame_render)->GetWidth());
         const uint32_t height    = GetScaledDimension(GetRenderTarget(Renderer_RenderTarget::frame_render)->GetHeight());
+        if (static_cast<uint64_t>(width) * height * hit_stride > RHI_Device::Caps().max_storage_buffer_range)
+        {
+            ReleaseSplitRc();
+            return;
+        }
         if (field.width != width || field.height != height)
         {
             allocate_field(width, height);
@@ -413,7 +418,8 @@ namespace spartan
             field.depth_jitter = frame.taa_jitter_current;
             field.phase        = reset ? 0 : (field.phase + 1) & 15;
             ++field.stationary;
-            run(Renderer_Shader::split_rc_reset_c, "split_rc_begin", reset ? bins / 64 : 2 * nodes / 64);
+            // Reset and merge exceed 65,535 groups in one dimension. Each row spans probe_limit threads.
+            run(Renderer_Shader::split_rc_reset_c, "split_rc_begin", probe_limit / 64, (reset ? bins : 2 * nodes) / probe_limit);
             if (reset)
             {
                 rebuild();
@@ -449,7 +455,7 @@ namespace spartan
             trace(false, ray_width * ray_height);
             for (int c = 3; c >= 0; --c)
             {
-                run(Renderer_Shader::split_rc_merge_c, "split_rc_merge", stride / 32, 1, c);
+                run(Renderer_Shader::split_rc_merge_c, "split_rc_merge", probe_limit / 32, stride / probe_limit, c);
             }
 
             if (contact == 0)
@@ -471,6 +477,11 @@ namespace spartan
         // Reuse converged diffuse lighting and shade reflections for the current view.
         if (cvar_ray_traced_reflections.GetValue() == 2.0f && mode != 1)
         {
+            if (!field.specular)
+            {
+                field.specular = make_unique<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1,
+                    RHI_Format::R16G16B16A16_Float, RHI_Texture_Srv | RHI_Texture_Uav, "split_rc_specular");
+            }
             if (mode == 3)
             {
                 run(Renderer_Shader::split_rc_preview_c, "split_rc_preview", (width + 3) / 4, height);
@@ -481,6 +492,10 @@ namespace spartan
                 run(Renderer_Shader::split_rc_ggx_resolve_c, "split_rc_ggx_resolve", gx, gy);
                 run(Renderer_Shader::split_rc_ggx_edge_c, "split_rc_ggx_edge", 0, 16);
             }
+        }
+        else
+        {
+            field.specular.reset();
         }
         field.valid = complete;
     }

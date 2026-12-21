@@ -18,7 +18,12 @@ Texture2D tex6  : register(t12);
 Texture3D tex3d : register(t13);
 
 // storage textures/buffers (image_format unknown allows flexible format binding)
+#if defined(RC_CONTACT_RESOLVE)
+// The adaptive gather reads neighboring diffuse samples through this UAV.
+[[vk::image_format("rgba16f")]] RWTexture2D<float4> tex_uav                           : register(u0);
+#else
 [[vk::image_format("unknown")]] RWTexture2D<float4> tex_uav                           : register(u0);
+#endif
 [[vk::image_format("unknown")]] RWTexture2D<float4> tex_uav2                          : register(u1);
 [[vk::image_format("unknown")]] RWTexture2D<float4> tex_uav3                          : register(u2);
 [[vk::image_format("unknown")]] RWTexture2D<float4> tex_uav4                          : register(u3);

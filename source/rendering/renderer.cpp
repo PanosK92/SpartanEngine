@@ -1808,6 +1808,7 @@ namespace spartan
         SP_SUBSCRIBE_TO_EVENT(EventType::WindowFullScreenToggled, SP_EVENT_HANDLER_STATIC(OnFullScreenToggled));
         SP_SUBSCRIBE_TO_EVENT(EventType::WorldUnloading, [](const sp_variant&) {
             ReleaseSplitRc();
+            ReleaseRestirCpuResources();
             m_pass_state.ResetWorld();
             primary_view.exposure.Reset();
             reset_view_history(preview_view);
@@ -1839,6 +1840,7 @@ namespace spartan
             m_bindless_textures.fill(nullptr);
             state().bindless_texture_owners.clear();
             ReleaseSplitRc();
+            ReleaseRestirCpuResources();
             DestroyResources();
             GeometryBuffer::Shutdown();
             ies::shutdown();
@@ -2583,7 +2585,7 @@ namespace spartan
             return;
         }
 
-        if (!WantsSplitRc())
+        if (!WantsSplitRc() || IsStereoView())
         {
             ReleaseSplitRc();
         }
@@ -2600,7 +2602,9 @@ namespace spartan
             (cvar_restir_pt_async.GetValueAs<bool>() << 3) |
             (ssao_half_bits << 4) |
             (rt_half_bits << 6) |
-            ((cvar_ray_traced_gi.GetValue() == 1.0f) << 8);
+            ((cvar_ray_traced_gi.GetValue() == 1.0f) << 8) |
+            (IsPathTracingActive() << 9) |
+            (IsStereoView() << 10);
         const float    restir_scale_new = cvar_restir_pt_scale.GetValue();
 
         if (options_hash_new != options_hash || restir_scale_new != restir_scale_old)
@@ -4441,16 +4445,52 @@ namespace spartan
         GetBuffer(Renderer_Buffer::ConstantFrame)->Update(&Renderer::view().frame);
     }
 
+    namespace
+    {
+        // Reuse scratch space across frames, but retire it with the matching GPU buffers.
+        struct RestirEmissivePool
+        {
+            struct Range
+            {
+                uint64_t entity_id;
+                uint32_t first;
+                uint32_t count;
+                bool operator==(const Range&) const = default;
+            };
+            struct Geometry
+            {
+                vector<Vector3> positions;
+                uint64_t rebuild_seen = 0;
+            };
+            uint64_t signature = 0;
+            uint64_t buffer_id = 0;
+            uint32_t count = 0;
+            uint64_t rebuild_index = 0;
+            vector<Range> pool_ranges, history_pool_ranges, ranges;
+            unordered_map<uint64_t, Range> current_ranges;
+            unordered_map<uint64_t, Geometry> geometry_cache;
+            vector<Sb_EmissiveTriangle> tris;
+            vector<RHI_Vertex_PosTexNorTan> vertices;
+            vector<uint32_t> indices, remap;
+        };
+        optional<RestirEmissivePool> restir_emitters;
+
+        struct RestirInstanceRemap
+        {
+            vector<uint64_t> slot_keys, tlas_slot_keys, history_slot_keys, table_keys;
+            vector<uint32_t> table_slots, remap;
+        };
+        RestirInstanceRemap restir_instances;
+    }
+
+    void Renderer::ReleaseRestirCpuResources()
+    {
+        restir_emitters.reset();
+        restir_instances = {};
+    }
+
     void Renderer::BuildEmissiveTriangleNeePool()
     {
-        // skip when restir off, the buffer stays at whatever data it had previously, the count
-        // is set to zero so the shader treats the pool as empty regardless of buffer contents
-        // the pool persists across frames and is only rebuilt when an emitter changes, pulling lod 0
-        // geometry of every emitter each frame cost seconds per frame on large worlds
-        static uint64_t   pool_signature = 0;
-        static RHI_Buffer* pool_buffer   = nullptr;
-        static uint32_t   pool_count     = 0;
-
         // a secondary view does not path trace, and signing its subtree here would read as a scene change
         // to the primary on both the way in and the way out, clearing the primary's reservoirs each time
         if (secondary_render_root_active)
@@ -4459,11 +4499,11 @@ namespace spartan
             return;
         }
 
-        if (!cvar_restir_pt.GetValueAs<bool>())
+        RHI_Buffer* emissive_triangles_buffer = GetBuffer(Renderer_Buffer::EmissiveTriangles);
+        if (!emissive_triangles_buffer || !cvar_restir_pt.GetValueAs<bool>())
         {
             Renderer::view().frame.restir_pt_emissive_tri_count = 0.0f;
             m_pass_state.restir.history_invalid = true;
-            pool_signature = 0;
             return;
         }
 
@@ -4562,10 +4602,10 @@ namespace spartan
         // visibility, the tlas update drops the samples whose reconnection instance is gone and new
         // surfaces have no history of their own, so only suffix radiance past removed geometry lags
 
-        RHI_Buffer* emissive_triangles_buffer = GetBuffer(Renderer_Buffer::EmissiveTriangles);
-        if (emitter_signature == pool_signature && emissive_triangles_buffer == pool_buffer)
+        auto& pool = restir_emitters ? *restir_emitters : restir_emitters.emplace();
+        if (emitter_signature == pool.signature && emissive_triangles_buffer->GetObjectId() == pool.buffer_id)
         {
-            Renderer::view().frame.restir_pt_emissive_tri_count = static_cast<float>(pool_count);
+            Renderer::view().frame.restir_pt_emissive_tri_count = static_cast<float>(pool.count);
             return;
         }
 
@@ -4577,34 +4617,20 @@ namespace spartan
 
         // the triangles each emitter owns, a history sample that ends on the pool stores a triangle index,
         // it stays valid while its emitter keeps its triangle count, a moved or recolored emitter does
-        struct pool_range
-        {
-            uint64_t entity_id = 0;
-            uint32_t first     = 0;
-            uint32_t count     = 0;
-        };
-        static vector<pool_range> pool_ranges;         // of the pool the gpu samples
-        static vector<pool_range> history_pool_ranges; // of the pool the reservoir history was written against
-        static vector<pool_range> ranges;
+        auto& pool_ranges         = pool.pool_ranges;
+        auto& history_pool_ranges = pool.history_pool_ranges;
+        auto& ranges              = pool.ranges;
+        auto& tris                = pool.tris;
+        auto& indices             = pool.indices;
+        auto& vertices            = pool.vertices;
         ranges.clear();
-
-        // statics avoid heap thrash on rebuilds, the capacity ratchets up to the largest pool seen so far
-        static vector<Sb_EmissiveTriangle>      tris;
-        static vector<uint32_t>                 indices;
-        static vector<RHI_Vertex_PosTexNorTan>  vertices;
         tris.clear();
 
         // flickering fixtures and streaming chunks rebuild the pool many times a second, and cpu
         // geometry is usually evicted, so restoring it per emitter per rebuild dropped frames to
         // single digits, the local space triangles of each mesh are read once and only transformed
-        struct local_triangles
-        {
-            vector<Vector3> positions;
-            uint64_t        rebuild_seen = 0;
-        };
-        static unordered_map<uint64_t, local_triangles> geometry_cache;
-        static uint64_t rebuild_index = 0;
-        rebuild_index++;
+        auto& geometry_cache = pool.geometry_cache;
+        const uint64_t rebuild_index = ++pool.rebuild_index;
 
         for (Entity* entity : render_entities())
         {
@@ -4648,7 +4674,7 @@ namespace spartan
                 continue;
             }
             const uint64_t geometry_key = (mesh->GetObjectId() * 1099511628211ull) ^ render->GetSubMeshIndex();
-            local_triangles& local = geometry_cache[geometry_key];
+            auto& local = geometry_cache[geometry_key];
             if (local.positions.empty())
             {
                 // lod 0 geometry, flattened to three positions per triangle, a mesh still loading
@@ -4724,11 +4750,7 @@ namespace spartan
             }
         }
 
-        const bool order_changed = ranges.size() != pool_ranges.size() || !equal(ranges.begin(), ranges.end(), pool_ranges.begin(), [](const pool_range& a, const pool_range& b)
-        {
-            return a.entity_id == b.entity_id && a.first == b.first && a.count == b.count;
-        });
-        if (order_changed)
+        if (ranges != pool_ranges)
         {
             // a pending remap means the history is older than the pool being replaced, its ranges stay
             if (m_pass_state.restir.pool_remap_count == 0)
@@ -4741,15 +4763,15 @@ namespace spartan
             if (history_count > 0)
             {
                 constexpr uint32_t invalid_index = 0xFFFFFFFFu;
-                static unordered_map<uint64_t, pool_range> current_ranges;
-                static vector<uint32_t> remap;
+                auto& current_ranges = pool.current_ranges;
+                auto& remap = pool.remap;
                 current_ranges.clear();
-                for (const pool_range& range : pool_ranges)
+                for (const auto& range : pool_ranges)
                 {
                     current_ranges[range.entity_id] = range;
                 }
                 remap.assign(history_count, invalid_index);
-                for (const pool_range& range : history_pool_ranges)
+                for (const auto& range : history_pool_ranges)
                 {
                     const auto it = current_ranges.find(range.entity_id);
                     if (it == current_ranges.end() || it->second.count != range.count)
@@ -4791,7 +4813,7 @@ namespace spartan
             t.cdf         = total_weight;
         }
 
-        pool_count = 0;
+        pool.count = 0;
         if (pool_representable && !tris.empty() && total_weight > 0.0f)
         {
             EnsureEmissiveTriangleCapacity(static_cast<uint32_t>(tris.size()));
@@ -4806,11 +4828,11 @@ namespace spartan
             {
                 emissive_triangles_buffer->UploadSubRegion(tris.data(), 0, upload_size);
             }
-            pool_count = static_cast<uint32_t>(tris.size());
+            pool.count = static_cast<uint32_t>(tris.size());
         }
-        pool_signature = emitter_signature;
-        pool_buffer    = emissive_triangles_buffer;
-        Renderer::view().frame.restir_pt_emissive_tri_count = static_cast<float>(pool_count);
+        pool.signature = emitter_signature;
+        pool.buffer_id = emissive_triangles_buffer->GetObjectId();
+        Renderer::view().frame.restir_pt_emissive_tri_count = static_cast<float>(pool.count);
     }
 
     void Renderer::EnableGpuScatter(
@@ -8429,7 +8451,7 @@ namespace spartan
             // primary hit history and reconnection vertices both cache tlas slots, one identity per slot lets
             // the temporal pass follow an instance to its new slot when streaming or culling compacts the list
             // moving transforms preserve identity, geometry replacement does not
-            static vector<uint64_t> slot_keys;
+            auto& slot_keys = restir_instances.slot_keys;
             slot_keys.clear();
             auto slot_key = [](uint64_t owner, uint64_t blas_address, uint64_t geometry)
             {
@@ -8567,8 +8589,8 @@ namespace spartan
             // only the samples whose instance left the tlas are dropped
             {
                 // identities of the tlas being traced and of the tlas the reservoir history was written against
-                static vector<uint64_t> tlas_slot_keys;
-                static vector<uint64_t> history_slot_keys;
+                auto& tlas_slot_keys    = restir_instances.tlas_slot_keys;
+                auto& history_slot_keys = restir_instances.history_slot_keys;
                 if (!track_restir_slots)
                 {
                     tlas_slot_keys.clear();
@@ -8600,9 +8622,9 @@ namespace spartan
                     {
                         // open addressing over the current identities, a free cell holds the invalid slot
                         constexpr uint32_t invalid_slot = 0xFFFFFFFFu;
-                        static vector<uint64_t> table_keys;
-                        static vector<uint32_t> table_slots;
-                        static vector<uint32_t> remap;
+                        auto& table_keys  = restir_instances.table_keys;
+                        auto& table_slots = restir_instances.table_slots;
+                        auto& remap       = restir_instances.remap;
                         uint32_t table_size = 16;
                         while (table_size < current_count * 2u)
                         {

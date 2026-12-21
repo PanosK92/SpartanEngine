@@ -702,6 +702,7 @@ namespace spartan
         void UpdateAccelerationStructures(RHI_SyncPrimitive* upload_timeline = nullptr, uint64_t upload_value = 0);
         // fills EmissiveTriangles from lod 0 of every emissive render, area weighted with a prefix sum so restir can sample in o(log n)
         void BuildEmissiveTriangleNeePool();
+        void ReleaseRestirCpuResources();
         void EnsureEmissiveTriangleCapacity(uint32_t count);
         RHI_Buffer* EnsureBufferCapacity(const Renderer_Buffer type, const uint32_t stride, const uint32_t count, const char* name);
         void RotateFrameBuffers();
