@@ -613,7 +613,7 @@ namespace spartan
         const uint32_t ssao_height = ssao_half ? max(height / 2, 1u) : height;
 
         // ssao
-        bool need_ssao = cvar_ssao.GetValueAs<bool>();
+        bool need_ssao = WantsSsao();
         if (need_ssao)
         {
             if (auto& tex_ssao = at(view_targets(), Renderer_RenderTarget::ssao))
@@ -2399,7 +2399,7 @@ namespace spartan
         const uint64_t signature =
             (static_cast<uint64_t>(m_resolution_render.x) << 0)  |
             (static_cast<uint64_t>(m_resolution_render.y) << 16) |
-            (static_cast<uint64_t>(cvar_ssao.GetValueAs<bool>()) << 32);
+            (static_cast<uint64_t>(WantsSsao()) << 32);
         if (secondary_render_targets_signature == signature && at(secondary_render_targets, Renderer_RenderTarget::frame_output))
         {
             return false;

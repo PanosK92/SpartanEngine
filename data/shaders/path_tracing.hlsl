@@ -264,6 +264,7 @@ float3 pt_direct(RaySurface surface, PathSurface bsdf, float3 view_dir, inout ui
     bool sheet = dielectric && mat.is_thin_walled();
     float3 brdf = restir_surface_evaluate(bsdf, view_dir, light_dir, pdf, 1.0f, dielectric, eta, restir_surface_transmission_tint(bsdf));
     float3 incoming = light_color * light.intensity * attenuation * (float(light_count) / light_pdf);
+    bool trace_shadow = is_directional || (buffer_frame.options & frame_option::path_local_shadows) != 0u;
     float3 scattered = 0.0f;
     float3 leaf_transmission = 0.0f;
     if (!dielectric && is_subsurface_diffusion_enabled() && mat.has_subsurface_profile())
@@ -281,7 +282,7 @@ float3 pt_direct(RaySurface surface, PathSurface bsdf, float3 view_dir, inout ui
         {
             float safety = is_area ? min(min(light.area_width, light.area_height) * 0.5f, 0.08f) + 0.01f : 0.01f;
             scattered = incoming * rt_subsurface_transmittance(shading_pos, surface.geometric_normal, light_dir,
-                light_dist, safety, mat.subsurface_radius) * surface.albedo * (1.0f - surface.metallic) *
+                light_dist, safety, mat.subsurface_radius, trace_shadow) * surface.albedo * (1.0f - surface.metallic) *
                 (0.96f * INV_PI * back_facing * saturate(mat.subsurface_scattering));
         }
     }
@@ -292,7 +293,9 @@ float3 pt_direct(RaySurface surface, PathSurface bsdf, float3 view_dir, inout ui
         restir_medium_cross(medium, bsdf.material_index, 0u, bsdf.front_facing);
     float side = transmission ? -1.0f : 1.0f;
     float3 origin = shading_pos + side * surface.geometric_normal * compute_ray_offset(shading_pos);
-    float3 visibility = pt_visibility(origin, light_dir, light_dist) * pt_medium_transmittance(medium, light_dist, dot(surface.geometric_normal, light_dir));
+    float3 visibility = pt_medium_transmittance(medium, light_dist, dot(surface.geometric_normal, light_dir));
+    if (trace_shadow)
+        visibility *= pt_visibility(origin, light_dir, light_dist);
     scattered += incoming * visibility * leaf_transmission;
     diffuse_light = scattered;
     if (any(visibility > 0.0f))

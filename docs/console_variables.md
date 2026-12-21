@@ -88,9 +88,13 @@ Reflections use `r.ray_traced_reflections` (0 Off, 1 Ray Traced, 2 Split RC). Sp
 
 A view uses one shadow technique. Turning off one RT group leaves those lights unshadowed while the other RT group is on. With both off, Split RC samples the same raster shadow atlas as direct lighting at primary and multibounce hits. The usual atlas range and capacity limits apply.
 
-Split RC converts the irradiance from Spartan lights to diffuse radiance at a hit with a single factor of 1/π. Sunlight also uses the cloud transmission map. Emission, sky and cosine-normalized multibounce feedback already carry radiance. The receiver applies its own material response once. For the bright Sponza courtyard, AgX Neutral (`r.tonemapping 5`) preserves more highlight detail at the authored manual exposure.
+Split RC evaluates normal-mapped sun hits with roughness-dependent diffuse and GGX reflection, including conductors. The sun uses cloud transmission. Indirect sky lookups exclude the analytic sun disc. Local irradiance is converted to diffuse radiance with a single factor of 1/π.
 
-The path tracers retain their own visibility sampling. The old `r.ray_traced_shadows` command sets both switches and reports 1 if either is on. Profiles and worlds with the old key initialize both groups. An explicit setting for one group takes precedence over that key. New saves use the independent keys.
+Split RC GI bypasses screen-space ambient occlusion (CORTAO) without changing the saved `r.ssao` setting. C(−1) keeps the light measured in the first interval. It replaces the covered part of the transmitted light with the visible blocker's emission and diffuse reflection. Adaptive contact uses a 3×3 grid with edge repair. Full tests every pixel.
+
+`r.split_rc.multibounce` selects Off (0), one saved hit per 4×4 block (1), Full (2) or Fine (3). Full and Fine blend the nearest secondary probe with a neighbour along the surface. Fine halves the secondary grid spacing and increases stationary updates from 128 to 256. For the bright Sponza courtyard, AgX Neutral (`r.tonemapping 5`) preserves more highlight detail at the authored manual exposure.
+
+ReSTIR PT and Reference Path Tracing always test sun visibility. They follow `r.ray_traced_local_shadows` for direct connections to point, spot and area lights, including at indirect hits. Disabling these shadow rays keeps the lamps lit and preserves occlusion along indirect paths. Changing the switch restarts accumulation. The old `r.ray_traced_shadows` command sets both switches and reports 1 if either is on. Profiles and worlds with the old key initialize both groups. An explicit setting for one group takes precedence over that key. New saves use the independent keys.
 
 Related controls include `r.ssao`, `r.ray_traced_reflections_checkerboard`, `r.rt_light_culling`, `r.restir_pt_async`, `r.restir_pt_emissive_pool`, `r.restir_pt_scale`, `r.restir_pt_reference`, `r.path_tracing_bounces` and `r.path_tracing_denoise`.
 

@@ -186,12 +186,13 @@ float cm1_occlusion(float3 direction, float3 pos, float3 geometric, float3 eye, 
     return occlusion;
 }
 
-// Block transported light while retaining a bounded local contribution.
-// An emissive blocker can itself be the source. Never brighten the
-// measured bin or fill a missing direction with screen-space light.
-float3 cm1_radiance(float3 incident, float3 local_radiance, float coverage)
+// Composition has already resolved direct diffuse illumination and visibility.
+// A camera-facing highlight would be incorrect along the contact direction.
+float3 cm1_blocker_radiance(uint2 pixel, float3 direction)
 {
-    return lerp(incident, min(incident, local_radiance), coverage);
+    float3 reflected = tex2[pixel].rgb * tex_albedo[pixel].rgb;
+    float facing = saturate(-dot(get_normal(pixel), direction) * 8.0f);
+    return tex_emissive[pixel].rgb + facing * reflected;
 }
 
 uint4 specular_bins(float2 uv, uint cascade, out float4 weights)
@@ -312,7 +313,7 @@ float4 ggx_hemisphere(float3 pos, uint lod,
                 // with the same count and decay used by the merge.
                 uint index        = probe * SPLIT_RC_BASE_DIRECTIONS + bin;
                 float3 near_light = rc_fluence[index].rgb / max(rc_counts[index], 0.0001f);
-                value.rgb         = cm1_radiance(value.rgb, near_light, occlusion);
+                value.rgb         = lerp(value.rgb, near_light, occlusion);
             }
             sum += value * weight;
         }
@@ -600,16 +601,7 @@ void main_cs(uint2 group : SV_GroupID)
             occlusion = cm1_occlusion(direction, pos, geometric, eye, distance, phase * 0.25f, 4, blocker);
         }
 
-        // Use the same rays and both grid weights as the lit view. The
-        // visibility of a uniform white hemisphere needs no probe data.
-        if (pass_bool(pass_split_rc::visibility))
-        {
-            result.x += (1.0f - occlusion) * weights[l] * cosine;
-            result.w += weights[l] * cosine;
-            continue;
-        }
-
-        float3 emission = occlusion > 0.0f ? tex_emissive[blocker].rgb : 0.0f;
+        float3 local_light = occlusion > 0.0f ? cm1_blocker_radiance(blocker, direction) : 0.0f;
         uint probe      = 0;
         float weight    = 0.0f;
         if (lane < 8)
@@ -638,10 +630,17 @@ void main_cs(uint2 group : SV_GroupID)
                 continue;
             }
 
-            // Covered directions count even when the probe bin is empty.
             float4 value = float4(values[corner]);
-            value.rgb    = cm1_radiance(value.rgb, emission, occlusion);
-            value.w      = lerp(value.w, 1.0f, occlusion);
+            uint index = WaveReadLaneAt(probe, corner);
+            if (occlusion > 0.0f)
+            {
+                // J = J0 + T0 * Jfar. Only replace the covered part of Jfar.
+                // T0 is zero for a fully resolved near hit and empty bins keep
+                // zero weight. No light is added on top of a measured blocker.
+                uint2 pixel_c0 = irradiance_tile(index) + cm1_texel(lane) + uint2(0, 4);
+                float4 c0 = tex.Load(int3(pixel_c0, 0));
+                value.rgb = lerp(value.rgb, c0.rgb + c0.a * local_light, occlusion);
+            }
 
             // normalize each probe over its valid directions before blending
             // spatially; only the denominator needs a reduction per corner
@@ -653,20 +652,6 @@ void main_cs(uint2 group : SV_GroupID)
                 result.w   += w;
             }
         }
-    }
-    if (pass_bool(pass_split_rc::visibility))
-    {
-        float2 visibility = WaveActiveSum(result.xw);
-        if (lane == 0)
-        {
-            float value    = saturate(visibility.x / max(visibility.y, 1e-5f));
-            tex_uav[pixel] = float4(value.xxx, 1.0f);
-            if (gather_stride > 1u)
-            {
-                rc_grid[slope_index] = store_half(0.0f.xxxx);
-            }
-        }
-        return;
     }
 
     if (gather_stride > 1u)

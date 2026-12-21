@@ -3941,7 +3941,6 @@ namespace spartan
                         ConsoleRegistry::Get().SetValueFromString("r.ray_traced_shadows", legacy_shadows);
                     }
                     const char* previous_reflections = nullptr;
-                    const char* contact_only         = nullptr;
                     const char* specular             = nullptr;
                     for (pugi::xml_node var_node = cvars_node.child("Variable"); var_node; var_node = var_node.next_sibling("Variable"))
                     {
@@ -3959,9 +3958,9 @@ namespace spartan
                             const ConsoleVariable* cvar = ConsoleRegistry::Get().Find(name);
                             const string canonical_name = cvar ? string(cvar->m_name) : string(name);
                             // Capture the complete coupled state before a callback updates a sibling.
-                            if (canonical_name == "r.ray_traced_reflections" || canonical_name.starts_with("r.split_rc."))
+                            if (canonical_name == "r.ray_traced_reflections" || canonical_name == "r.split_rc.specular" || canonical_name == "r.split_rc.previous_reflections")
                             {
-                                for (const char* sibling : { "r.split_rc.previous_reflections", "r.split_rc.specular", "r.ray_traced_reflections", "r.split_rc.contact_only", "r.split_rc.contact" })
+                                for (const char* sibling : { "r.split_rc.previous_reflections", "r.split_rc.specular", "r.ray_traced_reflections" })
                                 {
                                     record_restore_value(sibling, false);
                                 }
@@ -3970,10 +3969,6 @@ namespace spartan
                             if (canonical_name == "r.split_rc.previous_reflections")
                             {
                                 previous_reflections = value;
-                            }
-                            else if (canonical_name == "r.split_rc.contact_only")
-                            {
-                                contact_only = value;
                             }
                             else if (canonical_name == "r.split_rc.specular")
                             {
@@ -3984,10 +3979,6 @@ namespace spartan
                                 ConsoleRegistry::Get().SetValueFromString(name, value);
                             }
                         }
-                    }
-                    if (contact_only)
-                    {
-                        ConsoleRegistry::Get().SetValueFromString("r.split_rc.contact_only", contact_only);
                     }
                     if (specular)
                     {

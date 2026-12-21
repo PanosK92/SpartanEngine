@@ -406,7 +406,7 @@ float rt_trace_subsurface_exit(float3 origin, float3 direction, float t_min, flo
 }
 
 // Measure a scattering slab toward the light, then test visibility beyond its far surface.
-float3 rt_subsurface_transmittance(float3 position, float3 geometric_normal, float3 l, float distance, float safety, float3 radius)
+float3 rt_subsurface_transmittance(float3 position, float3 geometric_normal, float3 l, float distance, float safety, float3 radius, bool trace_shadow)
 {
     float max_thickness = 16.0f * max(radius.r, max(radius.g, radius.b));
     const float inset   = 0.0018f;
@@ -419,7 +419,8 @@ float3 rt_subsurface_transmittance(float3 position, float3 geometric_normal, flo
     }
 
     float clearance = distance - exit - safety;
-    if (clearance > 0.002f && rt_trace_visibility(origin + l * (exit + 0.002f), l, clearance) <= 0.0f)
+    // The slab still absorbs light when the emitter casts no shadows.
+    if (trace_shadow && clearance > 0.002f && rt_trace_visibility(origin + l * (exit + 0.002f), l, clearance) <= 0.0f)
     {
         return 0.0f;
     }

@@ -288,7 +288,8 @@ float3 subsurface_transmission(Surface surface, Light light)
 
     float safety = light.is_area() ? min(min(light.area_width, light.area_height) * 0.5f, 0.08f) + 0.01f : 0.01f;
     return light.radiance * back_facing * INV_PI * rt_subsurface_transmittance(
-        surface.position, geo_normal, l, distance_max, safety, surface.subsurface_radius);
+        surface.position, geo_normal, l, distance_max, safety, surface.subsurface_radius,
+        !is_restir_pt_enabled() || light.is_directional() || (buffer_frame.options & frame_option::path_local_shadows) != 0u);
 }
 #endif
 

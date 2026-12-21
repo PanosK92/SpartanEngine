@@ -11,23 +11,6 @@ Commercial use requires written permission and negotiated payment terms.
 void main_cs(uint2 pixel : SV_DispatchThreadID)
 {
     uint mode = pass_uint(pass_split_rc::mode);
-    if (mode == 1)
-    {
-        uint2 size;
-        tex_uav.GetDimensions(size.x, size.y);
-        if (all(pixel < size))
-        {
-            // Encode linear visibility for the selected display or SDR capture.
-            float2 uv        = (float2(pixel) + 0.5f) / float2(size);
-            float visibility = saturate(tex.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0).r);
-            float hdr_mode   = pass_bool(pass_split_rc::force_sdr) ? 0.0f : buffer_frame.hdr_enabled;
-            float white_nits = buffer_frame.hdr_sdr_white_nits > 0.0f ? buffer_frame.hdr_sdr_white_nits : 203.0f;
-            float3 color     = hdr_mode == 0.0f ? linear_to_srgb(visibility.xxx) :
-                               hdr_mode > 1.5f ? visibility.xxx * (white_nits / 80.0f) : linear_to_hdr10(visibility.xxx, white_nits);
-            tex_uav[pixel]   = float4(color, 1.0f);
-        }
-        return;
-    }
     if (any(pixel >= uint2(get_render_resolution_active())))
     {
         return;

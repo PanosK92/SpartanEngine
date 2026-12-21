@@ -169,10 +169,6 @@ namespace spartan
                     cvar_split_rc_previous_reflections.SetValue(cvar_ray_traced_reflections.GetValue());
                 }
                 cvar_ray_traced_reflections.SetValue(2.0f);
-                if (mode > 1.0f)
-                {
-                    cvar_split_rc_contact_only.SetValue(0.0f);
-                }
             }
             else if (cvar_ray_traced_reflections.GetValue() == 2.0f)
             {
@@ -183,20 +179,6 @@ namespace spartan
         void on_split_rc_contact_change(const CVarVariant& value)
         {
             cvar_split_rc_contact.SetValue(bounded_option(value, 2.0f));
-            if (cvar_split_rc_contact.GetValue() == 0.0f)
-            {
-                cvar_split_rc_contact_only.SetValue(0.0f);
-            }
-        }
-
-        void on_split_rc_contact_only_change(const CVarVariant& value)
-        {
-            const bool show = cvar_split_rc_contact.GetValue() != 0.0f && bounded_option(value, 1.0f) > 0.0f;
-            cvar_split_rc_contact_only.SetValue(show ? 1.0f : 0.0f);
-            if (show && cvar_split_rc_specular.GetValue() > 1.0f)
-            {
-                cvar_split_rc_specular.SetValue(1.0f);
-            }
         }
 
         void on_split_rc_interval_change(const CVarVariant& value)
@@ -248,7 +230,7 @@ namespace spartan
 
         void on_split_rc_multibounce_change(const CVarVariant& value)
         {
-            cvar_split_rc_multibounce.SetValue(bounded_option(value, 2.0f));
+            cvar_split_rc_multibounce.SetValue(bounded_option(value, 3.0f));
         }
 
         void on_split_rc_previous_reflections_change(const CVarVariant& value)
@@ -345,21 +327,20 @@ namespace spartan
     TConsoleVar<float> cvar_ground_mist                    ("r.atmosphere.ground_mist",         1.0f,   "ground mist relative to mist density, strongest in sheltered valleys");
     TConsoleVar<float> cvar_mist_variation                 ("r.atmosphere.mist_variation",      0.65f,  "wind driven variation in additional mist, 0 to 1");
     TConsoleVar<float> cvar_cloud_motion                   ("r.atmosphere.cloud_motion",        1.0f,   "animate cloud drift and shape changes independently of the day cycle");
-    TConsoleVar<float> cvar_ssao                           ("r.ssao",                           1.0f,   "screen space ambient occlusion, unavailable while path tracing is enabled");
+    TConsoleVar<float> cvar_ssao                           ("r.ssao",                           1.0f,   "screen space ambient occlusion, bypassed by Split RC GI and path tracing");
     TConsoleVar<float> cvar_ssao_half_res                  ("r.ssao_half_res",                  -1.0f,  "half-resolution ssao (-1 = auto above 1440p, 0 = full-res, 1 = half-res)");
     TConsoleVar<float> cvar_subsurface_scattering          ("r.subsurface_scattering",          1.0f,   "screen space subsurface scattering for materials with a subsurface radius (skin, wax, marble), 0 falls back to wrapped diffuse");
     TConsoleVar<float> cvar_split_rc_enabled                ("r.split_rc.enabled", 1.0f, "Enable the selected Split RC outputs", on_split_rc_enabled_change);
     TConsoleVar<float> cvar_split_rc_ray_rate               ("r.split_rc.ray_rate", 2.0f, "New GI rays per update (0 Full, 1 Half, 2 Quarter, 3 Double)", on_split_rc_ray_rate_change);
     TConsoleVar<float> cvar_split_rc_ray_mips               ("r.split_rc.ray_mips", 0.0f, "Filter indirect hit textures by ray footprint", on_split_rc_ray_mips_change);
-    TConsoleVar<float> cvar_split_rc_multibounce            ("r.split_rc.multibounce", 1.0f, "Saved hit refresh (0 Off, 1 per 4x4, 2 Full)", on_split_rc_multibounce_change);
+    TConsoleVar<float> cvar_split_rc_multibounce            ("r.split_rc.multibounce", 1.0f, "Saved hit refresh (0 Off, 1 per 4x4, 2 Full, 3 Fine with half spacing and longer convergence)", on_split_rc_multibounce_change);
     TConsoleVar<float> cvar_split_rc_contact                ("r.split_rc.contact", 1.0f, "Directional contact shadows (0 Off, 1 Adaptive, 2 Full)", on_split_rc_contact_change);
-    TConsoleVar<float> cvar_split_rc_contact_only           ("r.split_rc.contact_only", 0.0f, "Show contact visibility", on_split_rc_contact_only_change);
     TConsoleVar<float> cvar_split_rc_specular               ("r.split_rc.specular", 0.0f, "Split RC reflections (0 Off, 1 On, 2 Specular Only, 3 C3 Radiance)", on_split_rc_specular_change);
     TConsoleVar<float> cvar_split_rc_interval               ("r.split_rc.interval", 1.0f, "First cutoff multiplier, 0.65 to 4.00", on_split_rc_interval_change);
     TConsoleVar<float> cvar_split_rc_previous_reflections   ("r.split_rc.previous_reflections", 1.0f, "Deferred reflection choice restored when Specular is turned off", on_split_rc_previous_reflections_change);
     TConsoleVar<float> cvar_ray_traced_reflections         ("r.ray_traced_reflections",         static_cast<float>(RHI_Device::Caps().ray_tracing), "Reflections (0 Off, 1 Ray Traced, 2 Split RC)", on_ray_traced_reflections_change);
     TConsoleVar<float> cvar_ray_traced_sun_shadows         ("r.ray_traced_sun_shadows",         static_cast<float>(RHI_Device::Caps().ray_tracing), "Trace sun shadows in deferred lighting and at ray hits", on_shadow_group_change<cvar_ray_traced_sun_shadows>);
-    TConsoleVar<float> cvar_ray_traced_local_shadows       ("r.ray_traced_local_shadows",       static_cast<float>(RHI_Device::Caps().ray_tracing), "Trace point, spot and area light shadows in deferred lighting and at ray hits", on_shadow_group_change<cvar_ray_traced_local_shadows>);
+    TConsoleVar<float> cvar_ray_traced_local_shadows       ("r.ray_traced_local_shadows",       static_cast<float>(RHI_Device::Caps().ray_tracing), "Trace point, spot and area light shadows in deferred lighting, GI and both path tracers", on_shadow_group_change<cvar_ray_traced_local_shadows>);
     TConsoleVar<float> cvar_ray_traced_shadows             ("r.ray_traced_shadows",             static_cast<float>(RHI_Device::Caps().ray_tracing), "Legacy command. Sets both RT shadow options and reads back whether either is enabled", on_ray_traced_shadows_change);
     TConsoleVar<float> cvar_ray_traced_gi                  ("r.ray_traced_gi",                  static_cast<float>(RHI_Device::Caps().ray_tracing), "Diffuse GI (0 Off, 1 Aether, 2 Split RC)", on_ray_traced_gi_change);
     TConsoleVar<float> cvar_ray_traced_gi_debug            ("r.ray_traced_gi_debug",            0.0f,   "ray traced gi debug view: 0 off, 1 raw irradiance, 2 probe placement & adaptive heatmap, 3 radiance cache, 4 screen-trace vs hwrt hits");

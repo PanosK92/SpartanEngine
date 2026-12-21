@@ -97,7 +97,6 @@ namespace spartan
     extern TConsoleVar<float> cvar_split_rc_ray_mips;
     extern TConsoleVar<float> cvar_split_rc_multibounce;
     extern TConsoleVar<float> cvar_split_rc_contact;
-    extern TConsoleVar<float> cvar_split_rc_contact_only;
     extern TConsoleVar<float> cvar_split_rc_specular;
     extern TConsoleVar<float> cvar_split_rc_interval;
     extern TConsoleVar<float> cvar_split_rc_previous_reflections;
@@ -592,10 +591,10 @@ namespace spartan
         void Pass_Light_Composition(const bool is_transparent_pass, uint32_t eye_layer = rhi_all_mips);
         bool SupportsSplitRc();
         bool WantsSplitRc();
+        bool WantsSsao();
         void ReleaseSplitRc();
         void Pass_SplitRc(uint32_t instances);
-        bool IsSplitRcContactOnly();
-        bool Pass_SplitRcDiagnostic(RHI_Texture* display = nullptr, bool force_sdr = false);
+        void Pass_SplitRcDiagnostic();
         void Pass_Light_Ibl(const bool is_transparent_pass, uint32_t eye_layer = rhi_all_mips);
         bool Pass_Lut_BrdfSpecular();
         bool Pass_Lut_AtmosphericScattering();

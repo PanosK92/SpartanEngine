@@ -120,7 +120,7 @@ namespace spartan
                 { "LIGHTING - ambient occlusion, ray tracing and global illumination",
                   { "r.ssao", "r.ray_traced_sun_shadows", "r.ray_traced_local_shadows", "r.ray_traced_reflections", "r.ray_traced_gi", "r.rt_light_culling",
                     "r.split_rc.enabled", "r.split_rc.ray_rate", "r.split_rc.ray_mips", "r.split_rc.multibounce",
-                    "r.split_rc.contact", "r.split_rc.contact_only", "r.split_rc.specular", "r.split_rc.interval", "r.split_rc.previous_reflections",
+                    "r.split_rc.contact", "r.split_rc.specular", "r.split_rc.interval", "r.split_rc.previous_reflections",
                     "r.restir_pt", "r.restir_pt_emissive_pool", "r.restir_pt_scale", "r.restir_pt_reference" } },
                 { "ATMOSPHERE - haze, mist and clouds",
                   { "r.atmosphere.mist_density", "r.atmosphere.mist_height", "r.atmosphere.ground_mist", "r.atmosphere.mist_variation", "r.atmosphere.cloud_motion" } },

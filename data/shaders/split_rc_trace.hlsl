@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "split_rc_common.hlsl"
 #if !defined(RC_SECONDARY)
 #define RAY_SHADOW_ATLAS
+#include "brdf.hlsl"
 #endif
 #include "common_ray_surface.hlsl"
 
@@ -119,35 +120,81 @@ float closest(RayDesc ray, uint instance_mask, out SavedHit hit)
     return query.CommittedRayT();
 }
 
-float3 sample_secondary(float3 pos, float3 normal)
+// Each of the 16 antipodal pairs has exactly one front-facing bin. Two
+// probes therefore cost the same number of radiance reads as one full sphere.
+float4 secondary_hemisphere(uint probe, float3 normal, float3 view_dir, float roughness)
 {
-    uint lod   = secondary_lod(pos, get_camera_position());
-    uint probe = find_probe_index(0, nearest_probe(pos, lod));
     if (probe >= SPLIT_RC_MAX_PROBES)
     {
-        return 0;
+        return 0.0f;
     }
-    float4 sum = 0;
+    const uint opposite = interleave_bits(4u) | (interleave_bits(3u) << 1);
+    uint start = SPLIT_RC_FEEDBACK_OFFSET + probe * SPLIT_RC_BASE_DIRECTIONS;
+    float4 sum = 0.0f;
     [unroll]
-    for (uint i = 0; i < 32; ++i)
+    for (uint i = 0; i < SPLIT_RC_BASE_DIRECTIONS / 2; ++i)
     {
-        float cosine = max(0.0f, dot(normal, bin_to_dir(i, cascade_bin_grid(0))));
-        sum         += load_half(rc_merged[SPLIT_RC_FEEDBACK_OFFSET + probe * 32 + i]) * cosine;
+        float3 direction = bin_to_dir(i, cascade_bin_grid(0));
+        float cosine = dot(normal, direction);
+        uint bin = cosine < 0.0f ? i ^ opposite : i;
+        // Cosine normalization is shared with the receiver. Modulate only
+        // radiance by the rough diffuse lobe, using 2 (V.H)^2 = 1 + V.L.
+        float nl = abs(cosine);
+        float vl = dot(view_dir, cosine < 0.0f ? -direction : direction);
+        float f90 = roughness * (1.5f + vl);
+        float4 value = load_half(rc_merged[start + bin]);
+        value.rgb *= F_Schlick(1.0f, f90, nl) * F_Schlick(1.0f, f90, saturate(dot(normal, view_dir)));
+        sum += value * nl;
     }
-    return sum.rgb / max(sum.w, 1e-5f);
+    return sum;
+}
+
+float3 sample_secondary(float3 pos, float3 normal, float3 geometric, float3 view_dir, float roughness)
+{
+    uint lod = secondary_lod(pos, get_camera_position());
+    float3 cell = pos / level_voxel_size(0.1f, lod);
+    int3 base_cell = int3(floor(cell));
+    uint probe = find_probe_index(0, pack_probe_key(base_cell, lod));
+    float4 sum = secondary_hemisphere(probe, normal, view_dir, roughness);
+    if (pass_uint(pass_split_rc::multibounce) != split_rc_multibounce_sparse)
+    {
+        // Choose the strongest trilinear neighbour along the tangent plane.
+        // Suppress steps through the surface, even on a normal-mapped wall.
+        float3 delta = frac(cell) - 0.5f;
+        float3 w = abs(delta) * saturate(1.0f - 2.0f * abs(geometric));
+        float blend = max(w.x, max(w.y, w.z));
+        int axis = w.x == blend ? 0 : (w.y == blend ? 1 : 2);
+        int3 offset = 0;
+        offset[axis] = delta[axis] < 0.0f ? -1 : 1;
+        uint other = find_probe_index(0, pack_probe_key(base_cell + offset, lod));
+        if (other < SPLIT_RC_MAX_PROBES && blend > 0.0f)
+        {
+            // Blend the normalization with radiance. Missing directions never
+            // turn into black light, including when the nearest probe is cold.
+            sum = lerp(sum, secondary_hemisphere(other, normal, view_dir, roughness), blend);
+        }
+    }
+    return sum.rgb * (lerp(1.0f, 1.0f / 1.51f, roughness) / max(sum.w, 1e-5f));
 }
 
 // Spartan supplies radiometric lights and its material adapter. Keep local
 // light attenuation here, independent of interval deposition and feedback.
-float3 hit_radiance(RaySurface surface)
+float3 hit_radiance(RaySurface surface, float3 view_dir)
 {
-    float3 normal   = surface.geometric_normal;
-    float3 position = surface.position;
-    float3 direct   = 0;
+    float3 geometric = surface.geometric_normal;
+    float3 normal    = dot(surface.normal, view_dir) > 0.0f ? surface.normal : geometric;
+    float3 position  = surface.position;
+    float3 diffuse   = surface.albedo * (1.0f - surface.metallic);
+    float3 direct    = 0.0f;
+    float3 reflected = 0.0f;
     for (uint i = 0; i < pass_uint(pass_split_rc::lights); ++i)
     {
         LightParameters light = light_parameters[i];
         bool directional      = (light.flags & 1u) != 0;
+        if (directional && dot(geometric, -light.direction) <= 0.0f)
+        {
+            continue;
+        }
         if (!directional && ((light.flags & 128u) || !ray_light_may_reach(light, position, normal)))
         {
             continue;
@@ -160,7 +207,7 @@ float3 hit_radiance(RaySurface surface)
         if (ray_light_casts_shadows(light))
         {
             RayDesc shadow;
-            shadow.Origin    = offset_ray(position, normal);
+            shadow.Origin    = offset_ray(position, geometric);
             shadow.Direction = -light.direction;
             shadow.TMin      = 0;
             shadow.TMax      = 1e30f;
@@ -183,30 +230,37 @@ float3 hit_radiance(RaySurface surface)
                 shadow.Direction = target / distance;
                 shadow.TMax      = distance - clearance;
             }
-            SavedHit blocker;
-            if (closest(shadow, 0x11, blocker) >= 0.0f)
+            // The first covered triangle resolves visibility. Use the same
+            // alpha test and shadow mask as other secondary lighting hits.
+            if (rt_trace_occluder(shadow.Origin, shadow.Direction, shadow.TMin, shadow.TMax) >= 0.0f)
             {
                 continue;
             }
         }
         else
         {
-            incoming *= ray_atlas_visibility(i, light, position, normal);
+            incoming *= ray_atlas_visibility(i, light, position, geometric);
         }
         if (directional)
         {
             incoming *= cloud_shadow_sample(tex6, GET_SAMPLER(sampler_bilinear_clamp), position, -light.direction, get_camera_position());
+            // The analytic beam replaces its Lambert term, including on conductors.
+            reflected += probe_reflected_sun(normal, surface.albedo, surface.metallic, surface.roughness, diffuse,
+                -light.direction, view_dir, incoming * INV_PI, rcp(float(cascade_bin_grid(0).x)));
         }
-        direct += incoming;
+        else
+        {
+            direct += incoming;
+        }
     }
     float3 feedback = 0;
-    if (pass_bool(pass_split_rc::previous))
+    if (pass_bool(pass_split_rc::previous) && any(diffuse > 0.0f))
     {
-        feedback = sample_secondary(position, normal);
+        feedback = sample_secondary(position, normal, geometric, view_dir, surface.roughness);
     }
     // Spartan lights supply irradiance. Convert it to outgoing diffuse radiance
     // at this hit. Feedback is already a cosine-normalized radiance average.
-    return surface.emission + surface.albedo * (1.0f - surface.metallic) * (direct * INV_PI + feedback);
+    return surface.emission + reflected + diffuse * (direct * INV_PI + feedback);
 }
 
 void deposit(uint ray_id, uint level, uint key, float2 uv, float distance)
@@ -323,7 +377,7 @@ void main_cs(uint id : SV_DispatchThreadID)
         float3 radiance;
         if (distance < 0.0f)
         {
-            radiance = tex3.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), direction_sphere_uv(ray.Direction), 0).rgb;
+            radiance = sample_indirect_sky(ray.Direction, pass_uint(pass_split_rc::lights));
         }
         else
         {
@@ -331,7 +385,7 @@ void main_cs(uint id : SV_DispatchThreadID)
             float2 cone        = float2(0, pass_float(pass_split_rc::spread));
             RaySurface surface = ray_surface_reconstruct(distance, next.instance, next.primitive, bary, ray, cone);
             next.back_face     = !surface.front_face;
-            radiance           = hit_radiance(surface);
+            radiance           = hit_radiance(surface, -ray.Direction);
         }
 #if defined(RC_TRACE)
         if (i == 0 && pass_uint(pass_split_rc::multibounce))

@@ -93,6 +93,30 @@ float V_SmithGGX(float n_dot_v, float n_dot_l, float a2)
     return 0.5 / max(ggxv + ggxl, FLT_MIN);
 }
 
+// Sunlight already includes N.L / pi and visibility. Resolve Frostbite
+// diffuse and GGX towards the previous vertex before depositing a probe ray.
+float3 probe_reflected_sun(float3 normal, float3 albedo, float metallic, float roughness, float3 diffuse,
+    float3 light_dir, float3 view_dir, float3 sunlight, float min_alpha)
+{
+    float nl = saturate(dot(normal, light_dir));
+    float nv = saturate(dot(normal, view_dir));
+    if (nl <= 0.0f || nv <= 0.0f)
+        return 0.0f;
+
+    float3 h = normalize(light_dir + view_dir);
+    float nh = saturate(dot(normal, h));
+    float vh = saturate(dot(view_dir, h));
+    float f90 = roughness * (0.5f + 2.0f * vh * vh);
+    float scatter = F_Schlick(1.0f, f90, nl) * F_Schlick(1.0f, f90, nv) * lerp(1.0f, 1.0f / 1.51f, roughness);
+
+    // A lobe narrower than a directional cell aliases into isolated bright probes.
+    float alpha = max(D_GGX_Alpha(roughness), min_alpha);
+    float a2 = alpha * alpha;
+    float3 f = F_Schlick(lerp(0.04f, albedo, metallic), 1.0f, vh);
+    float3 specular = f * (PI * D_GGX(nh, a2) * V_SmithGGX(nv, nl, a2));
+    return sunlight * (diffuse * scatter + specular);
+}
+
 // kelemen 2001 - attempt to provide efficient visibility for clearcoat
 float V_Kelemen(float v_dot_h)
 {

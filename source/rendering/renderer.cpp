@@ -2595,7 +2595,7 @@ namespace spartan
         const uint32_t ssao_half_bits = cvar_ssao_half_res.GetValue() > 0.5f ? 2u : (cvar_ssao_half_res.GetValue() >= -0.5f ? 1u : 0u);
         const uint32_t rt_half_bits   = cvar_rt_half_res.GetValue() > 0.5f ? 2u : (cvar_rt_half_res.GetValue() >= -0.5f ? 1u : 0u);
         const uint32_t options_hash_new =
-            (cvar_ssao.GetValueAs<bool>() << 0) |
+            (WantsSsao() << 0) |
             ((cvar_ray_traced_reflections.GetValue() == 1.0f) << 1) |
             (cvar_restir_pt.GetValueAs<bool>() << 2) |
             (cvar_restir_pt_async.GetValueAs<bool>() << 3) |
@@ -3320,6 +3320,12 @@ namespace spartan
         return (view().frame.options & (1u << 3)) != 0;
     }
 
+    bool Renderer::WantsSsao()
+    {
+        // Split RC diffuse owns contact visibility. Reflections alone do not.
+        return cvar_ssao.GetValueAs<bool>() && !(cvar_ray_traced_gi.GetValue() == 2.0f && WantsSplitRc());
+    }
+
     bool Renderer::IsRayTracedGiActive()
     {
         return (view().frame.options & (1u << 4)) != 0;
@@ -3950,6 +3956,12 @@ namespace spartan
             m_pass_state.restir.history_invalid = true;
         }
 
+        const bool path_local = (restir || IsPathTracingActive()) && cvar_ray_traced_local_shadows.GetValueAs<bool>();
+        if (restir && path_local != ((frame.options & frame_option::path_local_shadows) != 0))
+        {
+            m_pass_state.restir.history_invalid = true;
+        }
+        frame.set_bit(path_local, frame_option::path_local_shadows);
         frame.set_bit(restir, 1u << 3);
         frame.set_bit(deferred && cvar_ray_traced_sun_shadows.GetValueAs<bool>(), frame_option::rt_sun_shadows);
         frame.set_bit(deferred && cvar_ray_traced_local_shadows.GetValueAs<bool>(), frame_option::rt_local_shadows);
@@ -3995,7 +4007,7 @@ namespace spartan
             m_pass_state.rt_gi_history.Reset();
         }
         Renderer::view().frame.set_bit(!restir && (cvar_ray_traced_reflections.GetValue() == 1.0f) && ray_tracing_ready, 1 << 0);
-        Renderer::view().frame.set_bit(!restir && cvar_ssao.GetValueAs<bool>() && !IsStereoView(),                     1 << 1);
+        Renderer::view().frame.set_bit(!restir && WantsSsao() && !IsStereoView(),                                   1 << 1);
         Renderer::view().frame.set_bit(ray_traced_gi, 1 << 4);
         Renderer::view().frame.set_bit(cvar_subsurface_scattering.GetValueAs<bool>(),                       1 << 5);
         Renderer::view().frame.set_bit(cvar_cloud_motion.GetValueAs<bool>(),                                 1 << 6);
@@ -5974,7 +5986,9 @@ namespace spartan
         Light* first_directional      = nullptr;
         static array<uint32_t, rhi_max_array_size> volumetric_indices;
         const uint32_t shadow_groups = view().frame.options & frame_option::rt_shadows;
-        const bool use_shadow_atlas  = shadow_groups == 0 && !IsRestirActive() && !IsPathTracingActive();
+        const bool path_traced      = IsRestirActive() || IsPathTracingActive();
+        const bool use_shadow_atlas = shadow_groups == 0 && !path_traced;
+        const bool path_local       = (view().frame.options & frame_option::path_local_shadows) != 0;
         Camera* camera = Renderer::GetViewCamera();
         const Vector3 camera_pos = camera ? camera->GetEntity()->GetPosition() : Vector3::Zero;
     
@@ -5992,7 +6006,9 @@ namespace spartan
             const uint32_t shadow_group = directional ? frame_option::rt_sun_shadows : frame_option::rt_local_shadows;
             // Keep illumination in both groups. Only the sun in slot zero owns the directional mask.
             const bool trace_light = (shadow_groups & shadow_group) != 0 && (!directional || index == 0);
-            bool shadows_effective = light_component->IsShadowEffective() && (shadow_groups == 0 || trace_light);
+            // The fog and foliage passes consume these flags even with a path tracer active.
+            const bool enabled = path_traced ? (directional || path_local) : (use_shadow_atlas || trace_light);
+            bool shadows_effective = light_component->IsShadowEffective() && enabled;
             if (shadows_effective && use_shadow_atlas)
             {
                 for (uint32_t i = 0; i < slice_count; i++)
@@ -9237,10 +9253,7 @@ namespace spartan
 
             RHI_Texture* tex_in  = tex_sdr;
             RHI_Texture* tex_out = tex_ping;
-            if (!IsSplitRcContactOnly())
-            {
-                Pass_PostProcess_DisplayEffects(tex_in, tex_out, false, true);
-            }
+            Pass_PostProcess_DisplayEffects(tex_in, tex_out, false, true);
 
             if (tex_in != tex_sdr)
             {
@@ -10095,18 +10108,8 @@ namespace spartan
             Pass_Particles_Render();
         }
 
-        if (IsSplitRcContactOnly())
-        {
-            // The camera can move during inspection. Resume from a fresh image
-            // without discarding the world-space probes or metering the mask.
-            RHI_VendorTechnology::ResetHistory();
-            ResetTaauHistory();
-        }
-        else
-        {
-            Pass_SplitRcDiagnostic();
-            Pass_AA_Upscale(eye_layer);
-        }
+        Pass_SplitRcDiagnostic();
+        Pass_AA_Upscale(eye_layer);
         Pass_PostProcess(eye_layer);
 
         if (IsStereoView())
@@ -10204,7 +10207,7 @@ namespace spartan
             return true;
         };
         // Camera transport is part of every sample, so changing the medium starts a new mean.
-        uint64_t shader_hash = shader->GetHash();
+        uint64_t shader_hash = rhi_hash_combine(shader->GetHash(), view().frame.options & frame_option::path_local_shadows);
         for (Renderer_Shader id : { Renderer_Shader::fog_sky_visibility_c, Renderer_Shader::fog_inject_c, Renderer_Shader::fog_integrate_c })
         {
             RHI_Shader* fog_shader = GetShader(id);
@@ -10881,7 +10884,7 @@ namespace spartan
             RHI_Device::Bind(RHI_Frame_List::ComputeB);
             // Water defers reflections until after refraction. Start probes
             // behind the much shorter cloud pass instead of waiting for AO.
-            const bool overlap_probes = trace_shadows_on_graphics && water_visible && cvar_ssao.GetValueAs<bool>() && !secondary_render_root_active;
+            const bool overlap_probes = trace_shadows_on_graphics && water_visible && WantsSsao() && !secondary_render_root_active;
             bool clouds_prepared_early = false;
             bool denoise_shadows = false;
             if (overlap_probes)
@@ -10893,7 +10896,7 @@ namespace spartan
             {
                 denoise_shadows = Pass_ComputeBatchB(!restir_async, trace_shadows_on_graphics);
             }
-            if (!overlap_probes && concurrent_d3d12 && cvar_ssao.GetValueAs<bool>() && !IsRestirActive() && !xr_stereo)
+            if (!overlap_probes && concurrent_d3d12 && WantsSsao() && !IsRestirActive() && !xr_stereo)
                 RHI_CommandList::PrepareTextureForCompute(GetRenderTarget(Renderer_RenderTarget::ssao));
             RHI_Work batch_b = RHI_Device::Submit(
                 RHI_Frame_List::ComputeB,
@@ -11099,7 +11102,7 @@ namespace spartan
                 Pass_XrMirror();
             }
 
-            if (auto_exposure_enabled && !IsSplitRcContactOnly())
+            if (auto_exposure_enabled)
             {
                 RHI_CommandList::Blit(
                     GetRenderTarget(Renderer_RenderTarget::auto_exposure),

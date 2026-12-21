@@ -13,29 +13,10 @@ Commercial use requires written permission and negotiated payment terms.
 #include "brdf.hlsl"
 //=============================
 
-// Sunlight returned by ray_direct_light_diffuse already includes N.L / pi.
-// Match the reference's Frostbite diffuse and GGX lobes at the ray hit. Only
-// the probe sees this directional response, the cache stores incident light.
 float3 rt_gi_reflected_sun(RaySurface hit, float3 diffuse, float3 view_dir, float3 sunlight)
 {
-    float3 light_dir = -light_parameters[0].direction;
-    float nl = saturate(dot(hit.normal, light_dir));
-    float nv = saturate(dot(hit.normal, view_dir));
-    if (nl <= 0.0f || nv <= 0.0f)
-        return 0.0f;
-
-    float3 h = normalize(light_dir + view_dir);
-    float nh = saturate(dot(hit.normal, h));
-    float vh = saturate(dot(view_dir, h));
-    float f90 = hit.roughness * (0.5f + 2.0f * vh * vh);
-    float scatter = F_Schlick(1.0f, f90, nl) * F_Schlick(1.0f, f90, nv) * lerp(1.0f, 1.0f / 1.51f, hit.roughness);
-
-    // A lobe narrower than a directional cell aliases into isolated bright probes.
-    float alpha = max(D_GGX_Alpha(hit.roughness), rcp(float(rt_gi_oct_res)));
-    float a2 = alpha * alpha;
-    float3 f = F_Schlick(lerp(0.04f, hit.albedo, hit.metallic), 1.0f, vh);
-    float3 specular = f * (PI * D_GGX(nh, a2) * V_SmithGGX(nv, nl, a2));
-    return sunlight * (diffuse * scatter + specular);
+    return probe_reflected_sun(hit.normal, hit.albedo, hit.metallic, hit.roughness, diffuse,
+        -light_parameters[0].direction, view_dir, sunlight, rcp(float(rt_gi_oct_res)));
 }
 
 // tex     = skysphere

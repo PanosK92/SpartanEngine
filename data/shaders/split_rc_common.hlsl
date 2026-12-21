@@ -51,6 +51,7 @@ static const uint split_rc_ray_rate_half      = 1;
 static const uint split_rc_ray_rate_quarter   = 2;
 static const uint split_rc_ray_rate_double    = 3;
 static const uint split_rc_multibounce_sparse = 1;
+static const uint split_rc_multibounce_fine   = 3;
 static const uint split_rc_specular_preview   = 3;
 static const uint SPLIT_RC_FEEDBACK_OFFSET    = SPLIT_RC_MERGED_BINS;
 
@@ -354,13 +355,14 @@ uint2 secondary_pixel(uint2 tile, uint frame)
     return primary_pixel(tile, previous);
 }
 
-// Secondary hits use a single grid two levels coarser than the camera
-// grid at the hit. Including the level in the key lets them share the table.
+// Keep the full and sparse grids at their original density. Fine halves the
+// spacing for insertion, lifetime tracking, lookup and ray deposition together.
 uint secondary_lod(float3 pos, float3 eye)
 {
     float2 weights;
     uint primary = probe_level_range(pos, eye, 12.0f, weights).x;
-    return min(primary + 2u, 30u);
+    uint bias = pass_uint(pass_split_rc::multibounce) == split_rc_multibounce_fine ? 1u : 2u;
+    return min(primary + bias, 30u);
 }
 
 static uint merged_offset(uint cascade)

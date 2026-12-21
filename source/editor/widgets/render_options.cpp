@@ -724,8 +724,8 @@ namespace
             ImGui::EndDisabled();
 
             const bool deferred = mode <= gi_split;
-            ImGui::BeginDisabled(!deferred);
-            cvar_toggle("Ambient occlusion", "r.ssao", "Darkens creases and contact areas using screen-space ambient occlusion.");
+            ImGui::BeginDisabled(!deferred || (mode == gi_split && Renderer::WantsSplitRc()));
+            cvar_toggle("Ambient occlusion", "r.ssao", "Screen-space ambient occlusion is bypassed for Split RC GI and path tracing.");
             ImGui::EndDisabled();
 
             if (deferred)
@@ -740,11 +740,16 @@ namespace
                     "Trace shadows from point, spot and area lights, including at Split RC hits. With only RT sun shadows on, local lights illuminate surfaces without casting shadows.");
                 ImGui::EndDisabled();
             }
-            else if (mode == gi_restir)
+            else
+            {
+                cvar_toggle("RT local shadows", "r.ray_traced_local_shadows",
+                    "Trace shadows to point, spot and area lights. Sun visibility and indirect paths remain traced.");
+            }
+            if (mode == gi_restir)
             {
                 cvar_slider("Resolution", "r.restir_pt_scale", "Share of the render resolution that is path traced. Lower is faster and noisier.", 0.1f, 1.0f, "%.0f%%", 100.0f, 0.0f, 1);
             }
-            else
+            else if (mode == gi_reference)
             {
 #ifdef _WIN32
                 cvar_toggle("NRD denoised preview", "r.path_tracing_denoise", "Filter diffuse lighting after each completed sample and reduce fine grain on glossy surfaces. Switch off to inspect the raw image.");
@@ -790,11 +795,8 @@ namespace
                 row_end();
             }
             cvar_toggle("GI texture mips", "r.split_rc.ray_mips", "Filter indirect hit materials by distance and angle to save bandwidth and soften small details.");
-            cvar_combo("Multibounce", "r.split_rc.multibounce", { "Off", "1 in 16", "Full" }, "Reuse previous lighting. Refresh one saved hit per 4×4 tile or every eligible saved hit.", "1 in 16 Full");
-            cvar_combo("C(−1) Contact Shadows", "r.split_rc.contact", { "Off", "Adaptive", "Full" }, "Adaptive shares samples across a 3×3 grid and repairs edges. Full tests every pixel. Both replace SSAO on Split RC lighting.", "Adaptive Full C(-1)");
-            ImGui::BeginDisabled(cvar_split_rc_contact.GetValue() == 0.0f);
-            cvar_toggle("C(−1) Only", "r.split_rc.contact_only", "White means open. Darker pixels have more local occlusion.");
-            ImGui::EndDisabled();
+            cvar_combo("Multibounce", "r.split_rc.multibounce", { "Off", "1 in 16", "Full", "Fine" }, "Full refreshes every saved hit. Fine halves secondary probe spacing and runs 256 stationary updates instead of 128, at higher GPU cost.", "1 in 16 Full Fine");
+            cvar_combo("C(−1) Contact Shadows", "r.split_rc.contact", { "Off", "Adaptive", "Full" }, "Adaptive shares samples across a 3×3 grid and repairs edges. Full tests every pixel. Both preserve near-field light. Split RC GI bypasses SSAO even with contact shadows off.", "Adaptive Full C(-1)");
             cvar_combo("Specular", "r.split_rc.specular", { "Off", "On", "Specular Only", "C3 Radiance" }, "On selects Split RC reflections. Off restores the previous backend. Specular Only includes receiver shading. C3 Radiance precedes GGX filtering and Fresnel.", "C3 Radiance Specular Only");
             if (row_begin("C0 Interval ×", "First distance cutoff, about 16 cm at 1.00 on the finest grid. Raising it sharpens shadow edges but may introduce aliasing.", "r.split_rc.interval"))
             {

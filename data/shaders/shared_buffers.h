@@ -111,6 +111,8 @@ namespace frame_option
     static const SHARED_UINT rt_sun_shadows   = 1u << 2;
     static const SHARED_UINT rt_local_shadows = 1u << 8;
     static const SHARED_UINT rt_shadows       = rt_sun_shadows | rt_local_shadows;
+    // The path tracers own visibility and never select a deferred shadow pass.
+    static const SHARED_UINT path_local_shadows = 1u << 9;
 }
 
 #define OCEAN_HULL_COUNT 4
@@ -669,7 +671,6 @@ namespace pass_split_rc
     static const SHARED_UINT multibounce   = 6;
     static const SHARED_UINT previous      = 7;
     static const SHARED_UINT contact       = 8;
-    static const SHARED_UINT visibility    = 9;
     static const SHARED_UINT falloff       = 10;
     static const SHARED_UINT cutoff        = 11;
     static const SHARED_UINT spread        = 12;
@@ -679,7 +680,6 @@ namespace pass_split_rc
     static const SHARED_UINT batch_size    = 16;
     static const SHARED_UINT mode          = 17;
     static const SHARED_UINT depth_jitter  = 18; // float2, projection used by rc_depths
-    static const SHARED_UINT force_sdr     = 18; // bool, diagnostic kernel only
 }
 
 namespace pass_light_image_based

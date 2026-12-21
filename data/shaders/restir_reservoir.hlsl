@@ -1903,7 +1903,6 @@ float3 trace_shift_transmittance(PathSample src, float3 dst_pos, float3 dst_norm
 // probability keeps the roulette decision dependent only on the seed draw
 static const uint  RESTIR_RR_START        = 1;
 static const float RESTIR_RR_CONTINUATION = 0.75f;
-static const float SKY_MIP_LEVEL             = 2.0f;
 // sun cone half angle, matches the real sun angular radius
 static const float SUN_CONE_HALF_ANGLE       = 0.0047f;
 
@@ -1919,26 +1918,9 @@ float3 sample_restir_sun_cone(float3 direction, float2 xi, out float pdf)
     return local_to_world(float3(cos(phi) * sin_theta, sin(phi) * sin_theta, cos_theta), direction);
 }
 
-// the analytic directional light exclusively owns the sun, every restir sky read excludes the
-// panorama disc so its energy is never counted a second time, the exclusion radius covers the
-// disc (0.00935) plus the mip 2 blur halo, cos(0.05)
-static const float RESTIR_SUN_EXCLUSION_COS  = 0.99875f;
-
-// samples a sky color along a direction (used when a bounce misses geometry)
-// sun free, the analytic light loop delivers the sun with the correct unclamped energy
 float3 sample_sky(float3 dir)
 {
-    if ((uint)buffer_frame.restir_pt_light_count > 0)
-    {
-        LightParameters p = light_parameters[0];
-        if ((p.flags & (1u << 0)) != 0 && p.intensity > 0.0f && dot(dir, -p.direction) >= RESTIR_SUN_EXCLUSION_COS)
-        {
-            return float3(0, 0, 0);
-        }
-    }
-    float2 uv  = direction_sphere_uv(dir);
-    float3 sky = tex3.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), uv, SKY_MIP_LEVEL).rgb;
-    return sky;
+    return sample_indirect_sky(dir, (uint)buffer_frame.restir_pt_light_count);
 }
 
 // emissive triangle nee pool active check, false skips the emtri strategy entirely
@@ -2394,6 +2376,12 @@ RestirLightSample sample_direct_lighting_at_vertex(
 // visibility ray from dst primary to rc, sky samples test reachability to the sky
 float3 trace_shift_transmittance(PathSample src, float3 dst_pos, float3 dst_normal)
 {
+    // This also covers temporal and spatial reuse. Keep visibility for geometry
+    // reconnections, emissive triangles, the environment and the sun.
+    if ((buffer_frame.options & frame_option::path_local_shadows) == 0u &&
+        (is_dirac_light_sample(src) || is_area_light_sample(src)))
+        return 1.0f;
+
     // Prefix replay already traced the actual last-prefix-to-RC segment.
     if ((has_reconnection(src) && src.rc_length > 2u) || (src.rc_length == 0u && src.path_length > 0u))
         return 1.0f;

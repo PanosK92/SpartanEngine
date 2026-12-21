@@ -103,10 +103,11 @@ void main_cs(uint2 group : SV_GroupID)
     // same count and keep empty bins invalid.
     // https://github.com/entropylost/chandra/blob/main/src/algorithm/rc.rs
     float4 value = 0.0f;
+    float4 mean  = 0.0f;
     if (count >= 0.0001f)
     {
-        float4 mean = sums / count;
-        value       = float4(mean.rgb + rc_far * mean.w, 1.0f);
+        mean  = sums / count;
+        value = float4(mean.rgb + rc_far * mean.w, 1.0f);
     }
 
     // keep the last two samples in sparse directions; both the sums and
@@ -128,7 +129,11 @@ void main_cs(uint2 group : SV_GroupID)
         // defer cosine integration until the gather; preserve missing bins in w
         if (pass_uint(pass_split_rc::contact) != 0)
         {
-            tex_uav[irradiance_tile(probe) + cm1_texel(direction)] = value;
+            // The spare half of this 8x8 tile holds C0 radiance and transmission
+            // before the parent merge, with exactly the same history and count.
+            uint2 pixel = irradiance_tile(probe) + cm1_texel(direction);
+            tex_uav[pixel] = value;
+            tex_uav[pixel + uint2(0, 4)] = mean;
             return;
         }
 

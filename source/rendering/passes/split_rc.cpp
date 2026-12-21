@@ -134,10 +134,6 @@ namespace spartan
             {
                 return cvar_ray_traced_gi.GetValue() == 2.0f ? 4u : 0u;
             }
-            if (cvar_split_rc_contact_only.GetValue() && cvar_split_rc_contact.GetValue())
-            {
-                return 1;
-            }
             return cvar_split_rc_specular.GetValue() > 1.0f ? cvar_split_rc_specular.GetValueAs<uint32_t>() : 0u;
         }
     }
@@ -169,7 +165,7 @@ namespace spartan
         const bool available = !transparent && field_ready();
         RHI_Texture* black   = GetStandardTexture(Renderer_StandardTexture::Black);
         pass.Set(pass_light_image_based::split_diffuse, available && cvar_ray_traced_gi.GetValue() == 2.0f);
-        pass.Set(pass_light_image_based::split_specular, available && cvar_ray_traced_reflections.GetValue() == 2.0f && field.mode != 1);
+        pass.Set(pass_light_image_based::split_specular, available && cvar_ray_traced_reflections.GetValue() == 2.0f);
         pass.Set(pass_light_image_based::split_contact, available && field.contact != 0);
 
         // Only one diffuse solver can supply sky visibility for environment reflections.
@@ -182,29 +178,23 @@ namespace spartan
         pass.Bind(Renderer_BindingsSrv::tex4, available && field.specular ? field.specular.get() : black);
     }
 
-    bool Renderer::IsSplitRcContactOnly()
+    void Renderer::Pass_SplitRcDiagnostic()
     {
-        return field_ready() && field.mode == 1;
-    }
-
-    bool Renderer::Pass_SplitRcDiagnostic(RHI_Texture* display, bool force_sdr)
-    {
-        if (!field_ready() || !field.mode || (field.mode == 1) != (display != nullptr))
+        if (!field_ready() || !field.mode)
         {
-            return false;
+            return;
         }
+
         RenderPass pass("split_rc_diagnostic", Renderer_Shader::split_rc_diagnostic_c);
         pass.CommonTextures();
         pass.Set(pass_split_rc::mode, field.mode);
-        pass.Set(pass_split_rc::force_sdr, force_sdr);
         pass.Set(pass_split_rc::contact, field.contact);
         pass.Bind(Renderer_BindingsSrv::tex, field.diffuse.get());
         pass.Bind(Renderer_BindingsSrv::tex2, Renderer_RenderTarget::lut_brdf_specular);
         pass.Bind(Renderer_BindingsSrv::tex4, field.specular ? field.specular.get() : GetStandardTexture(Renderer_StandardTexture::Black));
-        RHI_Texture* target = display ? display : GetRenderTarget(Renderer_RenderTarget::frame_render);
+        RHI_Texture* target = GetRenderTarget(Renderer_RenderTarget::frame_render);
         pass.Bind(Renderer_BindingsUav::tex, target);
         pass.Dispatch(target);
-        return pass.Ready();
     }
 
     void Renderer::Pass_SplitRc(uint32_t instances)
@@ -265,12 +255,12 @@ namespace spartan
         const PassState::GpuScatterSlot& grass = m_pass_state.gpu_scatter[0];
         const bool grass_moving = grass.enabled && grass.args_baked && frame.delta_time > 0.0f &&
                                   (frame.wind.x != 0.0f || frame.wind.z != 0.0f);
-        if (reset || changing || streamed || grass_moving || field.camera != frame.view_projection_unjittered ||
-            contact != field.contact || (mode == 1) != (field.mode == 1))
+        if (reset || changing || streamed || grass_moving || field.camera != frame.view_projection_unjittered || contact != field.contact)
         {
             field.stationary = 0;
         }
-        const bool update   = field.stationary < 128;
+        // Fine splits the saved hits across more probes, so give them longer to settle.
+        const bool update   = field.stationary < (multibounce == 3 ? 256u : 128u);
         field.frame         = frame.frame;
         field.camera        = frame.view_projection_unjittered;
         field.eye           = frame.camera_position;
@@ -317,7 +307,6 @@ namespace spartan
             pass.Set(pass_split_rc::multibounce, multibounce);
             pass.Set(pass_split_rc::previous, previous);
             pass.Set(pass_split_rc::contact, contact);
-            pass.Set(pass_split_rc::visibility, mode == 1);
             pass.Set(pass_split_rc::falloff, changing ? 0.97f : 255.0f / 256.0f);
             pass.Set(pass_split_rc::cutoff, interval * sqrtf(32.0f / (4.0f * 3.14159265f)));
             pass.Set(pass_split_rc::spread, mips ? 0.25f * sqrtf(4.0f * 3.14159265f / 2048.0f) : 0.0f);
@@ -375,6 +364,12 @@ namespace spartan
             else if (shader >= Renderer_Shader::split_rc_atlas_c)
             {
                 pass.Bind(Renderer_BindingsSrv::tex, field.atlas.get());
+                if (shader == Renderer_Shader::split_rc_contact_c || shader == Renderer_Shader::split_rc_contact_grid_c ||
+                    shader == Renderer_Shader::split_rc_contact_edge_c)
+                {
+                    pass.Bind(Renderer_BindingsSrv::tex2, m_pass_state.subsurface_scattered ?
+                        Renderer_RenderTarget::light_diffuse_scattered : Renderer_RenderTarget::light_diffuse);
+                }
                 pass.Bind(Renderer_BindingsUav::tex, field.diffuse.get());
             }
             if (x == 0)
@@ -475,7 +470,7 @@ namespace spartan
         }
 
         // Reuse converged diffuse lighting and shade reflections for the current view.
-        if (cvar_ray_traced_reflections.GetValue() == 2.0f && mode != 1)
+        if (cvar_ray_traced_reflections.GetValue() == 2.0f)
         {
             if (!field.specular)
             {

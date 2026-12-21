@@ -1410,6 +1410,19 @@ float2 direction_sphere_uv(float3 direction)
     return float2(u, v);
 }
 
+// The analytic sun already supplies the beam at surface hits. Exclude its
+// disc and the mip-2 filter halo from bounced light only (cos(0.05)).
+float3 sample_indirect_sky(float3 dir, uint light_count)
+{
+    if (light_count > 0u)
+    {
+        LightParameters sun = light_parameters[0];
+        if ((sun.flags & 1u) != 0u && sun.intensity > 0.0f && dot(dir, -sun.direction) >= 0.99875f)
+            return 0.0f;
+    }
+    return tex3.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(dir), 2.0f).rgb;
+}
+
 /*------------------------------------------------------------------------------
     LUMINANCE
 ------------------------------------------------------------------------------*/
