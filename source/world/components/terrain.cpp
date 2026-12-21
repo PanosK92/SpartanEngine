@@ -3737,11 +3737,12 @@ namespace spartan
             }
 
             RoadCarveJob job;
-            job.id         = entity->GetObjectId();
-            job.bed_drop   = spline->GetCarveBedDrop();
-            job.fill_slope = tanf(clamp(spline->GetCarveFillSlopeDegrees(), 5.0f, 85.0f) * deg_to_rad);
-            job.cut_slope  = tanf(clamp(spline->GetCarveCutSlopeDegrees(),  5.0f, 85.0f) * deg_to_rad);
-            job.shoulder   = max(spline->GetCarveMaxShoulder(), plateau);
+            job.id          = entity->GetObjectId();
+            job.bed_drop    = spline->GetCarveBedDrop();
+            job.fill_margin = spline->GetCarveFillMargin() * world_to_local_scale;
+            job.fill_slope  = tanf(clamp(spline->GetCarveFillSlopeDegrees(), 5.0f, 85.0f) * deg_to_rad);
+            job.cut_slope   = tanf(clamp(spline->GetCarveCutSlopeDegrees(),  5.0f, 85.0f) * deg_to_rad);
+            job.shoulder    = max(spline->GetCarveMaxShoulder(), plateau);
 
             job.points.reserve(samples.size());
             job.half_widths.reserve(samples.size());
@@ -3844,8 +3845,8 @@ namespace spartan
                     continue;
                 }
                 const RoadCarveJob& old = previous->second;
-                const bool settings_changed = old.bed_drop != job.bed_drop || old.fill_slope != job.fill_slope ||
-                    old.cut_slope != job.cut_slope || old.shoulder != job.shoulder;
+                const bool settings_changed = old.bed_drop != job.bed_drop || old.fill_margin != job.fill_margin ||
+                    old.fill_slope != job.fill_slope || old.cut_slope != job.cut_slope || old.shoulder != job.shoulder;
                 road_edit::changed_segments(old.points, job.points,
                     [&](size_t a, size_t b) { return old.points[a] == job.points[b] && old.half_widths[a] == job.half_widths[b]; },
                     [&](size_t i) { grow_segment(old, i); }, [&](size_t i) { grow_segment(job, i); }, settings_changed);
@@ -3903,7 +3904,8 @@ namespace spartan
             {
                 if (job.bounds[1] < rect_x0 || job.bounds[0] > rect_x1 || job.bounds[3] < rect_z0 || job.bounds[2] > rect_z1) continue;
                 carve_hash.Add(job.points); carve_hash.Add(job.half_widths);
-                carve_hash.Add(job.bed_drop); carve_hash.Add(job.fill_slope); carve_hash.Add(job.cut_slope); carve_hash.Add(job.shoulder);
+                carve_hash.Add(job.bed_drop); carve_hash.Add(job.fill_margin);
+                carve_hash.Add(job.fill_slope); carve_hash.Add(job.cut_slope); carve_hash.Add(job.shoulder);
             }
             const auto carve_path = generated_cache::Path(World::GetResourceDirectory(), "road_carves", carve_hash.value);
             vector<float> baked_heights;
@@ -4063,8 +4065,8 @@ namespace spartan
                         const size_t scratch = scratch_row + static_cast<size_t>(x - rect_x0);
                         const float bed      = (a.y + (b.y - a.y) * t) - job.bed_drop;
 
-                        // fill cone, highest one wins so an embankment survives a neighbouring dip
-                        const float fill_over = max(0.0f, distance - half);
+                        // Support the bank without widening the cut into a neighbouring road.
+                        const float fill_over = road_fill_distance(distance - half, job.fill_margin);
                         raise_to[scratch] = max(raise_to[scratch], bed - fill_over * job.fill_slope);
 
                         // cut cone, lowest one wins, the plateau keeps it at bed level for a whole grid

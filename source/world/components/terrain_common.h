@@ -24,6 +24,15 @@ Commercial use requires written permission and negotiated payment terms.
 // oriented box and pad math shared by the terrain translation units
 namespace spartan::terrain_common
 {
+    // Begin the fill beyond the shelf. Ramp its gradient from level to the
+    // authored slope over one metre, leaving roads without banks unchanged.
+    inline float road_fill_distance(float over, float margin)
+    {
+        const float d = std::max(0.0f, over - margin);
+        const float t = std::min(d, margin > 0.0f ? 1.0f : 0.0f);
+        return (d - t) + 0.5f * t * t;
+    }
+
     // Detail pages have a common Z for each row. Keep the original global sample
     // coordinates and operation order for the edge test and the full cut/fill.
     template<bool edge, typename Job>
@@ -63,7 +72,10 @@ namespace spartan::terrain_common
                                        : _mm256_cmp_ps(distance, _mm256_add_ps(half, broadcast(band)), _CMP_LE_OQ);
             if (!_mm256_movemask_ps(inside)) continue;
             const __m256 bed = _mm256_sub_ps(interpolate(a.y, dy), broadcast(job.bed_drop));
-            const __m256 fill = _mm256_sub_ps(bed, _mm256_mul_ps(_mm256_max_ps(zero, over), broadcast(job.fill_slope)));
+            const __m256 d = _mm256_max_ps(zero, _mm256_sub_ps(over, broadcast(job.fill_margin)));
+            const __m256 ramp = _mm256_min_ps(d, broadcast(job.fill_margin > 0.0f ? 1.0f : 0.0f));
+            const __m256 run = _mm256_add_ps(_mm256_sub_ps(d, ramp), _mm256_mul_ps(_mm256_mul_ps(broadcast(0.5f), ramp), ramp));
+            const __m256 fill = _mm256_sub_ps(bed, _mm256_mul_ps(run, broadcast(job.fill_slope)));
             const __m256 cut = _mm256_add_ps(bed, _mm256_mul_ps(_mm256_max_ps(zero, _mm256_sub_ps(over, broadcast(plateau))), broadcast(job.cut_slope)));
             const __m256 high = _mm256_loadu_ps(highest + i), low = _mm256_loadu_ps(lowest + i);
             _mm256_storeu_ps(highest + i, _mm256_blendv_ps(high, _mm256_max_ps(fill, high), inside));
@@ -79,7 +91,7 @@ namespace spartan::terrain_common
             const float over = distance - half;
             if (edge ? over > band : distance > half + band) continue;
             const float bed = a.y + dy * t - job.bed_drop;
-            highest[i] = std::max(highest[i], bed - std::max(0.0f, over) * job.fill_slope);
+            highest[i] = std::max(highest[i], bed - road_fill_distance(over, job.fill_margin) * job.fill_slope);
             lowest[i]  = std::min(lowest[i], bed + std::max(0.0f, over - plateau) * job.cut_slope);
         }
     }

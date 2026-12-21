@@ -188,6 +188,7 @@ namespace spartan
         void SetCarveTerrain(bool carve)              { m_carve_terrain = carve; }
         float GetCarveBedDrop() const                 { return m_carve_bed_drop; }
         void SetCarveBedDrop(float meters)            { m_carve_bed_drop = meters; }
+        float GetCarveFillMargin() const;
         float GetCarveFillSlopeDegrees() const        { return m_carve_fill_slope_degrees; }
         void SetCarveFillSlopeDegrees(float degrees)  { m_carve_fill_slope_degrees = degrees; }
         float GetCarveCutSlopeDegrees() const         { return m_carve_cut_slope_degrees; }

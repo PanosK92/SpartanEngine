@@ -119,8 +119,9 @@ namespace spartan::road_traffic
         for (Entity* entity : entities)
         {
             Spline* spline = entity->GetComponent<Spline>();
+            // Grading strips and foundations can use the road profile without carrying traffic.
             if (!spline || !entity->GetActive() || !spline->GetMeshEnabled() ||
-                spline->GetProfile() != SplineProfile::Road || spline->IsAttached()) continue;
+                spline->GetProfile() != SplineProfile::Road || spline->IsAttached() || entity->HasTag("road_foundation")) continue;
             if (spline->GetRoadFrames().size() < 2 || spline->GetControlPointCount() < 2 ||
                 (pedestrians && !spline->GetSidewalkEnabled())) continue;
             generated_cache::Hash road_hash;

@@ -704,6 +704,7 @@ namespace spartan
             std::vector<math::Vector3> points;
             std::vector<float> half_widths;
             float bed_drop = 0.0f;
+            float fill_margin = 0.0f;
             float fill_slope = 0.0f;
             float cut_slope = 0.0f;
             float shoulder = 0.0f;

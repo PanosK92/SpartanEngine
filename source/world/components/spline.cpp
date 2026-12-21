@@ -617,7 +617,11 @@ namespace spartan
                 // surface is installed. Avoid sampling and uploading them here
                 // as well; on an island this repeats hundreds of kilometres.
                 Terrain* terrain = m_conform_to_terrain ? Terrain::FindActive() : nullptr;
-                if (!terrain || !terrain->IsMeshCommitPending())
+                // Tick's missing-mesh path runs once the road queue has drained.
+                // Avoid uploading a temporary attachment along the ungraded controls.
+                const Spline* source = IsAttached() ? m_source_spline_entity->GetComponent<Spline>() : nullptr;
+                const bool wait_for_deck = source && !m_conform_to_terrain && source->GetProfile() == SplineProfile::Road && source->GetMeshEnabled();
+                if (!wait_for_deck && (!terrain || !terrain->IsMeshCommitPending()))
                 {
                     QueueRoadRegeneration();
                 }
@@ -1244,27 +1248,51 @@ namespace spartan
         }
     }
 
+    // Sample the published deck, including junction grades and adaptive subdivisions.
+    // The authored parameter is shared by the road and all its attached profiles.
+    static bool sample_attached_deck(const Spline* source, float t, SplineFrame& result, const SplineFrame* exact = nullptr)
+    {
+        const auto& frames = source->GetRoadFrames();
+        if (source->GetProfile() != SplineProfile::Road || frames.size() < 2) return false;
+
+        if (exact)
+        {
+            result = *exact;
+        }
+        else
+        {
+            auto next = lower_bound(frames.begin() + 1, frames.end(), t, [](const SplineFrame& f, float u) { return f.t < u; });
+            if (next == frames.end()) --next;
+            const SplineFrame& a = *(next - 1);
+            const SplineFrame& b = *next;
+            const float u = b.t > a.t ? clamp((t - a.t) / (b.t - a.t), 0.0f, 1.0f) : 0.0f;
+            result.position = a.position.Lerp(b.position, u);
+            result.tangent = a.tangent.Lerp(b.tangent, u);
+            result.right = a.right.Lerp(b.right, u);
+        }
+        const Matrix& matrix = source->GetEntity()->GetMatrix();
+        const Vector3 origin = matrix * Vector3::Zero;
+        result.position = matrix * result.position;
+        result.tangent = (matrix * result.tangent - origin).Normalized();
+        result.right = (matrix * result.right - origin).Normalized();
+        return true;
+    }
+
     Vector3 Spline::GetPoint(float t) const
     {
         if (IsAttached() && m_source_spline_entity)
         {
             if (Spline* source = m_source_spline_entity->GetComponent<Spline>())
             {
-                Vector3 world_pos = source->GetPoint(t);
-                Vector3 world_tan = source->GetTangent(t);
-                if (world_tan.LengthSquared() < 1e-6f)
+                SplineFrame deck;
+                if (m_conform_to_terrain || !sample_attached_deck(source, t, deck))
                 {
-                    world_tan = Vector3::Forward;
+                    deck.position = source->GetPoint(t);
+                    Vector3 tangent = source->GetTangent(t);
+                    if (tangent.LengthSquared() < 1e-6f) tangent = Vector3::Forward;
+                    tangent.Normalize();
+                    deck.right = tangent.Cross(abs(tangent.Dot(Vector3::Up)) > 0.99f ? Vector3::Forward : Vector3::Up).Normalized();
                 }
-                world_tan.Normalize();
-
-                Vector3 world_up = Vector3::Up;
-                if (abs(world_tan.Dot(Vector3::Up)) > 0.99f)
-                {
-                    world_up = Vector3::Forward;
-                }
-                Vector3 world_right = world_tan.Cross(world_up);
-                world_right.Normalize();
 
                 float side = 0.0f;
                 switch (m_attach_mode)
@@ -1291,7 +1319,7 @@ namespace spartan
                                 ? m_attach_lateral_offset
                                 : side * (edge_offset + m_attach_lateral_offset);
 
-                return world_pos + world_right * lateral + Vector3::Up * m_attach_vertical_offset;
+                return deck.position + deck.right * lateral + Vector3::Up * m_attach_vertical_offset;
             }
         }
 
@@ -1304,6 +1332,8 @@ namespace spartan
         {
             if (Spline* source = m_source_spline_entity->GetComponent<Spline>())
             {
+                SplineFrame deck;
+                if (!m_conform_to_terrain && sample_attached_deck(source, t, deck)) return deck.tangent;
                 return source->GetTangent(t);
             }
         }
@@ -1825,7 +1855,7 @@ namespace spartan
 
     void Spline::JunctionSolve::HashNetwork()
     {
-        network_hash.Add(uint32_t(6)); // junctions include terrain-fitted banks
+        network_hash.Add(uint32_t(7)); // terrain-fitted banks include the downhill cut
         cache_network = !roads.empty();
         for (const Road& road : roads)
         {
@@ -2353,13 +2383,25 @@ namespace spartan
         return blend;
     }
 
+    static constexpr float shelf_mean = 1.35f, shelf_wave = .13f, shelf_hollow = .09f, shelf_ripple = .045f;
+
     static float shelf_width(float d, float blend, const Vector3& right, float side, float& hollow)
     {
         const float end_width = .85f + .08f * sinf(d * .047f) + .035f * sinf(d * .119f);
         const float phase = side * 1.8f + right.x * 4.3f + right.z * 2.7f;
         hollow = sinf(d * .19f + phase);
-        const float width = 1.35f + .13f * sinf(d * .063f + phase) + .09f * hollow + .045f * sinf(d * .63f - phase);
+        const float width = shelf_mean + shelf_wave * sinf(d * .063f + phase) + shelf_hollow * hollow + shelf_ripple * sinf(d * .63f - phase);
         return end_width + (width - end_width) * blend;
+    }
+
+    float Spline::GetCarveFillMargin() const
+    {
+        if (!UsesEmbankment()) return 0.0f;
+        // The terrain is graded after the banks have been fitted to the seed.
+        // Support the widest gravel shelf and overlap the sloping bank enough
+        // for the terrain triangles to meet even a shallow fill.
+        constexpr float shelf_max = shelf_mean + shelf_wave + shelf_hollow + shelf_ripple;
+        return 0.25f + (road_surface::Enabled(m_entity_ptr) ? shelf_max : 0.0f);
     }
 
     // Measure at the actual toe, beyond both the sidewalk and the gravel shelf.
@@ -2381,6 +2423,8 @@ namespace spartan
         const Matrix matrix = m_entity_ptr->GetMatrix();
         const bool gravel = road_surface::Enabled(m_entity_ptr);
         const auto blends = gravel ? shelf_blends(frames, m_junction_segments) : vector<float>();
+        const TerrainGridMapping grid = terrain->GetGridMapping();
+        const float plateau = max(grid.scale_x, grid.scale_z) / terrain->GetDetailSubdivisions();
         const float minimum = applied_terrain_offset(m_terrain_offset);
         const float maximum = max(minimum, m_embankment_max_height);
         const float run = 1.0f / tanf(clamp(m_embankment_slope_degrees, 5.0f, 89.0f) * deg_to_rad);
@@ -2394,12 +2438,22 @@ namespace spartan
                 const float width = m_road_width + (m_road_width_end - m_road_width) * f.t;
                 float hollow;
                 const float shelf = gravel ? shelf_width(f.distance, blends[i], frames.front().right, side, hollow) : 0.0f;
-                const float offset = width * 0.5f + GetSidewalkWidthAt(f.t) + shelf;
+                const float half = width * 0.5f + GetSidewalkWidthAt(f.t);
+                const float offset = half + shelf;
                 Bank& bank = banks[i];
                 bank.start = matrix * (f.position + f.right * (offset * side));
                 bank.direction = matrix * (f.right * (run * side) - f.up) - matrix * Vector3::Zero;
                 bank.depth = clamp(side < 0 ? f.fill_left : f.fill_right, minimum, maximum);
                 bank.bed = CarvesTerrain() ? (matrix * f.position).y - m_carve_bed_drop : numeric_limits<float>::max();
+                // Each lower sample cuts a disc one detail cell beyond the deck.
+                // Its chord along the road gives the downhill reach at this bank.
+                const float radius = half + plateau;
+                if (CarvesTerrain() && radius > offset)
+                {
+                    const Vector3 tangent = matrix * f.tangent - matrix * Vector3::Zero;
+                    const float grade = fabsf(tangent.y) / max(0.1f, sqrtf(tangent.x * tangent.x + tangent.z * tangent.z));
+                    bank.bed -= grade * sqrtf(radius * radius - offset * offset);
+                }
             }
 
             // Deepening a bank moves its toe farther downhill. Recheck the new
@@ -3954,7 +4008,11 @@ namespace spartan
         vector<SplineFrame> frames;
 
         Spline* source = m_source_spline_entity->GetComponent<Spline>();
-        if (!source || source->GetControlPointCount() < 2)
+        if (!source) return frames;
+        const auto& deck = source->GetRoadFrames();
+        const bool use_deck = !m_conform_to_terrain && source->GetProfile() == SplineProfile::Road && deck.size() >= 2;
+        const auto controls = use_deck ? vector<Vector3>() : source->GetControlPoints();
+        if (!use_deck && controls.size() < 2)
         {
             return frames;
         }
@@ -3971,11 +4029,10 @@ namespace spartan
         }
 
         // use source resolution unless the user pinned a sample count
-        uint32_t source_point_count = source->GetControlPointCount();
-        uint32_t source_span_count  = source->GetClosedLoop() ? source_point_count : (source_point_count - 1);
-        uint32_t total_samples      = (m_attach_sample_count > 0)
-                                      ? m_attach_sample_count
-                                      : source_span_count * samples_per_span;
+        const bool follow_samples = use_deck && !m_attach_sample_count;
+        const uint32_t span_count = use_deck ? 0 : static_cast<uint32_t>(controls.size()) - (source->GetClosedLoop() ? 0u : 1u);
+        uint32_t total_samples = follow_samples ? static_cast<uint32_t>(deck.size() - 1) :
+            (m_attach_sample_count ? m_attach_sample_count : span_count * samples_per_span);
         if (total_samples < 1)
         {
             total_samples = 1;
@@ -3991,26 +4048,16 @@ namespace spartan
 
         for (uint32_t i = 0; i <= total_samples; i++)
         {
-            float t = static_cast<float>(i) / static_cast<float>(total_samples);
-
-            Vector3 world_pos = source->GetPoint(t);
-            Vector3 world_tan = source->GetTangent(t);
-            if (world_tan.LengthSquared() < 1e-6f)
+            const float t = follow_samples ? deck[i].t : static_cast<float>(i) / static_cast<float>(total_samples);
+            SplineFrame basis;
+            if (!use_deck || !sample_attached_deck(source, t, basis, follow_samples ? &deck[i] : nullptr))
             {
-                world_tan = Vector3::Forward;
+                basis.position = source->EvaluatePoint(controls, t);
+                basis.tangent = source->EvaluateTangent(controls, t);
+                if (basis.tangent.LengthSquared() < 1e-6f) basis.tangent = Vector3::Forward;
+                basis.right = basis.tangent.Cross(abs(basis.tangent.Dot(Vector3::Up)) > 0.99f ? Vector3::Forward : Vector3::Up).Normalized();
             }
-            world_tan.Normalize();
-
-            Vector3 world_up = Vector3::Up;
-            if (abs(world_tan.Dot(Vector3::Up)) > 0.99f)
-            {
-                world_up = Vector3::Forward;
-            }
-
-            Vector3 world_right = world_tan.Cross(world_up);
-            world_right.Normalize();
-            world_up = world_right.Cross(world_tan);
-            world_up.Normalize();
+            const Vector3 world_up = basis.right.Cross(basis.tangent).Normalized();
 
             // edge offset based on the source road width (interpolated start to end)
             float source_half_width = (source->GetRoadWidth() + (source->GetRoadWidthEnd() - source->GetRoadWidth()) * t) * 0.5f;
@@ -4029,7 +4076,7 @@ namespace spartan
                             ? m_attach_lateral_offset
                             : side * (edge_offset + m_attach_lateral_offset);
 
-            Vector3 offset_world = world_pos + world_right * lateral + Vector3::Up * m_attach_vertical_offset;
+            Vector3 offset_world = basis.position + basis.right * lateral + Vector3::Up * m_attach_vertical_offset;
 
             // the source path is a curve through its control points, it does not know about the ground
             if (m_conform_to_terrain)
@@ -4049,8 +4096,8 @@ namespace spartan
             // transform position and direction vectors into this entity local space
             Vector3 local_pos = world_inv * offset_world;
             Vector3 local_origin = world_inv * Vector3::Zero;
-            Vector3 local_tan   = (world_inv * world_tan)   - local_origin;
-            Vector3 local_right = (world_inv * world_right) - local_origin;
+            Vector3 local_tan   = (world_inv * basis.tangent) - local_origin;
+            Vector3 local_right = (world_inv * basis.right) - local_origin;
             Vector3 local_up    = (world_inv * world_up)    - local_origin;
 
             if (local_tan.LengthSquared() < 1e-6f)
@@ -4143,6 +4190,8 @@ namespace spartan
             mix(static_cast<uint64_t>(bits));
         };
 
+        if (!m_conform_to_terrain && source->GetProfile() == SplineProfile::Road)
+            mix(source->GetRoadFramesRevision());
         vector<Vector3> points = source->GetControlPoints();
         mix(static_cast<uint64_t>(points.size()));
         for (const Vector3& p : points)

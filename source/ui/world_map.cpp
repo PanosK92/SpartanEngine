@@ -221,7 +221,7 @@ namespace spartan::world_map
                         {
                             // The road profile also grades broad patches of ground such as airfields.
                             if (spline->GetMeshEnabled() && !spline->IsAttached() && spline->GetProfile() == SplineProfile::Road &&
-                                spline->GetRoadFrames().size() >= 2 && spline->GetRoadWidth() <= 80.0f)
+                                spline->GetRoadFrames().size() >= 2 && spline->GetRoadWidth() <= 80.0f && !e->HasTag("road_foundation"))
                             {
                                 batch.roads.push_back({e, e->GetObjectId(), e->GetTransformRevision(),
                                     spline->GetRoadFramesRevision(), spline->GetRoadWidth(), e->HasTag("main")});

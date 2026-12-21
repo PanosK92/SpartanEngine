@@ -205,7 +205,7 @@ namespace spartan
         {
             Vector3 points[2];
             float half_widths[2];
-            float bed_drop, fill_slope, cut_slope, shoulder;
+            float bed_drop, fill_margin, fill_slope, cut_slope, shoulder;
         };
 
         struct RoadCell
@@ -1170,7 +1170,7 @@ namespace spartan
                             RoadCell& cell = small ? local_cells[index] : sparse_cells[index];
                             if (segment == input.roads.size())
                                 input.roads.push_back({{a, b}, {job.half_widths[s], job.half_widths[s + 1]},
-                                    job.bed_drop, job.fill_slope, job.cut_slope, job.shoulder});
+                                    job.bed_drop, job.fill_margin, job.fill_slope, job.cut_slope, job.shoulder});
                             if (slot != 1 && distance_squared <= edge_reach * edge_reach)
                             {
                                 slot = 2;
