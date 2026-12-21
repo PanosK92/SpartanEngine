@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "texture_streaming.h"
 #include "buffer.h"
 #include "device.h"
+#include "pipeline.h"
 #include "shader.h"
 #include "command_list.h"
 #include "thread_pool.h"
@@ -37,6 +38,22 @@ namespace spartan
 {
     namespace gpu_compression
     {
+        // The encoder and the texture view must agree on the order of the physical channels.
+        static array<uint32_t, 2> source_channels(uint32_t flags)
+        {
+            array<uint32_t, 2> channels = {0, 1};
+            if (flags & RHI_Texture_Packed)
+            {
+                uint32_t count = 0;
+                for (uint32_t i = 0; i < 4 && count < channels.size(); ++i)
+                {
+                    if (flags & (RHI_Texture_PackedOcclusion << i))
+                        channels[count++] = i;
+                }
+            }
+            return channels;
+        }
+
         static string resolve_texture_cache_directory(const string& file_path)
         {
             const string& resources = World::GetResourceDirectory();
@@ -238,10 +255,11 @@ namespace spartan
             switch (target_format)
             {
                 case RHI_Format::BC1_Unorm:
-                    shader_type         = Renderer_Shader::texture_compress_bc1_c;
+                case RHI_Format::BC4_Unorm:
+                    shader_type         = target_format == RHI_Format::BC4_Unorm ? Renderer_Shader::texture_compress_bc4_c : Renderer_Shader::texture_compress_bc1_c;
                     output_element_size = sizeof(uint32_t) * 2; // uint2
                     block_bytes         = 8;
-                    pso_name            = "texture_compress_bc1";
+                    pso_name            = target_format == RHI_Format::BC4_Unorm ? "texture_compress_bc4" : "texture_compress_bc1";
                     break;
                 case RHI_Format::BC3_Unorm:
                     shader_type         = Renderer_Shader::texture_compress_bc3_c;
@@ -266,21 +284,25 @@ namespace spartan
             }
 
             RHI_Shader* shader = Renderer::GetShader(shader_type);
-            if (!shader || !shader->IsCompiled())
+            if (!shader)
+                return false;
+            shader->WaitForCompilation();
+            if (!shader->IsCompiled())
             {
                 return false;
             }
 
-            lock_guard<mutex> lock(compress_mutex);
-
             // Start the asynchronous PSO while allocating and filling the mip
-            // buffers. Large first-use textures otherwise always miss the cache.
+            // buffers. Other formats can compile while a previous encode runs.
             RHI_PipelineState pso;
             pso.name = pso_name;
             pso.shaders[static_cast<uint32_t>(RHI_Shader_Type::Compute)] = shader;
             pso.Prepare();
             RHI_Pipeline* pipeline = nullptr;
-            RHI_Device::GetOrCreatePipeline(pso, pipeline);
+            shared_ptr<RHI_Pipeline> pending;
+            RHI_Device::GetOrCreatePipeline(pso, pipeline, &pending);
+
+            lock_guard<mutex> lock(compress_mutex);
             last_compression = chrono::steady_clock::now();
 
             char marker[128];
@@ -369,16 +391,14 @@ namespace spartan
             for (uint32_t mip = 0; mip < mip_count; mip++)
             {
                 RHI_Texture_Mip* mip_data = texture->GetMip(0, mip);
-                if (!mip_data || mip_data->bytes.empty())
+                const uint32_t pixel_count = mip_widths[mip] * max(1u, height >> mip);
+                if (!mip_data || mip_data->bytes.size() != static_cast<size_t>(pixel_count) * sizeof(uint32_t))
                 {
                     Breadcrumbs::EndMarker(); // buffer_create
                     Breadcrumbs::EndMarker(); // compress_gpu
                     return false;
                 }
 
-                uint32_t mip_w       = mip_widths[mip];
-                uint32_t mip_h       = max(1u, height >> mip);
-                uint32_t pixel_count = mip_w * mip_h;
                 memcpy(staging_dst + mip_input_offsets[mip], mip_data->bytes.data(), pixel_count * sizeof(uint32_t));
             }
 
@@ -386,6 +406,8 @@ namespace spartan
 
             if (!pipeline)
             {
+                if (pending)
+                    pending->WaitForCompilation();
                 RHI_Device::GetOrCreatePipeline(pso, pipeline);
                 if (!pipeline)
                 {
@@ -411,10 +433,11 @@ namespace spartan
                 RHI_CommandList::SetShader(shader, pso_name);
 
                 RHI_CommandList::SetBuffer(static_cast<uint32_t>(Renderer_BindingsUav::compress_input), pool::input.get());
-                const bool is_bc1 = target_format == RHI_Format::BC1_Unorm;
-                const uint32_t output_slot = static_cast<uint32_t>(is_bc1 ? Renderer_BindingsUav::compress_output_bc1 : Renderer_BindingsUav::compress_output);
-                RHI_Buffer* output_buffer = is_bc1 ? pool::output_bc1.get() : pool::output.get();
+                const bool small_block = output_element_size == pool::output_bc1_stride_bytes;
+                const uint32_t output_slot = static_cast<uint32_t>(small_block ? Renderer_BindingsUav::compress_output_bc1 : Renderer_BindingsUav::compress_output);
+                RHI_Buffer* output_buffer = small_block ? pool::output_bc1.get() : pool::output.get();
                 RHI_CommandList::SetBuffer(output_slot, output_buffer);
+                const auto channels = source_channels(texture->GetFlags());
 
                 // dispatch from smallest to largest mip so the shader pipeline is warm by the
                 // time the heaviest dispatch runs
@@ -429,6 +452,8 @@ namespace spartan
                     Pcb_Pass pass = {};
                     pass.set(pass_texture_compress::block_count_x, mip_blocks_x[mip]);
                     pass.set(pass_texture_compress::block_count, mip_block_counts[mip]);
+                    pass.set(pass_texture_compress::channel_0, channels[0]);
+                    pass.set(pass_texture_compress::channel_1, channels[1]);
                     pass.set(pass_texture_compress::input_offset, mip_input_offsets[mip]);
                     pass.set(pass_texture_compress::output_offset, mip_output_offsets[mip]);
                     pass.set(pass_texture_compress::mip_width, mip_widths[mip]);
@@ -489,137 +514,136 @@ namespace spartan
 
     namespace mips
     {
-        void downsample_bilinear(const vector<std::byte>& input, vector<std::byte>& output, uint32_t width, uint32_t height)
+        // Match the material shader's sRGB decode. Table lookups keep pow out of
+        // the per-pixel loop, even when averaging alpha-weighted foliage colors.
+        struct SrgbTables
         {
-            constexpr uint32_t channels = 4; // RGBA32 - engine standard
+            static constexpr uint32_t maximum = 16383;
+            array<uint16_t, 256> linear;
+            array<uint8_t, maximum + 1> srgb;
 
-            // calculate new dimensions (halving both width and height)
-            uint32_t new_width  = width  >> 1;
-            uint32_t new_height = height >> 1;
-
-            // ensure minimum size
-            if (new_width < 1)
+            SrgbTables()
             {
-                new_width = 1;
-            }
-            if (new_height < 1)
-            {
-                new_height = 1;
-            }
-
-            // bilinear downsample, rows are independent so parallelize across rows
-            // small mips are too cheap to parallelize, fall back to sequential
-            auto process_rows = [&](uint32_t y_start, uint32_t y_end)
-            {
-                for (uint32_t y = y_start; y < y_end; y++)
+                for (uint32_t i = 0; i < linear.size(); ++i)
                 {
-                    for (uint32_t x = 0; x < new_width; x++)
+                    const float v = i / 255.0f;
+                    const float l = v <= 0.04045f ? v / 12.92f : pow((v + 0.055f) / 1.055f, 2.4f);
+                    linear[i] = static_cast<uint16_t>(l * maximum + 0.5f);
+                }
+                for (uint32_t i = 0; i < srgb.size(); ++i)
+                {
+                    const float l = static_cast<float>(i) / maximum;
+                    const float v = l <= 0.0031308f ? 12.92f * l : 1.055f * pow(l, 1.0f / 2.4f) - 0.055f;
+                    srgb[i] = static_cast<uint8_t>(v * 255.0f + 0.5f);
+                }
+            }
+        };
+
+        void downsample_bilinear(const vector<std::byte>& input, vector<std::byte>& output,
+            uint32_t width, uint32_t height, bool srgb, bool weight_alpha)
+        {
+            static const SrgbTables tables;
+            const uint32_t new_width  = max(1u, width >> 1);
+            const uint32_t new_height = max(1u, height >> 1);
+            const uint32_t dx = width > 1 ? 4 : 0;
+            const uint32_t dy = height > 1 ? width * 4 : 0;
+            auto process_rows = [&](uint32_t start, uint32_t end)
+            {
+                for (uint32_t y = start; y < end; ++y)
+                {
+                    auto* dst = reinterpret_cast<uint8_t*>(output.data()) + y * new_width * 4;
+                    for (uint32_t x = 0; x < new_width; ++x, dst += 4)
                     {
-                        uint32_t src_idx              = (y * 2 * width + x * 2) * channels;
-                        uint32_t src_idx_right        = src_idx + channels;
-                        uint32_t src_idx_bottom       = src_idx + (width * channels);
-                        uint32_t src_idx_bottom_right = src_idx + (width * channels) + channels;
-                        uint32_t dst_idx              = (y * new_width + x) * channels;
-
-                        for (uint32_t c = 0; c < channels; c++)
+                        const auto* a = reinterpret_cast<const uint8_t*>(input.data()) + (y * width + x) * 8;
+                        const auto* b = a + dx;
+                        const auto* c = a + dy;
+                        const auto* d = c + dx;
+                        if (!srgb)
                         {
-                            uint32_t sum   = to_integer<uint32_t>(input[src_idx + c]);
-                            uint32_t count = 1;
+                            // Normals and packed masks are independent linear data.
+                            for (uint32_t i = 0; i < 4; ++i)
+                                dst[i] = static_cast<uint8_t>((a[i] + b[i] + c[i] + d[i] + 2) >> 2);
+                            continue;
+                        }
 
-                            if (x * 2 + 1 < width)
+                        const uint32_t alpha = a[3] + b[3] + c[3] + d[3];
+                        dst[3] = static_cast<uint8_t>((alpha + 2) >> 2);
+                        const auto& l = tables.linear;
+                        for (uint32_t i = 0; i < 3; ++i)
+                        {
+                            // Ignore transparent padding at edges. Keep its color in fully clear blocks.
+                            if (weight_alpha && alpha && alpha < 4 * 255)
                             {
-                                sum += to_integer<uint32_t>(input[src_idx_right + c]);
-                                count++;
+                                const uint32_t sum = l[a[i]] * a[3] + l[b[i]] * b[3] + l[c[i]] * c[3] + l[d[i]] * d[3];
+                                dst[i] = tables.srgb[(sum + alpha / 2) / alpha];
                             }
-
-                            if (y * 2 + 1 < height)
+                            else
                             {
-                                sum += to_integer<uint32_t>(input[src_idx_bottom + c]);
-                                count++;
+                                dst[i] = tables.srgb[(l[a[i]] + l[b[i]] + l[c[i]] + l[d[i]] + 2) >> 2];
                             }
-
-                            if ((x * 2 + 1 < width) && (y * 2 + 1 < height))
-                            {
-                                sum += to_integer<uint32_t>(input[src_idx_bottom_right + c]);
-                                count++;
-                            }
-
-                            output[dst_idx + c] = std::byte(sum / count);
                         }
                     }
                 }
             };
 
-            constexpr uint32_t parallel_threshold_rows = 64;
-            if (new_height >= parallel_threshold_rows)
-            {
-                ThreadPool::ParallelLoop([&](uint32_t start, uint32_t end) { process_rows(start, end); }, new_height);
-            }
+            if (new_height >= 64)
+                ThreadPool::ParallelLoop(process_rows, new_height);
             else
-            {
                 process_rows(0, new_height);
-            }
         }
 
-        // matches ALPHA_THRESHOLD_DEFAULT in common.hlsl
-        constexpr float alpha_test_cutoff = 0.6f;
+        constexpr uint32_t alpha_cutoff = 153; // 0.6 * 255, see get_alpha_threshold
 
-        float alpha_coverage(const vector<std::byte>& pixels, const float scale)
+        float cutout_coverage(const vector<std::byte>& pixels)
         {
             const size_t count = pixels.size() / 4;
-            if (count == 0)
+            size_t clear = 0, binary = 0, passed = 0;
+            for (size_t i = 3; i < pixels.size(); i += 4)
             {
-                return 0.0f;
+                const uint32_t a = to_integer<uint8_t>(pixels[i]);
+                clear  += a < 13;
+                binary += a < 13 || a > 242;
+                passed += a > alpha_cutoff;
             }
-            const float cutoff = alpha_test_cutoff * 255.0f;
-            size_t passed      = 0;
-            for (size_t i = 0; i < count; i++)
-            {
-                passed += static_cast<float>(to_integer<uint32_t>(pixels[i * 4 + 3])) * scale > cutoff ? 1 : 0;
-            }
-            return static_cast<float>(passed) / static_cast<float>(count);
+            // Leave smooth transparency such as glass and smoke alone.
+            return clear > count / 20 && binary * 10 >= count * 9 ? static_cast<float>(passed) / count : 0.0f;
         }
 
-        // leaves, needles, grass and fences are almost all fully clear or fully opaque, glass and smoke are not
-        bool is_alpha_cutout(const vector<std::byte>& pixels)
+        void preserve_alpha_coverage(vector<std::byte>& pixels, float target)
         {
-            const size_t count = pixels.size() / 4;
-            size_t clear       = 0;
-            size_t binary      = 0;
-            for (size_t i = 0; i < count; i++)
-            {
-                const uint32_t a = to_integer<uint32_t>(pixels[i * 4 + 3]);
-                clear  += a < 13 ? 1 : 0;
-                binary += (a < 13 || a > 242) ? 1 : 0;
-            }
-            return count > 0 && clear > count / 20 && binary * 10 >= count * 9;
-        }
+            // A histogram gives the exact number of passing samples for every
+            // possible cutoff in one scan. Prefer no change when equally close.
+            array<uint32_t, 256> histogram = {};
+            for (size_t i = 3; i < pixels.size(); i += 4)
+                ++histogram[to_integer<uint8_t>(pixels[i])];
 
-        // a box filtered mip averages thin cutouts below the alpha test, so a tree thins out and vanishes with distance,
-        // rescaling each mip's alpha to keep the base level's coverage holds the silhouette (castano, 2010)
-        void preserve_alpha_coverage(vector<std::byte>& pixels, const float target)
-        {
-            float low  = 0.0f;
-            float high = 8.0f;
-            for (uint32_t i = 0; i < 12; i++)
+            const float wanted = target * (pixels.size() / 4);
+            float best_error = numeric_limits<float>::max();
+            int best = alpha_cutoff + 1;
+            uint32_t passed = 0;
+            for (int threshold = 256; threshold >= 20; --threshold)
             {
-                const float mid = (low + high) * 0.5f;
-                if (alpha_coverage(pixels, mid) < target)
+                if (threshold < 256)
+                    passed += histogram[threshold];
+                const float error = abs(static_cast<float>(passed) - wanted);
+                constexpr int original = alpha_cutoff + 1;
+                if (error < best_error || (error == best_error && abs(threshold - original) < abs(best - original)))
                 {
-                    low = mid;
-                }
-                else
-                {
-                    high = mid;
+                    best_error = error;
+                    best = threshold;
                 }
             }
-            const float scale = (low + high) * 0.5f;
-            const size_t count = pixels.size() / 4;
-            for (size_t i = 0; i < count; i++)
-            {
-                const float a     = static_cast<float>(to_integer<uint32_t>(pixels[i * 4 + 3])) * scale;
-                pixels[i * 4 + 3] = std::byte(static_cast<uint8_t>(min(a + 0.5f, 255.0f)));
-            }
+            if (best == alpha_cutoff + 1)
+                return;
+
+            // Place the threshold halfway between two input bytes. After rounding,
+            // exactly the selected bins exceed the shader cutoff. Limit gain to 8x.
+            const float scale = (alpha_cutoff + 0.5f) / (best - 0.5f);
+            array<std::byte, 256> scaled;
+            for (uint32_t a = 0; a < scaled.size(); ++a)
+                scaled[a] = static_cast<std::byte>(static_cast<uint8_t>(min(255.0f, a * scale + 0.5f)));
+            for (size_t i = 3; i < pixels.size(); i += 4)
+                pixels[i] = scaled[to_integer<uint8_t>(pixels[i])];
         }
 
         uint32_t compute_count(uint32_t width, uint32_t height)
@@ -847,6 +871,36 @@ namespace spartan
         return true;
     }
 
+    // Write the cache header and each mip directly into the final payload. Avoid
+    // concatenating a full chain and then copying it again in generated_cache::Encode.
+    void RHI_Texture::SaveCachedMips(const filesystem::path& path, uint64_t key, uint32_t flags) const try
+    {
+        if (path.empty() || m_slices.size() != 1 || !CanSaveToFile() || m_slices[0].mips.size() != m_mip_count)
+            return;
+        const array<uint32_t, 5> meta = { m_width, m_height, static_cast<uint32_t>(m_format), flags, m_mip_count };
+        const uint64_t fields = meta.size();
+        const uint64_t size = CalculateMipChainSize();
+        constexpr size_t header = sizeof(fields) + sizeof(meta) + sizeof(size);
+        if (size > generated_cache::maximum_payload_size - header)
+            return;
+
+        vector<uint8_t> bytes;
+        bytes.reserve(header + size);
+        auto append = [&bytes](const void* data, size_t length)
+        {
+            const auto* first = static_cast<const uint8_t*>(data);
+            bytes.insert(bytes.end(), first, first + length);
+        };
+        append(&fields, sizeof(fields));
+        append(meta.data(), sizeof(meta));
+        append(&size, sizeof(size));
+        for (const auto& mip : m_slices[0].mips)
+            append(mip.bytes.data(), mip.bytes.size());
+        if (bytes.size() == header + size)
+            generated_cache::WritePayload(path, key, bytes);
+    }
+    catch (const exception&) {} // Cache failures must not prevent a texture upload.
+
     // Both compressed source textures and packed materials store two length-prefixed
     // arrays. Copy validated bytes directly into their mips, avoiding a full-size
     // temporary copy and a second zero-fill for every texture on a cache hit.
@@ -936,7 +990,7 @@ namespace spartan
                     string norm_path = filesystem::path(file_path).lexically_normal().generic_string();
                     transform(norm_path.begin(), norm_path.end(), norm_path.begin(), [](unsigned char c) { return static_cast<char>(tolower(c)); });
                     generated_cache::Hash src_key;
-                    src_key.Add(uint32_t{1});
+                    src_key.Add(uint32_t{3}); // decoder, mip filter and BC encoder revision
                     src_key.Add(norm_path);
                     src_key.Add(src_size);
                     src_key.Add(static_cast<int64_t>(src_time.time_since_epoch().count()));
@@ -970,7 +1024,9 @@ namespace spartan
 
             if (!loaded_compressed_cache)
             {
-                ImageImporter::Load(file_path, 0, this);
+                // A direct import already caches the compressed chain. Avoid
+                // hashing the file again and writing a second RGBA copy.
+                ImageImporter::Load(file_path, 0, this, m_source_mips_key == 0);
             }
         }
         // load native compressed bytes
@@ -1314,45 +1370,38 @@ namespace spartan
         filesystem::path bake_path;
         bool restored_mips = false;
         RHI_Format target = m_compression_format != RHI_Format::Max ? m_compression_format : RHI_Format::BC3_Unorm;
-        const string bake_cache_dir = !m_source_mips_cache_dir.empty() ? m_source_mips_cache_dir : gpu_compression::resolve_texture_cache_directory(GetResourceFilePath());
-        if (is_not_compressed && is_material_texture && (m_flags & RHI_Texture_Compress) &&
+        const bool packed = (m_flags & RHI_Texture_Packed) != 0;
+        const bool can_compress = is_not_compressed && is_material_texture && (m_flags & RHI_Texture_Compress) &&
             RHI_Device::Caps().bc_compression &&
-            m_type == RHI_Texture_Type::Type2D && m_depth == 1 && m_slices.size() == 1 &&
-            m_slices[0].mips.size() == 1 && m_format == RHI_Format::R8G8B8A8_Unorm &&
-            !bake_cache_dir.empty())
+            m_type == RHI_Texture_Type::Type2D && m_depth == 1 && m_slices.size() == 1;
+        if (can_compress && (target == RHI_Format::BC1_Unorm || target == RHI_Format::BC7_Unorm) &&
+            (IsSemiTransparent() || (!m_source_mips_key && HasAlphaPixels())))
         {
-            if ((target == RHI_Format::BC1_Unorm || target == RHI_Format::BC7_Unorm) && HasAlphaPixels())
-            {
-                target = RHI_Format::BC3_Unorm;
-                m_flags |= RHI_Texture_Transparent;
-            }
-            bake_key.Add(uint32_t{1}); // bump when mip filtering or BC compression changes
+            target = RHI_Format::BC3_Unorm;
+            m_flags |= RHI_Texture_Transparent;
+        }
+        // Packed alpha is height. It must never go through the foliage coverage filter.
+        const bool color = !packed && target != RHI_Format::BC5_Unorm && target != RHI_Format::BC4_Unorm;
+        const bool srgb = color && (m_flags & RHI_Texture_Compress) && ((m_flags & RHI_Texture_Srgb) || !IsGrayscale());
+        const bool filter_alpha = color && (!can_compress || target == RHI_Format::BC3_Unorm);
+        // A source or material recipe already caches this chain. Only hash and
+        // store the pixels for textures without a recipe, such as merged alpha.
+        if (can_compress && m_source_mips_key == 0 && !(m_flags & RHI_Texture_PackedCache) && m_slices[0].mips.size() == 1)
+        {
+            const string bake_cache_dir = gpu_compression::resolve_texture_cache_directory(GetResourceFilePath());
+            bake_key.Add(uint32_t{3});
+            bake_key.Add(srgb);
             bake_key.Add(m_width); bake_key.Add(m_height); bake_key.Add(m_format); bake_key.Add(target);
+            bake_key.Add(m_flags & (RHI_Texture_Packed | RHI_Texture_PackedOcclusion | RHI_Texture_PackedRoughness | RHI_Texture_PackedMetalness | RHI_Texture_PackedHeight));
             const auto& pixels = m_slices[0].mips[0].bytes;
             bake_key.Add(generated_cache::HashBytes(pixels.data(), pixels.size()));
-            if (pixels.size() == static_cast<size_t>(m_width) * m_height * 4 && mips::is_alpha_cutout(pixels))
-            {
-                bake_key.Add(uint32_t{1}); // coverage preserving alpha mips, bump when that filter changes
-            }
             bake_path = gpu_compression::texture_cache_path(bake_cache_dir, "texture_mips", bake_key.value);
-            vector<uint8_t> bytes;
-            const uint32_t mip_count = mips::compute_count(m_width, m_height);
-            size_t expected_size = 0;
-            for (uint32_t mip = 0; mip < mip_count; ++mip)
-                expected_size += CalculateMipSize(max(1u, m_width >> mip), max(1u, m_height >> mip), 1, target, 8, 4);
-            if (generated_cache::Load(bake_path, bake_key.value, bytes) && bytes.size() == expected_size)
+            array<uint32_t, 5> meta;
+            vector<RHI_Texture_Slice> loaded;
+            if (LoadCachedMips(bake_path, bake_key.value, meta, loaded) && meta[0] == m_width && meta[1] == m_height && meta[2] == static_cast<uint32_t>(target))
             {
-                vector<RHI_Texture_Mip> prepared(mip_count);
-                size_t cursor = 0;
-                for (uint32_t mip = 0; mip < mip_count; ++mip)
-                {
-                    const size_t size = CalculateMipSize(max(1u, m_width >> mip), max(1u, m_height >> mip), 1, target, 8, 4);
-                    prepared[mip].bytes.resize(size);
-                    memcpy(prepared[mip].bytes.data(), bytes.data() + cursor, size);
-                    cursor += size;
-                }
-                m_slices[0].mips = move(prepared);
-                m_mip_count = mip_count;
+                m_slices = move(loaded);
+                m_mip_count = meta[4];
                 SetFormat(target);
                 restored_mips = true;
             }
@@ -1366,8 +1415,7 @@ namespace spartan
             for (uint32_t slice_index = 0; slice_index < static_cast<uint32_t>(m_slices.size()); slice_index++)
             {
                 const vector<std::byte>& base = m_slices[slice_index].mips[0].bytes;
-                const bool cutout             = base.size() == static_cast<size_t>(m_width) * m_height * 4 && mips::is_alpha_cutout(base);
-                const float coverage          = cutout ? mips::alpha_coverage(base, 1.0f) : 0.0f;
+                const float coverage = filter_alpha ? mips::cutout_coverage(base) : 0.0f;
                 for (uint32_t mip_index = 1; mip_index < mip_count; mip_index++)
                 {
                     AllocateMip(slice_index);
@@ -1376,10 +1424,11 @@ namespace spartan
                         m_slices[slice_index].mips[mip_index - 1].bytes, // larger
                         m_slices[slice_index].mips[mip_index].bytes,     // smaller
                         max(1u, m_width  >> (mip_index - 1)),            // larger width
-                        max(1u, m_height >> (mip_index - 1))             // larger height
+                        max(1u, m_height >> (mip_index - 1)),            // larger height
+                        srgb, filter_alpha
                     );
 
-                    if (cutout && coverage > 0.0f)
+                    if (coverage > 0.0f)
                     {
                         mips::preserve_alpha_coverage(m_slices[slice_index].mips[mip_index].bytes, coverage);
                     }
@@ -1387,57 +1436,23 @@ namespace spartan
             }
             Breadcrumbs::EndMarker(); // mip_generation
 
-            // compress - format is chosen per-texture (bc3 for packed, bc1 for color, bc5 for normal, etc.)
-            bool compress       = (m_flags & RHI_Texture_Compress) && RHI_Device::Caps().bc_compression;
-            bool not_compressed = !IsCompressedFormat();
-            if (compress && not_compressed)
+            if (can_compress && !gpu_compression::compress(this, target))
             {
-                if ((target == RHI_Format::BC1_Unorm || target == RHI_Format::BC7_Unorm) && HasAlphaPixels())
-                {
-                    target = RHI_Format::BC3_Unorm;
-                    m_flags |= RHI_Texture_Transparent;
-                }
-
-                if (!gpu_compression::compress(this, target))
-                {
-                    SP_LOG_WARNING("GPU compression skipped for '%s', texture will remain uncompressed", m_object_name.c_str());
-                }
+                SP_LOG_WARNING("GPU compression skipped for '%s', texture will remain uncompressed", m_object_name.c_str());
             }
         }
 
         if (!bake_path.empty() && !restored_mips && m_format == target && IsCompressedFormat())
         {
-            vector<uint8_t> bytes;
-            size_t total = 0;
-            for (const auto& mip : m_slices[0].mips) total += mip.bytes.size();
-            bytes.reserve(total);
-            for (const auto& mip : m_slices[0].mips)
-            {
-                const auto* first = reinterpret_cast<const uint8_t*>(mip.bytes.data());
-                bytes.insert(bytes.end(), first, first + mip.bytes.size());
-            }
-            generated_cache::Save(bake_path, bake_key.value, bytes);
+            SaveCachedMips(bake_path, bake_key.value, 0);
         }
 
         if (m_source_mips_key != 0 && IsCompressedFormat() && m_slices.size() == 1 &&
             !m_slices[0].mips.empty() && !m_source_mips_cache_dir.empty())
         {
             constexpr uint32_t delta_mask = RHI_Texture_Greyscale | RHI_Texture_Srgb | RHI_Texture_Transparent;
-            const vector<uint32_t> meta = {
-                m_width, m_height, static_cast<uint32_t>(m_format),
-                m_flags & delta_mask, static_cast<uint32_t>(m_slices[0].mips.size())
-            };
-            vector<uint8_t> bytes;
-            size_t total = 0;
-            for (const auto& mip : m_slices[0].mips) total += mip.bytes.size();
-            bytes.reserve(total);
-            for (const auto& mip : m_slices[0].mips)
-            {
-                const auto* first = reinterpret_cast<const uint8_t*>(mip.bytes.data());
-                bytes.insert(bytes.end(), first, first + mip.bytes.size());
-            }
             const auto cache_path = gpu_compression::texture_cache_path(m_source_mips_cache_dir, "source_texture_mips", m_source_mips_key);
-            generated_cache::Save(cache_path, m_source_mips_key, meta, bytes);
+            SaveCachedMips(cache_path, m_source_mips_key, m_flags & delta_mask);
             m_source_mips_key = 0;
             m_source_mips_cache_dir.clear();
         }
@@ -1469,11 +1484,25 @@ namespace spartan
         Breadcrumbs::EndMarker(); // prepare_gpu
     }
 
+    bool RHI_Texture::GetMaskSwizzle(array<uint32_t, 4>& components) const
+    {
+        if (!(m_flags & RHI_Texture_Packed) || (m_format != RHI_Format::BC4_Unorm && m_format != RHI_Format::BC5_Unorm))
+            return false;
+
+        const auto channels = gpu_compression::source_channels(m_flags);
+        components = {3, 3, 2, 3}; // no occlusion, full roughness, dielectric, no displacement when disabled
+        components[channels[0]] = 0;
+        if (m_format == RHI_Format::BC5_Unorm)
+            components[channels[1]] = 1;
+        return true;
+    }
+
     bool RHI_Texture::IsCompressedFormat(const RHI_Format format)
     {
         return
             format == RHI_Format::BC1_Unorm ||
             format == RHI_Format::BC3_Unorm ||
+            format == RHI_Format::BC4_Unorm ||
             format == RHI_Format::BC5_Unorm ||
             format == RHI_Format::BC7_Unorm ||
             format == RHI_Format::ASTC;
@@ -1493,6 +1522,7 @@ namespace spartan
             switch (format)
             {
             case RHI_Format::BC1_Unorm:
+            case RHI_Format::BC4_Unorm:
                 block_size = 8;
                 break;
             case RHI_Format::BC3_Unorm:

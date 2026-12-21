@@ -24,6 +24,11 @@ namespace spartan
         RHI_Pipeline(RHI_PipelineState& pipeline_state, RHI_DescriptorSetLayout* descriptor_set_layout = nullptr);
         ~RHI_Pipeline();
         bool IsReady() const { return m_ready.load(std::memory_order_acquire); }
+        void WaitForCompilation() const
+        {
+            if (!IsReady() && m_compile_task.valid())
+                m_compile_task.wait();
+        }
 
         RHI_PipelineState* GetState()            { return &m_state; }
         void* GetRhiResource() const             { return m_rhi_resource; }

@@ -46,8 +46,8 @@ RWStructuredBuffer<ParticleWakeSample> particle_wake : register(u18);
 
 // gpu texture compression
 StructuredBuffer<uint>    tex_compress_in      : register(t40);
-RWStructuredBuffer<uint4> tex_compress_out     : register(u41); // bc3, bc5 (16 bytes per block)
-RWStructuredBuffer<uint2> tex_compress_out_bc1 : register(u42); // bc1 (8 bytes per block)
+RWStructuredBuffer<uint4> tex_compress_out     : register(u41); // bc3, bc5, bc7 (16 bytes per block)
+RWStructuredBuffer<uint2> tex_compress_out_bc1 : register(u42); // bc1, bc4 (8 bytes per block)
 
 // the struct is compressed to 24 bytes, see shared_buffers.h MeshletBounds and the meshlet_decode_* helpers below for the dequant
 StructuredBuffer<MeshletBounds> meshlet_bounds   : register(t43);

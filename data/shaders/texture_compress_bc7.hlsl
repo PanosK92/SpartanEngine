@@ -11,7 +11,11 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include "texture_compress_common.hlsl"
 
-static const uint bc7_weights[16] = { 0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64 };
+// Mode 6's 16 interpolation weights are rounded to multiples of 1/64.
+float bc7_weight(uint index)
+{
+    return round(float(index) * (64.0f / 15.0f)) / 64.0f;
+}
 
 uint3 quantize_endpoint(float3 value, uint p_bit)
 {
@@ -23,33 +27,24 @@ float3 expand_endpoint(uint3 value7, uint p_bit)
     return float3((value7 << 1) | p_bit);
 }
 
-// picks the closest of the 16 decoded palette entries for every pixel, returns the total squared error
+// Project onto the endpoint line and compare the two neighboring decoded colors.
 float assign_indices(float3 pixels[16], float3 e0, float3 e1, out uint indices[16])
 {
-    float3 palette[16];
-    for (uint k = 0; k < 16; k++)
-    {
-        uint w     = bc7_weights[k];
-        palette[k] = floor(((64.0f - w) * e0 + w * e1 + 32.0f) / 64.0f);
-    }
-
-    float error = 0.0f;
+    float3 delta      = e1 - e0;
+    float3 projection = delta * (15.0f / max(dot(delta, delta), 1.0f));
+    float error       = 0.0f;
+    [unroll]
     for (uint i = 0; i < 16; i++)
     {
-        float best_error = 1e30f;
-        uint best_index  = 0;
-        for (uint j = 0; j < 16; j++)
-        {
-            float3 d = pixels[i] - palette[j];
-            float  e = dot(d, d);
-            if (e < best_error)
-            {
-                best_error = e;
-                best_index = j;
-            }
-        }
-        indices[i] = best_index;
-        error     += best_error;
+        float ideal  = clamp(dot(pixels[i] - e0, projection), 0.0f, 15.0f);
+        uint lo      = min(uint(ideal), 14u);
+        uint hi      = lo + 1;
+        float3 d_lo  = pixels[i] - floor(e0 + 0.5f + delta * bc7_weight(lo));
+        float3 d_hi  = pixels[i] - floor(e0 + 0.5f + delta * bc7_weight(hi));
+        float err_lo = dot(d_lo, d_lo);
+        float err_hi = dot(d_hi, d_hi);
+        indices[i]   = err_lo <= err_hi ? lo : hi;
+        error       += min(err_lo, err_hi);
     }
 
     return error;
@@ -70,19 +65,17 @@ void write_bits(inout uint words[4], inout uint position, uint value, uint count
 uint4 compress_block_bc7_mode6(float3 pixels[16])
 {
     // principal axis of the block via power iteration on the covariance
-    float3 mean      = 0.0f;
-    float3 color_min = 255.0f;
-    float3 color_max = 0.0f;
+    float3 mean = 0.0f;
+    [unroll]
     for (uint i = 0; i < 16; i++)
     {
-        mean     += pixels[i];
-        color_min = min(color_min, pixels[i]);
-        color_max = max(color_max, pixels[i]);
+        mean += pixels[i];
     }
     mean /= 16.0f;
 
     float3 cov_diag = 0.0f;
     float3 cov_off  = 0.0f; // rg, rb, gb
+    [unroll]
     for (uint i = 0; i < 16; i++)
     {
         float3 d  = pixels[i] - mean;
@@ -90,29 +83,23 @@ uint4 compress_block_bc7_mode6(float3 pixels[16])
         cov_off  += float3(d.x * d.y, d.x * d.z, d.y * d.z);
     }
 
-    float3 axis = color_max - color_min;
-    if (dot(axis, axis) < 1e-6f)
+    // Seed from the channel with the most variance. A min/max diagonal can be
+    // perpendicular to all the variation in a block, e.g. a red/green edge.
+    float3 row_r = float3(cov_diag.x, cov_off.x, cov_off.y);
+    float3 row_g = float3(cov_off.x, cov_diag.y, cov_off.z);
+    float3 row_b = float3(cov_off.y, cov_off.z, cov_diag.z);
+    float3 axis  = cov_diag.x >= cov_diag.y ? row_r : row_g;
+    axis = cov_diag.z > max(cov_diag.x, cov_diag.y) ? row_b : axis;
+    [unroll]
+    for (uint iteration = 0; iteration < 4; iteration++)
     {
-        axis = float3(1.0f, 1.0f, 1.0f);
+        float3 next = float3(dot(row_r, axis), dot(row_g, axis), dot(row_b, axis));
+        axis = next * rsqrt(max(dot(next, next), 1e-12f));
     }
-    for (uint iteration = 0; iteration < 8; iteration++)
-    {
-        float3 next = float3(
-            cov_diag.x * axis.x + cov_off.x * axis.y + cov_off.y * axis.z,
-            cov_off.x  * axis.x + cov_diag.y * axis.y + cov_off.z * axis.z,
-            cov_off.y  * axis.x + cov_off.z * axis.y + cov_diag.z * axis.z
-        );
-        float length_sq = dot(next, next);
-        if (length_sq < 1e-12f)
-        {
-            break;
-        }
-        axis = next * rsqrt(length_sq);
-    }
-    axis = normalize(axis);
 
     float t_min = 1e30f;
     float t_max = -1e30f;
+    [unroll]
     for (uint i = 0; i < 16; i++)
     {
         float t = dot(pixels[i] - mean, axis);
@@ -129,15 +116,16 @@ uint4 compress_block_bc7_mode6(float3 pixels[16])
     uint  best_p0    = 0;
     uint  best_p1    = 0;
     uint  best_indices[16];
+    [unroll]
     for (uint i = 0; i < 16; i++)
     {
         best_indices[i] = 0;
     }
 
-    for (uint pass = 0; pass < 3; pass++)
+    [loop]
+    for (uint pass = 0; pass < 2; pass++)
     {
-        uint pass_indices[16];
-        float pass_error = 1e30f;
+        [loop]
         for (uint combo = 0; combo < 4; combo++)
         {
             uint  p0 = combo & 1;
@@ -146,11 +134,6 @@ uint4 compress_block_bc7_mode6(float3 pixels[16])
             uint3 q1 = quantize_endpoint(e1, p1);
             uint  indices[16];
             float error = assign_indices(pixels, expand_endpoint(q0, p0), expand_endpoint(q1, p1), indices);
-            if (error < pass_error)
-            {
-                pass_error = error;
-                pass_indices = indices;
-            }
             if (error < best_error)
             {
                 best_error   = error;
@@ -162,7 +145,7 @@ uint4 compress_block_bc7_mode6(float3 pixels[16])
             }
         }
 
-        if (best_error <= 0.0f)
+        if (pass == 1 || best_error <= 0.0f)
         {
             break;
         }
@@ -172,9 +155,10 @@ uint4 compress_block_bc7_mode6(float3 pixels[16])
         float  c = 0.0f;
         float3 x = 0.0f;
         float3 y = 0.0f;
+        [unroll]
         for (uint i = 0; i < 16; i++)
         {
-            float w  = bc7_weights[pass_indices[i]] / 64.0f;
+            float w  = bc7_weight(best_indices[i]);
             float iw = 1.0f - w;
             a += iw * iw;
             b += iw * w;
@@ -200,6 +184,7 @@ uint4 compress_block_bc7_mode6(float3 pixels[16])
         uint p  = best_p0;
         best_p0 = best_p1;
         best_p1 = p;
+        [unroll]
         for (uint i = 0; i < 16; i++)
         {
             best_indices[i] = 15 - best_indices[i];
@@ -220,6 +205,7 @@ uint4 compress_block_bc7_mode6(float3 pixels[16])
     write_bits(words, position, best_p0, 1);
     write_bits(words, position, best_p1, 1);
     write_bits(words, position, best_indices[0], 3);
+    [unroll]
     for (uint i = 1; i < 16; i++)
     {
         write_bits(words, position, best_indices[i], 4);
@@ -231,6 +217,7 @@ uint4 compress_block_bc7_mode6(float3 pixels[16])
 void compress_bc_block(BcBlock block)
 {
     float3 pixels[bc_pixels_per_block];
+    [unroll]
     for (uint i = 0; i < bc_pixels_per_block; ++i)
     {
         pixels[i] = load_bc_rgba8(block, i).rgb;

@@ -92,8 +92,7 @@ namespace spartan
             texture.m_slices[0].mips.size() != texture.m_mip_count)
             return false;
 
-        if (texture.m_format != RHI_Format::BC1_Unorm && texture.m_format != RHI_Format::BC3_Unorm &&
-            texture.m_format != RHI_Format::BC5_Unorm && texture.m_format != RHI_Format::BC7_Unorm)
+        if (!RHI_Texture::IsCompressedFormat(texture.m_format) || texture.m_format == RHI_Format::ASTC)
             return false;
 
         for (uint32_t mip = 0; mip < texture.m_mip_count; ++mip)

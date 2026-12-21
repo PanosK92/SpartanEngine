@@ -141,9 +141,10 @@ namespace spartan
         static void UpdateBindlessInstances(RHI_Buffer* buffer);
 
         // pipelines
-        static void GetOrCreatePipeline(RHI_PipelineState& pso, RHI_Pipeline*& pipeline);
+        // One-shot jobs can retain a pending PSO to wait outside the device cache lock.
+        static void GetOrCreatePipeline(RHI_PipelineState& pso, RHI_Pipeline*& pipeline, std::shared_ptr<RHI_Pipeline>* pending = nullptr);
 #if defined(API_GRAPHICS_VULKAN)
-        static void GetOrCreatePipeline(RHI_PipelineState& pso, RHI_Pipeline*& pipeline, RHI_DescriptorSetLayout*& descriptor_set_layout);
+        static void GetOrCreatePipeline(RHI_PipelineState& pso, RHI_Pipeline*& pipeline, RHI_DescriptorSetLayout*& descriptor_set_layout, std::shared_ptr<RHI_Pipeline>* pending = nullptr);
 #endif
         static uint32_t GetPipelineCount();
         // pipelines still compiling in the background, their passes are skipped until they are ready

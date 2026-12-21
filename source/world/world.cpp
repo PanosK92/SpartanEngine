@@ -22,6 +22,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "world_preparation.h"
 #include "world_resources.h"
 #include "project_health.h"
+#include "project_references.h"
 #include "resource/project_paths.h"
 #include "entity.h"
 #include "prefab.h"
@@ -2473,21 +2474,26 @@ namespace spartan
             };
 
             vector<shared_ptr<IResource>> resources = ResourceCache::GetResourcesSnapshot();
+            unordered_set<IResource*> in_snapshot;
+            in_snapshot.reserve(resources.size());
+            for (const auto& resource : resources) in_snapshot.insert(resource.get());
             set<IResource*> referenced_resources;
             auto reference_material =
-                [&referenced_resources](Material* material)
+                [&referenced_resources, &in_snapshot, &resources](Material* material)
             {
-                if (material == nullptr)
+                if (!material || !referenced_resources.insert(material).second)
                 {
                     return;
                 }
-                referenced_resources.insert(material);
-                for (RHI_Texture* texture : material->GetTextures())
+                for (const auto& texture : material->GetTextureBindings())
                 {
-                    if (texture != nullptr)
-                    {
-                        referenced_resources.insert(texture);
-                    }
+                    if (!texture) continue;
+                    referenced_resources.insert(texture.get());
+                    // Path-only masks and unsaved procedural packed maps can be
+                    // owned solely by the material. Save As still needs both.
+                    if (texture->IsPersistent() && in_snapshot.insert(texture.get()).second &&
+                        ((texture->GetFlags() & RHI_Texture_Packed) || FileSystem::IsSupportedImageFile(texture->GetResourceFilePath())))
+                        resources.emplace_back(texture);
                 }
             };
             {
@@ -2599,10 +2605,12 @@ namespace spartan
                 }
                 return p;
             };
-            auto normalize_path_key = [&normalize_rel_path](const string& p)
+            auto normalize_path_key = [normalize_rel_path](const string& p)
             {
-                string key = normalize_rel_path(p);
+                string key = filesystem::path(normalize_rel_path(p)).lexically_normal().generic_string();
+#if defined(_WIN32)
                 transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return static_cast<char>(tolower(c)); });
+#endif
                 return key;
             };
             set<string> used_file_names;
@@ -2645,14 +2653,23 @@ namespace spartan
                 {
                     case ResourceType::Texture:
                     {
-                        // only save textures that can be saved (compressed with data)
-                        // others will be re-imported from source path when material loads,
-                        // except mcp cache source images which must be copied into this world's textures/
+                        // Keep authored images editable. A compressed GPU copy is a cache,
+                        // not a reason to replace the source reference with a native file.
                         RHI_Texture* texture = static_cast<RHI_Texture*>(resource.get());
-                        if (!texture->CanSaveToFile())
+                        const bool has_source = FileSystem::IsSupportedImageFile(current_path) && FileSystem::Exists(current_path);
+                        if (has_source || !texture->CanSaveToFile())
                         {
-                            if (from_mcp_cache && FileSystem::Exists(current_path))
+                            // External images and temporary library assets must travel with the world.
+                            if ((has_source && !local_resource(current_path)) || (from_mcp_cache && FileSystem::Exists(current_path)))
                             {
+                                // Different materials can own separate placeholders
+                                // for the same image, including glTF channel aliases.
+                                const string source_key = normalize_path_key(current_path);
+                                if (auto promoted = promoted_mcp_paths.find(source_key); promoted != promoted_mcp_paths.end())
+                                {
+                                    resource->SetResourceFilePath(promoted->second);
+                                    continue;
+                                }
                                 string source_ext = FileSystem::GetExtensionFromFilePath(current_path);
                                 if (source_ext.empty())
                                 {
@@ -2677,7 +2694,7 @@ namespace spartan
                                 type_directories.insert(type_directory);
                                 used_file_names.insert(to_file_key(FileSystem::GetFileNameFromFilePath(target_path)));
                                 resource->SetResourceFilePath(target_path);
-                                promoted_mcp_paths[normalize_path_key(current_path)] = resource->GetResourceFilePath();
+                                promoted_mcp_paths[source_key] = resource->GetResourceFilePath();
                                 pending_copies.emplace_back(current_path, target_path);
                             }
                             continue;
@@ -2702,7 +2719,10 @@ namespace spartan
                 // type folder (meshes/, materials/, textures/) and must not claim a filename
                 // already owned by a saved texture/mesh.
                 string target_path = current_path;
-                if (from_mcp_cache || !local_resource(current_path))
+                // A procedural texture may have a placeholder image path with no
+                // source file. Never write a native payload under an image extension.
+                const bool needs_native_path = resource->GetResourceType() == ResourceType::Texture && !FileSystem::IsEngineTextureFile(current_path);
+                if (from_mcp_cache || !local_resource(current_path) || needs_native_path)
                 {
                     const string type_directory = directory + world_resources::GetTypeDirectory(name + ext);
                     string unique_name = name;
@@ -2861,6 +2881,13 @@ namespace spartan
                     writes.push_back(move(write));
             }
 
+            // A material can now regenerate a previously owned packed map. Leave
+            // its old file available to other materials and older world revisions.
+            erase_if(owned_files, [&](const string& name)
+            {
+                return project_health::detail::IsPackedTexture(name) &&
+                    !used_file_names.contains(to_file_key(FileSystem::GetFileNameFromFilePath(name)));
+            });
             const bool prune = path_is_within(file_path, "worlds");
             cleanup = [save_started, directory, primary, prune, used_file_names = move(used_file_names), to_file_key, is_mcp_owned, owned_files]() mutable
             {
@@ -3535,10 +3562,9 @@ namespace spartan
                         {
                             const string file_name =
                                 FileSystem::GetFileNameFromFilePath(path);
-                            if (
-                                file_name.rfind("car_", 0) == 0 &&
-                                file_name.find("_packed_slot") != string::npos
-                            )
+                            // The material picks the source cache or the legacy packed
+                            // file. Eagerly uploading both defeats sharing and streaming.
+                            if (project_health::detail::IsPackedTexture(file_name))
                             {
                                 continue;
                             }

@@ -43,6 +43,11 @@ namespace spartan
         RHI_ShaderCompilationState GetCompilationState() const { return m_compilation_state; }
         bool IsCompiled() const                                { return m_compilation_state == RHI_ShaderCompilationState::Succeeded; }
         bool IsFastPass() const                                { return m_is_fast_pass; }
+        void WaitForCompilation() const
+        {
+            if (m_compilation_state == RHI_ShaderCompilationState::Compiling && m_compile_task.valid())
+                m_compile_task.wait();
+        }
 
         // hot reload, a compiled shader recompiles into a staged copy and keeps serving its last good
         // module until ApplyReload swaps the result in, on the main thread before a frame records

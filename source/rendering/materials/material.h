@@ -273,6 +273,7 @@ namespace spartan
         inline static uint64_t m_visit_stamp_counter = 0;
         uint32_t m_revision     = 1; // bumps on texture/property edits so the renderer can skip full hashing
         inline static uint32_t m_global_revision = 1;
+        bool m_setting_packed_sources = false;
         bool m_needs_repack     = true; // starts true so first PrepareForGpu() packs textures
         // per slot, the packed texture was loaded from disk and none of its sources changed since
         std::array<bool, slots_per_texture> m_packed_from_disk = {};

@@ -624,22 +624,29 @@ namespace spartan
             {
                 @builtin(position) position : vec4f,
                 @location(0) uv : vec2f,
+                @location(1) @interpolate(flat) swizzle : u32,
             };
 
             @group(0) @binding(0) var source_texture : texture_2d<f32>;
             @group(0) @binding(1) var source_sampler : sampler;
 
-            @vertex fn layer_vs(@builtin(vertex_index) id : u32) -> vertex_output
+            @vertex fn layer_vs(@builtin(vertex_index) id : u32, @builtin(instance_index) swizzle : u32) -> vertex_output
             {
                 var output : vertex_output;
                 output.uv       = vec2f(f32((id << 1u) & 2u), f32(id & 2u));
                 output.position = vec4f(output.uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), 0.0, 1.0);
+                output.swizzle  = swizzle;
                 return output;
             }
 
             @fragment fn layer_ps(input : vertex_output) -> @location(0) vec4f
             {
-                return textureSample(source_texture, source_sampler, input.uv);
+                let color = textureSample(source_texture, source_sampler, input.uv);
+                let s = input.swizzle;
+                if (s == 0u) { return color; }
+
+                let values = vec4f(color.rg, 0.0, 1.0);
+                return vec4f(values[s & 3u], values[(s >> 2u) & 3u], values[(s >> 4u) & 3u], values[(s >> 6u) & 3u]);
             }
         )";
 
@@ -777,7 +784,7 @@ namespace spartan
         }
 
         // a null source fills the layer with white, what a material without that texture would read
-        void draw_layer(WGPUCommandEncoder encoder, const uint32_t layer, WGPUTextureView source_view)
+        void draw_layer(WGPUCommandEncoder encoder, const uint32_t layer, WGPUTextureView source_view, const uint32_t swizzle)
         {
             WGPUBindGroup group = nullptr;
             if (source_view)
@@ -819,7 +826,7 @@ namespace spartan
                 {
                     wgpuRenderPassEncoderSetPipeline(pass, pipeline);
                     wgpuRenderPassEncoderSetBindGroup(pass, 0, group, 0, nullptr);
-                    wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+                    wgpuRenderPassEncoderDraw(pass, 3, 1, 0, swizzle);
                 }
                 wgpuRenderPassEncoderEnd(pass);
                 wgpuRenderPassEncoderRelease(pass);
@@ -906,7 +913,15 @@ namespace spartan
                     descriptor.label                        = webgpu::label("material_texture_layers");
                     encoder                                 = wgpuDeviceCreateCommandEncoder(RHI_Context::device, &descriptor);
                 }
-                draw_layer(encoder, layer, source_view_of(source));
+                // Restore compact masks while copying to RGBA layers. Pass two bits per component via
+                // firstInstance so this also works without the optional texture view swizzle feature.
+                uint32_t swizzle = 0; // identity, compact masks always have at least two constant channels
+                array<uint32_t, 4> components;
+                if (source && source->GetMaskSwizzle(components))
+                {
+                    swizzle = components[0] | (components[1] << 2) | (components[2] << 4) | (components[3] << 6);
+                }
+                draw_layer(encoder, layer, source_view_of(source), swizzle);
                 sources[layer] = { source, srv, revision };
             }
 
@@ -1397,7 +1412,7 @@ namespace spartan
         staging::pool.clear();
     }
 
-    void RHI_Device::GetOrCreatePipeline(RHI_PipelineState& pso, RHI_Pipeline*& pipeline)
+    void RHI_Device::GetOrCreatePipeline(RHI_PipelineState& pso, RHI_Pipeline*& pipeline, std::shared_ptr<RHI_Pipeline>* pending)
     {
         SP_ASSERT(pso.GetHash() != 0);
         lock_guard<mutex> lock(pipelines::mutex_cache);
@@ -1412,6 +1427,8 @@ namespace spartan
         // the browser creates the wgpu pipeline asynchronously, a pipeline that can't record yet would silently skip its dispatches
         const webgpu::Pipeline* resource = it->second->IsReady() ? static_cast<const webgpu::Pipeline*>(it->second->GetRhiResource()) : nullptr;
         pipeline = resource && resource->status.load(memory_order_acquire) == webgpu::PipelineStatus::Ready ? it->second.get() : nullptr;
+        if (pending)
+            *pending = pipeline ? nullptr : it->second;
     }
 
     uint32_t RHI_Device::GetPipelineCount()

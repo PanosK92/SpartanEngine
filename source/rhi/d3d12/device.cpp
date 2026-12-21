@@ -2234,7 +2234,7 @@ namespace spartan
         staging::release_order = 0;
     }
 
-    void RHI_Device::GetOrCreatePipeline(RHI_PipelineState& pso, RHI_Pipeline*& pipeline)
+    void RHI_Device::GetOrCreatePipeline(RHI_PipelineState& pso, RHI_Pipeline*& pipeline, std::shared_ptr<RHI_Pipeline>* pending)
     {
         SP_ASSERT(pso.GetHash() != 0);
 
@@ -2248,6 +2248,8 @@ namespace spartan
         }
 
         pipeline = it->second->IsReady() && it->second->GetRhiResource() ? it->second.get() : nullptr;
+        if (pending)
+            *pending = pipeline ? nullptr : it->second;
     }
 
     uint32_t RHI_Device::GetPipelineCount()

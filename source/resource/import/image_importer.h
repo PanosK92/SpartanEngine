@@ -27,7 +27,7 @@ namespace spartan
     public:
         static void Initialize();
         static void Shutdown();
-        static void Load(const std::string& file_path, const uint32_t slice_index, RHI_Texture* texture);
+        static void Load(const std::string& file_path, const uint32_t slice_index, RHI_Texture* texture, bool cache_pixels = true);
         // Decode one display pixel in place. SDR white is 1, HDR uses 80 nits per unit.
         static void DecodeToLinearRec709(float rgb[3], ImageColorSpace color_space);
         // EXR output is linear Rec.709; HDR10 is converted to scRGB (1 = 80 nits).

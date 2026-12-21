@@ -1633,6 +1633,13 @@ namespace spartan
 
         const ShaderEntry table[] =
         {
+            // Start these first. World loading can need them before the first render pass.
+            { Renderer_Shader::texture_compress_bc1_c,                RHI_Shader_Type::Compute, "texture_compress_bc1.hlsl" },
+            { Renderer_Shader::texture_compress_bc3_c,                RHI_Shader_Type::Compute, "texture_compress_bc3.hlsl" },
+            { Renderer_Shader::texture_compress_bc4_c,                RHI_Shader_Type::Compute, "texture_compress_bc4.hlsl" },
+            { Renderer_Shader::texture_compress_bc5_c,                RHI_Shader_Type::Compute, "texture_compress_bc5.hlsl" },
+            { Renderer_Shader::texture_compress_bc7_c,                RHI_Shader_Type::Compute, "texture_compress_bc7.hlsl" },
+
             // debug
             { Renderer_Shader::line_v,                                RHI_Shader_Type::Vertex,  "line.hlsl",                                  RHI_Vertex_Type::PosCol       },
             { Renderer_Shader::line_p,                                RHI_Shader_Type::Pixel,   "line.hlsl"                                                                  },
@@ -1887,11 +1894,6 @@ namespace spartan
             { Renderer_Shader::grass_blade_v,                         RHI_Shader_Type::Vertex,  "grass_vertex.hlsl",                          RHI_Vertex_Type::PosUvNorTan, "GRASS_SPECIALIZED" },
             { Renderer_Shader::grass_gbuffer_p,                       RHI_Shader_Type::Pixel,   "g_buffer.hlsl",                              RHI_Vertex_Type::Max, "GRASS_SPECIALIZED" },
 
-            // gpu texture compression, synchronous so encode-on-load can wait
-            { Renderer_Shader::texture_compress_bc1_c,                RHI_Shader_Type::Compute, "texture_compress_bc1.hlsl",                  RHI_Vertex_Type::Max, nullptr,                         true },
-            { Renderer_Shader::texture_compress_bc3_c,                RHI_Shader_Type::Compute, "texture_compress_bc3.hlsl",                  RHI_Vertex_Type::Max, nullptr,                         true },
-            { Renderer_Shader::texture_compress_bc5_c,                RHI_Shader_Type::Compute, "texture_compress_bc5.hlsl",                  RHI_Vertex_Type::Max, nullptr,                         true },
-            { Renderer_Shader::texture_compress_bc7_c,                RHI_Shader_Type::Compute, "texture_compress_bc7.hlsl",                  RHI_Vertex_Type::Max, nullptr,                         true },
         };
 
         static_assert(size(table) + size(distant_shadow_shaders) == static_cast<size_t>(Renderer_Shader::max));

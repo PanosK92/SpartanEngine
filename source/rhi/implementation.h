@@ -83,6 +83,7 @@ inline constexpr DXGI_FORMAT d3d12_format[] =
     // Surface
     DXGI_FORMAT_B8G8R8A8_UNORM,
     DXGI_FORMAT_R32G32_UINT,
+    DXGI_FORMAT_BC4_UNORM,
     // Unknown
     DXGI_FORMAT_UNKNOWN
 };
@@ -217,6 +218,7 @@ inline constexpr MTL::PixelFormat metal_format[] =
     // Surface
     MTL::PixelFormatBGRA8Unorm,
     MTL::PixelFormatRG32Uint,
+    MTL::PixelFormatBC4_RUnorm,
     // Unknown
     MTL::PixelFormatInvalid
 };
@@ -346,6 +348,7 @@ inline constexpr WGPUTextureFormat webgpu_format[] =
     // Surface
     WGPUTextureFormat_BGRA8Unorm,
     WGPUTextureFormat_RG32Uint,
+    WGPUTextureFormat_BC4RUnorm,
     // Unknown
     WGPUTextureFormat_Undefined
 };
@@ -484,6 +487,7 @@ inline constexpr VkFormat vulkan_format[] =
     // Surface
     VK_FORMAT_B8G8R8A8_UNORM,
     VK_FORMAT_R32G32_UINT,
+    VK_FORMAT_BC4_UNORM_BLOCK,
     // Unknown
     VK_FORMAT_UNDEFINED
 };

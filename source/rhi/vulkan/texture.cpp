@@ -106,10 +106,13 @@ namespace spartan
                 create_info.subresourceRange.layerCount     = array_length;
             }
         
-            create_info.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
-            create_info.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
-            create_info.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
-            create_info.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
+            // Zero-initialized components select the identity mapping for ordinary textures.
+            array<uint32_t, 4> mask;
+            if (texture->GetMaskSwizzle(mask))
+            {
+                constexpr VkComponentSwizzle channels[] = { VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_ZERO, VK_COMPONENT_SWIZZLE_ONE };
+                create_info.components = { channels[mask[0]], channels[mask[1]], channels[mask[2]], channels[mask[3]] };
+            }
         
             SP_ASSERT_MSG(vkCreateImageView(RHI_Context::device, &create_info, nullptr, reinterpret_cast<VkImageView*>(&image_view)) == VK_SUCCESS, "Failed to create image view");
         }

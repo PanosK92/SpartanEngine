@@ -265,6 +265,40 @@ namespace spartan
             return bitmap;
         }
 
+        // JPEG has no alpha. Expand directly into the top-down mip, avoiding a
+        // temporary 32-bit bitmap, channel swap, vertical flip and alpha scan.
+        void copy_jpeg_rgba(FIBITMAP* bitmap, BYTE* dst)
+        {
+            const uint32_t width  = FreeImage_GetWidth(bitmap);
+            const uint32_t height = FreeImage_GetHeight(bitmap);
+            const bool grayscale  = FreeImage_GetBPP(bitmap) == 8;
+            for (uint32_t y = 0; y < height; y++)
+            {
+                const BYTE* src = FreeImage_GetScanLine(bitmap, height - 1 - y);
+                if (grayscale)
+                {
+                    for (uint32_t x = 0; x < width; x++)
+                    {
+                        dst[4 * x]     = src[x];
+                        dst[4 * x + 1] = src[x];
+                        dst[4 * x + 2] = src[x];
+                        dst[4 * x + 3] = 255;
+                    }
+                }
+                else
+                {
+                    for (uint32_t x = 0; x < width; x++)
+                    {
+                        dst[4 * x]     = src[3 * x + FI_RGBA_RED];
+                        dst[4 * x + 1] = src[3 * x + FI_RGBA_GREEN];
+                        dst[4 * x + 2] = src[3 * x + FI_RGBA_BLUE];
+                        dst[4 * x + 3] = 255;
+                    }
+                }
+                dst += width * 4;
+            }
+        }
+
         FIBITMAP* apply_bitmap_corrections(FIBITMAP* bitmap)
         {
             SP_ASSERT(bitmap != nullptr);
@@ -695,7 +729,7 @@ namespace spartan
         FreeImage_DeInitialise();
     }
 
-    void ImageImporter::Load(const string& file_path, const uint32_t slice_index, RHI_Texture* texture)
+    void ImageImporter::Load(const string& file_path, const uint32_t slice_index, RHI_Texture* texture, bool cache_pixels)
     {
         SP_ASSERT(texture != nullptr);
 
@@ -711,7 +745,7 @@ namespace spartan
         constexpr uint32_t image_flags = RHI_Texture_Greyscale | RHI_Texture_Srgb | RHI_Texture_Transparent;
         generated_cache::Hash image_key;
         filesystem::path image_cache_path;
-        if (slice_index == 0 && !World::GetResourceDirectory().empty())
+        if (cache_pixels && slice_index == 0 && !World::GetResourceDirectory().empty())
         {
             try
             {
@@ -794,6 +828,10 @@ namespace spartan
             {
                 format = RHI_Format::BC3_Unorm;
             }
+            else if (format_dxgi == tinyddsloader::DDSFile::DXGIFormat::BC4_UNorm)
+            {
+                format = RHI_Format::BC4_Unorm;
+            }
             else if (format_dxgi == tinyddsloader::DDSFile::DXGIFormat::BC5_UNorm)
             {
                 format = RHI_Format::BC5_Unorm;
@@ -832,39 +870,51 @@ namespace spartan
         
         // deduce certain properties
         // done before ApplyBitmapCorrections(), as after that, results for grayscale seem to be always false
-        texture_flags |= (FreeImage_GetColorType(bitmap) == FREE_IMAGE_COLOR_TYPE::FIC_MINISBLACK) ? RHI_Texture_Greyscale : 0;
+        const FREE_IMAGE_COLOR_TYPE color_type = FreeImage_GetColorType(bitmap);
+        texture_flags |= color_type == FIC_MINISBLACK ? RHI_Texture_Greyscale : 0;
         texture_flags |= get_is_srgb(bitmap) ? RHI_Texture_Srgb : 0;
         texture->SetFlags(texture_flags);
 
-        // perform some corrections
-        bitmap = apply_bitmap_corrections(bitmap);
-        if (!bitmap)
-        {
-            SP_LOG_ERROR("Failed to apply bitmap corrections");
-            return;
-        }
-
-        // scale if needed
         const bool user_define_dimensions = (texture->GetWidth() != 0 && texture->GetHeight() != 0);
         const bool dimension_mismatch     = (FreeImage_GetWidth(bitmap) != texture->GetWidth() && FreeImage_GetHeight(bitmap) != texture->GetHeight());
         const bool scale                  = user_define_dimensions && dimension_mismatch;
-        bitmap                            = scale ? rescale(bitmap, texture->GetWidth(), texture->GetHeight()) : bitmap;
+        const bool direct_jpeg            = format == FIF_JPEG && !scale && FreeImage_GetImageType(bitmap) == FIT_BITMAP &&
+            ((color_type == FIC_MINISBLACK && FreeImage_GetBPP(bitmap) == 8) || (color_type == FIC_RGB && FreeImage_GetBPP(bitmap) == 24));
+        if (!direct_jpeg)
+        {
+            bitmap = apply_bitmap_corrections(bitmap);
+            if (!bitmap)
+            {
+                SP_LOG_ERROR("Failed to apply bitmap corrections");
+                return;
+            }
+            if (scale)
+            {
+                bitmap = rescale(bitmap, texture->GetWidth(), texture->GetHeight());
+            }
+        }
 
         // set properties
         texture->SetBitsPerChannel(get_bits_per_channel(bitmap));
         texture->SetWidth(FreeImage_GetWidth(bitmap));
         texture->SetHeight(FreeImage_GetHeight(bitmap));
-        texture->SetChannelCount(get_channel_count(bitmap));
+        texture->SetChannelCount(direct_jpeg ? 4 : get_channel_count(bitmap));
         texture->SetFormat(get_rhi_format(texture->GetBitsPerChannel(), texture->GetChannelCount()));
-        texture->SetFlag(RHI_Texture_Transparent, has_transparent_pixels(bitmap));
+        texture->SetFlag(RHI_Texture_Transparent, !direct_jpeg && has_transparent_pixels(bitmap));
 
         // copy data over
         texture->AllocateMip();
         RHI_Texture_Mip* mip = texture->GetMip(0, 0);
-        BYTE* bytes          = FreeImage_GetBits(bitmap);
-        size_t bytes_size    = FreeImage_GetPitch(bitmap) * FreeImage_GetHeight(bitmap);
-        mip->bytes.resize(bytes_size);
-        memcpy(&mip->bytes[0], bytes, bytes_size);
+        if (direct_jpeg)
+        {
+            copy_jpeg_rgba(bitmap, reinterpret_cast<BYTE*>(mip->bytes.data()));
+        }
+        else
+        {
+            const size_t bytes_size = FreeImage_GetPitch(bitmap) * FreeImage_GetHeight(bitmap);
+            mip->bytes.resize(bytes_size);
+            memcpy(mip->bytes.data(), FreeImage_GetBits(bitmap), bytes_size);
+        }
 
         FreeImage_Unload(bitmap);
         if (!image_cache_path.empty() && texture->GetFormat() == RHI_Format::R8G8B8A8_Unorm &&

@@ -151,7 +151,7 @@ namespace spartan
         {
             if (m_format == RHI_Format::ASTC)
             {
-                SP_LOG_ERROR("ASTC is not supported on D3D12, use BC1/BC3/BC5/BC7");
+                SP_LOG_ERROR("ASTC is not supported on D3D12, use BC1/BC3/BC4/BC5/BC7");
             }
             else
             {
@@ -459,6 +459,16 @@ namespace spartan
             D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
             srv_desc.Format                  = is_depth_format ? srv_format : dxgi_format;
             srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            array<uint32_t, 4> mask;
+            if (GetMaskSwizzle(mask))
+            {
+                constexpr D3D12_SHADER_COMPONENT_MAPPING channels[] = {
+                    D3D12_SHADER_COMPONENT_MAPPING_FROM_MEMORY_COMPONENT_0, D3D12_SHADER_COMPONENT_MAPPING_FROM_MEMORY_COMPONENT_1,
+                    D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_0, D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1
+                };
+                srv_desc.Shader4ComponentMapping = D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(
+                    channels[mask[0]], channels[mask[1]], channels[mask[2]], channels[mask[3]]);
+            }
 
             if (m_type == RHI_Texture_Type::Type2D)
             {

@@ -959,18 +959,20 @@ namespace pass_imgui
     static const SHARED_UINT array_level = 2; // float
 }
 
-// texture_compress_bc1/3/5/7.hlsl
+// texture_compress_bc1/3/4/5/7.hlsl
 namespace pass_texture_compress
 {
     static const SHARED_UINT blocks_per_group = 64;
 
     static const SHARED_UINT block_count_x  = 0; // uint
     static const SHARED_UINT block_count    = 1; // uint
+    static const SHARED_UINT channel_0      = 2; // first source component for BC4/5
     static const SHARED_UINT input_offset   = 3; // uint
     static const SHARED_UINT output_offset  = 4; // uint
     static const SHARED_UINT mip_width      = 5; // uint
     static const SHARED_UINT mip_height     = 6; // uint
     static const SHARED_UINT groups_per_row = 7; // uint
+    static const SHARED_UINT channel_1      = 8; // second source component for BC5
 }
 
 namespace pass_preview_studio

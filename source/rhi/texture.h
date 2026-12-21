@@ -48,7 +48,16 @@ namespace spartan
         // submit the initial upload without a cpu wait, the graphics queue orders it before later frames
         RHI_Texture_AsyncUpload       = 1U << 14,
         // request BC5 normal-map compression for direct source-to-mips caching
-        RHI_Texture_CompressBc5       = 1U << 15
+        RHI_Texture_CompressBc5       = 1U << 15,
+        // Packed material data uses RGBA = occlusion, roughness, metalness, height.
+        // Keep these bits in channel order. BC4/5 store just the active channels.
+        RHI_Texture_Packed            = 1U << 16,
+        RHI_Texture_PackedOcclusion   = 1U << 17,
+        RHI_Texture_PackedRoughness   = 1U << 18,
+        RHI_Texture_PackedMetalness   = 1U << 19,
+        RHI_Texture_PackedHeight      = 1U << 20,
+        // The material has a source recipe and owns the packed mip cache entry.
+        RHI_Texture_PackedCache       = 1U << 21
     };
 
     struct RHI_Texture_Mip
@@ -86,6 +95,7 @@ namespace spartan
         bool LoadFromFile(const std::string& file_path) override;
         static bool LoadCachedMips(const std::filesystem::path& path, uint64_t key, std::array<uint32_t, 5>& meta,
             std::vector<RHI_Texture_Slice>& slices);
+        void SaveCachedMips(const std::filesystem::path& path, uint64_t key, uint32_t flags) const;
         bool CanSaveToFile() const;
 
         uint32_t GetWidth() const           { return m_width; }
@@ -103,11 +113,19 @@ namespace spartan
         void SetChannelCount(const uint32_t channel_count) { m_channel_count = channel_count; }
 
         RHI_Format GetFormat() const            { return m_format; }
-        void SetFormat(const RHI_Format format) { m_format = format; }
+        void SetFormat(const RHI_Format format)
+        {
+            m_format = format;
+            m_bits_per_channel = rhi_format_to_bits_per_channel(format);
+            m_channel_count = rhi_to_format_channel_count(format);
+        }
         static bool IsCompressedFormat(const RHI_Format format);
         bool IsCompressedFormat()               { return IsCompressedFormat(m_format); }
 
         void SetCompressionFormat(const RHI_Format format) { m_compression_format = format; }
+        // Return the sampled RGBA mapping for compact material masks. Indices
+        // 0 and 1 select the physical R and G channels, 2 and 3 mean zero and one.
+        bool GetMaskSwizzle(std::array<uint32_t, 4>& components) const;
 
         // misc
         void ClearData();

@@ -3015,13 +3015,13 @@ namespace spartan
 
     // pipelines
 
-    void RHI_Device::GetOrCreatePipeline(RHI_PipelineState& pso, RHI_Pipeline*& pipeline)
+    void RHI_Device::GetOrCreatePipeline(RHI_PipelineState& pso, RHI_Pipeline*& pipeline, std::shared_ptr<RHI_Pipeline>* pending)
     {
         RHI_DescriptorSetLayout* layout = nullptr;
-        GetOrCreatePipeline(pso, pipeline, layout);
+        GetOrCreatePipeline(pso, pipeline, layout, pending);
     }
 
-    void RHI_Device::GetOrCreatePipeline(RHI_PipelineState& pso, RHI_Pipeline*& pipeline, RHI_DescriptorSetLayout*& descriptor_set_layout)
+    void RHI_Device::GetOrCreatePipeline(RHI_PipelineState& pso, RHI_Pipeline*& pipeline, RHI_DescriptorSetLayout*& descriptor_set_layout, std::shared_ptr<RHI_Pipeline>* pending)
     {
         SP_ASSERT(pso.GetHash() != 0);
 
@@ -3039,6 +3039,8 @@ namespace spartan
         }
         descriptor_set_layout = it->second.layout.get();
         pipeline = it->second.pipeline->IsReady() && it->second.pipeline->GetRhiResource() ? it->second.pipeline.get() : nullptr;
+        if (pending)
+            *pending = pipeline ? nullptr : it->second.pipeline;
     }
 
     uint32_t RHI_Device::GetPipelineCount()

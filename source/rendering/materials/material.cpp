@@ -230,30 +230,145 @@ namespace spartan
             ResourceCache::EnsureTextureData(*texture);
         }
 
-        void pack_occlusion_roughness_metalness_height(
-            const vector<byte>& occlusion,
-            const vector<byte>& roughness,
-            const vector<byte>& metalness,
-            const vector<byte>& height,
-            const bool is_gltf,
-            vector<byte>& output
-        )
-        {
-            SP_ASSERT_MSG(
-                occlusion.size() == roughness.size() &&
-                roughness.size() == metalness.size() &&
-                metalness.size() == height.size(),
-                "The dimensions must be equal"
-            );
+        // These arrays follow the shader's RGBA order, including when only one or two channels are stored.
+        constexpr array<MaterialTextureType, 4> packed_types = {
+            MaterialTextureType::Occlusion, MaterialTextureType::Roughness, MaterialTextureType::Metalness, MaterialTextureType::Height
+        };
+        constexpr array<uint32_t, 4> packed_flags = {
+            RHI_Texture_PackedOcclusion, RHI_Texture_PackedRoughness, RHI_Texture_PackedMetalness, RHI_Texture_PackedHeight
+        };
+        constexpr uint32_t packed_flags_mask = RHI_Texture_Packed | RHI_Texture_PackedOcclusion | RHI_Texture_PackedRoughness |
+                                               RHI_Texture_PackedMetalness | RHI_Texture_PackedHeight;
 
-            // just like gltf: occlusion, roughness and metalness as r, g, b channels respectively
-            for (size_t i = 0; i < occlusion.size(); i += 4)
+        struct PackedLayout
+        {
+            uint32_t flags = RHI_Texture_Packed;
+            RHI_Format format = RHI_Format::BC3_Unorm;
+            bool gltf = false;
+            bool terrain = false;
+            array<byte, 4> defaults = {};
+        };
+
+        PackedLayout packed_layout(const Material& material, uint8_t slot, const array<bool, 4>& present)
+        {
+            PackedLayout layout;
+            layout.gltf    = material.GetProperty(MaterialProperty::Gltf) == 1.0f;
+            layout.terrain = material.GetProperty(MaterialProperty::IsTerrain) != 0.0f;
+            layout.defaults = {
+                byte{255},
+                static_cast<byte>(clamp(material.GetProperty(MaterialProperty::Roughness), 0.0f, 1.0f) * 255.0f),
+                static_cast<byte>(clamp(material.GetProperty(MaterialProperty::Metalness), 0.0f, 1.0f) * 255.0f),
+                byte{127}
+            };
+
+            uint32_t count = 0;
+            for (size_t i = 0; i < present.size(); ++i)
             {
-                output[i + 0] = occlusion[i];
-                output[i + 1] = roughness[i + (is_gltf ? 1 : 0)];
-                output[i + 2] = metalness[i + (is_gltf ? 2 : 0)];
-                output[i + 3] = height[i];
+                if (!present[i]) continue;
+                layout.flags |= packed_flags[i];
+                ++count;
             }
+
+            // Detail slots and terrain read default values directly. Only the main
+            // material slot gates every channel by its presence in the material.
+            if (slot == 0 && !layout.terrain)
+            {
+                if (count == 1) layout.format = RHI_Format::BC4_Unorm;
+                if (count == 2) layout.format = RHI_Format::BC5_Unorm;
+            }
+            return layout;
+        }
+
+        bool is_mask_image(const string& path)
+        {
+            return FileSystem::IsSupportedImageFile(path) && !path.ends_with(".dds") && !path.ends_with(".DDS");
+        }
+
+        string packed_name(uint64_t key)
+        {
+            return "material_packed_" + to_string(key);
+        }
+
+        shared_ptr<RHI_Texture> find_packed(uint64_t key)
+        {
+            auto packed = ResourceCache::GetByName<RHI_Texture>(packed_name(key));
+            if (packed && !packed->IsPersistent() && (packed->GetFlags() & RHI_Texture_Packed) &&
+                packed->GetResourceState() == ResourceState::PreparedForGpu && packed->IsCompressedFormat())
+                return packed;
+            return nullptr;
+        }
+
+        shared_ptr<RHI_Texture> mask_placeholder(const string& path)
+        {
+            if (auto texture = ResourceCache::GetByPath<RHI_Texture>(path)) return texture;
+            auto texture = make_shared<RHI_Texture>();
+            texture->SetResourceFilePath(path);
+            texture->SetFlags(RHI_Texture_Srv | RHI_Texture_DeferUpload | RHI_Texture_Stream);
+            return texture;
+        }
+
+        // A nonzero key on a miss tells PrepareForGpu to publish the final chain.
+        // Both XML and programmatic materials use the same recipe and validation.
+        shared_ptr<RHI_Texture> load_packed(const Material& material, uint8_t slot, const array<string, 4>& paths, uint64_t& pending_key)
+        {
+            pending_key = 0;
+            if (!RHI_Device::Caps().bc_compression || all_of(paths.begin(), paths.end(), [](const string& p) { return p.empty(); }))
+                return nullptr;
+
+            generated_cache::Hash key;
+            key.Add(uint32_t{3}); // packed layout and mip filtering
+            array<bool, 4> present = {};
+            for (size_t i = 0; i < paths.size(); ++i)
+            {
+                const string& path = paths[i];
+                if (path.empty()) continue;
+                if (!is_mask_image(path)) return nullptr;
+                error_code ec;
+                const uint64_t size = filesystem::file_size(path, ec);
+                if (ec || !size) return nullptr;
+                const auto time = filesystem::last_write_time(path, ec);
+                if (ec) return nullptr;
+
+                present[i] = true;
+                string norm = filesystem::path(path).lexically_normal().generic_string();
+                transform(norm.begin(), norm.end(), norm.begin(), [](unsigned char c) { return static_cast<char>(tolower(c)); });
+                key.Add(norm);
+                key.Add(size);
+                key.Add(static_cast<int64_t>(time.time_since_epoch().count()));
+            }
+            const PackedLayout layout = packed_layout(material, slot, present);
+            key.Add(layout.flags);
+            key.Add(layout.format);
+            key.Add(layout.gltf);
+            key.Add(layout.terrain);
+            if (layout.format == RHI_Format::BC3_Unorm)
+            {
+                // Only absent channels bake the material's scalar defaults.
+                if (!present[1]) key.Add(layout.defaults[1]);
+                if (!present[2]) key.Add(layout.defaults[2]);
+            }
+
+            if (auto existing = find_packed(key.value)) return existing;
+
+            const auto path = generated_cache::Path(World::GetResourceDirectory(), "packed_textures", key.value);
+            array<uint32_t, 5> meta;
+            vector<RHI_Texture_Slice> slices;
+            if (!RHI_Texture::LoadCachedMips(path, key.value, meta, slices) ||
+                meta[2] != static_cast<uint32_t>(layout.format) || meta[3] != layout.flags)
+            {
+                pending_key = key.value;
+                return nullptr;
+            }
+
+            const string name = packed_name(key.value);
+            auto packed = make_shared<RHI_Texture>(
+                RHI_Texture_Type::Type2D, meta[0], meta[1], 1, meta[4], layout.format,
+                RHI_Texture_Srv | RHI_Texture_DeferUpload | RHI_Texture_Stream | RHI_Texture_PackedCache | meta[3], name.c_str(), std::move(slices)
+            );
+            packed->SetPersistent(false);
+            packed->SetCompressionFormat(layout.format);
+            if (packed->GetResourceState() != ResourceState::PreparedForGpu) return packed;
+            return ResourceCache::Cache(packed);
         }
 
         // a scanned height map rarely uses more than a slice of its range, stretch it between its 0.5 and 99.5
@@ -482,46 +597,127 @@ namespace spartan
             }
         }
 
-        vector<byte> get_texture_data_or_default(RHI_Texture* texture, const size_t expected_size, const byte default_value)
+        void pack_masks(Material* material, uint8_t slot, uint64_t& pending_key)
         {
-            RHI_Texture_Mip* mip = texture ? texture->GetMip(0, 0) : nullptr;
-            if (mip && !mip->bytes.empty())
-                return mip->bytes;
+            auto* previous = material->GetTexture(MaterialTextureType::Packed, slot);
+            if (material->IsPackedFromDisk(slot) && previous && previous->IsCompressedFormat() && previous->HasData())
+                return;
 
-            return vector<byte>(expected_size, default_value);
+            // XML loading and GPU preparation run in separate phases. Another
+            // material may have finished this exact recipe between the two.
+            if (pending_key)
+            {
+                if (auto shared = find_packed(pending_key))
+                {
+                    material->SetTexture(MaterialTextureType::Packed, shared.get(), slot, false);
+                    pending_key = 0;
+                    return;
+                }
+            }
+
+            array<RHI_Texture*, 4> sources = {};
+            array<bool, 4> present = {};
+            array<shared_ptr<RHI_Texture>, 4> decoded;
+            uint32_t width = 1, height = 1;
+            bool recoverable = true;
+            for (size_t i = 0; i < sources.size(); ++i)
+            {
+                RHI_Texture*& source = sources[i];
+                source = material->GetTexture(packed_types[i], slot);
+                if (!source) continue;
+                present[i] = true;
+                hydrate_source(source);
+                const string& path = source->GetResourceFilePath();
+                const bool from_image = pending_key || (is_mask_image(path) && FileSystem::Exists(path));
+                recoverable &= from_image;
+
+                // A different material can already be sampling this path as color.
+                // Read its original channels without mutating the shared GPU texture.
+                if (source->IsCompressedFormat() && from_image)
+                {
+                    decoded[i] = make_shared<RHI_Texture>();
+                    decoded[i]->SetFlags(RHI_Texture_Srv | RHI_Texture_DeferUpload);
+                    if (decoded[i]->LoadFromFile(path)) source = decoded[i].get();
+                }
+                const auto* mip = source->GetMip(0, 0);
+                const size_t pixels = static_cast<size_t>(source->GetWidth()) * source->GetHeight();
+                const uint32_t channels = source->GetChannelCount();
+                if (!mip || !pixels || source->IsCompressedFormat() || channels < 1 || channels > 4 || mip->bytes.size() != pixels * channels)
+                {
+                    source = nullptr;
+                    pending_key = 0; // never cache a temporary default over a failed source
+                    recoverable = false;
+                    continue;
+                }
+                // Color resolution must not affect mask size, even on a cold load.
+                width  = max(width, source->GetWidth());
+                height = max(height, source->GetHeight());
+            }
+
+            const PackedLayout layout = packed_layout(*material, slot, present);
+            if (layout.flags == RHI_Texture_Packed)
+            {
+                material->SetTexture(MaterialTextureType::Packed, nullptr, slot, false);
+                return;
+            }
+
+            const string name = pending_key ? packed_name(pending_key) : material->GetObjectName() + "_packed_slot" + to_string(slot);
+            const uint32_t cache_flag = pending_key && !World::GetResourceDirectory().empty() ? RHI_Texture_PackedCache : 0u;
+            auto packed = make_shared<RHI_Texture>(
+                RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R8G8B8A8_Unorm,
+                RHI_Texture_Srv | RHI_Texture_Compress | cache_flag | layout.flags, name.c_str()
+            );
+            packed->SetPersistent(material->IsPersistent() && !recoverable);
+            packed->SetCompressionFormat(layout.format);
+            packed->AllocateMip();
+            auto& output = packed->GetMip(0, 0)->bytes;
+
+            // Read matching RGBA sources in place. At most one resized or
+            // stretched image is live, and absent masks need no scratch buffer.
+            vector<byte> scratch;
+            for (size_t i = 0; i < sources.size(); ++i)
+            {
+                auto* source = sources[i];
+                if (!source)
+                {
+                    for (size_t j = i; j < output.size(); j += 4)
+                        output[j] = layout.defaults[i];
+                    continue;
+                }
+                const auto* data = &source->GetMip(0, 0)->bytes;
+                if (source->GetWidth() != width || source->GetHeight() != height || source->GetChannelCount() != 4)
+                {
+                    resize_texture(*data, source->GetWidth(), source->GetHeight(), source->GetChannelCount(), scratch, width, height);
+                    data = &scratch;
+                }
+                if (i == 3 && layout.terrain)
+                {
+                    if (data != &scratch) scratch = *data;
+                    stretch_height_range(scratch);
+                    data = &scratch;
+                }
+
+                // glTF uses green for roughness and blue for metalness.
+                const size_t component = layout.gltf && (i == 1 || i == 2) ? i : 0;
+                for (size_t j = 0; j < output.size(); j += 4)
+                    output[j + i] = (*data)[j + component];
+            }
+
+            // A procedural fallback stays material-owned until World chooses its
+            // unique file. Claiming a path early could reuse a stale native map.
+            material->SetTexture(MaterialTextureType::Packed, packed.get(), slot, false);
         }
 
-
-        void pack_textures(Material* material, const uint8_t slot)
+        void pack_textures(Material* material, const uint8_t slot, uint64_t& pending_key)
         {
-            // GPU preparation also runs on a cold load. Bind the derived textures
-            // without saving the authored material, just as on a packed cache hit.
             RHI_Texture* texture_color      = material->GetTexture(MaterialTextureType::Color, slot);
             RHI_Texture* texture_normal     = material->GetTexture(MaterialTextureType::Normal, slot);
             RHI_Texture* texture_alpha_mask = material->GetTexture(MaterialTextureType::AlphaMask, slot);
-            RHI_Texture* texture_occlusion  = material->GetTexture(MaterialTextureType::Occlusion, slot);
-            RHI_Texture* texture_roughness  = material->GetTexture(MaterialTextureType::Roughness, slot);
-            RHI_Texture* texture_metalness  = material->GetTexture(MaterialTextureType::Metalness, slot);
-            RHI_Texture* texture_height     = material->GetTexture(MaterialTextureType::Height, slot);
-            RHI_Texture* texture_packed_now = material->GetTexture(MaterialTextureType::Packed, slot);
 
-            // a packed texture that came from disk already holds these channels, it stays until one of its
-            // sources is assigned or removed, a repack first pulls in any source registered by path only
-            const bool keep_packed =
-                material->IsPackedFromDisk(slot) &&
-                texture_packed_now && texture_packed_now->IsCompressedFormat() && texture_packed_now->HasData();
-            if (!keep_packed)
-            {
-                hydrate_source(texture_occlusion);
-                hydrate_source(texture_roughness);
-                hydrate_source(texture_metalness);
-                hydrate_source(texture_height);
-            }
-
-            // If color was loaded directly from the compressed source cache, reload an uncompressed copy
-            // when a subsequent edit attached an alpha mask or enabled NormalFromAlbedo.
-            if (texture_color && texture_color->IsCompressedFormat() &&
-                (texture_alpha_mask || material->GetProperty(MaterialProperty::NormalFromAlbedo) == 1.0f) &&
+            // Alpha belongs to this material. Never merge it into a shared
+            // color texture or publish that result in the source-only cache.
+            if (texture_color && (texture_alpha_mask ||
+                (texture_color->IsCompressedFormat() && material->GetProperty(MaterialProperty::NormalFromAlbedo) == 1.0f)) &&
                 !texture_color->GetResourceFilePath().empty() &&
                 FileSystem::IsSupportedImageFile(texture_color->GetResourceFilePath()))
             {
@@ -586,43 +782,6 @@ namespace spartan
                 texture_normal = texture_normal_new.get();
             }
 
-            // helper to check if texture is valid for packing
-            auto is_valid_for_packing = [](RHI_Texture* tex) -> bool
-            {
-                return tex && !tex->IsCompressedFormat() && tex->GetWidth() > 0 && tex->GetHeight() > 0;
-            };
-
-            // find max resolution among relevant textures
-            uint32_t max_width = 1, max_height = 1;
-            auto check_texture_res = [&](RHI_Texture* tex)
-            {
-                if (is_valid_for_packing(tex))
-                {
-                    max_width  = max(max_width, tex->GetWidth());
-                    max_height = max(max_height, tex->GetHeight());
-                }
-            };
-            check_texture_res(texture_color);
-            check_texture_res(texture_occlusion);
-            check_texture_res(texture_roughness);
-            check_texture_res(texture_metalness);
-            check_texture_res(texture_height);
-
-            // find max mip count among relevant textures
-            uint32_t max_mip_count = 1;
-            auto check_mip = [&](RHI_Texture* tex)
-            {
-                if (is_valid_for_packing(tex))
-                {
-                    max_mip_count = max(max_mip_count, tex->GetMipCount());
-                }
-            };
-            check_mip(texture_color);
-            check_mip(texture_occlusion);
-            check_mip(texture_roughness);
-            check_mip(texture_metalness);
-            check_mip(texture_height);
-
             // pack textures
             {
                 // step 1: pack alpha mask into color alpha (resize if needed)
@@ -655,8 +814,7 @@ namespace spartan
                                 texture_processing::merge_alpha_mask_into_color_alpha(texture_color->GetMip(0, 0)->bytes, texture_alpha_mask->GetMip(0, 0)->bytes);
                             }
 
-                            // the merged alpha now carries the mask, so flag the color texture as transparent
-                            // this drives BC3 compression below, otherwise BC1 would silently drop the alpha
+                            // Keep the merged alpha during compression.
                             texture_color->SetFlag(RHI_Texture_Transparent, true);
                         }
                         else if (!texture_color->IsSemiTransparent())
@@ -670,126 +828,14 @@ namespace spartan
                     }
                 }
 
-                // step 2: pack occlusion, roughness, metalness, and height into a single texture
-                if (!keep_packed)
-                {
-                    // helper to check if texture data is available for packing
-                    auto has_packable_data = [](RHI_Texture* tex) -> bool
-                    {
-                        if (!tex || tex->IsCompressedFormat())
-                            return false;
-                        RHI_Texture_Mip* mip = tex->GetMip(0, 0);
-                        return mip && !mip->bytes.empty();
-                    };
-
-                    // generate unique name including slot to handle multi-slot materials (e.g. terrain)
-                    string tex_name = material->GetObjectName() + "_packed_slot" + to_string(slot);
-
-                    // for repacking, remove the old packed texture from cache so we create a fresh one
-                    shared_ptr<RHI_Texture> texture_packed = ResourceCache::GetByName<RHI_Texture>(tex_name);
-                    if (texture_packed)
-                    {
-                        ResourceCache::Remove(texture_packed);
-                        texture_packed = nullptr;
-                    }
-
-                    // shaders only read the packed channels behind the has texture flags, a material without any
-                    // of the four sources never samples it, most materials are colour only so this skips a
-                    // texture creation and a gpu compression round trip for each of them
-                    if (!texture_occlusion && !texture_roughness && !texture_metalness && !texture_height)
-                    {
-                        material->SetTexture(MaterialTextureType::Packed, nullptr, slot, false);
-                    }
-                    else
-                    {
-                        // create packed texture
-                        string packed_name = tex_name + ".tex_packed";
-                        texture_packed = make_shared<RHI_Texture>
-                        (
-                            RHI_Texture_Type::Type2D,
-                            max_width,
-                            max_height,
-                            1, // assuming depth=1
-                            1, // mip_count=1 for now
-                            RHI_Format::R8G8B8A8_Unorm,
-                            RHI_Texture_Srv | RHI_Texture_Compress,
-                            tex_name.c_str()
-                        );
-                        texture_packed->SetResourceName(packed_name);
-                        texture_packed->SetPersistent(
-                            material->IsPersistent()
-                        );
-                        texture_packed->SetCompressionFormat(RHI_Format::BC3_Unorm);
-
-                        // set resource file path so the texture can be cached and properly referenced by materials
-                        // the path matches what World::SaveToFile uses when saving textures
-                        string packed_path = "textures/" + packed_name + ".texture";
-                        texture_packed->SetResourceFilePath(packed_path);
-
-                        texture_packed->AllocateMip();
-
-                        const size_t packed_size = max_width * max_height * 4;
-
-                        // get texture data or use material property-based defaults
-                        // when textures are compressed or have empty bytes, fall back to material properties
-                        byte roughness_default = static_cast<byte>(material->GetProperty(MaterialProperty::Roughness) * 255.0f);
-                        byte metalness_default = static_cast<byte>(material->GetProperty(MaterialProperty::Metalness) * 255.0f);
-
-                        vector<byte> occlusion_data = texture_processing::get_texture_data_or_default(
-                            has_packable_data(texture_occlusion) ? texture_occlusion : nullptr, packed_size, static_cast<byte>(255));
-                        vector<byte> roughness_data = texture_processing::get_texture_data_or_default(
-                            has_packable_data(texture_roughness) ? texture_roughness : nullptr, packed_size, roughness_default);
-                        vector<byte> metalness_data = texture_processing::get_texture_data_or_default(
-                            has_packable_data(texture_metalness) ? texture_metalness : nullptr, packed_size, metalness_default);
-                        vector<byte> height_data = texture_processing::get_texture_data_or_default(
-                            has_packable_data(texture_height) ? texture_height : nullptr, packed_size, static_cast<byte>(127));
-
-                        // resize if necessary (only when texture data is available)
-                        if (has_packable_data(texture_occlusion) && (texture_occlusion->GetWidth() != max_width || texture_occlusion->GetHeight() != max_height))
-                        {
-                            texture_processing::resize_texture(texture_occlusion->GetMip(0, 0)->bytes, texture_occlusion->GetWidth(), texture_occlusion->GetHeight(), texture_occlusion->GetChannelCount(), occlusion_data, max_width, max_height);
-                        }
-                        if (has_packable_data(texture_roughness) && (texture_roughness->GetWidth() != max_width || texture_roughness->GetHeight() != max_height))
-                        {
-                            texture_processing::resize_texture(texture_roughness->GetMip(0, 0)->bytes, texture_roughness->GetWidth(), texture_roughness->GetHeight(), texture_roughness->GetChannelCount(), roughness_data, max_width, max_height);
-                        }
-                        if (has_packable_data(texture_metalness) && (texture_metalness->GetWidth() != max_width || texture_metalness->GetHeight() != max_height))
-                        {
-                            texture_processing::resize_texture(texture_metalness->GetMip(0, 0)->bytes, texture_metalness->GetWidth(), texture_metalness->GetHeight(), texture_metalness->GetChannelCount(), metalness_data, max_width, max_height);
-                        }
-                        if (has_packable_data(texture_height) && (texture_height->GetWidth() != max_width || texture_height->GetHeight() != max_height))
-                        {
-                            texture_processing::resize_texture(texture_height->GetMip(0, 0)->bytes, texture_height->GetWidth(), texture_height->GetHeight(), texture_height->GetChannelCount(), height_data, max_width, max_height);
-                        }
-
-                        // a terrain layer states its relief in metres, that only holds if its map spans the whole range
-                        if (material->GetProperty(MaterialProperty::IsTerrain) == 1.0f && has_packable_data(texture_height))
-                        {
-                            texture_processing::stretch_height_range(height_data);
-                        }
-
-                        texture_processing::pack_occlusion_roughness_metalness_height(
-                            move(occlusion_data),
-                            move(roughness_data),
-                            move(metalness_data),
-                            move(height_data),
-                            material->GetProperty(MaterialProperty::Gltf) == 1.0f,
-                            texture_packed->GetMip(0, 0)->bytes
-                        );
-
-                        // Material::PrepareForGpu uploads after releasing m_mutex
-                        texture_packed = ResourceCache::Cache<RHI_Texture>(texture_packed);
-                        material->SetTexture(MaterialTextureType::Packed, texture_packed.get(), slot, false);
-                    }
-                }
+                pack_masks(material, slot, pending_key);
             }
 
             // mark non-packed material textures for compression with appropriate formats;
             // this runs after packing so the raw data has already been read for channel packing
             if (texture_color && !texture_color->IsCompressedFormat())
             {
-                // the importer flagged transparent pixels and the texture's own gpu prep checks them again, scanning the pixels here
-                // would race with another material that shares this texture and is already compressing it on another thread
+                // The importer has already checked the source's alpha.
                 texture_color->SetFlag(RHI_Texture_Compress);
                 texture_color->SetCompressionFormat(texture_color->IsSemiTransparent() ? RHI_Format::BC3_Unorm : RHI_Format::BC7_Unorm);
             }
@@ -1116,6 +1162,7 @@ namespace spartan
         clone->m_textures      = m_textures;
         clone->m_texture_owners = m_texture_owners;
         clone->m_properties    = m_properties;
+        clone->m_packed_from_disk = m_packed_from_disk;
         clone->m_flags         = m_flags;
         clone->m_needs_repack  = false;
         clone->m_resource_state.store(
@@ -1184,138 +1231,45 @@ namespace spartan
         bump_revision();
 
         pugi::xml_node textures_node = node_material.child("textures");
-        auto texture_path_of = [&textures_node](const MaterialTextureType type, const uint32_t slot)
+        auto texture_node = [&textures_node](const MaterialTextureType type, const uint32_t slot)
         {
             const string node_name = "texture_" + to_string(static_cast<uint32_t>(type) * slots_per_texture + slot);
-            return string(textures_node.child(node_name.c_str()).attribute("texture_path").as_string());
+            return textures_node.child(node_name.c_str());
+        };
+        auto texture_path_of = [&texture_node](const MaterialTextureType type, const uint32_t slot)
+        {
+            return string(texture_node(type, slot).attribute("texture_path").as_string());
         };
 
-        // a packed texture saved with the world already holds the occlusion, roughness, metalness and height
-        // channels, when it is newer than every source those sources are registered by path only and pack_textures
-        // keeps the packed one, this skips the image decoding and the gpu compression that used to run on every load
+        // Prefer the editable sources when every mask can be regenerated. Keep
+        // native maps for legacy materials without a complete set of originals.
         array<bool, slots_per_texture> packed_reused = {};
-        for (uint32_t slot = 0; slot < slots_per_texture; ++slot)
-        {
-            const string packed_path = find_saved_packed_texture(file_path, texture_path_of(MaterialTextureType::Packed, slot), slot);
-            if (packed_path.empty())
-            {
-                continue;
-            }
-
-            error_code ec;
-            const filesystem::file_time_type packed_time = filesystem::last_write_time(packed_path, ec);
-            if (ec)
-            {
-                continue;
-            }
-
-            // a source edited after the packed texture was written has to be packed again, only image
-            // files count, a compressed source never contributes to packing so its time is irrelevant
-            bool fresh = true;
-            for (const MaterialTextureType type : { MaterialTextureType::Occlusion, MaterialTextureType::Roughness, MaterialTextureType::Metalness, MaterialTextureType::Height })
-            {
-                const string source_path = texture_path_of(type, slot);
-                if (source_path.empty() || !FileSystem::IsSupportedImageFile(source_path))
-                {
-                    continue;
-                }
-
-                const filesystem::file_time_type source_time = filesystem::last_write_time(source_path, ec);
-                if (ec || source_time > packed_time)
-                {
-                    fresh = false;
-                    break;
-                }
-            }
-
-            if (!fresh)
-            {
-                continue;
-            }
-
-            if (shared_ptr<RHI_Texture> texture_packed = ResourceCache::Load<RHI_Texture>(packed_path, RHI_Texture_Stream))
-            {
-                if (texture_packed->IsCompressedFormat() && texture_packed->HasData())
-                {
-                    SetTexture(MaterialTextureType::Packed, texture_packed.get(), slot, false);
-                    packed_reused[slot] = true;
-                }
-            }
-        }
-
-        // fallback to generated_cache packed_textures when a material has foreign O/R/M/H images without a saved .tex_packed.texture
         array<uint64_t, slots_per_texture> pending_packed_keys = {};
-        if (!World::GetResourceDirectory().empty() && RHI_Device::Caps().bc_compression)
+        array<string, slots_per_texture> native_paths;
+        for (uint8_t slot = 0; slot < slots_per_texture; ++slot)
         {
-            for (uint32_t slot = 0; slot < slots_per_texture; ++slot)
+            array<string, 4> paths;
+            bool has_named_source = false;
+            for (size_t i = 0; i < paths.size(); ++i)
             {
-                if (packed_reused[slot]) continue;
-                const array<MaterialTextureType, 4> packed_types = {
-                    MaterialTextureType::Occlusion,
-                    MaterialTextureType::Roughness,
-                    MaterialTextureType::Metalness,
-                    MaterialTextureType::Height
-                };
-                bool any_image = false;
-                bool can_cache = true;
-                generated_cache::Hash key;
-                key.Add(uint32_t{1});
-                for (const MaterialTextureType type : packed_types)
-                {
-                    const string source_path = texture_path_of(type, slot);
-                    const bool has = !source_path.empty();
-                    key.Add(uint8_t(has ? 1 : 0));
-                    if (!has) continue;
-                    if (!FileSystem::IsSupportedImageFile(source_path))
-                    {
-                        can_cache = false;
-                        break;
-                    }
-                    any_image = true;
-                    error_code ec_sz, ec_tm;
-                    const uint64_t sz = filesystem::file_size(source_path, ec_sz);
-                    const auto tm     = filesystem::last_write_time(source_path, ec_tm);
-                    if (ec_sz || ec_tm || sz == 0)
-                    {
-                        can_cache = false;
-                        break;
-                    }
-                    string norm = filesystem::path(source_path).lexically_normal().generic_string();
-                    transform(norm.begin(), norm.end(), norm.begin(), [](unsigned char c) { return static_cast<char>(tolower(c)); });
-                    key.Add(norm);
-                    key.Add(sz);
-                    key.Add(static_cast<int64_t>(tm.time_since_epoch().count()));
-                }
-                if (!any_image || !can_cache) continue;
+                paths[i] = texture_path_of(texture_processing::packed_types[i], slot);
+                if (paths[i].empty() && *texture_node(texture_processing::packed_types[i], slot).attribute("texture_name").as_string())
+                    has_named_source = true;
+            }
 
-                const auto cache_path = generated_cache::Path(World::GetResourceDirectory(), "packed_textures", key.value);
-                array<uint32_t, 5> meta;
-                vector<RHI_Texture_Slice> slices;
-                if (RHI_Texture::LoadCachedMips(cache_path, key.value, meta, slices))
-                {
-                    const uint32_t w         = meta[0];
-                    const uint32_t h         = meta[1];
-                    const RHI_Format fmt     = static_cast<RHI_Format>(meta[2]);
-                    const uint32_t mip_count = meta[4];
-                    const string tex_name    = GetObjectName() + "_packed_slot" + to_string(slot);
-                    const string packed_name = tex_name + ".tex_packed";
-                    shared_ptr<RHI_Texture> texture_packed = make_shared<RHI_Texture>(
-                        RHI_Texture_Type::Type2D,
-                        w, h, 1, mip_count, fmt,
-                        RHI_Texture_Srv | RHI_Texture_DeferUpload | RHI_Texture_Stream,
-                        tex_name.c_str(),
-                        std::move(slices)
-                    );
-                    texture_packed->SetResourceName(packed_name);
-                    texture_packed->SetPersistent(IsPersistent());
-                    texture_packed->SetCompressionFormat(fmt);
-                    texture_packed->SetResourceFilePath("textures/" + packed_name + ".texture");
-                    texture_packed = ResourceCache::Cache<RHI_Texture>(texture_packed);
-                    SetTexture(MaterialTextureType::Packed, texture_packed.get(), slot, false);
-                    packed_reused[slot] = true;
-                    continue;
-                }
-                pending_packed_keys[slot] = key.value;
+            shared_ptr<RHI_Texture> packed;
+            if (!has_named_source)
+                packed = texture_processing::load_packed(*this, slot, paths, pending_packed_keys[slot]);
+            if (!packed)
+            {
+                native_paths[slot] = find_saved_packed_texture(file_path, texture_path_of(MaterialTextureType::Packed, slot), slot);
+                if (!pending_packed_keys[slot] && !native_paths[slot].empty())
+                    packed = ResourceCache::Load<RHI_Texture>(native_paths[slot], RHI_Texture_Stream);
+            }
+            if (packed && packed->IsCompressedFormat() && packed->HasData())
+            {
+                SetTexture(MaterialTextureType::Packed, packed.get(), slot, false);
+                packed_reused[slot] = true;
             }
         }
 
@@ -1340,9 +1294,7 @@ namespace spartan
 
             for (uint32_t slot = 0; slot < slots_per_texture; ++slot)
             {
-                uint32_t index   = type * slots_per_texture + slot;
-                string node_name = "texture_" + to_string(index);
-                pugi::xml_node node_texture = textures_node.child(node_name.c_str());
+                pugi::xml_node node_texture = texture_node(static_cast<MaterialTextureType>(type), slot);
                 if (!node_texture)
                 {
                     continue;
@@ -1353,9 +1305,7 @@ namespace spartan
 
                 // by path first since paths are unique, names like normal collide and procedural textures have no file behind them
                 shared_ptr<RHI_Texture> texture;
-                // defer the upload like SetTexture(path) does, an eager load compresses the colour map to bc1
-                // before pack_textures can merge the alpha mask into it, which silently drops alpha testing
-                if (!tex_path.empty() && FileSystem::Exists(tex_path))
+                if (!tex_path.empty())
                 {
                     const bool source_of_packed =
                         packed_reused[slot] &&
@@ -1363,16 +1313,13 @@ namespace spartan
                         IsPackableTextureType(static_cast<MaterialTextureType>(type)) &&
                         type != static_cast<uint32_t>(MaterialTextureType::AlphaMask);
 
-                    // the packed texture already carries this channel, the source only needs to be known by
-                    // path so a later repack can decode it, another material may have loaded it for real already
-                    if (source_of_packed && !ResourceCache::GetByPath<RHI_Texture>(tex_path))
+                    // Source bindings also tell the renderer which packed channels
+                    // to use when a legacy file has outlived its source images.
+                    if (source_of_packed)
                     {
-                        shared_ptr<RHI_Texture> placeholder = make_shared<RHI_Texture>();
-                        placeholder->SetResourceFilePath(tex_path);
-                        placeholder->SetFlag(RHI_Texture_Srv | RHI_Texture_DeferUpload | RHI_Texture_Stream);
-                        texture = placeholder;
+                        texture = texture_processing::mask_placeholder(tex_path);
                     }
-                    else
+                    else if (FileSystem::Exists(tex_path))
                     {
                         uint32_t load_flags = RHI_Texture_Srv | RHI_Texture_DeferUpload | RHI_Texture_Stream;
                         const auto tex_type = static_cast<MaterialTextureType>(type);
@@ -1398,6 +1345,52 @@ namespace spartan
                 {
                     SetTexture(static_cast<MaterialTextureType>(type), texture.get(), slot, false);
                 }
+            }
+        }
+
+        // A file can exist yet fail to decode. Never replace a usable saved
+        // texture or publish an incomplete result under the source recipe.
+        for (uint8_t slot = 0; slot < slots_per_texture; ++slot)
+        {
+            if (!pending_packed_keys[slot]) continue;
+            for (const auto type : texture_processing::packed_types)
+            {
+                const string path = texture_path_of(type, slot);
+                if (path.empty() || GetTexture(type, slot)) continue;
+                pending_packed_keys[slot] = 0;
+                if (!native_paths[slot].empty())
+                {
+                    auto packed = ResourceCache::Load<RHI_Texture>(native_paths[slot], RHI_Texture_Stream);
+                    if (packed && packed->IsCompressedFormat() && packed->HasData())
+                    {
+                        for (const auto channel : texture_processing::packed_types)
+                        {
+                            const string source = texture_path_of(channel, slot);
+                            if (source.empty() || GetTexture(channel, slot)) continue;
+                            auto placeholder = texture_processing::mask_placeholder(source);
+                            SetTexture(channel, placeholder.get(), slot, false);
+                        }
+                        SetTexture(MaterialTextureType::Packed, packed.get(), slot, false);
+                        packed_reused[slot] = true;
+                    }
+                }
+                break;
+            }
+        }
+
+        // Procedural masks may have no original image to bind on reload. The
+        // native header records which channels the renderer should sample.
+        for (uint8_t slot = 0; slot < slots_per_texture; ++slot)
+        {
+            auto* packed = GetTexture(MaterialTextureType::Packed, slot);
+            if (!packed_reused[slot] || !packed || !packed->IsPersistent() || !(packed->GetFlags() & RHI_Texture_Packed)) continue;
+            for (size_t i = 0; i < texture_processing::packed_types.size(); ++i)
+            {
+                const auto type = texture_processing::packed_types[i];
+                if (!(packed->GetFlags() & texture_processing::packed_flags[i]) || GetTexture(type, slot)) continue;
+                auto placeholder = make_shared<RHI_Texture>();
+                placeholder->SetObjectName(texture_node(type, slot).attribute("texture_name").as_string());
+                SetTexture(type, placeholder.get(), slot, false);
             }
         }
 
@@ -1478,7 +1471,8 @@ namespace spartan
                 RHI_Texture* texture = m_textures[index];
                 // Entering play can autosave a material without saving its generated
                 // textures. Only a world save can publish a pending packed file.
-                if (is_packed && texture && !(World::IsSaving() && texture->CanSaveToFile()) && !FileSystem::Exists(texture->GetResourceFilePath()))
+                if (is_packed && texture && (!texture->IsPersistent() ||
+                    (!(World::IsSaving() && texture->CanSaveToFile()) && !FileSystem::Exists(texture->GetResourceFilePath()))))
                 {
                     texture = nullptr;
                 }
@@ -1553,11 +1547,12 @@ namespace spartan
                 // a packed texture loaded from disk is only valid for the sources it was built from
                 if (texture_type != MaterialTextureType::Color && texture_type != MaterialTextureType::AlphaMask)
                 {
-                    m_packed_from_disk[slot] = false;
+                    m_packed_from_disk[slot]  = false;
+                    m_packed_cache_keys[slot] = 0;
                 }
 
                 // if already prepared for gpu, schedule async repack outside the lock
-                if (m_resource_state == ResourceState::PreparedForGpu)
+                if (m_resource_state == ResourceState::PreparedForGpu && !m_setting_packed_sources)
                 {
                     should_prepare = true;
                 }
@@ -1632,105 +1627,45 @@ namespace spartan
     )
     {
         SP_ASSERT(slot < slots_per_texture);
-        const array<pair<MaterialTextureType, const string*>, 4> entries = {{
-            { MaterialTextureType::Occlusion, &occlusion_path },
-            { MaterialTextureType::Roughness, &roughness_path },
-            { MaterialTextureType::Metalness, &metalness_path },
-            { MaterialTextureType::Height,    &height_path }
-        }};
-
-        bool any_present = false;
-        for (const auto& [type, path] : entries)
+        const array<string, 4> paths = { occlusion_path, roughness_path, metalness_path, height_path };
+        uint64_t pending_key = 0;
+        auto packed = texture_processing::load_packed(*this, slot, paths, pending_key);
+        array<shared_ptr<RHI_Texture>, 4> sources;
+        for (size_t i = 0; i < paths.size(); ++i)
         {
-            if (path && !path->empty()) any_present = true;
-        }
-        if (!any_present) return;
-
-        bool can_cache = !World::GetResourceDirectory().empty() && RHI_Device::Caps().bc_compression;
-        generated_cache::Hash key;
-        if (can_cache)
-        {
-            key.Add(uint32_t{1});
-            for (const auto& [type, path] : entries)
+            if (paths[i].empty()) continue;
+            constexpr uint32_t flags = RHI_Texture_Srv | RHI_Texture_DeferUpload | RHI_Texture_Stream;
+            if (packed)
             {
-                const bool has = path && !path->empty();
-                key.Add(uint8_t(has ? 1 : 0));
-                if (!has) continue;
-                error_code ec_sz, ec_tm;
-                const uint64_t sz = filesystem::file_size(*path, ec_sz);
-                const auto tm     = filesystem::last_write_time(*path, ec_tm);
-                if (ec_sz || ec_tm || sz == 0)
-                {
-                    can_cache = false;
-                    break;
-                }
-                string norm = filesystem::path(*path).lexically_normal().generic_string();
-                transform(norm.begin(), norm.end(), norm.begin(), [](unsigned char c) { return static_cast<char>(tolower(c)); });
-                key.Add(norm);
-                key.Add(sz);
-                key.Add(static_cast<int64_t>(tm.time_since_epoch().count()));
+                sources[i] = texture_processing::mask_placeholder(paths[i]);
+            }
+            else
+            {
+                sources[i] = ResourceCache::Load<RHI_Texture>(paths[i], flags);
+                if (!sources[i]) pending_key = 0;
             }
         }
 
-        if (can_cache)
+        // Bind the complete set before a prepared material can repack. In
+        // particular a removed mask must not survive in the old channel layout.
+        ScopedEdit edit(*this);
+        bool prepare = false;
         {
-            const auto cache_path = generated_cache::Path(World::GetResourceDirectory(), "packed_textures", key.value);
-            array<uint32_t, 5> meta;
-            vector<RHI_Texture_Slice> slices;
-            if (RHI_Texture::LoadCachedMips(cache_path, key.value, meta, slices))
+            lock_guard<recursive_mutex> lock(m_mutex);
+            m_setting_packed_sources = true;
+            for (size_t i = 0; i < paths.size(); ++i)
             {
-                const uint32_t w         = meta[0];
-                const uint32_t h         = meta[1];
-                const RHI_Format fmt     = static_cast<RHI_Format>(meta[2]);
-                const uint32_t mip_count = meta[4];
-                const string tex_name    = GetObjectName() + "_packed_slot" + to_string(slot);
-                const string packed_name = tex_name + ".tex_packed";
-                shared_ptr<RHI_Texture> texture_packed = make_shared<RHI_Texture>(
-                    RHI_Texture_Type::Type2D,
-                    w, h, 1, mip_count, fmt,
-                    RHI_Texture_Srv | RHI_Texture_DeferUpload | RHI_Texture_Stream,
-                    tex_name.c_str(),
-                    std::move(slices)
-                );
-                texture_packed->SetResourceName(packed_name);
-                texture_packed->SetPersistent(IsPersistent());
-                texture_packed->SetCompressionFormat(fmt);
-                texture_packed->SetResourceFilePath("textures/" + packed_name + ".texture");
-                texture_packed = ResourceCache::Cache<RHI_Texture>(texture_packed);
-
-                for (const auto& [type, path] : entries)
-                {
-                    if (!path || path->empty()) continue;
-                    shared_ptr<RHI_Texture> placeholder = ResourceCache::GetByPath<RHI_Texture>(*path);
-                    if (!placeholder)
-                    {
-                        placeholder = make_shared<RHI_Texture>();
-                        placeholder->SetResourceFilePath(*path);
-                        placeholder->SetFlag(RHI_Texture_Srv | RHI_Texture_DeferUpload | RHI_Texture_Stream);
-                    }
-                    SetTexture(type, placeholder.get(), slot, true);
-                }
-                SetTexture(MaterialTextureType::Packed, texture_packed.get(), slot, false);
-                {
-                    lock_guard<recursive_mutex> lock(m_mutex);
-                    m_packed_from_disk[slot]  = true;
-                    m_packed_cache_keys[slot] = 0;
-                }
-                return;
+                if (!sources[i] && GetTexture(texture_processing::packed_types[i], slot)) m_save_deferred = true;
+                SetTexture(texture_processing::packed_types[i], sources[i].get(), slot, sources[i] != nullptr);
             }
-            {
-                lock_guard<recursive_mutex> lock(m_mutex);
-                m_packed_cache_keys[slot] = key.value;
-            }
+            m_setting_packed_sources = false;
+            SetTexture(MaterialTextureType::Packed, packed.get(), slot, false);
+            m_packed_from_disk[slot]  = packed != nullptr;
+            m_packed_cache_keys[slot] = pending_key;
+            m_needs_repack = true;
+            prepare = m_resource_state == ResourceState::PreparedForGpu;
         }
-
-        for (const auto& [type, path] : entries)
-        {
-            if (path && !path->empty())
-            {
-                SetTexture(type, *path, slot);
-            }
-        }
+        if (prepare) PrepareForGpu();
     }
 
     bool Material::HasTextureOfType(const string& path) const
@@ -1842,6 +1777,7 @@ namespace spartan
         shared_ptr<IResource> self_keep_alive = weak_from_this().lock();
 
         TextureBindings textures;
+        array<uint64_t, slots_per_texture> packed_keys = {};
         {
             lock_guard<recursive_mutex> lock(m_mutex);
 
@@ -1862,11 +1798,13 @@ namespace spartan
             // pack textures (this happens synchronously to ensure data is ready)
             for (uint8_t slot = 0; slot < GetUsedSlotCount(); slot++)
             {
-                texture_processing::pack_textures(this, slot);
+                texture_processing::pack_textures(this, slot, m_packed_cache_keys[slot]);
             }
 
             m_needs_repack = false;
             textures       = m_texture_owners;
+            packed_keys    = m_packed_cache_keys;
+            m_packed_cache_keys.fill(0);
         }
 
         // gpu prep outside the material lock, ImmediateExecution and compress can take a while
@@ -1904,36 +1842,25 @@ namespace spartan
                 }
 
                 if (type == static_cast<uint32_t>(MaterialTextureType::Packed) &&
-                    m_packed_cache_keys[slot] != 0 && texture->IsCompressedFormat() &&
-                    texture->HasData() && !World::GetResourceDirectory().empty())
+                    packed_keys[slot] && texture->IsCompressedFormat() && texture->HasData() &&
+                    texture->GetResourceState() == ResourceState::PreparedForGpu)
                 {
-                    const uint64_t packed_key = m_packed_cache_keys[slot];
-                    m_packed_cache_keys[slot] = 0;
-                    const uint32_t mip_count = texture->GetMipCount();
-                    const vector<uint32_t> meta = {
-                        texture->GetWidth(), texture->GetHeight(),
-                        static_cast<uint32_t>(texture->GetFormat()), 0u, mip_count
-                    };
-                    vector<uint8_t> bytes;
-                    size_t total = 0;
-                    for (uint32_t mip = 0; mip < mip_count; ++mip)
-                        if (RHI_Texture_Mip* m = texture->GetMip(0, mip)) total += m->bytes.size();
-                    bytes.reserve(total);
-                    for (uint32_t mip = 0; mip < mip_count; ++mip)
+                    // Publish only completed, immutable maps. If workers raced to
+                    // build the same recipe, keep the first one and drop the copy.
+                    const uint64_t packed_key = packed_keys[slot];
+                    auto shared = ResourceCache::Cache(textures[type * slots_per_texture + slot]);
+                    if (shared && shared.get() != texture)
                     {
-                        if (RHI_Texture_Mip* m = texture->GetMip(0, mip))
-                        {
-                            const auto* first = reinterpret_cast<const uint8_t*>(m->bytes.data());
-                            bytes.insert(bytes.end(), first, first + m->bytes.size());
-                        }
+                        lock_guard<recursive_mutex> lock(m_mutex);
+                        if (GetTexture(MaterialTextureType::Packed, slot) == texture)
+                            SetTexture(MaterialTextureType::Packed, shared.get(), slot, false);
+                        continue;
                     }
-                    if (!bytes.empty())
-                    {
-                        generated_cache::Save(
-                            generated_cache::Path(World::GetResourceDirectory(), "packed_textures", packed_key),
-                            packed_key, meta, bytes
-                        );
-                    }
+                    if (!shared || World::GetResourceDirectory().empty()) continue;
+                    texture->SaveCachedMips(
+                        generated_cache::Path(World::GetResourceDirectory(), "packed_textures", packed_key),
+                        packed_key, texture->GetFlags() & texture_processing::packed_flags_mask
+                    );
                 }
             }
         }
@@ -1943,6 +1870,15 @@ namespace spartan
             lock_guard<recursive_mutex> lock(m_mutex);
             m_resource_state = ResourceState::PreparedForGpu;
             needs_repack     = m_needs_repack;
+            if (!needs_repack)
+            {
+                for (uint8_t slot = 0; slot < slots_per_texture; ++slot)
+                {
+                    auto* packed = GetTexture(MaterialTextureType::Packed, slot);
+                    if (packed && (packed->GetFlags() & RHI_Texture_PackedCache) && packed->IsCompressedFormat())
+                        m_packed_from_disk[slot] = true;
+                }
+            }
         }
 
         // textures set during preparation, repack once more
@@ -1999,6 +1935,40 @@ namespace spartan
 
         m_properties[static_cast<uint32_t>(property_type)] = value;
         bump_revision();
+
+        // A caller can still adjust a baked fallback between SetPackedSources
+        // and the first upload. Do not publish those bytes under the old key.
+        const bool default_changed = m_resource_state == ResourceState::Max &&
+            (property_type == MaterialProperty::Roughness || property_type == MaterialProperty::Metalness);
+        if (property_type == MaterialProperty::Gltf || property_type == MaterialProperty::IsTerrain || default_changed)
+        {
+            bool prepare = false;
+            {
+                lock_guard<recursive_mutex> lock(m_mutex);
+                for (uint8_t slot = 0; slot < slots_per_texture; ++slot)
+                {
+                    if (default_changed)
+                    {
+                        if (m_setting_packed_sources) continue;
+                        auto* packed = GetTexture(MaterialTextureType::Packed, slot);
+                        if (!m_packed_cache_keys[slot] && (!packed || !(packed->GetFlags() & RHI_Texture_PackedCache))) continue;
+                        const auto channel = property_type == MaterialProperty::Roughness ? MaterialTextureType::Roughness : MaterialTextureType::Metalness;
+                        if (GetTexture(channel, slot)) continue;
+                        array<bool, 4> present = {};
+                        for (size_t i = 0; i < present.size(); ++i)
+                            present[i] = GetTexture(texture_processing::packed_types[i], slot) != nullptr;
+                        if (texture_processing::packed_layout(*this, slot, present).format != RHI_Format::BC3_Unorm) continue;
+                    }
+                    if (none_of(texture_processing::packed_types.begin(), texture_processing::packed_types.end(),
+                        [&](MaterialTextureType type) { return GetTexture(type, slot) != nullptr; })) continue;
+                    m_packed_from_disk[slot]  = false;
+                    m_packed_cache_keys[slot] = 0;
+                    m_needs_repack = true;
+                }
+                prepare = m_needs_repack && m_resource_state == ResourceState::PreparedForGpu;
+            }
+            if (prepare) PrepareForGpu();
+        }
 
         // save on change
         if (save)

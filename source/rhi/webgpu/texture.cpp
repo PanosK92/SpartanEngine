@@ -30,11 +30,6 @@ namespace spartan
         unordered_map<void*, vector<View>> views;
         mutex mutex_views;
 
-        bool is_block_compressed(const RHI_Format format)
-        {
-            return format == RHI_Format::BC1_Unorm || format == RHI_Format::BC3_Unorm || format == RHI_Format::BC5_Unorm || format == RHI_Format::BC7_Unorm || format == RHI_Format::ASTC;
-        }
-
         bool is_renderable(const WGPUTextureFormat format)
         {
             switch (format)
@@ -47,6 +42,7 @@ namespace spartan
                 case WGPUTextureFormat_RGBA16Snorm:
                 case WGPUTextureFormat_BC1RGBAUnorm:
                 case WGPUTextureFormat_BC3RGBAUnorm:
+                case WGPUTextureFormat_BC4RUnorm:
                 case WGPUTextureFormat_BC5RGUnorm:
                 case WGPUTextureFormat_BC7RGBAUnorm:
                 case WGPUTextureFormat_ASTC4x4Unorm:
@@ -154,7 +150,7 @@ namespace spartan
                 size  = widened.size();
             }
 
-            const bool compressed = is_block_compressed(format);
+            const bool compressed = RHI_Texture::IsCompressedFormat(format);
             const uint32_t rows   = compressed ? max(1u, (height + 3) / 4) : height;
             const uint64_t bytes_per_image = size / depth;
             const uint64_t bytes_per_row   = bytes_per_image / rows;
@@ -303,7 +299,7 @@ namespace spartan
         }
 
         const uint32_t array_length = GetArrayLength();
-        const bool compressed       = is_block_compressed(m_format);
+        const bool compressed       = IsCompressedFormat();
 
         // clears and blits are render passes, so every color texture that gets written is render target capable
         WGPUTextureUsage usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopySrc | WGPUTextureUsage_CopyDst;

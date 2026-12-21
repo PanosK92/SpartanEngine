@@ -338,7 +338,7 @@ namespace spartan
         // gpu texture compression
         compress_input         = 40,
         compress_output        = 41,
-        compress_output_bc1    = 42,
+        compress_output_bc1    = 42, // BC1 and BC4
         // per-meshlet bounds for gpu-driven culling
         meshlet_bounds         = 43,
         // meshlet unique vertex remaps + micro indices for mesh shaders
@@ -613,6 +613,7 @@ namespace spartan
         // gpu texture compression
         texture_compress_bc1_c,
         texture_compress_bc3_c,
+        texture_compress_bc4_c,
         texture_compress_bc5_c,
         texture_compress_bc7_c,
         max

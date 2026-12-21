@@ -211,6 +211,7 @@ namespace spartan
         B8R8G8A8_Unorm,
         // Appended to preserve serialized format values.
         R32G32_Uint,
+        BC4_Unorm,
         // End
         Max
     };
@@ -637,6 +638,7 @@ namespace spartan
             case RHI_Format::D32_Float_S8X24_Uint:  return 32;
             case RHI_Format::BC1_Unorm:             return 4;
             case RHI_Format::BC3_Unorm:             return 4;
+            case RHI_Format::BC4_Unorm:             return 4;
             case RHI_Format::BC5_Unorm:             return 8;
             case RHI_Format::BC7_Unorm:             return 8;
             case RHI_Format::ASTC:                  return 8;
@@ -676,6 +678,7 @@ namespace spartan
             case RHI_Format::D32_Float_S8X24_Uint:  return 2;
             case RHI_Format::BC1_Unorm:             return 3;
             case RHI_Format::BC3_Unorm:             return 4;
+            case RHI_Format::BC4_Unorm:             return 1;
             case RHI_Format::BC5_Unorm:             return 2;
             case RHI_Format::BC7_Unorm:             return 4;
             case RHI_Format::ASTC:                  return 4;
@@ -715,6 +718,7 @@ namespace spartan
             case RHI_Format::D32_Float_S8X24_Uint: return "RHI_Format_D32_Float_S8X24_Uint";
             case RHI_Format::BC1_Unorm:            return "RHI_Format_BC1_Unorm";
             case RHI_Format::BC3_Unorm:            return "RHI_Format_BC3_Unorm";
+            case RHI_Format::BC4_Unorm:            return "RHI_Format_BC4_Unorm";
             case RHI_Format::BC5_Unorm:            return "RHI_Format_BC5_Unorm";
             case RHI_Format::BC7_Unorm:            return "RHI_Format_BC7_Unorm";
             case RHI_Format::ASTC:                 return "RHI_Format_ASTC";
@@ -762,6 +766,7 @@ namespace spartan
             case RHI_Format::D32_Float_S8X24_Uint:  return 8;
             case RHI_Format::BC1_Unorm:
             case RHI_Format::BC3_Unorm:
+            case RHI_Format::BC4_Unorm:
             case RHI_Format::BC5_Unorm:
             case RHI_Format::BC7_Unorm:
             case RHI_Format::ASTC:

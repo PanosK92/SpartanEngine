@@ -21,11 +21,6 @@ namespace spartan
 {
     namespace
     {
-        bool is_block_compressed(const RHI_Format format)
-        {
-            return format == RHI_Format::BC1_Unorm || format == RHI_Format::BC3_Unorm || format == RHI_Format::BC5_Unorm || format == RHI_Format::BC7_Unorm;
-        }
-
         MTL::TextureType texture_type(const RHI_Texture_Type type, const uint32_t array_length)
         {
             switch (type)
@@ -45,7 +40,7 @@ namespace spartan
             memcpy(staging->contents(), bytes.data(), bytes.size());
 
             // compressed rows are rows of 4x4 blocks
-            const uint32_t rows            = is_block_compressed(format) ? max(1u, (height + 3) / 4) : height;
+            const uint32_t rows            = RHI_Texture::IsCompressedFormat(format) ? max(1u, (height + 3) / 4) : height;
             const uint64_t bytes_per_image = bytes.size() / depth;
             const uint64_t bytes_per_row   = bytes_per_image / rows;
 
@@ -149,7 +144,7 @@ namespace spartan
         {
             usage |= MTL::TextureUsageShaderWrite;
         }
-        if (IsRt() || ((IsUav() || (m_flags & RHI_Texture_ClearBlit)) && !is_block_compressed(m_format)))
+        if (IsRt() || ((IsUav() || (m_flags & RHI_Texture_ClearBlit)) && !IsCompressedFormat()))
         {
             usage |= MTL::TextureUsageRenderTarget;
         }
@@ -161,6 +156,12 @@ namespace spartan
         MTL::TextureDescriptor* descriptor = MTL::TextureDescriptor::alloc()->init();
         descriptor->setTextureType(texture_type(m_type, array_length));
         descriptor->setPixelFormat(format);
+        array<uint32_t, 4> mask;
+        if (GetMaskSwizzle(mask))
+        {
+            constexpr MTL::TextureSwizzle channels[] = { MTL::TextureSwizzleRed, MTL::TextureSwizzleGreen, MTL::TextureSwizzleZero, MTL::TextureSwizzleOne };
+            descriptor->setSwizzle(MTL::TextureSwizzleChannels(channels[mask[0]], channels[mask[1]], channels[mask[2]], channels[mask[3]]));
+        }
         descriptor->setWidth(m_width);
         descriptor->setHeight(m_height);
         descriptor->setDepth(m_type == RHI_Texture_Type::Type3D ? m_depth : 1);
