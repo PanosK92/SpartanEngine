@@ -261,8 +261,7 @@ float2 compute_sky_velocity(float2 uv)
 // leaks ground/body colors through an accepted wheel pixel at silhouettes.
 float masked_color(float2 uv, float2 resolution, float mask, out float4 color)
 {
-    // Fast path for non-spinner environment pixels (95%+ of screen): single hardware bilinear fetch
-    // when neither the center pixel nor the target tap belongs to a masked radial-blur spinner.
+    // Unassigned motion IDs use the existing center test.
     if (mask == 0.0f)
     {
         float tap_mask = tex_velocity.SampleLevel(samplers[sampler_point_clamp], uv * get_render_uv_scale(), 0).z;
@@ -275,6 +274,22 @@ float masked_color(float2 uv, float2 resolution, float mask, out float4 color)
 
     float2 pixel = uv * resolution - 0.5f;
     float2 base = floor(pixel);
+
+    // When the velocity buffer is no denser than the output, the four point samples
+    // fit in a 2x2 gather. Snap its center to the nearest velocity texel boundary so
+    // a fractional UV cannot shift the gather by one texel at near-native scales.
+    float2 active = get_render_resolution_active();
+    if (all(base >= 0.0f) && all(base + 1.0f < resolution) && all(active <= resolution))
+    {
+        float2 center = round(((base + 1.0f) / resolution) * active) / buffer_frame.resolution_render;
+        float4 ids = tex_velocity.GatherBlue(samplers[sampler_point_clamp], center);
+        if (all(ids == mask))
+        {
+            color = tex.SampleLevel(samplers[sampler_bilinear_clamp], uv, 0);
+            return 1.0f;
+        }
+    }
+
     float2 f = frac(pixel);
     color = 0.0f;
     float coverage = 0.0f;
@@ -882,6 +897,11 @@ float4 motion_blur_linear(
     float strength = smoothstep(MIN_BLUR_THRESHOLD, 2.0f * MIN_BLUR_THRESHOLD, clamped_blur);
     float jitter = (noise - 0.5f) * 0.4f;
 
+    // Positive IDs mark radial materials and wheel groups. The bounds also cover
+    // ordinary geometry seen between spokes as they sweep over the background.
+    float4 bounds = buffer_frame.radial_blur_bounds;
+    bool protect_center = velocity_sample.z > 0.0f || (all(uv >= bounds.xy) && all(uv <= bounds.zw));
+
     // sample in both directions along velocity
     [loop]
     for (int i = 1; i <= SAMPLE_COUNT; ++i)
@@ -899,7 +919,6 @@ float4 motion_blur_linear(
 
         float falloff = strength * sample_falloff(t);
 
-        // Keep the two independent gathers in flight together.
         [unroll]
         for (int side = 0; side < 2; ++side)
         {
@@ -907,11 +926,25 @@ float4 motion_blur_linear(
             if (!is_valid_uv(tap))
                 continue;
 
-            float4 sample_color;
-            float coverage = masked_color(tap, resolution, velocity_sample.z, sample_color);
             float2 sample_uv = tap * get_render_uv_scale();
+            float4 tap_motion = tex_velocity.SampleLevel(samplers[sampler_point_clamp], sample_uv, 0);
             float sample_depth = get_linear_depth_point(sample_uv);
-            float2 sample_velocity = velocity_ndc_to_uv(tex_velocity.SampleLevel(samplers[sampler_point_clamp], sample_uv, 0).xy) * resolution;
+            float2 sample_velocity = velocity_ndc_to_uv(tap_motion.xy) * resolution;
+
+            float4 sample_color;
+            float coverage;
+            if (protect_center || tap_motion.z > 0.0f || (all(tap >= bounds.xy) && all(tap <= bounds.zw)))
+            {
+                // Check the whole footprint when either end of the tap can touch a wheel.
+                coverage = masked_color(tap, resolution, velocity_sample.z, sample_color);
+            }
+            else
+            {
+                // Reuse the point-sampled velocity ID to reject taps on other objects.
+                sample_color = tex.SampleLevel(samplers[sampler_bilinear_clamp], tap, 0);
+                coverage = tap_motion.z == velocity_sample.z ? 1.0f : 0.0f;
+            }
+
             float weight = falloff * coverage * reconstruction_weight(
                 center_depth, sample_depth, velocity_pixels, sample_velocity,
                 sample_dist, clamped_blur, shutter_ratio

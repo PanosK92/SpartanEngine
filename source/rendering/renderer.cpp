@@ -4312,6 +4312,11 @@ namespace spartan
             }
             else
             {
+                // Turning a skeleton rotates its root, but its parts deform independently.
+                // Keep per-vertex motion unless the material explicitly requests radial blur.
+                if (render->GetMesh()->IsSkinned() && !render->GetMaterial()->GetProperty(MaterialProperty::MotionBlurRadial))
+                    continue;
+
                 if (!spin_from_poses(body->GetObjectId(), previous, current, record.axis, record.angle))
                     continue;
 
