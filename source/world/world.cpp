@@ -564,6 +564,7 @@ namespace spartan
         } views;
         string file_path;
         string world_name; // cached to avoid per-frame allocation
+        string project_title;
         string world_description;
         GeometryBuffer::Capacity geometry_reserve = {};
         constexpr array<const char*, 6> geometry_streams = {"vertices", "indices", "meshlets", "meshlet_vertices", "micro_indices", "instances"};
@@ -1185,6 +1186,7 @@ namespace spartan
         light  = nullptr;
         file_path.clear();
         world_name.clear();
+        project_title.clear();
         world_description.clear();
         geometry_reserve = {};
         Environment::SetSettings(EnvironmentSettings{});
@@ -1322,6 +1324,11 @@ namespace spartan
                 commit_step_painted = false;
                 #endif
                 ProcessPendingAdditions();
+
+                // The primary world's filename is fixed by the project layout. Publish its title
+                // on the main thread and keep it when restoring the edit scene after play.
+                if (!io.restore_edit_mode && GetResourceDirectory() == "./")
+                    project_title = io.document->child("World").attribute("name").as_string();
 
                 // resolve the loaded camera and directional light before Script::Initialize() so scripts can frame/configure them on load
                 for (Entity* entity : entities)
@@ -3048,7 +3055,9 @@ namespace spartan
         auto& doc = *document;
         pugi::xml_node world_node = doc.append_child("World");
         world_resources::WriteOwnedFiles(world_node, owned_files);
-        world_node.append_attribute("name")        = FileSystem::GetFileNameWithoutExtensionFromFilePath(file_path).c_str();
+        const string stem = FileSystem::GetFileNameWithoutExtensionFromFilePath(file_path);
+        const bool use_title = !project_title.empty() && project_paths::resources(stem) == "./";
+        world_node.append_attribute("name")        = (use_title ? project_title : stem).c_str();
         world_node.append_attribute("description") = world_description.c_str();
         if (const GpuMemoryBudget budget = GpuMemory::GetLocalBudget(); budget.limit_mib)
         {
@@ -4702,6 +4711,11 @@ namespace spartan
         return world_name;
     }
 
+    const string& World::GetDisplayName()
+    {
+        return project_title.empty() ? world_name : project_title;
+    }
+
     const string& World::GetFilePath()
     {
         return file_path;
@@ -4709,6 +4723,7 @@ namespace spartan
 
     void World::SetFilePath(const string& path)
     {
+        project_title.clear();
         file_path  = path;
         world_name = FileSystem::GetFileNameFromFilePath(file_path);
     }

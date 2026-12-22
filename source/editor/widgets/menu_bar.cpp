@@ -1342,9 +1342,9 @@ void MenuBar::Tick()
                 ImVec4 signal = loading ? ImGui::Style::color_warning : ImGui::Style::color_accent_1;
 #if defined(_WIN32)
                 const string status = VideoRecorder::Status(signal);
-                const string& world_name = status.empty() ? spartan::World::GetName() : status;
+                const string& world_name = status.empty() ? spartan::World::GetDisplayName() : status;
 #else
-                const string& world_name = spartan::World::GetName();
+                const string& world_name = spartan::World::GetDisplayName();
 #endif
                 if (!world_name.empty())
                 {
