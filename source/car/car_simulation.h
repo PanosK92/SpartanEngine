@@ -197,6 +197,7 @@ namespace car
         float           shift_cooldown          = 0.0f;
         int             last_shift_direction    = 0;
         bool            kickdown_armed = true;
+        float           kickdown_wait = 0;
         float           shift_lateral_load = 0;
         float           boost_pressure          = 0.0f;
         float           motor_torque            = 0.0f;

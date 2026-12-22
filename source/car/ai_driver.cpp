@@ -359,7 +359,7 @@ namespace spartan
         fit_y              = fit_y * forget + delta_time * y;
         fit_xx             = fit_xx * forget + delta_time * x * x;
         fit_xy             = fit_xy * forget + delta_time * x * y;
-        long_ratio        += (clamp(peak_longitudinal / nominal_peak, 0.55f, 2.0f) - long_ratio) * min(1.0f, delta_time);
+        long_ratio        += (clamp(peak_longitudinal / (car::longitudinal_speed_factor(speed) * nominal_peak), 0.55f, 2.0f) - long_ratio) * min(1.0f, delta_time);
         SolveFit();
     }
 
@@ -400,7 +400,7 @@ namespace spartan
 
     float AiDriver::CarModel::BrakingLimit(float speed) const
     {
-        return min(brake_decel, grip_lateral * long_ratio * brake_efficiency * (1.0f + aero * speed * speed));
+        return min(brake_decel, grip_lateral * long_ratio * car::longitudinal_speed_factor(speed) * brake_efficiency * (1.0f + aero * speed * speed));
     }
 
     float AiDriver::CarModel::AeroDragDecel(float speed) const
@@ -411,7 +411,7 @@ namespace spartan
     float AiDriver::CarModel::AccelLimit(float speed, float traction) const
     {
         const float power_accel    = peak_power_w / (mass * max(speed, 8.0f));
-        const float traction_accel = grip_lateral * long_ratio * traction_ratio * (1.0f + aero * speed * speed);
+        const float traction_accel = grip_lateral * long_ratio * car::longitudinal_speed_factor(speed) * traction_ratio * (1.0f + aero * speed * speed);
         // Cornering consumes tire force, not engine power. At high speed
         // the engine may already be delivering less than the tires can take.
         return max(min(power_accel, traction_accel * traction) - AeroDragDecel(speed), 0.0f);
@@ -2521,7 +2521,7 @@ namespace spartan
         m_full_brake_time          = brake >= 0.90f ? m_full_brake_time + delta_time : 0.0f;
         if (on_road && m_full_brake_time > 0.25f && speed > 14.0f && fabsf(here.curvature) < 0.003f && wheel_lock > -0.35f && fabsf(body_slip) < 0.06f)
         {
-            const float possible      = m_model.grip_lateral * m_model.long_ratio * (1.0f + m_model.aero * speed * speed);
+            const float possible      = m_model.grip_lateral * m_model.long_ratio * car::longitudinal_speed_factor(speed) * (1.0f + m_model.aero * speed * speed);
             const float tire_decel    = max(m_decel - m_model.AeroDragDecel(speed) - gravity * here.grade, 1.0f);
             const float measured      = clamp(tire_decel / max(possible, 0.1f), 0.35f, 1.15f);
             m_model.brake_efficiency += (measured - m_model.brake_efficiency) * min(1.0f, delta_time * (measured < m_model.brake_efficiency ? 1.0f : 0.4f));

@@ -848,7 +848,7 @@ namespace car
         const float road_speed = relative_velocity.magnitude();
         const float peak = spec.tire_friction * load_sensitive_grip(w.tire_load) * contact_grip(i, road_speed)
             * (is_rear(i) ? spec.rear_grip_ratio : 1.0f);
-        const float peak_long = peak * fabsf(spec.long_D);
+        const float peak_long = peak * fabsf(spec.long_D) * longitudinal_speed_factor(road_speed);
         const float speed_scale = lateral_speed_factor(road_speed);
         const float peak_lat = peak * fabsf(spec.lat_D) * get_camber_grip_factor(w.dynamic_camber) * speed_scale;
         const auto brush = evaluate_brush_params(spec, cfg.wheel_radius_for(i), cfg.wheel_width_for(i), w.tire_load, w.condition_stiffness, w.pressure_bar);
@@ -4270,6 +4270,11 @@ namespace car
             if (input_target.throttle <= 0.75f) kickdown_armed = true;
             if (current_gear <= 2 || manual_shifting) kickdown_armed = false;
             const bool kickdown_requested = input_target.throttle > 0.9f && kickdown_armed;
+            // An automatic reads the pedal, picks a ratio and fills the clutch
+            // before drive changes. Reported responses run from 0.45 to 0.6 s.
+            constexpr float kickdown_delay = 0.5f;
+            kickdown_wait = input_target.throttle > 0.9f ? kickdown_wait + dt : 0.0f;
+            const bool kickdown_pending = kickdown_requested && !spec.manual_transmission && kickdown_wait < kickdown_delay;
 
             if (shift_cooldown > 0.0f)
             {
@@ -4447,6 +4452,8 @@ namespace car
                 // down and can engage a gear too short for the exit speed.
                 const PxVec3 local = body->getGlobalPose().q.rotateInv(body->getLinearVelocity());
                 const float road_rpm = angular_velocity_to_rpm(sqrtf(local.x * local.x + local.z * local.z) / get_driven_wheel_radius());
+                // Hold the gear meanwhile, or single downshifts pre-empt the request.
+                if (kickdown_pending && input.brake <= spec.input_deadzone) return;
                 // Evaluate a full pedal request before ordinary low-rpm
                 // downshifts. Otherwise the first single shift consumes the
                 // request and every intermediate gear incurs a cooldown.
@@ -4826,7 +4833,10 @@ namespace car
                 const float damping = PxMax(2.0f * sqrtf(spec.driveshaft_stiffness * reduced) - spec.driveshaft_damping, 0.0f);
                 const float command = target * (1.0f + rotor / load_inertia) - damping * winding;
                 const float limit = PxMax(command, 0.0f) / PxMax(fabsf(ratio) * efficiency, 0.01f);
-                launch_capacity = lerp(launch_capacity, PxMin(launch_capacity, limit), PxClamp(spec.assists.traction_control_level, 0.0f, 1.0f));
+                // Launch control owns the clutch. The assist level only
+                // blends the metering of an ordinary start.
+                const float authority = launch_control_active ? 1.0f : PxClamp(spec.assists.traction_control_level, 0.0f, 1.0f);
+                launch_capacity = lerp(launch_capacity, PxMin(launch_capacity, limit), authority);
             }
         }
 
@@ -4927,7 +4937,11 @@ namespace car
             if (launch_control_active && (staging || launching))
             {
                 // Regulate crank torque against plate load, friction and throttle-dependent pumping.
-                const float target = spec.launch_control_rpm * PxTwoPi / 60;
+                // Let revs fall toward the ordinary launch speed as the shafts
+                // synchronize. Holding the staged speed only heats the plates.
+                const float staged = spec.launch_control_rpm * PxTwoPi / 60;
+                const float sync = staging ? 0.0f : PxClamp(gearbox_input_angular_velocity / PxMax(engine_speed, 1.0f), 0.0f, 1.0f);
+                const float target = lerp(staged, PxMin(launch_target, staged), sync);
                 const float gross = full_load * charge * assisted_actuators.engine_torque_scale;
                 const float load = staging ? 0.0f : PxMin(clutch * spec.clutch_max_torque, launch_capacity);
                 const float budget = load + drag + pumping + (target - engine_speed) * ie * 25.0f;
@@ -5666,7 +5680,7 @@ namespace car
                 float long_grip_scale = w.condition_grip;
                 t.lateral_speed_scale = lateral_speed_factor(t.ground_speed);
                 float lat_grip_scale  = w.condition_grip * camber_factor * t.lateral_speed_scale;
-                t.peak_force_long = shared_grip * long_grip_scale * fabsf(spec.long_D);
+                t.peak_force_long = shared_grip * long_grip_scale * fabsf(spec.long_D) * longitudinal_speed_factor(t.ground_speed);
                 t.peak_force_lat  = shared_grip * lat_grip_scale * fabsf(spec.lat_D);
                 w.peak_force_lat      = t.peak_force_lat;
                 w.peak_force_long     = t.peak_force_long;
@@ -6539,6 +6553,7 @@ namespace car
             shift_cooldown = 0.0f;
             last_shift_direction = 0;
             kickdown_armed = true;
+            kickdown_wait = 0;
             shift_lateral_load = 0;
             boost_pressure = 0.0f;
             nitrous_requested = false;

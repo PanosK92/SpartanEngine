@@ -249,6 +249,16 @@ For a direction check, the fixture sets equal 60 kN slip stiffnesses, equal 4 kN
 
 For each of the first four triples take (first − last) / (60 × middle). The mean rounds to 0.0013 per km/h. Hold the factor at each endpoint beyond the measured range. Both tire models keep the initial force slope unchanged, consistent with Fig. 4.13. Water loss is relative to the dry baseline. Applying this passenger tire average across compounds and surfaces is an assumption. The comparison does not establish how friction changes past peak slip.
 
+**Speed and peak longitudinal grip.** The same thesis reports that peak longitudinal friction decreases linearly with velocity. Use the same method and bounds on its Figs. 4.18 and E.16–17. Approximate measured peaks at 30, 60 and 90 km/h:
+
+| Tire | 2 kN | 6 kN |
+| --- | --- | --- |
+| Michelin 205/55 R16 | 1.26, 1.17, 1.135 | 1.075, 1.085, 1.06 |
+| Continental 225/55 R16 | 1.13, 1.13, 1.125 | 1.085, 1.005, 0.99 |
+| Continental 165/65 R15 | 1.17, 1.10, 1.115 | 1.11, 1.045, 1.03 |
+
+The mean of the six slopes rounds to 0.0010 per km/h. The spread between tires is wide, from about 0.0001 to 0.0018. The factor scales the force limit only. The peak slip search uses the same limit and the AI driver removes the factor before estimating grip.
+
 Single-car runs write `lateral_speed.csv` for the reference brush below. Divide peak force at 30 and 90 by its 60 km/h value at each load. Compare against the same ratios in the table. Across four Michelin endpoints the RMS ratio error falls from 0.066 with constant grip to 0.036. The largest differences between tires occur at high load. The reference tire sweeps without a speed column use the nominal force scale.
 
 For a separate matched-tire check, use the KIT report’s measured 2015 mm circumference for unloaded radius, 205 mm section width, 2.4 bar at nominal inflation and 4000 N reference load. Estimate radial stiffness from the mean hub height at zero angle under that load. On the 4000 N pure sweeps, least-squares fit longitudinal and lateral shear stiffness and the two peak scales. Give each axis equal weight by dividing errors by the square root of the number of samples on that axis. Keep slide ratio 0.85, load exponent 0.9 and carcass twist 0.2 fixed. Use the same fitted values for both width models. Fit the share of lateral compliance independent of contact width on the 1250 N lateral sweep. Reserve the 6000 N lateral sweep and all combined-slip sweeps when fitting the width model. Use signed road slip, interpolating simulated values to the recorded slip percentages. For the combined tests use the nominal 1° and 5° commands, which differ slightly from recorded angles. Report RMS force error divided by vertical load. This check does not assign that tire to any vehicle.

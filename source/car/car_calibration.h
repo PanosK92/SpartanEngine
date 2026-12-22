@@ -183,6 +183,14 @@ namespace car
         return 1.0f - 0.0013f * offset;
     }
 
+    // Peak longitudinal friction relative to 60 km/h. Same source, method
+    // and bounds, from Figs. 4.18 and E.16-17.
+    inline float longitudinal_speed_factor(float road_speed_mps)
+    {
+        const float offset = PxClamp(fabsf(road_speed_mps) * 3.6f - 60.0f, -30.0f, 30.0f);
+        return 1.0f - 0.0010f * offset;
+    }
+
     // Radial tire rolling resistance, speed in km/h (see the road-load
     // tests). Keep the preset as the low-speed intercept. Rolling losses
     // continue rising above the coastdown test range. Bound the radial
