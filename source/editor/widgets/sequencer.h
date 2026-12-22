@@ -10,6 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ==============
 #include "widget.h"
 #include "race_take.h"
+#include <memory>
 #include <vector>
 #include <unordered_map>
 #include <string>
@@ -20,6 +21,7 @@ Commercial use requires written permission and negotiated payment terms.
 //=========================
 
 namespace car { struct car_definition; }
+namespace drive_take { struct Session; }
 
 namespace spartan
 {
@@ -408,6 +410,16 @@ public:
         std::array<uint64_t, 4> cars = {};
     };
     RaceStatus GetRaceStatus() const;
+    struct DriveStatus
+    {
+        bool recording = false, reviewing = false;
+        size_t samples = 0, actors = 0, missing = 0, splashes = 0, impacts = 0;
+        float duration = 0, offset = 0, rate = 1;
+        uint64_t car = 0;
+    };
+    DriveStatus GetDriveStatus() const;
+    std::string DriveCommand(const std::string& action, const std::string& name = {},
+        std::optional<float> offset = {}, std::optional<float> rate = {});
     const std::vector<race_take::Highlight>& GetRaceHighlights() const { return m_highlights; }
     std::string RaceCommand(const std::string& action, const std::string& name = {},
         std::optional<float> offset = {}, std::optional<float> rate = {});
@@ -497,6 +509,14 @@ private:
     void TickRaceTake(float dt);
     void LeaveReplay();
     void DrawRaceMenu();
+    void DrawDriveMenu();
+    void RecordDrive(float dt);
+    void ReviewDrive(float dt);
+    void LeaveDrive();
+    void DriveCamera(float dt);
+    void OnWorldUnloading();
+    std::unique_ptr<drive_take::Session> m_drive;
+    uint64_t m_unloading_handle = 0;
     void UpdatePortraitLights(float lux, uint64_t anchor_id = 0, bool standby = false);
     std::array<uint64_t, 4> m_portrait_lights = {};
     void BeforeRaceTick();

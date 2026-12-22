@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ==============================
 #include "pch.h"
 #include "../../car/car_physics.h"
+#include "../../car/car_replay_effects.h"
 #include "skid_marks.h"
 #include "skid_mark_dynamics.h"
 #include "../../core/timer.h"
@@ -207,6 +208,7 @@ namespace spartan
         if (Engine::IsFlagSet(EngineMode::Paused))
             return;
 
+        EndReplay();
         ValidateSettings();
         if (m_material && m_material->GetProperty(MaterialProperty::ColorA) != m_opacity)
             m_material->SetProperty(MaterialProperty::ColorA, m_opacity);
@@ -346,37 +348,142 @@ namespace spartan
             if (Vector3::Dot(right, trail.edge_right - trail.edge_left) < 0.0f)
                 right = -right;
 
-            // Subdivide long frame steps so fades have enough vertices even at highway speed.
-            const int steps = std::clamp(static_cast<int>(std::ceil(distance / 0.15f)), 1, 64);
-            const Vector3 left_start = trail.edge_left;
-            const Vector3 right_start = trail.edge_right;
-            const Vector3 left_end = center - right * half_width;
-            const Vector3 right_end = center + right * half_width;
-            const Vector3 normal_start = trail.edge_normal;
-            const float intensity_start = trail.intensity_edge;
-            for (int step = 1; step <= steps; ++step)
-            {
-                float t = static_cast<float>(step) / steps;
-                Vector3 left = Vector3::Lerp(left_start, left_end, t);
-                Vector3 right_edge = Vector3::Lerp(right_start, right_end, t);
-                Vector3 edge_normal = Vector3::Lerp(normal_start, normal, t).Normalized();
-                float intensity = intensity_start + (trail.intensity - intensity_start) * t;
-                float u_a = trail.u_accum;
-                float u_b = u_a + distance / steps;
-                float fade_a = smooth_fade(u_a / m_fade_distance) * trail.intensity_edge;
-                float fade_b = smooth_fade(u_b / m_fade_distance) * intensity;
-                DepositQuad(trail, left, right_edge, u_a, u_b, fade_a, fade_b, trail.intensity_edge, intensity, edge_normal, travel);
-                trail.edge_left = left;
-                trail.edge_right = right_edge;
-                trail.edge_normal = edge_normal;
-                trail.intensity_edge = intensity;
-                trail.u_accum = u_b;
-            }
+            ExtendStrip(trail, center - right * half_width, center + right * half_width, normal, travel, distance);
             trail.anchor_center = center;
             trail.last_travel = travel;
             AgeTrail(trail);
         }
     }
+
+    void SkidMarks::ExtendStrip(WheelTrail& trail, const Vector3& left_end, const Vector3& right_end,
+        const Vector3& normal, const Vector3& travel, float distance)
+    {
+        // Subdivide long frame steps so fades have enough vertices even at highway speed.
+        const int steps = std::clamp(static_cast<int>(std::ceil(distance / 0.15f)), 1, 64);
+        const Vector3 left_start = trail.edge_left;
+        const Vector3 right_start = trail.edge_right;
+        const Vector3 normal_start = trail.edge_normal;
+        const float intensity_start = trail.intensity_edge;
+        for (int step = 1; step <= steps; ++step)
+        {
+            float t = static_cast<float>(step) / steps;
+            Vector3 left = Vector3::Lerp(left_start, left_end, t);
+            Vector3 right_edge = Vector3::Lerp(right_start, right_end, t);
+            Vector3 edge_normal = Vector3::Lerp(normal_start, normal, t).Normalized();
+            float intensity = intensity_start + (trail.intensity - intensity_start) * t;
+            float u_a = trail.u_accum;
+            float u_b = u_a + distance / steps;
+            float fade_a = smooth_fade(u_a / m_fade_distance) * trail.intensity_edge;
+            float fade_b = smooth_fade(u_b / m_fade_distance) * intensity;
+            DepositQuad(trail, left, right_edge, u_a, u_b, fade_a, fade_b, trail.intensity_edge, intensity, edge_normal, travel);
+            trail.edge_left = left;
+            trail.edge_right = right_edge;
+            trail.edge_normal = edge_normal;
+            trail.intensity_edge = intensity;
+            trail.u_accum = u_b;
+        }
+    }
+
+    void SkidMarks::CaptureReplay(CarReplayEffects& effects) const
+    {
+        for (uint32_t i = 0; i < 4; ++i)
+        {
+            const WheelTrail& trail = m_trails[i];
+            if (!trail.active || !trail.has_edge) continue;
+            const float patch_length = trail.stationary_patch ? 2.0f * trail.quads[trail.patch_slots[0]].u_b : 0.0f;
+            effects.marks.push_back({ i, trail.edge_left, trail.edge_right, trail.edge_normal,
+                trail.u_accum, trail.intensity_edge, trail.patch_deposit, patch_length });
+        }
+    }
+
+    void SkidMarks::ApplyReplay(const CarReplayEffects& effects, float time, bool draw)
+    {
+        if (!m_initialized) return;
+        if (time < m_replay_time) EndReplay();
+        if (m_replay_time < 0.0f)
+        {
+            // Reuse the existing GPU allocation. The live ring and its clock
+            // remain untouched, including end fades and partially worn patches.
+            const RHI_Vertex_PosTexNorTan empty[4] = {};
+            for (const WheelTrail& live : m_trails)
+                for (const RecentQuad& q : live.quads)
+                    if (q.occupied) GeometryBuffer::UpdateVertices(empty, live.global_vertex_offset + q.slot * 4, 4);
+        }
+        if (time > m_replay_time)
+        {
+            m_replay_time = time;
+            size_t next = 0;
+            for (uint32_t i = 0; i < 4; ++i)
+            {
+                WheelTrail& trail = m_replay_trails[i];
+                if (next == effects.marks.size() || effects.marks[next].index != i)
+                {
+                    if (trail.active) FadeStripEnd(trail);
+                    trail.active = trail.stationary_patch = false;
+                    continue;
+                }
+                const auto& edge = effects.marks[next++];
+                if (trail.quads.empty())
+                {
+                    trail.entity = m_trails[i].entity;
+                    trail.global_vertex_offset = m_trails[i].global_vertex_offset;
+                    trail.capacity_quads = m_trails[i].capacity_quads;
+                    trail.quads.resize(trail.capacity_quads);
+                }
+                const Vector3 center = (edge.left + edge.right) * 0.5f;
+                const Vector3 travel = center - trail.anchor_center;
+                // A strip's distance resets when the contact breaks. Never
+                // draw a bridge between two slides or across a recovery.
+                const float distance = edge.distance - trail.u_accum;
+                if (trail.active && (distance < 0 || distance > 10.f || travel.LengthSquared() > 100.f))
+                {
+                    FadeStripEnd(trail);
+                    trail.active = trail.stationary_patch = false;
+                }
+                trail.intensity = edge.intensity;
+                if (trail.active && distance > 0.f && travel.LengthSquared() > 1.e-8f)
+                    ExtendStrip(trail, edge.left, edge.right, edge.normal, travel.Normalized(), distance);
+                trail.active = true;
+                trail.anchor_center = center;
+                trail.edge_left = edge.left;
+                trail.edge_right = edge.right;
+                trail.edge_normal = edge.normal;
+                trail.intensity_edge = edge.intensity;
+                trail.u_accum = edge.distance;
+                trail.patch_deposit = edge.patch;
+                if (edge.patch > 0)
+                {
+                    const Vector3 across = edge.right - edge.left;
+                    DepositStationaryPatch(trail, center, across.Normalized(), edge.normal, across.Length() * 0.5f, edge.patch_length, 0.0f);
+                }
+                else
+                    trail.stationary_patch = false;
+            }
+        }
+        // A seek may have applied thousands of historical edges this frame.
+        // Recompute bounds and retirement just once at the presentation time.
+        if (draw)
+            for (auto& trail : m_replay_trails) AgeTrail(trail);
+    }
+
+    void SkidMarks::EndReplay()
+    {
+        if (m_replay_time < 0.0f) return;
+        m_replay_time = -1.0f;
+        const RHI_Vertex_PosTexNorTan empty[4] = {};
+        for (uint32_t i = 0; i < 4; ++i)
+        {
+            WheelTrail& live = m_trails[i];
+            WheelTrail& replay = m_replay_trails[i];
+            for (const RecentQuad& q : replay.quads)
+                if (q.occupied) GeometryBuffer::UpdateVertices(empty, replay.global_vertex_offset + q.slot * 4, 4);
+            replay = {};
+            for (const RecentQuad& q : live.quads)
+                if (q.occupied) GeometryBuffer::UpdateVertices(q.verts, live.global_vertex_offset + q.slot * 4, 4);
+            AgeTrail(live);
+        }
+    }
+
     void SkidMarks::EnsureInitialized()
     {
         m_initialized = true;
@@ -457,7 +564,7 @@ namespace spartan
         rq.intensity_b  = intensity_b;
         rq.fade_a       = fade_a;
         rq.fade_b       = fade_b;
-        rq.birth_time   = m_time;
+        rq.birth_time   = m_replay_time >= 0.0f ? m_replay_time : m_time;
         rq.sequence     = ++trail.quad_sequence;
         rq.occupied     = true;
         rq.verts[0]     = RHI_Vertex_PosTexNorTan(trail.edge_left,  Vector2(uv_a, 0.0f), trail.edge_normal, tangent);
@@ -503,12 +610,12 @@ namespace spartan
             stored.fade_b = fade_b;
             fade_a *= stored.age_fade;
             fade_b *= stored.age_fade;
-            pack_skid_fade(rq.verts[0], fade_a);
-            pack_skid_fade(rq.verts[1], fade_a);
-            pack_skid_fade(rq.verts[2], fade_b);
-            pack_skid_fade(rq.verts[3], fade_b);
+            pack_skid_fade(stored.verts[0], fade_a);
+            pack_skid_fade(stored.verts[1], fade_a);
+            pack_skid_fade(stored.verts[2], fade_b);
+            pack_skid_fade(stored.verts[3], fade_b);
             uint32_t offset = trail.global_vertex_offset + rq.slot * 4;
-            GeometryBuffer::UpdateVertices(rq.verts, offset, 4);
+            GeometryBuffer::UpdateVertices(stored.verts, offset, 4);
         }
         trail.recent.clear();
     }
@@ -523,7 +630,7 @@ namespace spartan
                 continue;
             bounds.Merge(BoundingBox(quad.verts, 4));
             has_bounds = true;
-            const float age = m_time - quad.birth_time;
+            const float age = (m_replay_time >= 0.0f ? m_replay_time : m_time) - quad.birth_time;
             const float remaining = static_cast<float>(trail.capacity_quads - (trail.quad_sequence - quad.sequence));
             const float fade = skid::retirement(age, remaining);
             if (fabsf(fade - quad.age_fade) < 0.001f && fade != 0.0f)
@@ -576,11 +683,11 @@ namespace spartan
             RecentQuad& quad = trail.quads[trail.patch_slots[i]];
             quad.fade_a = i == 0 ? 0.0f : trail.patch_deposit;
             quad.fade_b = i == 0 ? trail.patch_deposit : 0.0f;
-            quad.birth_time = m_time;
+            quad.birth_time = m_replay_time >= 0.0f ? m_replay_time : m_time;
             quad.age_fade = -1.0f; // force the changed coverage onto the GPU
             quad.occupied = true;
         }
-        AgeTrail(trail);
+        if (m_replay_time < 0.0f) AgeTrail(trail);
     }
 
     void SkidMarks::CreateMaterial()
@@ -631,8 +738,10 @@ namespace spartan
 
     void SkidMarks::Remove()
     {
+        m_replay_time = -1.0f;
         for (int i = 0; i < 4; i++)
         {
+            m_replay_trails[i] = {};
             if (m_trails[i].entity)
             {
                 World::RemoveEntity(m_trails[i].entity);

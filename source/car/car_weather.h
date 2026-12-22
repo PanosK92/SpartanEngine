@@ -11,7 +11,7 @@ namespace spartan
 {
     class Car;
     // Submit each replay car after applying its pose and before WorldTicked.
-    void SubmitReplayCarWeather(Car* car, const math::Vector3& velocity, float delta_time);
+    void SubmitReplayCarWeather(Car* car, const math::Vector3& velocity, float delta_time, float recorded_film = -1.0f);
     void ResetReplayLens();
     void TickCarWeather(float delta_time);
     void SetCarWashFilm(float foam, float wet, float edge, int mode);

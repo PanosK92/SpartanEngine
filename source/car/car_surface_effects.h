@@ -31,6 +31,7 @@ namespace spartan
         static float SprayDepth(const car::wheel& wheel);
         static ParticleSystem* CreateMist(Entity* vehicle, uint64_t& id);
     private:
+        friend struct CarReplayState;
         struct State;
         std::unique_ptr<State> m_state;
     };

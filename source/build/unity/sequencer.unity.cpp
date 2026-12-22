@@ -6,5 +6,7 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 #include "pch.h"
+#include "../../editor/widgets/drive_actors.cpp"
 #include "../../editor/widgets/sequencer.cpp"
+#include "../../editor/widgets/sequencer_drive.cpp"
 #include "../../editor/widgets/sequencer_music.cpp"

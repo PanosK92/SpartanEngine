@@ -1346,6 +1346,7 @@ namespace spartan
                 bool volume_present             = false;
                 bool volume_resolved            = false;
                 bool volume_subsampled          = false;
+                bool replay_particles           = false;
                 uint32_t emitter_count          = 0;
                 uint32_t total_particles        = 0;
                 float delta_time                = 0.0f;
@@ -1374,6 +1375,7 @@ namespace spartan
         s_particle_frame.volume_ready     = false;
         s_particle_frame.volume_present   = false;
         s_particle_frame.volume_resolved      = false;
+        s_particle_frame.replay_particles     = false;
         s_particle_frame.tex_volume_write     = nullptr;
         s_particle_frame.tex_volume_age_write = nullptr;
         s_particle_frame.emitter_count    = 0;
@@ -1508,6 +1510,7 @@ namespace spartan
         for (uint32_t i = 0; i < emitter_count; i++)
         {
             ParticleSystem* emitter = emitters[i];
+            s_particle_frame.replay_particles |= paused && emitter->IsReplaySource();
             math::Vector3 position  = emitter->GetEntity()->GetPosition();
             const float emitter_step = emitter->GetSimulationStep(delta_time);
             if (!paused || emitter_step > 0.0f)
@@ -1778,6 +1781,9 @@ namespace spartan
 
             // the air moves first, so the particles ride this frame's flow and the march reads this frame's smoke
             fluid_running           = step_particle_fluid(fluid_sources, delta_time, tlas_collision);
+            // The fluid grid still holds the live car's last cloud. Keep that
+            // grid frozen and render the replay's own volumetric parcels.
+            if (s_particle_frame.replay_particles) fluid_running = false;
             const Vector3 fluid_org = fluid_running ? fluid.origin : Vector3::Zero;
             const float fluid_cell  = fluid_running ? fluid.cell_size : 0.0f;
 

@@ -24,7 +24,7 @@ All panels dock and are listed under **View**. They are registered in [`editor_w
 | **Script Editor** | Edit and reload [Luau scripts](scripting.md) in `.lua` or `.luau` files |
 | **Visual Script** | Node graph editor for [visual scripts](visual_scripting.md); open it with **Edit graph** on a Script component |
 | **Terrain** | Create terrain, sculpt with brush tips, paint material layers and place vegetation (see [Terrain](terrain.md)) |
-| **Sequencer** | Cinematic timeline (see [Engine systems](systems.md#cinematics)) |
+| **Sequencer** | [Drive replays](#drive-replays) and [cinematic timelines](systems.md#cinematics) |
 | **Video Recorder** | [Record a walkthrough and review clips](#video-recorder) on Windows |
 | **Asset Viewer** | Inspect and edit a single asset in isolation |
 | **Tree Creator** | Procedural tree species |
@@ -53,6 +53,18 @@ Click **Fix project** to apply the listed fixes. The tool restores native files 
 **Fix project** rechecks the plan, moves eligible unused files to a timestamped folder under `project_recovery/`, backs up changed documents and worlds, trims stale ownership lists and scans again. Search and filters only change what you see. The recovery folder mirrors the project root. To undo a cleanup, close the editor and copy individual files back to the same relative paths. Check for newer edits before replacing a file.
 
 The scan follows saved paths, material and model dependencies, known engine conventions, and paths in scripts and available engine sources. Scripts can construct paths at runtime that a static scan cannot predict. Active worlds' generated caches are excluded from the indexed size and cleanup.
+
+## Drive replays
+
+1. Enter Play, get in a car and press **F4** to record. Press **F4** again to stop. Recording and review are both manual.
+2. Open **View > Widgets > Sequencer** and choose **Replay > Review drive**. Live physics pauses. Press **Space** with the timeline focused to play or pause. Drag across the drive track to scrub, or click a splash or impact marker. Adjust **Source in** and **Speed** in the Replay menu.
+3. Choose **Recorded**, **Chase** or **Free** in the camera list. In Free, hold the right mouse button over the viewport. Use the mouse to look, **WASD** to move, **Q/E** for height, **Shift** for speed and the wheel for zoom.
+4. Add a **Fixed shot** from this view, **Track car** to pan from a fixed point, or **Follow car** to move with the vehicle. **Timeline** plays the cuts and uses the original view before the first cut. The world tracks can override recorded lighting and weather.
+5. Use **Render** for a silent PNG sequence at the selected frame rate, or **F9** for real-time video with game audio on Windows. **Return to driving** restores the live scene.
+
+**Save drive** before recording or loading another drive, or closing the editor. Takes and their camera edits live in the project's local `recordings/drives/` folder. Use **Load drive**, then review in the same world and car model. Camera edits to a saved take update its companion XML file.
+
+The recorder samples the player, driver, wheel effects, engine and tire sound controls, and cars and dynamic props within 200 m. A hit replays the captured motion of both vehicles. Missing scene objects are reported and skipped. Particle emission is reconstructed, so individual drops can differ. Recording stops at 36,000 samples or when an actor or memory limit is reached.
 
 ## Video Recorder
 

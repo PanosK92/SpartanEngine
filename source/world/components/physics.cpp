@@ -1087,6 +1087,15 @@ namespace spartan
         }
     }
 
+    void Physics::GetDynamicEntities(vector<Entity*>& entities)
+    {
+        lock_guard<recursive_mutex> lock(PhysicsWorld::GetMutex());
+        entities.clear();
+        for (Physics* body : buoyancy::floating_bodies)
+            if (Entity* entity = body->GetEntity(); entity && entity->GetActive())
+                entities.push_back(entity);
+    }
+
     void Physics::TickKinematics(uint32_t step_index, uint32_t step_count)
     {
         // called from the fixed step loop which already holds the physx mutex

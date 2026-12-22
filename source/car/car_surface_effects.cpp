@@ -8,6 +8,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "car_physics.h"
 #include "car_surface_effects.h"
+#include "car_replay_effects.h"
+#include "car_weather.h"
+#include "car.h"
 #include "car_simulation.h"
 #include "car_dirt.h"
 #include "car_rain.h"
@@ -18,6 +21,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/components/render.h"
 #include "../world/components/terrain.h"
 #include "../world/components/particle_system.h"
+#include "../world/components/skid_marks.h"
 #include "../world/components/camera.h"
 #include "../rhi/vertex.h"
 #include "../profiling/profiler.h"
@@ -1092,6 +1096,245 @@ namespace spartan
 
     CarSurfaceEffects::CarSurfaceEffects() : m_state(std::make_unique<State>()) {}
     CarSurfaceEffects::~CarSurfaceEffects() = default;
+
+    // Keep playback sources separate so that a rewind can discard the previous
+    // plume without editing the live emitters or advancing the physics scene.
+    struct CarReplayState
+    {
+        CarSurfaceEffects::State particles;
+        std::array<uint64_t, 4> smoke = {};
+        std::vector<uint64_t> hidden;
+        bool first_frame = true;
+
+        template<typename Visit>
+        static void LiveSources(Car* car, Visit visit)
+        {
+            if (auto* effects = car->GetSurfaceEffects())
+            {
+                const auto& ids = effects->m_state->emitters;
+                for (uint32_t i = 0; i < ids.size(); ++i)
+                    if (Entity* e = ids[i] ? World::GetEntityById(ids[i]) : nullptr)
+                        if (auto* p = e->GetComponent<ParticleSystem>()) visit(i, p);
+            }
+            if (auto* physics = car->GetRootEntity()->GetComponent<Physics>())
+            {
+                for (uint32_t i = 0; i < 4; ++i)
+                {
+                    Entity* wheel = CarPhysics::Get(*physics).GetWheelEntity(static_cast<WheelIndex>(i));
+                    if (Entity* e = wheel ? wheel->GetChildByName("tire_smoke") : nullptr)
+                        if (auto* p = e->GetComponent<ParticleSystem>()) visit(CarReplayEffects::smoke_start + i, p);
+                }
+            }
+        }
+
+        // Preserve channel numbers in takes across builds with different
+        // surface presets. A missing preset should only skip that emitter.
+        template<typename Surface>
+        static ParticleSystem* SurfaceSource(Surface& surface, Entity* root, uint32_t i)
+        {
+            if (i < 8)  return surface.Emitter(root, i, i >= 4);
+            if (i < 16) return surface.BrakeEmitter(root, i, i < 12);
+            if (i < 24) return surface.WaterEmitter(root, i, i >= 20);
+            if (i < 28) return surface.GrassEmitter(root, i - 24);
+            if constexpr (requires { surface.SheetEmitter(root, i, true); })
+                return surface.SheetEmitter(root, i, i < 32);
+            return nullptr;
+        }
+
+        ParticleSystem* Source(Entity* root, uint32_t i)
+        {
+            if (i < CarReplayEffects::smoke_start) return SurfaceSource(particles, root, i);
+            uint64_t& id = smoke[i - CarReplayEffects::smoke_start];
+            if (Entity* e = id ? World::GetEntityById(id) : nullptr)
+                return e->GetComponent<ParticleSystem>();
+            Entity* e = World::CreateTransientEmitter(root, "replay_tire_smoke");
+            id = e->GetObjectId();
+            auto* p = e->GetComponent<ParticleSystem>();
+            Entity* wheel = nullptr;
+            if (auto* physics = root->GetComponent<Physics>())
+                wheel = CarPhysics::Get(*physics).GetWheelEntity(static_cast<WheelIndex>(i - CarReplayEffects::smoke_start));
+            Entity* original = wheel ? wheel->GetChildByName("tire_smoke") : nullptr;
+            if (auto* live = original ? original->GetComponent<ParticleSystem>() : nullptr)
+                p->CopyFrom(*live);
+            else
+                p->ApplyPreset(ParticlePreset::TireSmoke);
+            return p;
+        }
+
+        void Tick(Entity* root, const CarReplayEffects& effects, const Vector3& velocity, float step)
+        {
+            auto stop = [&](uint64_t id)
+            {
+                if (Entity* e = id ? World::GetEntityById(id) : nullptr)
+                {
+                    auto* p = e->GetComponent<ParticleSystem>();
+                    p->SetPlaybackMotion(step, velocity);
+                    p->SetEmissionRate(0);
+                    p->SetVortexStrength(0);
+                    p->SetWakeStrength(0);
+                }
+            };
+            for (auto id : particles.emitters) stop(id);
+            for (auto id : smoke) stop(id);
+
+            const Vector3 position = root->GetPosition();
+            for (const auto& s : effects.sources)
+            {
+                auto* p = Source(root, s.index);
+                if (!p) continue;
+                p->SetPlaybackMotion(step, velocity);
+                if (first_frame) p->SeedPlayback();
+                p->GetEntity()->SetPosition(position + s.offset);
+                p->SetEmissionRate(s.rate);
+                p->SetEmissionDirection(s.launch);
+                p->SetStartSpeed(s.launch.Length());
+                p->SetEmissionRadius(s.radius);
+                p->SetEmissionConeAngle(s.cone);
+                p->SetStartSize(s.start_size);
+                p->SetEndSize(s.end_size);
+                p->SetStartColor(Color(s.color.x, s.color.y, s.color.z, s.opacity));
+                p->SetEndColor(Color(s.end_color.x, s.end_color.y, s.end_color.z, 0));
+                p->SetGroundPlane(Vector4(s.normal.x, s.normal.y, s.normal.z, s.plane));
+                if (s.HasGlow()) p->SetEmissiveStrength(s.glow);
+                if (s.HasHeat()) p->SetThermalStrength(s.heat);
+                if (s.HasVortex())
+                {
+                    p->SetVortexCenter(position + s.center);
+                    p->SetVortexAxis(s.axis);
+                    p->SetVortexStrength(s.vortex);
+                    p->SetVortexRadius(s.vortex_radius);
+                    p->SetWakeStrength(s.wake);
+                    p->SetRollupStrength(s.rollup);
+                }
+                if (s.index >= CarReplayEffects::smoke_start)
+                {
+                    p->SetLifetime(s.lifetime);
+                    p->SetVelocityInheritance(s.inheritance);
+                    p->SetDirectionalBlend(s.blend);
+                    p->SetThermalDecay(s.decay);
+                    p->SetTurbulenceStrength(s.turbulence);
+                    p->SetChurnStrength(s.churn);
+                }
+            }
+            first_frame = false;
+        }
+    };
+
+    static std::map<uint64_t, CarReplayState> replay_effects;
+
+    void CaptureCarReplayEffects(Car* car, CarReplayEffects& effects)
+    {
+        effects = {};
+        Entity* root = car ? car->GetRootEntity() : nullptr;
+        if (!root) return;
+        if (auto* marks = root->GetComponent<SkidMarks>()) marks->CaptureReplay(effects);
+        if (auto* physics = root->GetComponent<Physics>())
+        {
+            auto& body = CarPhysics::Get(*physics);
+            if (auto* sim = body.GetVehicleSimulation(); sim && body.IsVehicleSimulationActive())
+                for (int i = 0; i < 4; ++i)
+                    effects.film += 0.25f * std::clamp(CarSurfaceEffects::SprayDepth(sim->get_wheel_state(i)) /
+                        water_drops::road_film_depth, 0.f, 2.f);
+        }
+        const Vector3 position = root->GetPosition();
+        CarReplayState::LiveSources(car, [&](uint32_t index, ParticleSystem* p)
+        {
+            if (p->GetEmissionRate() <= 0 || !p->GetEntity()->GetActive()) return;
+            auto& s = effects.sources.emplace_back();
+            s.index = index;
+            s.offset = p->GetEntity()->GetPosition() - position;
+            s.launch = p->GetEmissionDirection() * p->GetStartSpeed();
+            s.rate = p->GetEmissionRate();
+            s.radius = p->GetEmissionRadius();
+            s.cone = p->GetEmissionConeAngle();
+            s.start_size = p->GetStartSize();
+            s.end_size = p->GetEndSize();
+            const auto& start = p->GetStartColor();
+            const auto& end = p->GetEndColor();
+            s.color = Vector3(start.r, start.g, start.b);
+            s.opacity = start.a;
+            s.end_color = Vector3(end.r, end.g, end.b);
+            const auto& plane = p->GetGroundPlane();
+            s.normal = Vector3(plane.x, plane.y, plane.z);
+            s.plane = plane.w;
+            s.glow = p->GetEmissiveStrength();
+            s.heat = p->GetThermalStrength();
+            if (s.HasVortex())
+            {
+                s.center = p->GetVortexCenter() - position;
+                s.axis = p->GetVortexAxis();
+                s.vortex = p->GetVortexStrength();
+                s.vortex_radius = p->GetVortexRadius();
+                s.wake = p->GetWakeStrength();
+                s.rollup = p->GetRollupStrength();
+            }
+            if (index >= CarReplayEffects::smoke_start)
+            {
+                s.lifetime = p->GetLifetime();
+                s.inheritance = p->GetVelocityInheritance();
+                s.blend = p->GetDirectionalBlend();
+                s.decay = p->GetThermalDecay();
+                s.turbulence = p->GetTurbulenceStrength();
+                s.churn = p->GetChurnStrength();
+            }
+        });
+    }
+
+    static CarReplayState& ReplayStateFor(Car* car)
+    {
+        auto [it, added] = replay_effects.try_emplace(car->GetRootEntity()->GetObjectId());
+        if (added)
+            CarReplayState::LiveSources(car, [&](uint32_t, ParticleSystem* p)
+            {
+                p->SetReplayHidden(true);
+                it->second.hidden.push_back(p->GetEntity()->GetObjectId());
+            });
+        return it->second;
+    }
+
+    void ReplayCarSkidMarks(Car* car, const CarReplayEffects& effects, float source_time)
+    {
+        if (Entity* root = car ? car->GetRootEntity() : nullptr)
+            if (auto* marks = root->GetComponent<SkidMarks>())
+            {
+                ReplayStateFor(car);
+                marks->ApplyReplay(effects, source_time, false);
+            }
+    }
+
+    void SubmitCarReplayEffects(Car* car, const CarReplayEffects& effects, const Vector3& velocity, float source_time, float source_step)
+    {
+        if (Entity* root = car ? car->GetRootEntity() : nullptr)
+        {
+            const float step = std::clamp(source_step, 0.f, 0.1f);
+            ReplayStateFor(car).Tick(root, effects, velocity, step);
+            if (auto* marks = root->GetComponent<SkidMarks>()) marks->ApplyReplay(effects, source_time, true);
+            SubmitReplayCarWeather(car, velocity, step, effects.film);
+        }
+    }
+
+    void ResetCarReplayEffects()
+    {
+        for (const auto& [id, state] : replay_effects)
+        {
+            if (Entity* root = World::GetEntityById(id))
+                if (auto* marks = root->GetComponent<SkidMarks>()) marks->EndReplay();
+            for (auto hidden : state.hidden)
+                if (Entity* e = World::GetEntityById(hidden))
+                    if (auto* p = e->GetComponent<ParticleSystem>()) p->SetReplayHidden(false);
+            auto retire = [](uint64_t source)
+            {
+                if (Entity* e = source ? World::GetEntityById(source) : nullptr)
+                {
+                    e->SetActive(false);
+                    World::RemoveEntity(e);
+                }
+            };
+            for (auto source : state.particles.emitters) retire(source);
+            for (auto source : state.smoke) retire(source);
+        }
+        replay_effects.clear();
+    }
 
     CarSurfaceEffects::Plume CarSurfaceEffects::GetWheelPlume(uint32_t index) const
     {

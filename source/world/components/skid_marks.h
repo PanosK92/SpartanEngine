@@ -21,6 +21,7 @@ namespace spartan
     class Material;
     class Physics;
     class RHI_Texture;
+    struct CarReplayEffects;
 
     // slip-driven tire skid marks, grows a ribbon of quads at each wheel contact point
     class SkidMarks : public Component
@@ -37,6 +38,10 @@ namespace spartan
         void Remove() override;
         void Save(pugi::xml_node& node) override;
         void Load(pugi::xml_node& node) override;
+
+        void CaptureReplay(CarReplayEffects& effects) const;
+        void ApplyReplay(const CarReplayEffects& effects, float time, bool draw);
+        void EndReplay();
 
         // tunables
         float GetSlipThreshold() const          { return m_slip_threshold; }
@@ -94,6 +99,8 @@ namespace spartan
 
         void EnsureInitialized();
         void BuildTrailMesh(WheelTrail& trail, const std::string& name);
+        void ExtendStrip(WheelTrail& trail, const math::Vector3& left_end, const math::Vector3& right_end,
+            const math::Vector3& normal, const math::Vector3& travel, float distance);
         void DepositQuad(WheelTrail& trail, const math::Vector3& bl, const math::Vector3& br, float u_a, float u_b, float fade_a, float fade_b, float intensity_a, float intensity_b, const math::Vector3& normal, const math::Vector3& tangent);
         void FadeStripEnd(WheelTrail& trail);
         void AgeTrail(WheelTrail& trail);
@@ -106,6 +113,8 @@ namespace spartan
         bool m_initialized  = false;
         float m_time = 0.0f;
         WheelTrail m_trails[4];
+        WheelTrail m_replay_trails[4];
+        float m_replay_time = -1.0f;
         std::shared_ptr<Material> m_material;
         std::shared_ptr<RHI_Texture> m_texture;
 

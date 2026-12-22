@@ -48,7 +48,7 @@ Run `npm install` in `tools/mcp/spartan_engine` once. Server options: `--host`, 
 | Terrain | `terrain_create` (flat terrain, built on a worker), `terrain_get`, `terrain_sculpt` (raise, lower, smooth, flatten, terrace, noise, restore, paint or erase at world points), `terrain_surface_sample`, `terrain_scatter_get`, `terrain_scatter_set` |
 | Seeing | `camera_set_view`, `screenshot_take`, `screenshot_compare`, `viewpoint_save`, `viewpoint_capture`, `scene_visual_review` |
 | Vehicles | `vehicle_list`, `vehicle_enter`, `vehicle_set_input`, `vehicle_telemetry`, `vehicle_validate`, `vehicle_dyno` |
-| Cinematics | `sequencer_get`, `sequencer_set`, `sequencer_playback`, `sequencer_render` |
+| Cinematics | `sequencer_get`, `sequencer_set`, `sequencer_drive`, `sequencer_playback`, `sequencer_render` |
 | Diagnostics | `console_read`, `profiler_snapshot`, `profiler_control`, `profiler_record`, `gpu_memory_snapshot`, `cvar_get`, `cvar_set`, `shader_reload` |
 | Scripting | `execute_lua` runs [Luau](scripting.md#running-luau-from-tools) in edit mode. Use the `visual_script_*` commands through `engine_command` to build [visual scripts](visual_scripting.md#using-it-from-tools) |
 | Headless | `headless_start`, `headless_stop`, `headless_smoke_test` run a private hidden instance |

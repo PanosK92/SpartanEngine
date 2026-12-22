@@ -11,6 +11,10 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../car/car_physics.h"
 #include "../../car/car_simulation.h"
 #include "sequencer.h"
+#include "drive_take.h"
+#include "input/input.h"
+#include "world/components/animator.h"
+#include <sstream>
 #include "sequencer_common.h"
 #include <algorithm>
 #include <thread>
@@ -33,6 +37,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "physics/physics_world.h"
 #include "core/progress_tracker.h"
 #include "rendering/renderer.h"
+#include "rhi/shader.h"
 #include "commands/command.h"
 #include "commands/command_stack.h"
 #include "../imgui/imgui_editor_ui.h"
@@ -755,7 +760,7 @@ bool Sequencer::DriveEvent::operator==(const DriveEvent& other) const
         burnouts == other.burnouts;
 }
 
-Sequencer::Sequencer(Editor* editor) : Widget(editor)
+Sequencer::Sequencer(Editor* editor) : Widget(editor), m_drive(make_unique<drive_take::Session>())
 {
     m_title         = "Sequencer";
     m_visible       = false;
@@ -764,6 +769,7 @@ Sequencer::Sequencer(Editor* editor) : Widget(editor)
     m_toolbar_icon  = static_cast<int>(IconType::Sequencer);
 
     m_world_loaded_handle = SP_SUBSCRIBE_TO_EVENT(EventType::WorldLoaded, SP_EVENT_HANDLER(OnWorldLoaded));
+    m_unloading_handle = SP_SUBSCRIBE_TO_EVENT(EventType::WorldUnloading, SP_EVENT_HANDLER(OnWorldUnloading));
     m_world_ticked_handle = SP_SUBSCRIBE_TO_EVENT(EventType::WorldTicked, SP_EVENT_HANDLER(OnWorldTicked));
     m_race_input_handle = SP_SUBSCRIBE_TO_EVENT(EventType::InputTicked, SP_EVENT_HANDLER(BeforeRaceTick));
     m_visibility_handle = SP_SUBSCRIBE_TO_EVENT(EventType::WorldBeforeVisibility, SP_EVENT_HANDLER(BeforeVisibility));
@@ -781,6 +787,7 @@ Sequencer::~Sequencer()
     Renderer::SetForceFullRateReflections(false);
     scripting::get_sequencer_hooks() = scripting::SequencerHooks();
     SP_UNSUBSCRIBE_FROM_EVENT(EventType::WorldLoaded, m_world_loaded_handle);
+    SP_UNSUBSCRIBE_FROM_EVENT(EventType::WorldUnloading, m_unloading_handle);
     SP_UNSUBSCRIBE_FROM_EVENT(EventType::WorldTicked, m_world_ticked_handle);
     SP_UNSUBSCRIBE_FROM_EVENT(EventType::InputTicked, m_race_input_handle);
     SP_UNSUBSCRIBE_FROM_EVENT(EventType::WorldBeforeVisibility, m_visibility_handle);
@@ -788,7 +795,7 @@ Sequencer::~Sequencer()
 
 bool Sequencer::PlayCutscene(const string& name, uint64_t car_entity_id)
 {
-    if (!Engine::IsFlagSet(EngineMode::Playing) || m_render_status.active)
+    if (!Engine::IsFlagSet(EngineMode::Playing) || m_render_status.active || m_drive->reviewing)
     {
         return false;
     }
@@ -993,6 +1000,7 @@ void Sequencer::SetTimeline(const TimelineRequest& request)
 
 void Sequencer::SetPlayback(Playback action)
 {
+    if (m_drive->recording && action == Playback::Play && !m_cutscene) return;
     m_play_warmup = 0.0f;
     switch (action)
     {
@@ -1007,7 +1015,7 @@ void Sequencer::SetPlayback(Playback action)
             }
             // A recorded clip still needs the world tick for the driver, script
             // and pre-visibility pose pass. Live race review owns its own pause.
-            if (HasSimulatedMotion() && !m_race.replay)
+            if (HasSimulatedMotion() && !m_race.replay && !m_drive->reviewing)
             {
                 if (!Engine::IsFlagSet(EngineMode::Playing))
                 {
@@ -1175,6 +1183,7 @@ void Sequencer::ClearSplineEvents()
 
 void Sequencer::AddDriveEvent(const DriveEvent& event_in)
 {
+    if (m_drive->reviewing) return;
     DriveEvent event = event_in;
     event.start_time = clamp(event.start_time, 0.0f, m_duration);
     event.end_time   = clamp(event.end_time, event.start_time + min_event_gap, m_duration);
@@ -1270,7 +1279,7 @@ namespace
     }
 
     // Read and write the same visible hierarchy. Physics bodies stay at the live race instant.
-    void race_pose(race_take::Frame& frame, const vector<Car*>& cars, uint64_t driver_id, bool apply)
+    void vehicle_pose(race_take::Vehicle& sample, Car* car, bool apply)
     {
         auto pose = [apply](Entity* entity, race_take::Pose& value)
         {
@@ -1280,29 +1289,34 @@ namespace
             else
                 value = {entity->GetPosition(), entity->GetRotation()};
         };
-        for (size_t i = 0; i < cars.size(); ++i)
+        Entity* root = car->GetRootEntity();
+        pose(root, sample.root);
+        if (auto* physics = root->GetComponent<Physics>())
         {
-            auto& sample = frame.cars[i];
-            Car* car = cars[i];
-            Entity* root = car->GetRootEntity();
-            pose(root, sample.root);
-            if (auto* physics = root->GetComponent<Physics>())
+            for (int j = 0; j < 4; ++j)
             {
-                for (int j = 0; j < 4; ++j)
-                {
-                    Entity* wheel = CarPhysics::Get(*physics).GetWheelEntity(static_cast<WheelIndex>(j));
-                    pose(wheel, sample.wheels[j]);
-                    if (wheel) pose(wheel->GetChildByName("brake_caliper"), sample.calipers[j]);
-                    if (apply && wheel) CarPhysics::Get(*physics).SetWheelMotionBlur(j, sample.spin[j]);
-                }
-                if (apply) CarPhysics::Get(*physics).RefreshTireBounds();
+                Entity* wheel = CarPhysics::Get(*physics).GetWheelEntity(static_cast<WheelIndex>(j));
+                pose(wheel, sample.wheels[j]);
+                if (wheel) pose(wheel->GetChildByName("brake_caliper"), sample.calipers[j]);
+                if (apply && wheel) CarPhysics::Get(*physics).SetWheelMotionBlur(j, sample.spin[j]);
             }
-            if (apply)
-                car->SetReplayLamps(sample.lamps.x, sample.lamps.y, sample.lamps.z);
-            else
-                sample.lamps = Vector3(car->GetHeadlightLevel(), car->GetRearLampLevel(), car->GetStopLamp());
+            if (apply) CarPhysics::Get(*physics).RefreshTireBounds();
         }
-        if (driver_id) pose(World::GetEntityById(driver_id), frame.driver);
+        if (apply)
+            car->SetReplayLamps(sample.lamps.x, sample.lamps.y, sample.lamps.z);
+        else
+            sample.lamps = Vector3(car->GetHeadlightLevel(), car->GetRearLampLevel(), car->GetStopLamp());
+    }
+
+    void race_pose(race_take::Frame& frame, const vector<Car*>& cars, uint64_t driver_id, bool apply)
+    {
+        for (size_t i = 0; i < cars.size(); ++i)
+            vehicle_pose(frame.cars[i], cars[i], apply);
+        if (Entity* driver = driver_id ? World::GetEntityById(driver_id) : nullptr)
+        {
+            if (apply) driver->SetPositionAndRotation(frame.driver.position, frame.driver.rotation);
+            else frame.driver = {driver->GetPosition(), driver->GetRotation()};
+        }
     }
 
     array<uint64_t, 4> race_ids(const vector<Car*>& cars)
@@ -1340,6 +1354,18 @@ void Sequencer::LeaveReplay()
 
 void Sequencer::BeforeRaceTick()
 {
+    if (m_drive->reviewing && (!Engine::IsFlagSet(EngineMode::Paused) || !Engine::IsFlagSet(EngineMode::Playing)))
+        LeaveDrive();
+    if (Input::GetKeyDownUnblocked(KeyCode::F4) && !Input::GetKey(KeyCode::Alt_Left) && !Input::GetKey(KeyCode::Alt_Right))
+    {
+        const string error = DriveCommand(m_drive->recording ? "stop" : "record");
+        if (!error.empty())
+        {
+            m_drive->message = error;
+            m_drive->notice_until = Timer::GetTimeSec() + 3;
+            SP_LOG_WARNING("Drive replay: %s", error.c_str());
+        }
+    }
     // The main editor pause button can resume simulation independently of the timeline.
     if (m_race.replay && !Engine::IsFlagSet(EngineMode::Paused))
     {
@@ -1351,6 +1377,7 @@ void Sequencer::BeforeRaceTick()
 string Sequencer::RaceCommand(const string& action, const string& name, optional<float> offset, optional<float> rate)
 {
     if (action == "status") return {};
+    if (m_drive->recording || m_drive->reviewing) return "Finish the drive take first.";
     if (m_render_status.active || m_cutscene) return "Finish the render or cutscene first.";
     if (action == "live")
     {
@@ -1500,10 +1527,17 @@ void Sequencer::TickRaceTake(float dt)
 
 void Sequencer::DrawRaceMenu()
 {
-    const char* label = m_race.recording ? "REC" : m_race.armed ? "Armed" : m_race.replay ? "Replay" : "Race";
+    const char* label = m_drive->recording || m_race.recording ? "REC" : m_race.armed ? "Armed" : "Replay";
     if (ImGuiSp::button(label, ImVec2(76.f, ImGui::GetFrameHeight())))
         ImGui::OpenPopup("##race_take");
     if (!ImGui::BeginPopup("##race_take")) return;
+    DrawDriveMenu();
+    ImGui::Separator();
+    if (m_drive->recording || m_drive->reviewing || !ImGui::CollapsingHeader("Four-car race"))
+    {
+        ImGui::EndPopup();
+        return;
+    }
     ImGui::Text("Race take    %.2f s    %zu samples", m_take.Duration(), m_take.frames.size());
     if (!m_race.replay && !m_race.recording && !m_race.armed)
     {
@@ -1637,6 +1671,15 @@ void Sequencer::ApplyRaceClips()
 void Sequencer::BeforeVisibility()
 {
     if (ProgressTracker::IsLoading()) return;
+    if (m_drive->reviewing)
+    {
+        m_clip_evaluated = true;
+        AdvanceTimeline(false);
+        const float dt = static_cast<float>(Timer::GetDeltaTimeRealSec());
+        ReviewDrive(dt);
+        if (m_drive->reviewing) Evaluate(dt);
+        return;
+    }
     const bool clips = !m_race_clips.empty() && m_drive_events.empty() && Engine::IsFlagSet(EngineMode::Playing);
     const bool actors = !m_actor_motions.empty() && m_drive_events.empty() && !m_race.armed && !m_race.recording &&
         (m_playing || m_preview || m_scrubbing || m_render_status.active);
@@ -1693,6 +1736,24 @@ bool Sequencer::AdvanceTimeline(bool frozen)
 void Sequencer::OnWorldTicked()
 {
     if (ProgressTracker::IsLoading()) return;
+    if (m_drive->recording) RecordDrive(static_cast<float>(Timer::GetDeltaTimeSec()));
+    if (m_drive->reviewing && m_drive->driver)
+        if (Entity* driver = World::GetEntityById(m_drive->driver))
+            if (Animator* animator = driver->GetComponent<Animator>()) animator->FinalizePlacement();
+    if (!Engine::IsHeadless() && !m_drive->reviewing && (m_drive->recording || Timer::GetTimeSec() < m_drive->notice_until))
+    {
+        const auto* viewport = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(ImVec2(viewport->GetCenter().x, viewport->Pos.y + 54.f), ImGuiCond_Always, ImVec2(.5f, 0.f));
+        if (ImGui::Begin("##drive_recording", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+            ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
+        {
+            if (m_drive->recording)
+                ImGui::TextColored(ImGui::Style::color_error, "REC   Drive   %.1f s    F4 stop", m_drive->take.Duration());
+            else
+                ImGui::TextUnformatted(m_drive->message.c_str());
+        }
+        ImGui::End();
+    }
     // The main toolbar can end a session started by the sequencer.
     if (m_entered_play && !Engine::IsFlagSet(EngineMode::Playing))
         SetPlayback(Playback::Stop);
@@ -1819,7 +1880,7 @@ void Sequencer::EvaluateActorMotions()
 
 void Sequencer::Evaluate(float delta_time)
 {
-    const bool previewing = m_playing || m_scrubbing || m_preview || m_render_status.active;
+    const bool previewing = m_drive->reviewing || m_playing || m_scrubbing || m_preview || m_render_status.active;
     EvaluateTracks(previewing);
     if (!previewing)
     {
@@ -1855,6 +1916,13 @@ void Sequencer::Evaluate(float delta_time)
     EvaluateDrives(delta_time * m_applied_time_scale);
 
     const int index = GetEventIndexAtTime(max(m_time, 0.0f));
+    if (m_drive->reviewing && (m_drive->view != drive_take::View::Timeline || index < 0))
+    {
+        UpdatePortraitLights(0.f);
+        DriveCamera(delta_time);
+        m_last_event = -1;
+        return;
+    }
     // Warm the panels with zero output during the preceding shot. Their
     // first tick and shadow transforms must be ready on the portrait cut.
     const int next = index + 1;
@@ -1885,7 +1953,7 @@ void Sequencer::EvaluateCamera(int index, bool cut)
     if (!camera && animated)
     {
         // an animated shot owns no pose of its own, so any camera will do when the one it was authored with is gone
-        camera = GetOrCreateShotCamera();
+        camera = m_drive->reviewing ? World::GetEntityById(m_drive->camera) : GetOrCreateShotCamera();
     }
     World::SetActiveCamera(camera, 0.f, event.exposure_bias);
     if (!camera)
@@ -2265,6 +2333,7 @@ bool Sequencer::BuildDrivePath(const DriveEvent& event, DriveRuntime& runtime)
 
 void Sequencer::StageDrives()
 {
+    if (m_drive->reviewing) return;
     m_drive_runtime.resize(m_drive_events.size());
     if (!Engine::IsFlagSet(EngineMode::Playing) || World::IsPlayBooting())
     {
@@ -2407,6 +2476,7 @@ bool Sequencer::OwnsDriveCar(size_t index) const
 // unstaged and the cars parked, so restage every tick and hold the timeline until they are placed
 bool Sequencer::WaitForDrives(float delta_time)
 {
+    if (m_drive->reviewing) return false;
     if (!Engine::IsFlagSet(EngineMode::Playing))
     {
         m_drive_wait         = 0.0f;
@@ -2787,8 +2857,27 @@ void Sequencer::EvaluateDrives(float delta_time)
     }
 }
 
+// During initial shader compilation the renderer skips the scene and never
+// consumes screenshot requests. Leave any previous export intact until ready.
+static bool can_capture_sequence(string& error)
+{
+    for (const auto& shader : Renderer::GetShaders())
+    {
+        if (!shader) continue;
+        const auto state = shader->GetCompilationState();
+        if (state == RHI_ShaderCompilationState::Idle || state == RHI_ShaderCompilationState::Compiling)
+        {
+            error = "Wait for shader compilation to finish before exporting.";
+            return false;
+        }
+    }
+    return true;
+}
+
 bool Sequencer::StartRender(const RenderRequest& request, string& error)
 {
+    if (m_drive->recording) { error = "Stop recording the drive before rendering."; return false; }
+    if (!can_capture_sequence(error)) return false;
     if (m_render_status.active)
     {
         error = "a render is already running";
@@ -2799,7 +2888,7 @@ bool Sequencer::StartRender(const RenderRequest& request, string& error)
         error = "drive events and race clips need an unpaused world, enter play mode first";
         return false;
     }
-    if (m_events.empty())
+    if (m_events.empty() && !m_drive->reviewing)
     {
         error = "there are no camera events to render";
         return false;
@@ -2887,6 +2976,8 @@ bool Sequencer::HasSimulatedMotion() const
 
 bool Sequencer::StartCapture(const CaptureRequest& request, string& error)
 {
+    if (m_drive->recording) { error = "Stop recording the drive before capturing."; return false; }
+    if (!can_capture_sequence(error)) return false;
     if (m_render_status.active)
     {
         error = "a render or capture is already running";
@@ -2907,7 +2998,7 @@ bool Sequencer::StartCapture(const CaptureRequest& request, string& error)
         error = "race clips require play mode to stage the cars and driver";
         return false;
     }
-    if (m_events.empty())
+    if (m_events.empty() && !m_drive->reviewing)
     {
         error = "there are no camera events to capture";
         return false;
@@ -3478,7 +3569,7 @@ void Sequencer::DrawAddMenu()
     {
         AddMotionAtPlayhead();
     }
-    if (ImGui::MenuItem("drive", nullptr, false, first_drivable_car() != nullptr && first_road_spline() != nullptr))
+    if (ImGui::MenuItem("drive", nullptr, false, !m_drive->reviewing && first_drivable_car() != nullptr && first_road_spline() != nullptr))
     {
         AddDriveAtPlayhead();
     }
@@ -3658,7 +3749,10 @@ void Sequencer::DrawToolbar()
     {
         const float w = 170.0f;
         place(w, frame_h, 8.0f);
-        DrawSequencePicker(w);
+        if (m_drive->reviewing)
+            ImGui::TextUnformatted("Drive replay");
+        else
+            DrawSequencePicker(w);
     }
 
     // add menu
@@ -4240,7 +4334,7 @@ void Sequencer::DrawTrackHeaders(float x, float top)
 
         // the count sits on the right, a plus takes its place on hover
         ImGui::PushID(row);
-        if (hovered && !m_render_status.active)
+        if (hovered && !m_render_status.active && !(row == 2 && m_drive->reviewing))
         {
             const float button = 20.0f;
             ImGui::SetCursorScreenPos(ImVec2(max.x - button - 6.0f, min.y + (h - button) * 0.5f));
@@ -4631,6 +4725,37 @@ void Sequencer::DrawDriveTrack(float origin_x, float track_y, float pixels_per_s
     ImGui::InvisibleButton("##sequencer_drive_track", ImVec2(m_lane_w, track_height));
     const bool track_hovered = ImGui::IsItemHovered();
     const float mouse_time   = clamp((io.MousePos.x - origin_x) / pixels_per_sec, 0.0f, m_duration);
+    if (m_drive->reviewing)
+    {
+        const auto& d = *m_drive;
+        const float end = min((d.take.Duration() - d.offset) / d.rate, m_duration);
+        draw->AddRectFilled(ImVec2(origin_x, track_y + 3.f), ImVec2(origin_x + end * pixels_per_sec, track_max.y - 3.f),
+            to_color(track_hue(2), .24f), 4.f);
+        float target = mouse_time;
+        float nearest = 7.f;
+        const char* hint = nullptr;
+        for (const auto& moment : d.take.moments)
+        {
+            const float time = (moment.time - d.offset) / d.rate;
+            if (time < 0 || time > end) continue;
+            const float x = origin_x + time * pixels_per_sec;
+            const auto tint = to_color(moment.splash ? ImGui::Style::color_accent_1 : ImGui::Style::color_warning);
+            draw->AddLine(ImVec2(x, track_y + 5.f), ImVec2(x, track_max.y - 5.f), tint, 2.f);
+            if (track_hovered && fabsf(x - io.MousePos.x) < nearest)
+            {
+                nearest = fabsf(x - io.MousePos.x);
+                target = time;
+                hint = moment.splash ? "Splash" : "Impact";
+            }
+        }
+        if (hint) ImGui::SetTooltip("%s   %.3f s", hint, target);
+        if (ImGui::IsItemActive() && !m_render_status.active)
+        {
+            m_playing = false;
+            m_time = target;
+        }
+        return;
+    }
 
     int hovered_event     = -1;
     int hovered_edge      = 0;
@@ -5848,6 +5973,11 @@ void Sequencer::Save() const
     pugi::xml_node root               = doc.append_child("sequencer");
     root.append_attribute("duration") = m_duration;
     root.append_attribute("loop")     = m_loop;
+    if (m_drive->reviewing)
+    {
+        root.append_attribute("drive_offset") = m_drive->offset;
+        root.append_attribute("drive_rate") = m_drive->rate;
+    }
     if (!m_race_clips.empty())
     {
         auto track = root.append_child("race_take");
@@ -5968,7 +6098,14 @@ void Sequencer::Save() const
         }
     }
     SaveTracks(root);
-    FileSystem::CreateDirectory_("timelines");
+    if (m_drive->reviewing)
+    {
+        ostringstream xml;
+        doc.save(xml);
+        m_drive->edits = xml.str();
+        if (m_drive->name.empty()) return;
+    }
+    else FileSystem::CreateDirectory_("timelines");
     doc.save_file(file_path.c_str());
 }
 
@@ -5988,6 +6125,7 @@ void Sequencer::OnWorldLoaded()
 
 void Sequencer::LoadSequence(const string& file_path)
 {
+    LeaveDrive();
     LeaveReplay();
     SetPlayback(Playback::Stop);
     m_file_path = FileSystem::GetFileNameFromFilePath(file_path) == FileSystem::GetFileNameFromFilePath(GetDefaultFilePath()) ? "" : file_path;
@@ -6042,14 +6180,13 @@ void Sequencer::Load()
     m_cinematic = Cinematic();
     DeselectAll();
 
-    const string file_path = GetFilePath();
-    if (file_path.empty() || !FileSystem::Exists(file_path))
-    {
-        return;
-    }
-
     pugi::xml_document doc;
-    if (!doc.load_file(file_path.c_str()))
+    const string file_path = GetFilePath();
+    if (m_drive->reviewing && !m_drive->edits.empty())
+    {
+        if (!doc.load_string(m_drive->edits.c_str())) return;
+    }
+    else if ((m_drive->reviewing && m_drive->name.empty()) || file_path.empty() || !doc.load_file(file_path.c_str()))
     {
         return;
     }
@@ -6057,6 +6194,11 @@ void Sequencer::Load()
     pugi::xml_node root = doc.child("sequencer");
     m_duration          = root.attribute("duration").as_float(10.0f);
     m_loop              = root.attribute("loop").as_bool(false);
+    if (m_drive->reviewing)
+    {
+        m_drive->offset = clamp(root.attribute("drive_offset").as_float(), 0.f, m_drive->take.Duration());
+        m_drive->rate = clamp(root.attribute("drive_rate").as_float(1.f), .05f, 4.f);
+    }
     if (auto track = root.child("race_take"))
     {
         const string name = track.attribute("name").as_string();

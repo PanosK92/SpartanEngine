@@ -823,6 +823,8 @@ namespace spartan
         uint32_t count = static_cast<uint32_t>(floorf(emit));
         m_emission_remainder = emit - static_cast<float>(count);
         m_pending_burst = 0.0f;
+        if (m_playback_seed && m_emission_rate > 0.0f) count = max(1u, count);
+        m_playback_seed = false;
 
         if (count > 0)
         {
@@ -836,6 +838,7 @@ namespace spartan
 
     bool ParticleSystem::HasLiveParticles() const
     {
+        if (m_replay_hidden) return false;
         // Settled leaves have a spatial lifetime on the GPU. They can remain after
         // emission stops (rain, indoors), so the CPU's airborne timer cannot cull them.
         return m_render_mode == ParticleRenderMode::Leaf || m_render_mode == ParticleRenderMode::LeafLitter || m_live_time_remaining > 0.0f;

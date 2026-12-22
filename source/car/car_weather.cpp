@@ -11,6 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "car_surface_effects.h"
 #include "car_presets.h"
 #include "car_weather.h"
+#include "car_replay_effects.h"
 #include "car_rain.h"
 #include "car_dirt.h"
 #include "car_lens.h"
@@ -57,6 +58,7 @@ namespace spartan
             Vector3 velocity = Vector3::Zero;
             float radius = 0.0f;
             float step = 0.0f;
+            float recorded_film = -1.0f;
             bool submitted = false;
         };
         vector<ReplayCar> replay;
@@ -133,7 +135,9 @@ namespace spartan
                         continue;
                     const Vector3 offset = position - root->GetPosition();
                     const float distance = offset.Length();
-                    const float water = tick_mist(car, root, camera && distance < 100.0f);
+                    // Older race takes only had poses. New takes already play all
+                    // three spray emitters and carry the film measured at contact.
+                    const float water = car.recorded_film >= 0.0f ? car.recorded_film : tick_mist(car, root, camera && distance < 100.0f);
                     const Vector3 local = root->GetRotation().Inverse() * offset;
                     if (distance < nearest)
                     {
@@ -219,7 +223,7 @@ namespace spartan
         }
     }
 
-    void SubmitReplayCarWeather(Car* car, const Vector3& velocity, float delta_time)
+    void SubmitReplayCarWeather(Car* car, const Vector3& velocity, float delta_time, float recorded_film)
     {
         if (!car || !car->GetRootEntity() || !car->GetDefinition())
             return;
@@ -228,6 +232,7 @@ namespace spartan
         ReplayCar& r = it == replay.end() ? replay.emplace_back() : *it;
         r.id = id;
         r.velocity = velocity;
+        r.recorded_film = recorded_film;
         r.radius = car->GetDefinition()->performance.rear_wheel_radius;
         r.step = clamp(delta_time, 0.0f, 0.1f);
         r.submitted = true;
@@ -381,6 +386,7 @@ namespace spartan
 
     void ClearCarWeather()
     {
+        ResetCarReplayEffects();
         wash_owner = 0;
         replay.clear();
         replay_lens = false;

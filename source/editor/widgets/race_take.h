@@ -25,6 +25,20 @@ namespace race_take
     {
         Vector3 position = Vector3(0, 0, 0);
         Quaternion rotation = Quaternion(0, 0, 0, 1);
+
+        template<typename Visit>
+        bool VisitFields(Visit visit)
+        {
+            auto& v = position;
+            auto& q = rotation;
+            return visit(v.x) && visit(v.y) && visit(v.z) && visit(q.x) && visit(q.y) && visit(q.z) && visit(q.w)
+                && q.LengthSquared() > .9f && q.LengthSquared() < 1.1f;
+        }
+
+        static Pose Blend(const Pose& a, const Pose& b, float t)
+        {
+            return {Vector3::Lerp(a.position, b.position, t), Quaternion::Lerp(a.rotation, b.rotation, t)};
+        }
     };
 
     struct Vehicle
@@ -35,6 +49,37 @@ namespace race_take
         std::array<Vector3, 4> spin = {}; // Derived at playback, not stored in the take.
         Vector3 velocity = Vector3(0, 0, 0); // World motion at the sequencer rate, also derived.
         Vector3 lamps = Vector3(0, 0, 0);
+
+        template<typename Visit>
+        bool VisitFields(Visit visit)
+        {
+            if (!root.VisitFields(visit)) return false;
+            for (auto& wheel : wheels) if (!wheel.VisitFields(visit)) return false;
+            for (auto& caliper : calipers) if (!caliper.VisitFields(visit)) return false;
+            return visit(lamps.x) && visit(lamps.y) && visit(lamps.z);
+        }
+
+        // Always use adjacent source rotations for wheel blur, even when output skips frames.
+        static Vehicle Blend(const Vehicle& x, const Vehicle& y, float t, float dt, float rate)
+        {
+            Vehicle car;
+            car.root = Pose::Blend(x.root, y.root, t);
+            car.lamps = Vector3::Lerp(x.lamps, y.lamps, t);
+            for (size_t j = 0; j < car.wheels.size(); ++j)
+            {
+                car.wheels[j] = Pose::Blend(x.wheels[j], y.wheels[j], t);
+                car.calipers[j] = Pose::Blend(x.calipers[j], y.calipers[j], t);
+                const Quaternion delta = y.wheels[j].rotation * x.wheels[j].rotation.Inverse();
+                const Vector3 axis(delta.x, delta.y, delta.z);
+                const float length = axis.Length();
+                if (length > 1.e-6f && dt > 1.e-5f)
+                {
+                    const float angle = 2.f * std::atan2(length, std::abs(delta.w));
+                    car.spin[j] = axis * (std::copysign(angle, delta.w) * rate / dt / length);
+                }
+            }
+            return car;
+        }
     };
 
     struct Frame
@@ -103,10 +148,6 @@ namespace race_take
             const Frame& a = *(next - 1);
             const Frame& b = *next;
             const float t = (time - a.time) / (b.time - a.time);
-            auto blend = [t](const Pose& p, const Pose& q)
-            {
-                return Pose{Vector3::Lerp(p.position, q.position, t), Quaternion::Lerp(p.rotation, q.rotation, t)};
-            };
             Frame result;
             result.time = time;
             for (size_t i = 0; i < result.cars.size(); ++i)
@@ -120,7 +161,7 @@ namespace race_take
                     car = t < 1.f ? x : y;
                 else
                 {
-                    car.root = blend(x.root, y.root);
+                    car = Vehicle::Blend(x, y, t, b.time - a.time, rate);
                     // Spread the speed estimate over several physics steps. Their
                     // counts vary per render frame, even at constant throttle.
                     const Frame* begin = &a;
@@ -134,25 +175,9 @@ namespace race_take
                         ++end;
                     if (end->time - begin->time > 1.e-5f)
                         car.velocity = (position(end) - position(begin)) * (rate / (end->time - begin->time));
-                    car.lamps = Vector3::Lerp(x.lamps, y.lamps, t);
-                    for (size_t j = 0; j < 4; ++j)
-                    {
-                        car.wheels[j] = blend(x.wheels[j], y.wheels[j]);
-                        car.calipers[j] = blend(x.calipers[j], y.calipers[j]);
-                        // Use adjacent source samples even when the output skips frames.
-                        // Measuring across a cut or seek would smear stationary rims.
-                        const Quaternion delta = y.wheels[j].rotation * x.wheels[j].rotation.Inverse();
-                        const Vector3 axis(delta.x, delta.y, delta.z);
-                        const float length = axis.Length();
-                        if (length > 1.e-6f && b.time - a.time > 1.e-5f)
-                        {
-                            const float angle = 2.f * std::atan2(length, std::abs(delta.w));
-                            car.spin[j] = axis * (std::copysign(angle, delta.w) * rate / (length * (b.time - a.time)));
-                        }
-                    }
                 }
                 if (i == 0)
-                    result.driver = cut ? (t < 1.f ? a.driver : b.driver) : blend(a.driver, b.driver);
+                    result.driver = cut ? (t < 1.f ? a.driver : b.driver) : Pose::Blend(a.driver, b.driver, t);
             }
             return result;
         }
@@ -161,22 +186,9 @@ namespace race_take
         template<typename Visit>
         static bool VisitFrame(Frame& frame, Visit visit)
         {
-            auto pose = [&](Pose& p)
-            {
-                auto& v = p.position;
-                auto& q = p.rotation;
-                return visit(v.x) && visit(v.y) && visit(v.z) && visit(q.x) && visit(q.y) && visit(q.z) && visit(q.w)
-                    && q.LengthSquared() > .9f && q.LengthSquared() < 1.1f;
-            };
-            if (!visit(frame.time) || !pose(frame.driver)) return false;
+            if (!visit(frame.time) || !frame.driver.VisitFields(visit)) return false;
             for (auto& car : frame.cars)
-            {
-                if (!pose(car.root)) return false;
-                for (auto& wheel : car.wheels) if (!pose(wheel)) return false;
-                for (auto& caliper : car.calipers) if (!pose(caliper)) return false;
-                auto& v = car.lamps;
-                if (!visit(v.x) || !visit(v.y) || !visit(v.z)) return false;
-            }
+                if (!car.VisitFields(visit)) return false;
             return true;
         }
 

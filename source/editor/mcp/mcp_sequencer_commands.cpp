@@ -1213,6 +1213,27 @@ namespace editor_mcp
     void register_sequencer(Editor* editor)
     {
         add(
+            "sequencer_drive",
+            [editor](const McpRequest& request) -> string
+            {
+                Sequencer* sequencer = editor->GetWidget<Sequencer>();
+                if (!sequencer) return failure(missing_panel);
+                const string* action = find(request, "action");
+                const string* name = find(request, "name");
+                const string error = sequencer->DriveCommand(action ? *action : "status", name ? *name : "",
+                    as_float(find(request, "offset")), as_float(find(request, "rate")));
+                if (!error.empty()) return failure(error);
+                const auto s = sequencer->GetDriveStatus();
+                return "{\"ok\":true,\"mode\":" + quote(s.recording ? "recording" : s.reviewing ? "review" : "live")
+                    + ",\"duration\":" + number(s.duration) + ",\"samples\":" + to_string(s.samples)
+                    + ",\"car\":" + quote(to_string(s.car)) + ",\"actors\":" + to_string(s.actors)
+                    + ",\"missing\":" + to_string(s.missing) + ",\"impacts\":" + to_string(s.impacts)
+                    + ",\"splashes\":" + to_string(s.splashes) + ",\"offset\":" + number(s.offset)
+                    + ",\"rate\":" + number(s.rate) + "}";
+            }
+        );
+
+        add(
             "sequencer_race",
             [editor](const McpRequest& request) -> string
             {

@@ -121,6 +121,8 @@ namespace spartan
 
         // fft water buoyancy, runs once per fixed physics step for every dynamic body
         static void TickBuoyancy(float step_dt);
+        // Active rigid props only. Controllers, vehicles and kinematic scenery are separate.
+        static void GetDynamicEntities(std::vector<Entity*>& entities);
         static void TickKinematics(uint32_t step_index, uint32_t step_count);
         static void ShiftOrigin(const math::Vector3& shift);
         static void PrefetchTerrainHeightfields(const class Terrain* terrain);

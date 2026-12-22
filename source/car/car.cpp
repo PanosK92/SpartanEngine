@@ -42,6 +42,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../third_party/pugixml/pugixml.hpp"
 #include "../commands/console/console_commands.h"
 #include "../../data/shaders/shared_lighting.h"
+#include <atomic>
 #include <mutex>
 //==========================================
 
@@ -1708,6 +1709,7 @@ namespace spartan
 
     void Car::StopSounds()
     {
+        m_sound_preview = SoundPreview::Off;
         // release both shared synth streams before another car can take ownership
         if (Entity* sound_engine = m_vehicle_entity ? m_vehicle_entity->GetChildByName("sound_engine") : nullptr)
         {
@@ -3764,9 +3766,122 @@ namespace spartan
             0.12f + load * 0.25f, abs, tc, rpm, limiter);
     }
 
+    namespace drive_audio
+    {
+        // There is one viewed car and one shared engine synthesizer. Only the
+        // SDL callback owns the ringing tail. A negative command cancels it.
+        static std::atomic<float> pending_impact{0};
+
+        struct ImpactVoice
+        {
+            float dt = 1.0f / std::max(AudioSource::GetDeviceSampleRate(), 1);
+            float age = 0, level = 0;
+            tire_squeal_sound::noise_gen noise;
+
+            void Mix(float* buffer, int count)
+            {
+                const float command = pending_impact.exchange(0, std::memory_order_relaxed);
+                if (command < 0)
+                    level = 0;
+                else if (command > 0 && (level == 0 || age > 0.07f || command > level * 1.5f))
+                {
+                    level = command;
+                    age = 0;
+                }
+                for (int i = 0; i < count && level > 0; ++i, age += dt)
+                {
+                    // Short crunch followed by the low resonance of the body.
+                    const float phase = 2.0f * math::pi * age;
+                    const float ring = sinf(phase * 73.0f) + 0.35f * sinf(phase * 183.0f);
+                    const float sample = level * (0.28f * ring * expf(-24.0f * age) + 0.22f * noise.white() * expf(-65.0f * age));
+                    buffer[2 * i]     += sample;
+                    buffer[2 * i + 1] += sample;
+                    if (age >= 0.32f) level = 0;
+                }
+            }
+        };
+
+        static void SetEngine(const Frame& f, engine_sound::listener_view view, Entity* vehicle)
+        {
+            // Bank zero is on the car's left. Pan it relative to the current camera.
+            float pan = 1.0f;
+            if (Camera* camera = World::GetCamera())
+                pan = std::clamp(math::Vector3::Dot(vehicle->GetRight(), camera->GetEntity()->GetRight()), -1.0f, 1.0f);
+            engine_sound::set_parameters(f.rpm, f.throttle, f.load, f.boost, f.limiter != 0, static_cast<int>(f.gear),
+                f.shifting != 0, view, f.gearbox_rpm, f.overrun != 0, pan, f.torque);
+            engine_sound::set_electric(f.motor_rpm, f.motor_load);
+        }
+
+        Frame Capture(Car* car)
+        {
+            if (!car || !car->GetRootEntity()) return {};
+            Entity* vehicle = car->GetRootEntity();
+            Frame frame = car->m_sound_frame;
+            // Contacts and visual poses belong to the same completed simulation batch.
+            // Use closing speed because the first CCD touch can report no impulse.
+            for (const auto& contact : PhysicsWorld::GetFrameContacts())
+            {
+                const bool is_a = (contact.tracked_actor_mask & 1u) && contact.entity_a == vehicle;
+                const bool is_b = (contact.tracked_actor_mask & 2u) && contact.entity_b == vehicle;
+                if (!is_a && !is_b) continue;
+                const float speed = -contact.relative_velocity.Dot(contact.normal);
+                if (speed > 1.2f) frame.impact = std::max(frame.impact, speed);
+            }
+            return frame;
+        }
+
+        void Apply(Car* car, const Frame& frame, bool playing, bool seek)
+        {
+            if (!car || !car->IsViewed() || !car->GetRootEntity()) return;
+            if (car->m_sound_preview == Car::SoundPreview::Off)
+                car->TickSounds(); // ensure both streams are bound, even just after entering a car
+            else if (!playing && car->m_sound_preview == Car::SoundPreview::Paused)
+                return;
+
+            const bool resume = car->m_sound_preview != Car::SoundPreview::Playing;
+            car->m_sound_preview = playing ? Car::SoundPreview::Playing : Car::SoundPreview::Paused;
+            Entity* root = car->GetRootEntity();
+            if (Entity* source = root->GetChildByName("sound_engine"))
+                if (auto* audio = source->GetComponent<AudioSource>()) audio->SetVolume(playing ? frame.gain : 0.0f);
+            if (Entity* source = root->GetChildByName("sound_tire_squeal"))
+                if (auto* audio = source->GetComponent<AudioSource>()) audio->SetVolume(playing ? 0.18f : 0.0f);
+
+            // Pausing or dragging must not replay a one-shot or sustain a skid.
+            if (seek || !playing)
+            {
+                pending_impact.store(-1.0f, std::memory_order_relaxed);
+                tire_squeal_sound::reset();
+            }
+            if (!playing) return;
+            SetEngine(frame, engine_sound::listener_view::chase, root);
+            tire_squeal_sound::set_parameters(frame.squeal, frame.speed, frame.balance);
+            if (seek || resume)
+                engine_sound::prime();
+            else if (frame.starter && !car->m_engine_sound_cranking)
+                engine_sound::start();
+            if (!seek && frame.impact > 0)
+                pending_impact.store(std::clamp(frame.impact / 12.0f, 0.0f, 1.0f), std::memory_order_relaxed);
+            car->m_engine_sound_cranking = frame.starter != 0;
+        }
+
+        void Restore(Car* car)
+        {
+            pending_impact.store(-1.0f, std::memory_order_relaxed);
+            if (!car || car->m_sound_preview == Car::SoundPreview::Off) return;
+            car->m_sound_preview = Car::SoundPreview::Off;
+            if (!car->IsViewed() || !car->GetRootEntity()) return;
+            if (Entity* source = car->GetRootEntity()->GetChildByName("sound_tire_squeal"))
+                if (auto* audio = source->GetComponent<AudioSource>()) audio->SetVolume(0.18f);
+            car->m_engine_sound_cranking = car->m_sound_frame.starter != 0;
+            car->TickSounds();
+            engine_sound::prime();
+            tire_squeal_sound::reset();
+        }
+    }
+
     void Car::TickSounds()
     {
-        if (!m_vehicle_entity)
+        if (!m_vehicle_entity || m_sound_preview != SoundPreview::Off)
         {
             return;
         }
@@ -3781,6 +3896,7 @@ namespace spartan
         if (IsViewed() && physics && audio_engine)
         {
             car::Simulation* simulation = CarPhysics::Get(*physics).GetVehicleSimulation();
+            if (!simulation) return;
             float engine_rpm  = CarPhysics::Get(*physics).GetEngineRPM();
             // what the engine is asked for, not the pedal: the brake drives the car in reverse, a clutch shift lifts, a downshift blips
             float throttle    = simulation->get_engine_demand();
@@ -3865,9 +3981,10 @@ namespace spartan
                 {
                     audio_engine->SetSynthesisMode(
                         true,
-                        [](float* buffer, int num_samples)
+                        [impact = drive_audio::ImpactVoice{}](float* buffer, int num_samples) mutable
                         {
                             engine_sound::generate(buffer, num_samples, true);
+                            impact.Mix(buffer, num_samples);
                         }
                     );
                 }
@@ -3901,43 +4018,36 @@ namespace spartan
             // closed throttle above idle with the engine being driven by the wheels: the ecu cuts fuel
             const bool overrun = simulation->get_engine_running() && throttle < 0.05f && engine_rpm > idle_rpm + 300.0f && simulation->get_engine_output_torque() <= 0.0f;
             const float gearbox_rpm = simulation->get_gearbox_input_angular_velocity() * 60.0f / (2.0f * math::pi);
-            // bank 0 sits on the car's left, it moves to the right of the screen when looking at the nose
-            float bank_pan = 1.0f;
-            if (Camera* camera = World::GetCamera())
-            {
-                bank_pan = std::clamp(math::Vector3::Dot(m_vehicle_entity->GetRight(), camera->GetEntity()->GetRight()), -1.0f, 1.0f);
-            }
-
-            engine_sound::set_parameters(
-                engine_rpm,
-                throttle,
-                load,
-                boost,
-                simulation->get_rev_limiter_active(),
-                simulation->get_current_gear() - 1, // gearbox indices start at reverse, the synth uses zero for neutral
-                simulation->get_is_shifting(),
-                view,
-                gearbox_rpm,
-                overrun,
-                bank_pan,
-                simulation->get_engine_output_torque()
-            );
+            auto& sound = m_sound_frame;
+            sound.rpm = engine_rpm;
+            sound.throttle = throttle;
+            sound.load = load;
+            sound.boost = boost;
+            sound.torque = simulation->get_engine_output_torque();
+            sound.gearbox_rpm = gearbox_rpm;
+            sound.gear = static_cast<float>(simulation->get_current_gear()) - 1.0f; // zero is neutral in the synth
+            sound.shifting = simulation->get_is_shifting() ? 1.0f : 0.0f;
+            sound.limiter = simulation->get_rev_limiter_active() ? 1.0f : 0.0f;
+            sound.overrun = overrun ? 1.0f : 0.0f;
+            sound.motor_rpm = sound.motor_load = 0.0f;
             if (preset.electric_enabled)
             {
                 // the motor sits ahead of the final drive, it turns with the driven wheels
-                const float motor_rpm = fabsf(simulation->get_average_driven_angular_velocity(false)) * preset.final_drive * 60.0f / (2.0f * math::pi);
-                const float motor_load = fabsf(simulation->get_motor_torque()) / std::max(preset.electric_motor_torque, 1.0f);
-                engine_sound::set_electric(motor_rpm, motor_load);
+                sound.motor_rpm = fabsf(simulation->get_average_driven_angular_velocity(false)) * preset.final_drive * 60.0f / (2.0f * math::pi);
+                sound.motor_load = fabsf(simulation->get_motor_torque()) / std::max(preset.electric_motor_torque, 1.0f);
             }
+            drive_audio::SetEngine(sound, view, m_vehicle_entity);
 
             // the synth already breathes with load, this gain only adds the distance and the body
             const float engine_volume_scale = 1.0f;
             const float effort = std::max(throttle, load);
             float volume = (0.8f + rpm_normalized * 0.1f + effort * 0.1f) * engine_volume_scale;
-            audio_engine->SetVolume(volume);
+            sound.gain = volume;
+            audio_engine->SetVolume(sound.gain);
 
             // only a real ignition plays the starter, joining a running engine settles on its live state
             const bool cranking = simulation->get_starter_engaged();
+            sound.starter = cranking ? 1.0f : 0.0f;
             if (!audio_engine->IsPlaying())
             {
                 if (cranking)
@@ -4018,6 +4128,9 @@ namespace spartan
             // stream takes the device lock, and a first skid can occur mid-frame.
             // The synth owns the release envelope and skips silent blocks.
             float speed_normalized = std::clamp(contact_speed / 55.0f, 0.0f, 1.0f);
+            m_sound_frame.squeal = target_intensity;
+            m_sound_frame.speed = speed_normalized;
+            m_sound_frame.balance = balance;
             tire_squeal_sound::set_parameters(target_intensity, speed_normalized, balance);
             if (!audio_tire->IsSynthesisMode())
             {

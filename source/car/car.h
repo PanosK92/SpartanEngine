@@ -17,6 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/components/physics.h"
 #include "car_physics_types.h"
 #include "car_engine_sound_synthesis.h"
+#include "drive_audio.h"
 #include "car_chase_camera.h"
 //======================================
 
@@ -240,6 +241,7 @@ namespace spartan
         // steers the front wheels from outside the cockpit, a parked car holds the angle, -1 full left lock to 1 full right lock
         void SetSteeringRequest(float value);
         float GetSteeringRequest() const { return m_steering_request; }
+        uint64_t GetSteeringWheelId() const { return m_steering_wheel_id; }
 
         // doors and lids the .car file declares as openings, 0 shut to 1 fully open, they swing there over a moment
         // name "all" addresses every opening, returns false when no opening has that name
@@ -435,6 +437,12 @@ namespace spartan
 
         // sound state
         engine_sound::engine_config m_engine_sound_config;
+        friend drive_audio::Frame drive_audio::Capture(Car*);
+        friend void drive_audio::Apply(Car*, const drive_audio::Frame&, bool, bool);
+        friend void drive_audio::Restore(Car*);
+        drive_audio::Frame m_sound_frame;
+        enum class SoundPreview { Off, Paused, Playing };
+        SoundPreview m_sound_preview = SoundPreview::Off;
         bool m_engine_sound_configured = false;
         bool m_engine_sound_cranking = false;
 

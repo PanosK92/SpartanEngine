@@ -2963,6 +2963,20 @@ register_tool(
 
 register_tool(
   server,
+  "sequencer_drive",
+  "Manually record an occupied car and nearby actors during play. Stop keeps the take in memory. Review pauses the live world. Use sequencer_playback to scrub or play, trim to set source offset and speed, or live to return. Save and load local drives by name.",
+  {
+    action: z.enum(["status", "record", "stop", "review", "trim", "live", "save", "load"]),
+    name: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+    offset: z.number().nonnegative().optional(),
+    rate: z.number().min(0.05).max(4).optional(),
+  },
+  "sequencer_drive",
+  { annotations: edit_tool },
+);
+
+register_tool(
+  server,
   "sequencer_race",
   "Arm before a four-car road race. arm_ai drives the occupied player car at green. replay freezes live physics and binds the take to the same car model on a live grid. Use sequencer_playback or sequencer_render with no drive events. live exits review or cancels recording. cars lists current camera target IDs, player first.",
   {

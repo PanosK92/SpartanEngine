@@ -236,7 +236,16 @@ namespace spartan
             m_playback_delta_time = delta_time;
             m_emitter_velocity = velocity;
         }
-        float GetSimulationStep(float world_step) const { return m_playback_delta_time >= 0.0f ? m_playback_delta_time : world_step; }
+        // A newly created emitter might join the renderer one frame after a
+        // seek. Keep its first short sweep pending until particles are consumed.
+        void SeedPlayback() { m_playback_seed = true; }
+        float GetSimulationStep(float world_step) const
+        {
+            if (m_playback_delta_time < 0.0f) return world_step;
+            return m_playback_seed && m_playback_delta_time < 1.0f / 24.0f ? 1.0f / 24.0f : m_playback_delta_time;
+        }
+        bool IsReplaySource() const { return m_replay_hidden || m_playback_delta_time >= 0.0f; }
+        void SetReplayHidden(bool hidden) { m_replay_hidden = hidden; }
         uint32_t ConsumeEmissionCount(float delta_time);
         void UpdateRuntime(const math::Vector3& position, float delta_time);
         const math::Vector3& GetEmitterVelocity() const;
@@ -307,6 +316,8 @@ namespace spartan
         math::Vector3 m_last_position       = math::Vector3::Zero;
         math::Vector3 m_emitter_velocity    = math::Vector3::Zero;
         float m_playback_delta_time         = -1.0f;
+        bool m_replay_hidden                = false;
+        bool m_playback_seed                = false;
         bool m_has_last_position            = false;
 
         // Starts empty; emission extends this without shortening older particles' lifetimes.
