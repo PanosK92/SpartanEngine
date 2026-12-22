@@ -171,7 +171,9 @@ namespace spartan
             s.wet = std::clamp(s.wet + soaked * 0.65f + wheel.water_depth / 0.0008f, 0.0f, 1.0f);
             const Vector3 color = s.dirt * (0.92f - s.wet * 0.50f);
             s.color = Color(color.x, color.y, color.z, 0.84f);
-            s.dust = s.dirt.Lerp(Vector3(0.89f, 0.87f, 0.80f), 0.20f) * (1.0f - s.wet * 0.35f);
+            // A suspended grain is lit from every side and scatters nearly all of it, so a
+            // sunlit plume is far paler than the ground it came from and keeps only its hue.
+            s.dust = s.dirt.Lerp(Vector3(1.0f, 0.82f, 0.57f), 0.66f) * (1.0f - s.wet * 0.35f);
             return s;
         }
 
@@ -524,25 +526,32 @@ namespace spartan
         id = source->GetObjectId();
         auto* p = source->GetComponent<ParticleSystem>();
         p->ApplyPreset(ParticlePreset::Steam);
-        p->SetRenderMode(ParticleRenderMode::Vapor);
+        // Atomised water is a cloud. Marched as a volume it stays white, glows
+        // against the sun, shades itself and hangs over the road behind the car.
+        p->SetRenderMode(ParticleRenderMode::Volumetric);
         p->SetLightingMode(ParticleLightingMode::Lit);
         p->SetBlendMode(ParticleBlendMode::Alpha);
-        p->SetMaxParticles(192);
-        p->SetLifetime(0.38f);
-        p->SetEmissionRadius(0.11f);
-        p->SetStartSize(0.27f);
-        p->SetStartColor(Color(0.78f, 0.86f, 0.96f, 0.42f));
-        p->SetEndColor(Color(0.83f, 0.89f, 0.97f, 0.0f));
+        p->SetMaxParticles(720);
+        p->SetLifetime(1.45f);
+        p->SetEmissionRadius(0.13f);
+        p->SetStartSize(0.34f);
+        p->SetStartColor(Color(0.94f, 0.96f, 0.98f, 0.55f));
+        p->SetEndColor(Color(0.94f, 0.96f, 0.98f, 0.0f));
         p->SetDirectionalBlend(1.0f);
-        p->SetEmissionConeAngle(0.34f);
+        p->SetEmissionConeAngle(0.38f);
         // Air entrained behind the tyre initially carries the droplets with
         // the car. Drag peels the plume away before it reaches the chase lens.
-        p->SetVelocityInheritance(0.59f);
-        p->SetGravityModifier(-0.78f);
-        p->SetDrag(3.8f);
-        p->SetWindInfluence(0.55f);
-        p->SetTurbulenceStrength(0.8f);
+        p->SetVelocityInheritance(0.34f);
+        p->SetGravityModifier(-0.16f);
+        p->SetDrag(2.6f);
+        p->SetWindInfluence(0.70f);
+        p->SetTurbulenceStrength(1.1f);
+        p->SetChurnStrength(0.04f);
+        p->SetThermalStrength(0.0f);
+        p->SetVolumeDensity(2.1f);
+        p->SetVolumeAnisotropy(0.65f);
         p->SetSoftDepthScale(5.0f);
+        p->SetTexture("surfaces/smoke/tire_smoke.png");
         return p;
     }
 
@@ -551,7 +560,8 @@ namespace spartan
         // 0..3: tire_debris, 4..7: tire_dust, 8..11: brake_sparks, 12..15: brake_dust
         // 16..19: ballistic water droplets, 20..23: atomised mist
         // 24..27: torn grass, separate from the soil thrown with it
-        std::array<uint64_t, 28> emitters = {};
+        // 28..31: sheets of water, 32..35: sheets of soil
+        std::array<uint64_t, 36> emitters = {};
         std::array<Plume, 4> plumes{};
         std::vector<Receiver> receivers;
         // IDs persist with the collision meshes. Refresh the borrowed entities before
@@ -870,28 +880,28 @@ namespace spartan
                 emitters[index] = e->GetObjectId();
                 auto* p = e->GetComponent<ParticleSystem>();
                 p->ApplyPreset(ParticlePreset::Dust);
-                p->SetRenderMode(dust ? ParticleRenderMode::Volumetric : ParticleRenderMode::Billboard);
+                p->SetRenderMode(dust ? ParticleRenderMode::Volumetric : ParticleRenderMode::Clod);
                 p->SetLightingMode(ParticleLightingMode::Lit);
                 p->SetBlendMode(ParticleBlendMode::Alpha);
-                p->SetMaxParticles(dust ? 384 : 320);
+                p->SetMaxParticles(dust ? 1300 : 640);
                 p->SetEmissionRate(0.0f);
-                p->SetLifetime(dust ? 2.6f : 0.95f);
+                p->SetLifetime(dust ? 4.2f : 1.15f);
                 p->SetEmissionRadius(dust ? 0.20f : 0.12f);
                 p->SetDirectionalBlend(1.0f);
                 p->SetEmissionConeAngle(dust ? 0.42f : 0.26f);
                 // Ballistic particles receive the measured world velocity at release.
                 p->SetVelocityInheritance(dust ? 0.20f : 0.0f);
-                p->SetGravityModifier(dust ? -0.06f : -1.15f);
+                p->SetGravityModifier(dust ? -0.015f : -1.0f);
                 p->SetDrag(dust ? 1.65f : 0.45f);
-                p->SetTurbulenceStrength(dust ? 0.85f : 0.18f);
+                p->SetTurbulenceStrength(dust ? 1.15f : 0.18f);
                 p->SetWindInfluence(dust ? 0.75f : 0.22f);
                 p->SetEmissiveStrength(0.0f);
                 if (dust)
                 {
-                    p->SetVolumeDensity(1.65f);
+                    p->SetVolumeDensity(2.3f);
                     p->SetVolumeAnisotropy(0.45f);
                     p->SetRollupStrength(2.2f);
-                    p->SetThermalStrength(0.35f);
+                    p->SetThermalStrength(0.55f);
                     p->SetChurnStrength(0.045f);
                     p->SetSoftDepthScale(3.5f);
                     p->SetTexture("surfaces/smoke/tire_smoke.png");
@@ -912,10 +922,10 @@ namespace spartan
             p->SetRenderMode(ParticleRenderMode::GrassClipping);
             p->SetLightingMode(ParticleLightingMode::Lit);
             p->SetBlendMode(ParticleBlendMode::Alpha);
-            p->SetMaxParticles(320);
+            p->SetMaxParticles(1800);
             p->SetLifetime(1.45f);
-            p->SetStartSize(0.093f);
-            p->SetEndSize(0.082f);
+            p->SetStartSize(0.072f);
+            p->SetEndSize(0.064f);
             p->SetVelocityInheritance(0.0f);
             p->SetVelocityStretch(0.0f);
             p->SetDirectionalBlend(0.94f);
@@ -925,6 +935,35 @@ namespace spartan
             p->SetTurbulenceStrength(0.40f);
             p->SetWindInfluence(0.80f);
             p->SetSoftDepthScale(100.0f);
+            p->SetEmissiveStrength(0.0f);
+            return p;
+        }
+
+        // The body of the splash. Each sprite is a torn sheet, so a few dozen of
+        // them carry the threads and drops of tens of thousands of particles.
+        ParticleSystem* SheetEmitter(Entity* vehicle, int index, bool liquid)
+        {
+            if (Entity* e = World::GetEntityById(emitters[index]))
+                return e->GetComponent<ParticleSystem>();
+            Entity* e = World::CreateTransientEmitter(vehicle, liquid ? "tyre_sheet" : "tire_roost");
+            emitters[index] = e->GetObjectId();
+            auto* p = e->GetComponent<ParticleSystem>();
+            p->ApplyPreset(ParticlePreset::Dust);
+            p->SetRenderMode(liquid ? ParticleRenderMode::WaterSpray : ParticleRenderMode::DirtSpray);
+            p->SetLightingMode(ParticleLightingMode::Lit);
+            p->SetBlendMode(ParticleBlendMode::Alpha);
+            p->SetMaxParticles(560);
+            p->SetEmissionRate(0.0f);
+            p->SetLifetime(liquid ? 0.70f : 0.62f);
+            p->SetVelocityInheritance(0.0f);
+            p->SetVelocityStretch(liquid ? 1.0f : 0.8f);
+            p->SetDirectionalBlend(1.0f);
+            p->SetEmissionConeAngle(liquid ? 0.30f : 0.26f);
+            p->SetGravityModifier(-1.0f);
+            p->SetDrag(liquid ? 1.7f : 1.3f);
+            p->SetTurbulenceStrength(0.35f);
+            p->SetWindInfluence(0.35f);
+            p->SetSoftDepthScale(7.0f);
             p->SetEmissiveStrength(0.0f);
             return p;
         }
@@ -941,10 +980,10 @@ namespace spartan
             auto* p = e->GetComponent<ParticleSystem>();
             p->ApplyPreset(ParticlePreset::Rain);
             p->SetLightingMode(ParticleLightingMode::Lit);
-            p->SetMaxParticles(576);
-            p->SetLifetime(0.38f);
-            p->SetEndSize(0.005f);
-            p->SetEndColor(Color(0.52f, 0.62f, 0.68f, 0.0f));
+            p->SetMaxParticles(3400);
+            p->SetLifetime(0.72f);
+            p->SetEndSize(0.003f);
+            p->SetEndColor(Color(0.86f, 0.90f, 0.93f, 0.0f));
             p->SetVelocityStretch(1.20f);
             p->SetGravityModifier(-1.0f);
             p->SetDrag(1.9f);
@@ -1344,6 +1383,11 @@ namespace spartan
     void CarSurfaceEffects::Tick(Entity* vehicle, float delta_time, bool playing)
     {
         SP_PROFILE_CPU();
+        // Smoke and spray read the roof grid, so exhaust in a garage is not lit by open sky.
+        if (playing)
+        {
+            Weather::RequestShelter();
+        }
         auto& s = *m_state;
         s.plumes = {};
         auto* physics = vehicle->GetComponent<Physics>();
@@ -1542,22 +1586,40 @@ namespace spartan
                 debris->SetStartSpeed(world_velocity.Length());
                 debris->SetGroundPlane(ground);
                 debris->SetEmissionRadius(spray_radius);
-                debris->SetEmissionRate(std::min(260.0f, solids * 16.0f));
-                debris->SetStartColor(surface.color);
+                debris->SetEmissionRate(std::min(480.0f, solids * (26.0f + 34.0f * scrub + 60.0f * surface.wet)));
+                debris->SetStartColor(Color(surface.color.r, surface.color.g, surface.color.b, 1.0f));
                 debris->SetEndColor(Color(surface.color.r, surface.color.g, surface.color.b, 0.0f));
-                debris->SetStartSize(surface.size * (1.0f + surface.wet * 0.35f));
-                debris->SetEndSize(surface.size * 0.75f);
-                debris->SetVelocityStretch(0.15f);
+                debris->SetStartSize(surface.size * (0.62f + surface.wet * 0.38f));
+                debris->SetEndSize(surface.size * 0.52f);
+                debris->SetVelocityStretch(0.0f);
+
+                // Between the clods and the airborne fines a tyre throws a fan of
+                // crumbs. Slurry leaves as heavy, opaque sheets of the same shape.
+                {
+                    auto* roost = s.SheetEmitter(vehicle, i + 32, false);
+                    const Vector3 thrown = world_velocity - normal * (0.45f * lift) + normal * (0.3f + 0.9f * scrub + 0.9f * surface.wet) + outboard * (0.35f + 0.9f * scrub + 2.2f * surface.wet * std::min(1.0f, motion / 18.0f));
+                    const float body = (0.42f + 0.24f * scrub + 0.55f * surface.wet) * (1.0f - 0.55f * surface.grass);
+                    roost->GetEntity()->SetPosition(origin);
+                    roost->SetEmissionRadius(spray_radius);
+                    roost->SetEmissionDirection(thrown.Normalized());
+                    roost->SetStartSpeed(thrown.Length());
+                    roost->SetGroundPlane(ground);
+                    roost->SetStartSize(0.13f + 0.05f * surface.wet);
+                    roost->SetEndSize(0.46f + 0.30f * scrub + 0.42f * surface.wet);
+                    roost->SetStartColor(Color(surface.color.r, surface.color.g, surface.color.b, std::min(1.0f, body)));
+                    roost->SetEndColor(Color(surface.color.r, surface.color.g, surface.color.b, 0.0f));
+                    roost->SetEmissionRate(std::min(640.0f, solids * (30.0f + 44.0f * scrub + 95.0f * surface.wet)));
+                }
 
                 // Vegetation is torn out under shear, with some pickup just
                 // from rolling. Wet grass still throws cuttings after the dust
                 // has settled. Each wheel follows its own blended ground cover.
-                const float clippings = solids * surface.grass * (11.0f + 14.0f * scrub);
+                const float clippings = solids * surface.grass * (420.0f + 620.0f * scrub);
                 if (clippings > 0.3f)
                 {
                     auto* bits = s.GrassEmitter(vehicle, i);
                     const Vector3 kick = world_velocity + normal * (0.65f + 1.8f * scrub) + outboard * (0.55f + 1.2f * scrub);
-                    const Vector3 leaf = Vector3(0.085f, 0.18f, 0.025f).Lerp(surface.dirt, 0.36f) * (1.0f - surface.wet * 0.32f);
+                    const Vector3 leaf = Vector3(0.17f, 0.33f, 0.05f).Lerp(surface.dirt, 0.22f) * (1.0f - surface.wet * 0.32f);
                     bits->GetEntity()->SetPosition(origin);
                     bits->SetEmissionRadius(spray_radius);
                     bits->SetEmissionDirection(kick.Normalized());
@@ -1565,20 +1627,20 @@ namespace spartan
                     bits->SetGroundPlane(ground);
                     bits->SetStartColor(Color(leaf.x, leaf.y, leaf.z, 1.0f));
                     bits->SetEndColor(Color(leaf.x, leaf.y, leaf.z, 0.0f));
-                    bits->SetEmissionRate(std::min(205.0f, clippings));
+                    bits->SetEmissionRate(std::min(1200.0f, clippings));
                 }
 
                 // Fine airborne dust stays in the wake. Only traced impacts adhere.
-                const float dust_rate = solids * (1.0f - surface.wet) * (1.0f - surface.grass * 0.38f) * 9.0f;
+                const float dust_rate = solids * (1.0f - surface.wet) * (1.0f - surface.grass * 0.86f) * (64.0f + 44.0f * scrub);
                 if (dust_rate > 0.0f)
                 {
                     auto* dust = s.Emitter(vehicle, i + 4, true);
                     dust->GetEntity()->SetPosition(origin);
-                    dust->SetEmissionDirection(launch * 0.65f + normal * 0.45f);
+                    dust->SetEmissionDirection(launch * 0.65f + normal * 0.70f);
                     dust->SetStartSpeed(std::clamp(launch.Length() * 0.42f, 1.4f, 6.0f));
-                    dust->SetEmissionRate(std::min(120.0f, dust_rate));
-                    dust->SetStartSize(0.24f);
-                    dust->SetEndSize(2.35f);
+                    dust->SetEmissionRate(std::min(310.0f, dust_rate));
+                    dust->SetStartSize(0.34f);
+                    dust->SetEndSize(2.7f + 1.5f * std::min(1.0f, motion / 26.0f));
                     dust->SetVortexCenter(point + normal * radius);
                     dust->SetVortexAxis(axle);
                     dust->SetVortexRadius(radius);
@@ -1586,7 +1648,7 @@ namespace spartan
                     dust->SetWakeStrength(std::min(4.0f, travel * 0.18f));
                     dust->SetRollupStrength(0.65f + 1.1f * scrub);
                     dust->SetGroundPlane(ground);
-                    dust->SetStartColor(Color(surface.dust.x, surface.dust.y, surface.dust.z, 0.62f));
+                    dust->SetStartColor(Color(surface.dust.x, surface.dust.y, surface.dust.z, 0.60f - 0.16f * scrub));
                     dust->SetEndColor(Color(surface.dust.x * 1.05f, surface.dust.y * 1.05f, surface.dust.z * 1.05f, 0.0f));
                 }
             }
@@ -1601,14 +1663,37 @@ namespace spartan
                 const Vector3 splash = world_velocity + outboard * jet - forward * (0.12f * longitudinal);
                 auto* drops = s.WaterEmitter(vehicle, i + 16, false);
                 drops->GetEntity()->SetPosition(origin + outboard * (width * 0.32f));
-                drops->SetEmissionDirection(splash);
-                drops->SetStartSpeed(splash.Length());
-                drops->SetEmissionConeAngle(0.40f + 0.15f * pool);
+                // Beads break off the sheet, so they fly with it and not above it.
+                const Vector3 bead = splash - normal * (0.45f * lift) + normal * (0.3f + 0.9f * pool);
+                drops->SetEmissionDirection(bead);
+                drops->SetStartSpeed(bead.Length());
+                drops->SetEmissionConeAngle(0.44f + 0.18f * pool);
                 drops->SetGroundPlane(ground);
                 drops->SetEmissionRadius(spray_radius);
-                drops->SetEmissionRate(std::min(1120.0f, water * 116.0f));
-                drops->SetStartSize(0.016f + 0.009f * pool);
-                drops->SetStartColor(solids > 0.0f ? surface.color : Color(0.68f, 0.77f, 0.83f, 0.78f));
+                drops->SetEmissionRate(std::min(4400.0f, water * 420.0f));
+                drops->SetStartSize(0.006f + 0.004f * pool);
+                drops->SetStartColor(solids > 0.0f ? surface.color : Color(0.86f, 0.90f, 0.93f, 0.85f));
+
+                // The displaced water itself. It leaves the shoulder whole and
+                // tears apart in flight. Muddy water keeps the colour of the soil.
+                const float sheet_rate = water * (18.0f + 16.0f * pool) * std::clamp((motion - 1.5f) / 5.0f, 0.0f, 1.0f);
+                if (sheet_rate > 0.5f)
+                {
+                    auto* sheet = s.SheetEmitter(vehicle, i + 28, true);
+                    const Vector3 thrown = splash - normal * (0.60f * lift) + normal * (0.3f + 1.3f * pool);
+                    const Vector3 clear(0.93f, 0.96f, 0.98f);
+                    const Vector3 tint = solids > 0.0f ? clear.Lerp(surface.dirt, 0.86f) : clear;
+                    sheet->GetEntity()->SetPosition(origin + outboard * (width * 0.30f));
+                    sheet->SetEmissionRadius(spray_radius);
+                    sheet->SetEmissionDirection(thrown.Normalized());
+                    sheet->SetStartSpeed(thrown.Length());
+                    sheet->SetGroundPlane(ground);
+                    sheet->SetStartSize(0.12f + 0.05f * pool);
+                    sheet->SetEndSize(0.46f + 0.44f * pool);
+                    sheet->SetStartColor(Color(tint.x, tint.y, tint.z, 0.46f + 0.26f * pool));
+                    sheet->SetEndColor(Color(tint.x, tint.y, tint.z, 0.0f));
+                    sheet->SetEmissionRate(std::min(620.0f, sheet_rate * 1.4f));
+                }
 
                 const float atomised = std::clamp((motion - 2.0f) / water_drops::spray_speed_full, 0.0f, 1.0f);
                 if (atomised > 0.0f)
@@ -1618,8 +1703,20 @@ namespace spartan
                     mist->GetEntity()->SetPosition(origin + outboard * (width * 0.4f));
                     mist->SetEmissionDirection(wake);
                     mist->SetStartSpeed(std::min(9.0f, wake.Length()));
-                    mist->SetEndSize(0.58f + atomised * (0.88f + 0.36f * pool));
-                    mist->SetEmissionRate(std::min(340.0f, water * 50.0f * atomised));
+                    mist->SetEndSize(1.05f + atomised * (0.85f + 0.50f * pool));
+                    if (solids > 0.0f)
+                    {
+                        const Vector3 muddy = Vector3(0.94f, 0.96f, 0.98f).Lerp(surface.dirt, 0.90f);
+                        mist->SetStartColor(Color(muddy.x, muddy.y, muddy.z, 0.24f));
+                        mist->SetEndColor(Color(muddy.x, muddy.y, muddy.z, 0.0f));
+                    }
+                    else
+                    {
+                        mist->SetStartColor(Color(0.94f, 0.96f, 0.98f, 0.20f - 0.07f * pool));
+                        mist->SetEndColor(Color(0.94f, 0.96f, 0.98f, 0.0f));
+                    }
+                    mist->SetGroundPlane(Vector4::Zero);
+                    mist->SetEmissionRate(std::min(400.0f, water * 44.0f * atomised));
                 }
             }
 

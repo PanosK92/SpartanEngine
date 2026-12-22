@@ -11,6 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "shadow_mapping.hlsl"
 #include "light_cluster.hlsl"
 #include "common_particle_volume.hlsl"
+#include "common_rain.hlsl"
 
 Texture3D<float> tex_volume_age : register(t56);
 Texture3D<float4> tex_volume_noise : register(t86); // tiled Perlin-Worley field shared with clouds
@@ -672,6 +673,9 @@ float3 evaluate_volume_lighting(float3 sample_pos, float3 ray_direction, uint2 p
     float3 night    = (night_sky_radiance(0.35f) + night_airglow_rad * 1.15f) * 1.45f;
     float sky_visibility = particle_transmittance(sample_pos, float3(0, 1, 0), 2.5f, 4u, true);
     float3 sky = particle_sky_radiance(get_sky_fill_radiance() * volume_sky_fill) + night;
+    // The open sky does not reach in under a roof. Without this, exhaust in a
+    // garage glows brighter than the walls around it.
+    sky *= lerp(0.10f, 1.0f, rain_exposure_at(sample_pos, 0.25f));
     // A broad hemisphere still illuminates a core occluded from the zenith.
     float3 lighting = sky * lerp(0.26f, 1.0f, sky_visibility);
     uint total_lights = buffer_frame.cluster_light_count;

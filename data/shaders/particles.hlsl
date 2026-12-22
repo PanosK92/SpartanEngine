@@ -30,9 +30,14 @@ static const uint particle_lighting_unlit      = 1u;
 static const uint particle_lighting_emissive   = 2u;
 static const uint particle_grass_clipping      = 7u; // ParticleRenderMode::GrassClipping
 static const uint particle_water_jet           = 8u; // ParticleRenderMode::WaterJet
+static const uint particle_water_spray         = 9u; // ParticleRenderMode::WaterSpray
+static const uint particle_dirt_spray          = 10u; // ParticleRenderMode::DirtSpray
+static const uint particle_clod                = 11u; // ParticleRenderMode::Clod
 // how much of the skylight a billboard collects, kept in step with volume_sky_fill so the billboard
 // and volumetric paths do not disagree on smoke color when an emitter switches between them
 static const float particle_sky_fill           = 0.48f;
+// exposure of thrown water and soil relative to the shutter of the camera
+static const float thrown_shutter_scale        = 0.22f;
 static const float leaf_sky_fill               = 0.6f;
 static const float leaf_translucency           = 0.5f;
 // how fast the texture churn boils, and how many cycles of it fit across one puff
@@ -120,6 +125,12 @@ bool is_tread_smoke(Particle p, uint mode)
 bool is_leaf_mode(uint render_mode)
 {
     return render_mode == 2u || render_mode == 5u;
+}
+
+// A sheet of water or soil thrown by a tyre. One quad carries hundreds of drops or grains.
+bool is_spray_mode(uint render_mode)
+{
+    return render_mode == particle_water_spray || render_mode == particle_dirt_spray;
 }
 
 // Grass uses wake_axis and wake_origin for current and previous orientation
@@ -1842,6 +1853,21 @@ float vapor_sun_visibility(float3 center, float3 sun, float distance_camera)
     }
     return visibility;
 }
+
+// A sheet of spray is partly shaded by the arch and the car. Average rays
+// across it so it dims as it crosses the shadow edge instead of popping.
+float spray_sun_visibility(float3 center, float3 sun, float size)
+{
+    float3 x = normalize(cross(sun, abs(sun.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0)));
+    float3 y = cross(sun, x);
+    float visibility = 0.0;
+    [unroll] for (uint i = 0; i < 4; ++i)
+    {
+        float3 offset = ((i & 1u) ? x : -x) + ((i & 2u) ? y : -y);
+        visibility += particle_visibility(center + offset * size * 0.24 + sun * 0.02, sun, 120.0);
+    }
+    return visibility * 0.25;
+}
 #endif
 
 ps_input main_vs(uint vertex_id : SV_VertexID)
@@ -1876,6 +1902,8 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
     bool leaf = is_leaf_mode(emitter.render_mode);
     bool clipping = emitter.render_mode == particle_grass_clipping;
     bool jet = emitter.render_mode == particle_water_jet;
+    bool spray = is_spray_mode(emitter.render_mode);
+    bool clod = emitter.render_mode == particle_clod;
 
     // skip dead, invisible or foreign emitter particles
     if (p.lifetime <= 0.0 || p.max_lifetime <= 0.0 || p.color.a <= 0.0 || p.emitter_index != emitter_index ||
@@ -1981,8 +2009,8 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
         float projected_flow_length = length(velocity_axis);
         velocity_axis = safe_normalize(velocity_axis, right);
         float stretch = saturate(velocity_len * (spark ? 0.16 : 0.08)) * emitter.velocity_stretch;
-        if (jet) stretch *= projected_flow_length;
-        alignment = (flame || spark || jet) ? 1.0 : saturate(stretch);
+        if (jet || spray) stretch *= projected_flow_length;
+        alignment = (flame || spark || jet || spray) ? 1.0 : saturate(stretch);
         right = safe_normalize(lerp(right, velocity_axis, alignment), right);
         up    = safe_normalize(cross(buffer_frame.camera_forward, right), up);
         float half_size_x = p.size * (spark ? (0.5 + stretch * 3.8) : (0.5 + stretch * 1.5));
@@ -2067,7 +2095,7 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
     o.nature_shape.y = max(p.max_lifetime - p.lifetime, 0.0);
     // negative marks a leaf drawn in its own plane, minus two when the camera sees its underside
     if (leaf) o.nature_shape.y = dot(p.wake_axis.xyz, get_camera_position() - p.position) < 0.0 ? -2.0 : -1.0;
-    float fade_in  = saturate(age_t / (luminous || clipping || jet || emitter.render_mode == 6u ? 0.04 : 0.2));
+    float fade_in  = saturate(age_t / (luminous || clipping || jet || spray || clod || emitter.render_mode == 6u ? 0.04 : 0.2));
     if (is_tread_smoke(p, emitter.render_mode))
     {
         // A billboard integrates through the puff. Beyond its reference
@@ -2114,6 +2142,17 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
 
     o.clip_current = mul(float4(world, 1), (pass_is_right_eye() ? buffer_frame.view_projection_unjittered_right : buffer_frame.view_projection_unjittered));
     o.clip_previous = mul(float4(previous_world, 1), get_view_projection_previous_unjittered());
+    // Sports cameras freeze thrown water and soil with a much shorter exposure than
+    // the one that blurs the road. Shorten the motion the blur pass sees, so that
+    // drops and crumbs stay crisp instead of melting into smoke.
+    bool drop = emitter.render_mode == 0u && emitter.rain_occluded == 0u && emitter.lighting_mode == particle_lighting_lit &&
+        emitter.velocity_stretch >= 1.0 && use_texture == 0.0;
+    if ((spray || clod || drop) && o.clip_current.w > 0.05 && o.clip_previous.w > 0.05)
+    {
+        float2 screen_now    = o.clip_current.xy / o.clip_current.w;
+        float2 screen_before = o.clip_previous.xy / o.clip_previous.w;
+        o.clip_previous.xy   = lerp(screen_now, screen_before, thrown_shutter_scale) * o.clip_previous.w;
+    }
     o.position  = clip;
     o.local     = c;
     o.color     = p.color.rgb;
@@ -2128,20 +2167,27 @@ ps_input main_vs(uint vertex_id : SV_VertexID)
     if (leaf || clipping || emitter.rain_occluded != 0u) o.position_world = world;
     // Smoke and vapor shade at one world position. The curved normal,
     // light response and fog sample stay at each covered pixel.
-    [branch] if ((emitter.render_mode <= 1u || emitter.render_mode == 6u) &&
+    [branch] if ((emitter.render_mode <= 1u || emitter.render_mode == 6u || spray || clod) &&
         emitter.rain_occluded == 0u && emitter.lighting_mode == particle_lighting_lit &&
         buffer_frame.cluster_light_count > 0u)
     {
         Light primary;
         primary.Load(0u);
-        o.surface_data.xyz = particle_ambient_light();
+        // The open sky does not reach in under a roof. Without this, exhaust in a
+        // garage glows brighter than the walls around it.
+        o.surface_data.xyz = particle_ambient_light() * lerp(0.15, 1.0, rain_exposure_at(p.position, 0.25));
         o.surface_data.w = 1.0;
         if (primary.is_directional())
         {
             o.surface_data.w = cloud_shadow_sample(tex6, GET_SAMPLER(sampler_bilinear_clamp), p.position,
                 normalize(-primary.forward), get_camera_position());
 #ifdef RAY_TRACING_ENABLED
-            if (emitter.render_mode == 6u && primary.has_shadows() && camera_distance <= 25.0 &&
+            if (spray && primary.has_shadows() && camera_distance <= 40.0 &&
+                (is_ray_traced_shadows_enabled() || is_restir_pt_enabled()))
+            {
+                o.surface_data.w *= spray_sun_visibility(p.position, normalize(-primary.forward), p.size);
+            }
+            else if (emitter.render_mode == 6u && primary.has_shadows() && camera_distance <= 25.0 &&
                 (is_ray_traced_shadows_enabled() || is_restir_pt_enabled()))
             {
                 float visibility = vapor_sun_visibility(p.position, normalize(-primary.forward), camera_distance);
@@ -2427,6 +2473,144 @@ float leaf_noise(float2 p)
     return lerp(lerp(leaf_hash(i), leaf_hash(i + float2(1, 0)), f.x), lerp(leaf_hash(i + float2(0, 1)), leaf_hash(i + float2(1, 1)), f.x), f.y);
 }
 
+// One scale of drops. A cell holds at most one, and the frequency along the flight
+// is lower than across it, so each drop is drawn out in the direction it travels.
+float spray_drops(float2 p, float2 smear, float density, float seed)
+{
+    float2 rate  = fwidth(p);
+    float  pixel = max(max(rate.x, rate.y), max(smear.x, smear.y));
+    // Slide every row by its own amount, otherwise the cells line up as a grid.
+    p.x += leaf_hash(float2(floor(p.y), seed)) * 23.0;
+    float2 cell   = floor(p);
+    float  radius = lerp(0.08, 0.38, pow(leaf_hash(cell + seed), 3.0));
+    float2 center = lerp(radius, 1.0 - radius, float2(leaf_hash(cell + seed + 17.1), leaf_hash(cell + seed + 41.7)));
+    float  exists = step(leaf_hash(cell + seed + 71.3), density);
+    float  dist   = length(p - cell - center) / radius;
+    float  edge   = clamp(pixel / radius, 0.22, 1.0);
+    float  drop   = exists * (1.0 - smoothstep(1.0 - edge, 1.0 + edge * 0.35, dist));
+    // Drops finer than a pixel become an even veil instead of a sparkle.
+    return lerp(drop, density * 0.12, smoothstep(0.25, 0.60, pixel));
+}
+
+// Coverage of a thrown sheet at one point of its quad. The envelope has no outline
+// of its own, so overlapping sprites merge into one body of spray. The structure is
+// in the streaks, which thin out along the flight and leave separate drops.
+float spray_coverage(float2 local, float2 motion, float seed, float age, bool liquid, out float body)
+{
+    float2 shift = float2(seed * 61.7, frac(seed * 13.7) * 47.3);
+    float2 warp  = float2(leaf_noise(local * 1.7 + shift), leaf_noise(local * 1.7 + shift + 31.0)) - 0.5;
+    float2 p     = local + warp * float2(0.30, 0.38);
+
+    // Motion blur spaces a few taps along the exposure. Detail finer than one step
+    // would repeat as a row of dots, so it is averaged out before the pass sees it.
+    float2 smear = abs(ddx(local) * motion.x + ddy(local) * motion.y);
+
+    float r     = length(p);
+    float lobes = leaf_noise(p * float2(1.5, 3.0) + shift.yx);
+    body        = saturate(1.0 - r * r);
+    body       *= body * smoothstep(0.05, 0.75, lobes + 0.40 * (1.0 - r));
+    body       *= 1.0 - smoothstep(0.62, 0.97, length(local));
+
+    float breakup = smoothstep(0.02, 0.60, age);
+    float coarse  = leaf_noise(p * float2(2.1, 8.0) + shift * 1.7);
+    float fine    = leaf_noise(p * float2(4.8, 23.0) + shift * 2.3);
+    float grain   = leaf_noise(float2(p.x * 11.0 + p.y * 9.0, p.y * 29.0 - p.x * 5.0) + shift * 1.1) * 0.5 + leaf_noise(float2(p.x * 15.0 - p.y * 13.0, p.y * 21.0 + p.x * 8.0) + shift * 2.9) * 0.5;
+    coarse        = lerp(coarse, 0.5, 0.55 * smoothstep(0.35, 1.0, dot(smear, float2(2.1, 8.0))));
+    fine          = lerp(fine, 0.5, smoothstep(0.35, 1.0, dot(smear, float2(4.8, 23.0))));
+    grain         = lerp(grain, 0.5, smoothstep(0.35, 1.0, dot(smear, float2(15.0, 29.0))));
+    float web     = coarse * 0.48 + fine * 0.34 + grain * 0.18;
+    float tear    = lerp(0.20, 0.50, breakup);
+    float sheet   = smoothstep(tear, tear + lerp(0.32, 0.46, breakup), web + body * 0.14) * body;
+
+    float near_drops = spray_drops(p * float2(6.0, 12.0) + shift, smear * float2(6.0, 12.0), body * 0.34, 3.1);
+    float mid_drops  = spray_drops(p * float2(13.0, 25.0) + shift * 1.3, smear * float2(13.0, 25.0), body * 0.46, 11.9);
+    float drops      = max(near_drops, mid_drops * 0.80);
+    if (liquid)
+    {
+        // Surface tension gathers the sheet into threads before it lets go of drops.
+        float thread_a = 1.0 - abs(2.0 * coarse - 1.0);
+        float thread_b = 1.0 - abs(2.0 * fine - 1.0);
+        thread_a      *= thread_a;
+        thread_b      *= thread_b;
+        float threads  = saturate(thread_a * thread_a * 0.75 + thread_b * thread_b * 0.60) * smoothstep(0.02, 0.45, body);
+        float beads    = spray_drops(p * float2(24.0, 40.0) + shift * 0.7, smear * float2(24.0, 40.0), body * 0.55, 23.3);
+        float veil     = sheet * lerp(0.72, 0.20, breakup);
+        float detail   = max(threads * lerp(0.62, 0.42, breakup), max(drops, beads * 0.85) * lerp(0.55, 1.0, breakup));
+        return saturate(veil + detail * (1.0 - veil * 0.6));
+    }
+
+    // Soil has no surface tension. It is grains and crumbs in a haze of fines.
+    float crumbs = spray_drops(p * float2(19.0, 25.0) + shift * 0.7, smear * float2(19.0, 25.0), body * 0.62, 23.3);
+    float haze   = sheet * lerp(0.66, 0.30, breakup);
+    float grit   = max(drops, crumbs * 0.90) * lerp(0.62, 1.0, breakup);
+    return saturate(haze + grit * (1.0 - haze * 0.5));
+}
+// Drops and fines are a scattering medium, not a surface. They glow against the
+// light, keep some of it at every other angle, and shade themselves where thick.
+float3 spray_lighting(ps_input input, float3 albedo, float body, bool liquid)
+{
+    float3 position = input.position_world;
+    float3 view     = safe_normalize(position - get_camera_position(), buffer_frame.camera_forward);
+    float3 sky      = input.surface_data.w >= 0.0 ? input.surface_data.xyz : particle_ambient_light();
+    float3 result   = albedo * sky * lerp(1.25, 0.80, body);
+    float  forward  = liquid ? 0.52 : 0.10;
+    float  even     = liquid ? 0.100 : 0.200;
+    uint   total    = buffer_frame.cluster_light_count;
+    if (total == 0u)
+        return result;
+
+    uint2 range = input.surface_data.w >= 0.0 ? uint2(input.nature_shape.zw) : particle_light_range(position);
+    uint  count = 1u + (total > 1u ? min(range.y, 6u) : 0u);
+    [loop] for (uint i = 0u; i < count; ++i)
+    {
+        uint light_index = i == 0u ? 0u : cluster_light_indices[range.x + i - 1u];
+        Light light;
+        light.Load(light_index);
+        float3 to_light = light.is_directional() ? normalize(-light.forward) : safe_normalize(light.position - position, -view);
+        Surface surface = build_particle_surface(position, albedo, uint2(input.position.xy), input.local);
+        surface.normal = surface.bent_normal = to_light;
+        light.Build(light_index, surface);
+        float3 radiance = light.radiance;
+        if (light.is_directional())
+            radiance *= input.surface_data.w >= 0.0 ? input.surface_data.w : 1.0;
+        else
+            radiance /= 1.0 + max(radiance.r, max(radiance.g, radiance.b)) * 0.02;
+
+        float cosine = dot(view, to_light);
+        float g      = 0.62;
+        float base   = 1.0 + g * g - 2.0 * g * cosine;
+        float peak   = (1.0 - g * g) / (4.0 * PI * base * sqrt(base));
+        // The side of the sheet turned to the light is brighter than its back.
+        float facing = saturate(dot(get_particle_normal(input.local * 0.8), to_light) * 0.5 + 0.5);
+        result += albedo * radiance * (even * lerp(0.62, 1.30, facing) * lerp(1.15, 0.80, body) + forward * peak * lerp(1.0, 0.45, body));
+    }
+    return result;
+}
+
+// Burning fuel leaving a pipe. x runs from the nozzle to the tip. Blue where it is
+// still premixed, white in the hot core, then orange and torn as it cools.
+float exhaust_flame(float2 local, float seed, float age, out float3 color)
+{
+    float u     = local.x * 0.5 + 0.5;
+    float shift = seed * 57.3;
+    float bend  = leaf_noise(float2(u * 2.6 - age * 2.4 + shift, shift)) - 0.5;
+    float curl  = leaf_noise(float2(u * 6.5 - age * 5.0 + shift, local.y * 2.6 + shift)) - 0.5;
+    float y     = local.y + (bend * 0.60 + curl * 0.42) * u;
+    float width = 0.17 + 0.60 * pow(u, 0.75) * (1.0 - u * u * 0.75);
+    float body  = saturate(1.0 - abs(y) / max(width, 0.02));
+    float tongue = leaf_noise(float2(u * 4.2 - age * 5.5 + shift, y * 4.6 + shift * 1.7)) * 0.62
+                 + leaf_noise(float2(u * 9.5 - age * 9.0 + shift, y * 10.5 + shift)) * 0.38;
+    float tear  = u * 0.72 + age * 0.42;
+    float heat  = body * smoothstep(tear - 0.30, tear + 0.22, tongue + body * 0.45) * (1.0 - smoothstep(0.74, 1.0, u));
+    // A tongue that has left the pipe has no nozzle to hide its flat root.
+    heat       *= lerp(1.0, smoothstep(0.0, 0.30, u), smoothstep(0.0, 0.25, age));
+
+    color = lerp(float3(0.85, 0.13, 0.015), float3(1.0, 0.43, 0.085), smoothstep(0.05, 0.38, heat));
+    color = lerp(color, float3(1.0, 0.83, 0.52), smoothstep(0.36, 0.78, heat));
+    color = lerp(color, float3(0.26, 0.45, 1.0), (1.0 - smoothstep(0.04, 0.30, u)) * (1.0 - smoothstep(0.55, 0.95, heat)) * 0.72);
+    return heat * (0.35 + 0.65 * heat);
+}
+
 particle_output main_ps(ps_input input)
 {
 #ifdef LIT_VAPOR
@@ -2450,7 +2634,7 @@ particle_output main_ps(ps_input input)
     // carries a silhouette in its alpha and multiplying the ramp over the top of it rounds every puff
     // back into a smooth ball, which is what makes a dense plume read as a heap of spheres, so a
     // textured particle only gets a thin edge feather to hide the circular cut
-    bool  textured = input.use_tex > 0.5 && input.emissive_shape.y < 0.5;
+    bool  textured = input.use_tex > 0.5 && all(input.emissive_shape < 0.5);
     float falloff  = textured ? saturate((1.0 - dist) * 3.0) : (1.0 - dist * dist);
 
     // soft depth test against the scene so billboards do not bleed through surfaces
@@ -2466,6 +2650,8 @@ particle_output main_ps(ps_input input)
     float alpha_mask  = 1.0;
     float leaf_height = 0.0;
     bool leaf_blade   = false;
+    float spray_body  = 0.0;
+    float3 clod_normal = 0.0;
     if (nature == particle_grass_clipping)
     {
         // A bent midrib, tapered edges and an oblique, sometimes split cut.
@@ -2497,6 +2683,35 @@ particle_output main_ps(ps_input input)
         // over the outer pixel as the drop shrinks into the distance.
         float edge = clamp(fwidth(dist), 0.06, 0.7);
         falloff = (1.0 - smoothstep(1.0 - edge, 1.0, dist)) * (0.39 + 0.50 * dist * dist);
+    }
+    else if (is_spray_mode(nature))
+    {
+        bool liquid = nature == particle_water_spray;
+        falloff     = 1.0;
+        float2 motion = (input.clip_current.xy / max(input.clip_current.w, 1e-5) - input.clip_previous.xy / max(input.clip_previous.w, 1e-5)) * buffer_frame.resolution_render * 0.5;
+        motion     *= 0.0025 / max(buffer_frame.delta_time_real, 0.001);
+        alpha_mask  = spray_coverage(input.local, motion, input.flipbook.w, input.age_t, liquid, spray_body);
+        // The authored opacity thins as the sheet spreads. The gaps that open in
+        // it already do that, so the drops that remain keep more of their body.
+        alpha_mask *= 1.7;
+        if (!liquid)
+            base_color *= lerp(0.70, 1.22, leaf_noise(input.local * float2(9.0, 15.0) + input.flipbook.w * 71.0));
+    }
+    else if (nature == particle_clod)
+    {
+        // A tumbling crumb with a broken outline and facets that catch the light.
+        float seed   = input.flipbook.w * 83.0;
+        float angle  = input.flipbook.w * 6.2831853 + input.age_t * (input.flipbook.w - 0.5) * 38.0;
+        float2 q     = float2(input.local.x * cos(angle) - input.local.y * sin(angle), input.local.x * sin(angle) + input.local.y * cos(angle));
+        q.y         *= lerp(1.0, 1.55, frac(input.flipbook.w * 7.7));
+        float2 ring  = q / max(length(q), 0.001);
+        float radius = 0.50 + 0.42 * leaf_noise(ring * 1.5 + seed) + 0.10 * leaf_noise(ring * 4.5 + seed);
+        float inside = length(q) / radius;
+        float edge   = clamp(fwidth(inside), 0.05, 0.8);
+        falloff      = 1.0 - smoothstep(1.0 - edge, 1.0, inside);
+        float2 facet = float2(leaf_noise(q * 2.7 + seed), leaf_noise(q * 2.7 + seed + 19.0)) - 0.5;
+        clod_normal  = get_particle_normal(clamp(input.local * 0.8 + facet * 1.1, -0.68, 0.68));
+        base_color  *= lerp(0.55, 1.20, leaf_noise(q * 3.4 + seed + 7.0));
     }
     else if (nature == 6u)
     {
@@ -2597,7 +2812,14 @@ particle_output main_ps(ps_input input)
             base_color  = lerp(base_color, float3(1.0, 1.0, 0.82), saturate(core * 0.75));
         }
     }
-    if (input.emissive_shape.y > 0.5)
+    if (input.emissive_shape.x > 0.5)
+    {
+        float3 flame_color;
+        falloff     = 1.0;
+        alpha_mask  = exhaust_flame(input.local, input.flipbook.w, input.age_t, flame_color);
+        base_color *= flame_color;
+    }
+    else if (input.emissive_shape.y > 0.5)
     {
         // Molten metal grain with a bright leading head and a tapering incandescent streak behind it.
         float along = input.local.x * 0.5 + 0.5;
@@ -2666,12 +2888,8 @@ particle_output main_ps(ps_input input)
         {
             sample = tex.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), tex_uv, 0);
         }
-        // Keep the authored hot-core colour at birth; the orange texture should
-        // contribute its detail without filtering all the blue out of a fresh jet.
-        float brightness = dot(sample.rgb, float3(0.2126, 0.7152, 0.0722));
-        float3 texture_color = input.emissive_shape.x > 0.5
-            ? lerp(sample.rgb, brightness.xxx, 0.35 * (1.0 - smoothstep(0.1, 0.8, input.age_t))) : sample.rgb;
-        base_color   *= texture_color;
+
+        base_color   *= sample.rgb;
         alpha_mask    = sample.a;
         // Procedural multi-octave wispy erosion for distant/demoted smoke & dust billboards so they never look like repeating cotton sprites
         if (input.churn > 0.0)
@@ -2716,7 +2934,11 @@ particle_output main_ps(ps_input input)
 #endif
     uint lighting_mode = (uint)round(input.render_params.y);
     float3 lit_color = base_color;
-    if (lighting_mode == particle_lighting_lit)
+    if (lighting_mode == particle_lighting_lit && is_spray_mode(nature))
+    {
+        lit_color = spray_lighting(input, base_color, spray_body, nature == particle_water_spray);
+    }
+    else if (lighting_mode == particle_lighting_lit)
     {
         Surface surface = build_particle_surface(input.position_world, base_color, uint2(pixel), input.local);
         if (nature == particle_water_jet)
@@ -2733,6 +2955,8 @@ particle_output main_ps(ps_input input)
             surface.normal = input.surface_data.xyz;
             surface.bent_normal = input.surface_data.xyz;
         }
+        if (nature == particle_clod)
+            surface.normal = surface.bent_normal = clod_normal;
         float translucency = 0.0;
         if (leaf_blade)
         {
@@ -2762,7 +2986,7 @@ particle_output main_ps(ps_input input)
     {
         lit_color = base_color * max(input.render_params.z, 1.0);
         if (input.emissive_shape.x > 0.5)
-            lit_color *= lerp(0.5, 0.09, smoothstep(0.15, 1.0, input.age_t));
+            lit_color *= lerp(1.0, 0.22, smoothstep(0.20, 1.0, input.age_t));
     }
 
     float camera_distance = distance(input.position_world, get_camera_position());

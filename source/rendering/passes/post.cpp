@@ -1756,7 +1756,7 @@ namespace spartan
             const auto mode = snapshots[i].render_mode;
             const bool allow_traced = mode == ParticleRenderMode::Leaf || mode == ParticleRenderMode::LeafLitter ||
                 (emitter_params[i].rain_occluded == 0u && (mode == ParticleRenderMode::Billboard ||
-                    mode == ParticleRenderMode::Volumetric || mode == ParticleRenderMode::GrassClipping));
+                    mode == ParticleRenderMode::Volumetric || mode == ParticleRenderMode::GrassClipping || mode == ParticleRenderMode::Clod));
             emitter_params[i].collision_traced = tlas_collision && allow_traced ? 1u : 0u;
         }
 

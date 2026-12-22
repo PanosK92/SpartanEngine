@@ -66,6 +66,9 @@ namespace spartan
         Vapor,      // soft, evolving wisps for thin exhaust
         GrassClipping, // short, tumbling blades with finite ballistic lifetimes
         WaterJet,   // droplets break into spray on returning to the emitter's water level
+        WaterSpray, // sheets of water that tear into threads and drops, for tyres in standing water
+        DirtSpray,  // the same thrown sheet made of soil grains and fines
+        Clod,       // tumbling crumbs of soil and small stones
         Count
     };
 

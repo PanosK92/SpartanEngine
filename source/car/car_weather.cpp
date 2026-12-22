@@ -106,7 +106,7 @@ namespace spartan
                 p->GetEntity()->SetPosition(patch + up * (car.radius * 0.42f) + rear * (car.radius * 0.82f));
                 p->SetEmissionDirection(launch.Normalized());
                 p->SetStartSpeed(launch.Length());
-                p->SetEndSize(0.56f + 0.97f * lift);
+                p->SetEndSize(1.05f + 0.95f * lift);
                 p->SetEmissionRate(min(300.0f, speed * 8.0f) * lift * sqrtf(film));
             }
             return water;
