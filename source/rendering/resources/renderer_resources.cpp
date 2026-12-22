@@ -1834,6 +1834,8 @@ namespace spartan
             { Renderer_Shader::split_rc_ggx_grid_c,                      RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_GGX_GRID",             true,  true, "SP_WAVE32" },
             { Renderer_Shader::split_rc_ggx_resolve_c,                   RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_GGX_RESOLVE",          true,  true },
             { Renderer_Shader::split_rc_ggx_edge_c,                      RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_GGX_EDGE",             true,  true, "SP_WAVE32" },
+            { Renderer_Shader::split_rc_ggx_grid_no_contact_c,           RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_GGX_GRID_NO_CONTACT",  true,  true, "SP_WAVE32" },
+            { Renderer_Shader::split_rc_ggx_edge_no_contact_c,           RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_GGX_EDGE_NO_CONTACT",  true,  true, "SP_WAVE32" },
             { Renderer_Shader::split_rc_preview_c,                       RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_PREVIEW",              true,  true, "SP_WAVE32" },
             { Renderer_Shader::split_rc_diagnostic_c,                    RHI_Shader_Type::Compute,       "split_rc_diagnostic.hlsl",           RHI_Vertex_Type::Max, "RC_DIAGNOSTIC",           true,  true },
             { Renderer_Shader::restir_pt_ray_generation_r,            RHI_Shader_Type::RayGeneration, "restir_pt.hlsl",                       RHI_Vertex_Type::Max, nullptr,                       true,  true },

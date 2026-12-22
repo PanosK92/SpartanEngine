@@ -518,6 +518,8 @@ namespace spartan
         split_rc_ggx_grid_c,
         split_rc_ggx_resolve_c,
         split_rc_ggx_edge_c,
+        split_rc_ggx_grid_no_contact_c,
+        split_rc_ggx_edge_no_contact_c,
         split_rc_preview_c,
         split_rc_diagnostic_c,
 

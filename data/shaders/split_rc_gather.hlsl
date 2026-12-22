@@ -815,7 +815,7 @@ void main_cs(uint2 pixel : SV_DispatchThreadID)
 #else
 #if defined(RC_PREVIEW)
 static const uint gather_stride = 1u;
-#elif defined(RC_GGX_GRID)
+#elif defined(RC_GGX_GRID) || defined(RC_GGX_GRID_NO_CONTACT)
 static const uint gather_stride = 3u;
 #else
 static const uint gather_stride = 0u;
@@ -899,6 +899,7 @@ void main_cs(uint2 group : SV_GroupID)
         // Recheck local visibility along the actual reflection direction
         // before interpolating radiance from neighbouring probes.
         float occlusion = 0.0f;
+#if !defined(RC_GGX_GRID_NO_CONTACT) && !defined(RC_GGX_EDGE_NO_CONTACT)
         if (pass_uint(pass_split_rc::contact) != 0)
         {
             // Each corner checks one midpoint along the reflection
@@ -916,6 +917,7 @@ void main_cs(uint2 group : SV_GroupID)
                 continue;
             }
         }
+#endif
         // A narrow GGX lobe can fall between bin centres. Its weights
         // can all be tiny, but their scale cancels in the weighted mean.
         // Only zero support means no facing samples were available.

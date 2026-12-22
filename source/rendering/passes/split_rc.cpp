@@ -483,9 +483,12 @@ namespace spartan
             }
             else
             {
-                run(Renderer_Shader::split_rc_ggx_grid_c, "split_rc_ggx_grid", (grid_width + 3) / 4, grid_height);
+                // Keep contact visibility and near-field reads out of the GGX loop when C(-1) is off.
+                const auto grid = contact ? Renderer_Shader::split_rc_ggx_grid_c : Renderer_Shader::split_rc_ggx_grid_no_contact_c;
+                const auto edge = contact ? Renderer_Shader::split_rc_ggx_edge_c : Renderer_Shader::split_rc_ggx_edge_no_contact_c;
+                run(grid, "split_rc_ggx_grid", (grid_width + 3) / 4, grid_height);
                 run(Renderer_Shader::split_rc_ggx_resolve_c, "split_rc_ggx_resolve", gx, gy);
-                run(Renderer_Shader::split_rc_ggx_edge_c, "split_rc_ggx_edge", 0, 16);
+                run(edge, "split_rc_ggx_edge", 0, 16);
             }
         }
         else
