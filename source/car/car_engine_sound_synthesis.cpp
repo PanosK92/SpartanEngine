@@ -47,6 +47,21 @@ namespace engine_sound
         constexpr float lighthill_constant = 5.0e-5f;
         constexpr float jet_noise_peak_hz  = 4000.0f;
 
+        // the exhaust stream is turbulent, slugs of hotter and faster gas carry one pulse a little sooner than the
+        // next; the spread of the travel time as a share of it, still gas and at mach one, and how fast it wanders.
+        // measured recordings lose their cycle to cycle likeness from about 1 khz up, a fixed pipe never does
+        constexpr float scatter_still  = 0.005f;
+        constexpr float scatter_stream = 0.075f;
+        constexpr float scatter_hz     = 260.0f;
+        // share of the stream's power that the can's edges and the outlet turn into sound, a dipole, so it grows
+        // with the sixth power of the speed; its spectrum peaks at this strouhal number
+        constexpr float flow_noise_constant = 1.1e-3f;
+        constexpr float flow_noise_strouhal = 0.25f;
+        constexpr float flow_noise_q        = 0.4f;
+        // crank degrees after tdc where the pressure rises fastest, and its spread from one burn to the next
+        constexpr float burn_delay_deg  = 8.0f;
+        constexpr float burn_spread_deg = 2.0f;
+
         // valve events in crank degrees after firing tdc, the power stroke starts at compression TDC
         constexpr float exhaust_valve_open_deg = 135.0f;
         constexpr float intake_valve_open_deg  = 350.0f;
@@ -574,10 +589,10 @@ namespace engine_sound
             static constexpr float helmholtz_q = 0.5f;
 
             // a straight pipe at zero, a sports can is mostly a packed straight-through tube with small chambers,
-            // a fully silenced road can has chambers six times the pipe's area, some 30 db in the firing band
+            // a fully silenced road can has chambers four times the pipe's area, some 20 db in the firing band
             static float area_ratio(float level)
             {
-                return 1.0f + 5.0f * level * level * level;
+                return 1.0f + 3.2f * level * level * level;
             }
 
             void configure(float level, float displacement_l, float tailpipe_length_m, float tailpipe_radius_m, float temperature, float rate)
@@ -598,7 +613,7 @@ namespace engine_sound
                 }
 
                 // fibre packing absorbs from a few hundred hz up, a thin wrap only takes the top off
-                lining.set_cutoff(6000.0f * powf(0.07f, level), sample_rate);
+                lining.set_cutoff(7000.0f * powf(0.16f, level), sample_rate);
             }
 
             void set_speed_scale(float scale)
@@ -644,6 +659,9 @@ namespace engine_sound
             float gas_volume   = 0.0f;
             // how much of the valve jet's turbulent roar is heard, one is lighthill's estimate
             float turbulence   = 0.0f;
+            // crank degrees until this burn's pressure rise strikes the block, and how hard, negative once it has
+            float burn_wait    = -1.0f;
+            float burn_impulse = 0.0f;
             // the primary pipe, down toward the collector and back up toward the valve; the first half of the way
             // down is the steepener for a fresh pulse and a plain delay for the wave bouncing off the valve face
             steepener  front;
@@ -692,11 +710,26 @@ namespace engine_sound
             // a wave turning back there keeps of itself
             float primary_mach    = 0.0f;
             float primary_damping = 1.0f;
+            // turbulence along the pipe, a wandering travel time in samples around a fixed one
+            delay_line scatter;
+            one_pole   scatter_walk[2];
+            float      scatter_centre = 1.0f;
+            float      scatter_depth  = 0.0f;
+            float      scatter_travel = 0.0f;
+            // the stream's own roar at the outlet
+            biquad flow_noise;
+            float  flow_noise_scale = 1.0f;
+            float  collector_mach   = 0.0f;
+            float  tailpipe_mach    = 0.0f;
 
             void reset()
             {
                 primary_mach    = 0.0f;
                 primary_damping = 1.0f;
+                scatter.clear();
+                scatter_walk[0].reset();
+                scatter_walk[1].reset();
+                flow_noise.reset();
                 collector_front.reset();
                 tailpipe_front.reset();
                 collector_down.reset();
@@ -799,6 +832,10 @@ namespace engine_sound
             float gear_whine        = 1.0f;
             float gas_temperature   = primary_cold_temperature;
             float back_pressure     = ambient_pressure;
+            // turbulence has its own noise, so each bank wanders and roars on its own
+            rng   turbulence;
+            float scatter_scale     = 1.0f; // brings the filtered noise back to unit variance
+            float flow_noise_gain   = 0.0f; // full scale per mach cubed
 
             void set_exhaust_valve(float opening)
             {
@@ -824,7 +861,8 @@ namespace engine_sound
 
             float shaft_hz(float speed) const
             {
-                return (250.0f + 2100.0f * speed) * turbo_pitch;
+                // the note that carries out of an intake glides from about 1 khz to 9 khz, measured on spooling cars
+                return (700.0f + 7300.0f * speed) * turbo_pitch;
             }
 
             float volume(float crank_deg) const
@@ -1017,7 +1055,7 @@ namespace engine_sound
                     odd_fire |= fabsf(interval - spacing) > 0.1f;
                     event_angle += interval;
                     // cylinders breathe slightly differently, most of the spread is cycle to cycle
-                    c.imbalance = 1.0f + 0.4f * config.combustion_variation * seed_rng.bipolar();
+                    c.imbalance = 1.0f + 1.4f * config.combustion_variation * seed_rng.bipolar();
 
                     // an outer cylinder is further from the merge than an inner one, the routing of the pipes only
                     // makes up part of it; the rest is a bend here and a weld there
@@ -1050,6 +1088,9 @@ namespace engine_sound
                 const float bypass = config.exhaust_valve ? 0.7f * config.tailpipe_length_m * bank_sine : 0.0f;
                 const float separate = nb == 2 ? 1.0f - 2.0f * crossover_mix : 0.0f;
                 const float mismatch = separate * std::min(bank_offset + bypass, 0.25f * config.collector_length_m);
+                turbulence.seed(0x51ED270Bu + static_cast<std::uint32_t>(n));
+                // two equal poles pass pi / 4 of their corner, uniform noise has a third of its square
+                scatter_scale = sqrtf(3.0f * 0.5f * sample_rate / (0.25f * pi * scatter_hz));
                 banks.clear();
                 banks.resize(static_cast<size_t>(nb));
                 for (int b = 0; b < nb; b++)
@@ -1063,6 +1104,11 @@ namespace engine_sound
                     const float steepening_length = has_catalyst ? std::min(collector_length, catalyst_distance_m) : collector_length;
                     bank.collector_front.configure(steepening_length, sound_speed(collector_cold_temperature), sample_rate);
                     bank.tailpipe_front.configure(config.tailpipe_length_m, sound_speed(tailpipe_cold_temperature), sample_rate);
+                    bank.scatter_travel = collector_length / sound_speed(collector_cold_temperature) * sample_rate;
+                    bank.scatter_centre = 2.0f + 3.0f * (scatter_still + 0.6f * scatter_stream) * bank.scatter_travel;
+                    bank.scatter.resize(static_cast<int>(2.0f * bank.scatter_centre) + 4);
+                    bank.scatter_walk[0].set_cutoff(scatter_hz, sample_rate);
+                    bank.scatter_walk[1].set_cutoff(scatter_hz, sample_rate);
                     bank.turbine.set_cutoff(1550.0f * turbo_pitch, sample_rate);
                     bank.aftertreatment.set_cutoff(aftertreatment_hz, sample_rate);
                     bank.can.configure(config.muffler_level, config.displacement_l, config.tailpipe_length_m, tailpipe_radius, tailpipe_cold_temperature, sample_rate);
@@ -1072,7 +1118,7 @@ namespace engine_sound
                     // Wall and bend losses along the run to the outlet. Longer runs
                     // attenuate the upper partials more strongly.
                     const float run = collector_length + config.tailpipe_length_m;
-                    bank.outlet_loss.set_cutoff(4800.0f / sqrtf(std::max(run, 0.5f)), sample_rate);
+                    bank.outlet_loss.set_cutoff(9000.0f / sqrtf(std::max(run, 0.5f)), sample_rate);
                     bank.shell.set_bandpass(shell_hz, 0.65f, sample_rate);
                     bank.dc.r = expf(-two_pi * 18.0f / sample_rate);
                     bank.pop_decay      = expf(-1.0f / ((0.005f + 0.004f * openness) * sample_rate));
@@ -1106,6 +1152,7 @@ namespace engine_sound
                     c.valve_phase = 1.0e9f;
                     c.burning = false;
                     c.pending_opening = false;
+                    c.burn_wait = -1.0f;
                     c.front.reset();
                     c.echo.clear();
                     c.down.reset();
@@ -1156,10 +1203,14 @@ namespace engine_sound
         // mean exhaust mass flow of one cylinder, kg/s, sets the stream's mach number in the collector and the tailpipe
         inline void set_mean_flow(engine_model& model, float cylinder_flow)
         {
+            auto mach_number = [&](float flow, float area, float temperature, float pressure)
+            {
+                const float density = pressure / (gas_constant * temperature);
+                return std::clamp(flow / (density * area * sound_speed(temperature)), 0.0f, 0.6f);
+            };
             auto damping = [&](float flow, float area, float temperature)
             {
-                const float density = model.back_pressure / (gas_constant * temperature);
-                const float mach = std::clamp(flow / (density * area * sound_speed(temperature)), 0.0f, 0.6f);
+                const float mach = mach_number(flow, area, temperature, model.back_pressure);
                 return (1.0f - mach) / (1.0f + mach);
             };
             const float collector_temperature = model.gas_temperature * (collector_cold_temperature / primary_cold_temperature);
@@ -1169,7 +1220,21 @@ namespace engine_sound
                 const float bank_flow = cylinder_flow * b.cylinder_count;
                 b.collector_flow_damping = damping(bank_flow, model.collector_area, collector_temperature);
                 b.tailpipe.feedback = model.tailpipe_feedback * damping(bank_flow, model.tailpipe_area, tailpipe_temperature);
+
+                b.collector_mach = mach_number(bank_flow, model.collector_area, collector_temperature, model.back_pressure);
+                // an engine that flows this much is given wider pipes than its displacement asks for, so the speed levels off
+                b.tailpipe_mach  = 0.45f * tanhf(mach_number(bank_flow, model.tailpipe_area, tailpipe_temperature, ambient_pressure) / 0.45f);
+                // hot gas crosses the pipe sooner, and has less time to be scattered
+                b.scatter_depth = (scatter_still + scatter_stream * b.collector_mach) * b.scatter_travel * sqrtf(primary_cold_temperature / model.gas_temperature);
+                const float peak_hz = std::clamp(flow_noise_strouhal * b.tailpipe_mach * sound_speed(tailpipe_temperature) / (2.0f * model.tailpipe_radius), 150.0f, 3000.0f);
+                b.flow_noise.set_bandpass(peak_hz, flow_noise_q, model.sample_rate);
+                b.flow_noise_scale = 1.0f / sqrtf(pi * peak_hz / (flow_noise_q * model.sample_rate) / 3.0f);
             }
+            // sound power k rho c^3 m^6 a, spread over a sphere out to the listener
+            const float exit_speed   = sound_speed(tailpipe_temperature);
+            const float exit_density = ambient_pressure / (gas_constant * tailpipe_temperature);
+            const float power = flow_noise_constant * exit_density * exit_speed * exit_speed * exit_speed * model.tailpipe_area;
+            model.flow_noise_gain = sqrtf(power * 413.0f / (4.0f * pi)) / (listener_distance_m * full_scale_pascal);
         }
 
         // per sample shapes, tabulated once instead of powf and sinf per cylinder at 96 khz
@@ -1283,7 +1348,7 @@ namespace engine_sound
             float turbo_level = 1.0f;
             float mechanical_level = 1.0f;
             float pop_rate = 1.0f;
-            float rasp = 0.45f;
+            float rasp = 0.8f;
             float cabin_mix = 1.0f;
             float master_gain = 1.3f;
         };
@@ -1473,8 +1538,17 @@ namespace engine_sound
             m_intake_bp.set_bandpass(500.0f, 0.7f, m_sample_rate);
             m_intake_honk.set_bandpass(220.0f, 4.0f, m_sample_rate);
             m_intake_hp.set_highpass(120.0f, 0.7f, m_sample_rate);
+            m_intake_tear.set_bandpass(1600.0f, 0.4f, m_sample_rate);
+            m_intake_tear_scale = 1.0f / sqrtf(pi * 1600.0f / (0.4f * m_sample_rate) / 3.0f);
             m_whistle_bp.set_bandpass(3000.0f, 8.0f, m_sample_rate);
-            m_bov_bp.set_bandpass(3000.0f, 1.5f, m_sample_rate);
+            m_bov_bp.set_bandpass(3000.0f, 0.7f, m_sample_rate);
+            // two wide bands with even energy per octave between them
+            m_surge_body.set_bandpass(900.0f, 0.5f, m_sample_rate);
+            m_surge_body_scale = 1.0f / sqrtf(pi * 900.0f / (0.5f * m_sample_rate) / 3.0f);
+            m_surge_bp.set_bandpass(4800.0f, 0.5f, m_sample_rate);
+            m_surge_spray_scale = 1.0f / sqrtf(pi * 4800.0f / (0.5f * m_sample_rate) / 3.0f);
+            m_shaft_waver.set_cutoff(35.0f, m_sample_rate);
+            m_shaft_waver_scale = sqrtf(3.0f * 0.5f * m_sample_rate / (0.5f * pi * 35.0f));
             m_hiss_bp.set_bandpass(4500.0f, 0.8f, m_sample_rate);
             m_tick_hp.set_highpass(3200.0f, 0.7f, m_sample_rate);
             m_injector_bp.set_bandpass(6500.0f, 2.0f, m_sample_rate);
@@ -1510,10 +1584,10 @@ namespace engine_sound
             m_tick_decay      = expf(-1.0f / (0.0012f * m_sample_rate));
             m_injector_decay  = expf(-1.0f / (0.0005f * m_sample_rate));
             m_pump_decay      = expf(-1.0f / (0.0025f * m_sample_rate));
-            m_bov_decay       = expf(-1.0f / (0.45f * m_sample_rate));
+            m_bov_decay       = expf(-1.0f / (0.22f * m_sample_rate));
             m_attack_step     = 1.0f / (0.002f * m_sample_rate);
             m_bov_sweep       = 1.0f - expf(-1.0f / (0.4f * m_sample_rate));
-            m_surge_decay       = expf(-1.0f / (0.55f * m_sample_rate));
+            m_surge_decay       = expf(-1.0f / (0.75f * m_sample_rate));
             m_shaft_coast       = 1.0f - expf(-1.0f / (0.38f * m_sample_rate));
             m_surge_rate_slew   = 1.0f - expf(-1.0f / (0.65f * m_sample_rate));
 
@@ -1725,8 +1799,10 @@ namespace engine_sound
                     // opening the airbox. Leave headroom for both resonances.
                     const bool itb = cfg.individual_throttle_bodies;
                     const float intake_open = itb ? 0.45f + 0.1f * cfg.intake_stage : 0.35f * cfg.intake_stage;
-                    float breath = frame.breath * (itb ? 1.15f : 1.0f);
-                    breath += m_intake_honk.process(breath) * (0.6f + 0.8f * intake_open);
+                    float breath = frame.breath * (itb ? 0.8f : 1.0f);
+                    const float gulp = fabsf(breath);
+                    breath += m_intake_honk.process(breath) * (0.4f + 0.6f * intake_open);
+                    breath += m_intake_tear.process(white) * m_intake_tear_scale * gulp * (0.15f + 0.2f * rpm_norm);
                     // A wide-open plate has little pressure drop to drive a hiss.
                     float plate = throttle * sqrtf(1.0f - clamp01(throttle));
                     breath += m_intake_bp.process(white) * (itb ? 0.08f : 0.045f) * std::min(pulse_env_smooth, 1.0f) * plate;
@@ -1750,7 +1826,9 @@ namespace engine_sound
                     float shaft = shaft_target < m_shaft_smooth.z
                         ? (m_shaft_smooth.z += (shaft_target - m_shaft_smooth.z) * m_shaft_coast)
                         : m_shaft_smooth.process(shaft_target);
-                    const float freq = model.shaft_hz(shaft);
+                    // the wheel's note rides on turbulent air, it wavers and is never a clean tone
+                    const float waver = m_shaft_waver.process(m_noise.bipolar()) * m_shaft_waver_scale;
+                    const float freq = std::min(model.shaft_hz(shaft) * (1.0f + 0.012f * waver), 0.2f * m_sample_rate);
                     m_whistle_phase += two_pi * freq * dt;
                     if (m_whistle_phase >= two_pi)
                     {
@@ -1758,17 +1836,20 @@ namespace engine_sound
                     }
                     // A weak shaft tone under a much broader compressor band. Multiple
                     // wheels spread the band and reduce the coherent part of the sound.
-                    const float tone = sinf(m_whistle_phase) * (cfg.turbo_count > 1 ? 0.018f : 0.03f);
-                    const float whistle = tone + m_whistle_bp.process(white) * 0.5f;
+                    const float tone = sinf(m_whistle_phase) * (cfg.turbo_count > 1 ? 0.06f : 0.1f);
+                    const float whistle = tone + m_whistle_bp.process(white) * 1.6f;
                     float whistle_gain = powf(shaft, 2.5f) * (0.35f + 0.65f * boost_norm) * (0.5f + 0.5f * cfg.turbo_stage) * (0.4f + 0.6f * throttle);
 
                     // A wastegate regulates exhaust flow; it does not periodically reverse
                     // compressor flow. Steady boost gets broadband air noise, not a 27 Hz chop.
-                    const float rush = (0.25f + 0.75f * flow) * (boost_norm * 0.15f + model.wastegate_open * 0.1f);
+                    // The rush of the charge itself is what is heard building up before the boost arrives.
+                    const float rush = (0.25f + 0.75f * flow) * (boost_norm * 0.15f + model.wastegate_open * 0.1f) + 0.3f * shaft * shaft * throttle;
                     const float hiss = m_hiss_bp.process(white) * rush;
 
-                    // compressor surge, the trapped charge stalls the wheel in a train of chops that
-                    // slows and falls in pitch as the wheel spins down, the stutututu after a shift
+                    // compressor surge, the trapped charge bursts back through the wheel, the pressure drops, the
+                    // wheel catches and fills the pipe again, the stutututu after a lift; the less charge is left
+                    // the sooner it is spent, so the train starts at 7 to 10 a second and quickens to 11 to 15,
+                    // each burst an even hiss from 350 hz to 11 khz, all measured on cars without a bypass valve
                     float bov   = 0.0f;
                     float surge = 0.0f;
                     if (m_bov_env > 1.0e-4f || m_surge_env > 1.0e-3f)
@@ -1781,20 +1862,20 @@ namespace engine_sound
                         bov = vent * m_bov_env * 2.0f * m_bov_attack;
                         m_bov_env *= m_bov_decay;
 
-                        m_surge_phase += m_surge_rate * dt;
+                        m_surge_phase += m_surge_rate * m_surge_jitter * dt;
                         if (m_surge_phase >= 1.0f)
                         {
                             m_surge_phase -= 1.0f;
-                            m_surge_burst  = 0.88f + 0.12f * m_noise.uniform();
+                            m_surge_burst  = 0.85f + 0.15f * m_noise.uniform();
+                            m_surge_jitter = 1.0f + 0.07f * m_noise.bipolar();
                         }
-                        m_surge_rate += (7.0f - m_surge_rate) * m_surge_rate_slew;
-                        // Rounded, asymmetric air packets: a finite attack and a longer
-                        // tail, with zero value/slope at each cycle boundary. Measured
-                        // release recordings have broad packets, not impulse-like rattles.
-                        float pulse = sinf(pi * powf(m_surge_phase, 0.65f));
-                        pulse = pulse * pulse * pulse * pulse;
-                        float chop = pulse * m_surge_burst * m_surge_env * m_surge_attack;
-                        surge = (m_surge_bp.process(white) * 3.0f + sinf(m_whistle_phase) * 0.18f) * chop;
+                        m_surge_rate += (surge_rate_end * sqrtf(model.turbo_pitch) - m_surge_rate) * m_surge_rate_slew;
+                        // A quick swell and a slightly longer fade. The hiss lives only at the crest of the
+                        // backflow, where it is fastest, the body of the burst lasts longer.
+                        const float swell = 0.5f - 0.5f * cosf(two_pi * powf(m_surge_phase, 0.85f));
+                        const float body  = m_surge_body.process(white) * m_surge_body_scale * (0.12f + 0.88f * swell * sqrtf(swell));
+                        const float spray = m_surge_bp.process(m_noise.bipolar()) * m_surge_spray_scale * (0.07f + 0.93f * swell * swell);
+                        surge = (0.8f * body + spray) * m_surge_burst * m_surge_env * m_surge_attack;
                         m_surge_env   *= m_surge_decay;
                         whistle_gain  *= 1.0f - 0.6f * m_surge_env;
                     }
@@ -1803,7 +1884,7 @@ namespace engine_sound
                         m_surge_env = 0.0f;
                     }
 
-                    turbo = (whistle * whistle_gain * 0.12f + hiss * 0.1f + bov * 0.4f + surge * 0.55f) * p.turbo_level * m_view_weight[2];
+                    turbo = (whistle * whistle_gain * 0.12f + hiss * 0.16f + bov * 0.4f + surge * 0.3f) * p.turbo_level * m_view_weight[2];
                 }
                 else if (cfg.turbo_enabled)
                 {
@@ -2332,7 +2413,9 @@ namespace engine_sound
                 {
                     // Energy of a pressure impulse scales with stroke work.
                     const float work = combustion_nm >= 0.0f ? 4.0f * pi * combustion_nm / n : c.gas_pressure * c.gas_volume / cycle;
-                    combustion_impulse += sqrtf(work * cycle / 500.0f) * c.imbalance;
+                    // no two burns peak at the same crank angle, a flame that starts slowly peaks late
+                    c.burn_impulse = sqrtf(work * cycle / 500.0f) * c.imbalance;
+                    c.burn_wait    = std::max(burn_delay_deg + burn_spread_deg * 1.22f * (m_event_rng.bipolar() + m_event_rng.bipolar()), 0.0f);
                     // Only the work variation is missing from the simulated flywheel.
                     // dE = I omega d(omega). Let telemetry take over again within a few strokes.
                     const float omega = std::max(rpm, cfg.idle_rpm) * (two_pi / 60.0f);
@@ -2381,6 +2464,12 @@ namespace engine_sound
                 c.echo.write(c.at_valve);
                 c.down.send(echo + c.front.process(excitation));
                 bank_in[c.bank] += c.at_junction;
+
+                if (c.burn_wait >= 0.0f)
+                {
+                    c.burn_wait -= deg_per_sample;
+                    combustion_impulse += c.burn_wait < 0.0f ? c.burn_impulse : 0.0f;
+                }
 
                 const float since_tdc = wrap_720(model.crank_angle - c.fire_angle);
                 if (c.burning) model.torque_mean += 0.5f / pi;
@@ -2506,7 +2595,10 @@ namespace engine_sound
                     const float body = bank.aftertreatment.process(x);
                     x = body + (x - body) * model.aftertreatment_keep;
                 }
-                into_can[b] = x;
+                // turbulence on the way down moves each stretch of the wave a little in time, outside the loop as well
+                const float wander = bank.scatter_walk[1].process(bank.scatter_walk[0].process(model.turbulence.bipolar())) * model.scatter_scale;
+                bank.scatter.write(x);
+                into_can[b] = bank.scatter.read(bank.scatter_centre + std::clamp(wander, -3.0f, 3.0f) * bank.scatter_depth);
             }
 
             // a crossover lets each bank's pipe carry some of the other's pulses, filling in the gaps of an uneven bank
@@ -2537,8 +2629,11 @@ namespace engine_sound
                 // arriving wave plus its reflection, twice the wave at low frequencies and just the wave above ka = 1
                 x += bank.exit_reflection.process(x);
                 // far field of the open end, rising with frequency below its corner and flat above
+                // the stream leaves in surges, the mean flow plus what the wave adds, and roars hardest at their crest
+                const float mach  = std::clamp(bank.tailpipe_mach + x * pascal_per_bar / (gas_gamma * ambient_pressure), 0.0f, 1.0f);
+                const float roar  = bank.flow_noise.process(model.turbulence.bipolar()) * bank.flow_noise_scale * mach * mach * mach * model.flow_noise_gain;
                 x = (x - bank.radiation.process(x)) * model.radiation_gain;
-                frame.bank[b] = bank.outlet_loss.process(x) + shell * shell_gain;
+                frame.bank[b] = bank.outlet_loss.process(x) + roar + shell * shell_gain;
             }
             if (nb == 1)
             {
@@ -2627,9 +2722,13 @@ namespace engine_sound
             m_intake_bp.reset();
             m_intake_honk.reset();
             m_intake_hp.reset();
+            m_intake_tear.reset();
             m_whistle_bp.reset();
             m_bov_bp.reset();
             m_surge_bp.reset();
+            m_surge_body.reset();
+            m_surge_jitter = 1.0f;
+            m_shaft_waver.reset();
             m_hiss_bp.reset();
             m_tick_hp.reset();
             m_injector_bp.reset();
@@ -2659,7 +2758,7 @@ namespace engine_sound
             m_injector_env = m_pump_phase = m_pump_env = 0.0f;
             m_motor_phase = m_motor_electrical_phase = m_inverter_phase = 0.0f;
             m_bov_freq = 3000.0f;
-            m_surge_rate = 22.0f;
+            m_surge_rate = surge_rate_full;
             m_lift_armed = false;
             m_view_weight = chase_weights;
             for (int i = 0; i < 4; i++)
@@ -2876,19 +2975,17 @@ namespace engine_sound
                 }
                 model.wastegate_open += (gate - model.wastegate_open) * (1.0f - expf(-block_dt / 0.05f));
 
-                const float band = model.shaft_hz(m_shaft_smooth.z) * 2.6f;
-                m_whistle_bp.set_bandpass(band, cfg.turbo_count > 1 ? 3.5f : 5.0f, m_sample_rate);
-                m_bov_bp.set_bandpass(m_bov_freq, 1.5f, m_sample_rate);
-                // Each returning flow packet sweeps down through the intake resonance.
-                m_surge_bp.set_bandpass(2600.0f + 1800.0f * sqrtf(m_surge_env)
-                    + 900.0f * (1.0f - m_surge_phase), 2.0f, m_sample_rate);
+                const float band = model.shaft_hz(m_shaft_smooth.z);
+                m_whistle_bp.set_bandpass(band, cfg.turbo_count > 1 ? 7.0f : 11.0f, m_sample_rate);
+                m_hiss_bp.set_bandpass(1100.0f + 3000.0f * m_shaft_smooth.z, 0.5f, m_sample_rate);
+                m_bov_bp.set_bandpass(m_bov_freq, 0.7f, m_sample_rate);
                 m_turbo_release_time += block_dt;
                 // Remember charge upstream of the throttle, which survives the drop
                 // in manifold telemetry and the smoothed throttle's release threshold.
                 m_charge = std::max(boost_norm, m_charge * expf(-block_dt / 0.2f));
                 if (throttle > 0.45f && m_turbo_release_time > 0.12f)
                 {
-                    const float reopen_decay = expf(-block_dt / 0.025f);
+                    const float reopen_decay = expf(-block_dt / 0.07f);
                     m_surge_env *= reopen_decay;
                     m_bov_env *= reopen_decay;
                 }
@@ -2901,10 +2998,13 @@ namespace engine_sound
                     float charge = clamp01(m_charge);
                     m_turbo_release_time = 0.0f;
                     m_charge = 0.0f;
-                    m_bov_env     = cfg.turbo_bypass_valve ? charge * (0.35f + 0.25f * cfg.turbo_stage) : 0.0f;
+                    m_bov_env     = cfg.turbo_bypass_valve ? charge * (0.3f - 0.1f * cfg.turbo_stage) : 0.0f;
                     m_bov_freq    = 3200.0f + 800.0f * cfg.turbo_stage;
-                    m_surge_env   = cfg.turbo_bypass_valve ? 0.0f : charge * (0.7f + 0.3f * cfg.turbo_stage);
-                    m_surge_rate  = 16.0f + 6.0f * charge;
+                    // a factory valve opens late and leaks little, some of the charge still stalls the wheel; a
+                    // bigger turbo outgrows it and flutters like a car without one
+                    const float stalled = cfg.turbo_bypass_valve ? 0.5f + 0.5f * cfg.turbo_stage : 1.0f;
+                    m_surge_env   = charge * stalled;
+                    m_surge_rate  = lerp(surge_rate_end, surge_rate_full, charge) * sqrtf(model.turbo_pitch);
                     m_surge_phase = 0.0f;
                     m_surge_burst = 1.0f;
                     // start from a clean filter and ramp in, not from the last event's frozen state
@@ -2995,9 +3095,20 @@ namespace engine_sound
         biquad m_intake_bp;
         biquad m_intake_honk;
         biquad m_intake_hp;
+        biquad m_intake_tear;
+        float  m_intake_tear_scale = 1.0f;
         biquad m_whistle_bp;
         biquad m_bov_bp;
         biquad m_surge_bp;
+        biquad m_surge_body;
+        float  m_surge_body_scale  = 1.0f;
+        float  m_surge_spray_scale = 1.0f;
+        float  m_surge_jitter      = 1.0f;
+        // bursts a second with a full charge behind the plate, and once it is nearly spent
+        static constexpr float surge_rate_full = 8.0f;
+        static constexpr float surge_rate_end  = 15.0f;
+        one_pole m_shaft_waver;
+        float    m_shaft_waver_scale = 1.0f;
         biquad m_hiss_bp;
         biquad m_tick_hp;
         biquad m_starter_bp;
@@ -3038,7 +3149,7 @@ namespace engine_sound
         float m_bov_sweep      = 0.001f;
         float m_surge_env      = 0.0f;
         float m_surge_phase    = 0.0f;
-        float m_surge_rate     = 22.0f;
+        float m_surge_rate     = 8.0f;
         float m_surge_burst    = 0.0f;
         float m_surge_decay    = 0.999f;
         float m_bov_attack     = 1.0f;
