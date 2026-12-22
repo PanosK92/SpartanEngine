@@ -370,6 +370,11 @@ static uint merged_offset(uint cascade)
     return (cascade - 1) * (SPLIT_RC_BINS_PER_CASCADE / 4);
 }
 
+float3 primary_probe_position(Receiver receiver)
+{
+    return receiver.position + receiver_normal(receiver) * (0.01f * level_voxel_size(0.1f, 0u));
+}
+
 uint nearest_probe(float3 pos, uint lod)
 {
     return pack_probe_key(int3(floor(pos / level_voxel_size(0.1f, lod))), lod);

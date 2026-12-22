@@ -7,62 +7,6 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include "split_rc_common.hlsl"
 
-#if defined(RC_GATHER)
-#include "rt_visibility.hlsl"
-
-// Grass and other GPU-scattered foliage write the G-buffer but can be
-// absent from the TLAS. Keep their visible depth and plane for both ray
-// origins and contact tests. A camera ray would hit the soil behind them.
-Receiver primary_receiver(uint2 pixel, float3 eye)
-{
-    float3 position        = get_position(pixel);
-    uint material          = gbuffer_unpack_material_index(tex_normal[pixel], tex_material[pixel]);
-    float3 normal          = gbuffer_unpack_geometric_normal(tex_normal[pixel]);
-    MaterialParameters mat = material_parameters[material];
-    Receiver raster        = make_receiver(position, dot(normal, position - eye) > 0.0f ? -normal : normal);
-    if (mat.is_alpha_tested() || mat.is_foliage())
-    {
-        return raster;
-    }
-
-    RayDesc ray;
-    ray.Origin    = eye;
-    ray.Direction = normalize(position - eye);
-    ray.TMin      = 0;
-    ray.TMax      = 1e30f;
-    RayQuery<RT_TRIANGLE_FLAGS> query;
-    query.TraceRayInline(tlas, RAY_FLAG_NONE, 0x09, ray);
-    while (query.Proceed())
-    {
-        // Non-opaque triangles are handled by the raster coverage test above.
-    }
-    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
-    {
-        return raster;
-    }
-    GeometryInfo geo = geometry_infos[query.CommittedInstanceIndex()];
-    // Only snap opaque receivers to the BLAS when it represents the
-    // visible material. A raster-only detail may conceal other geometry.
-    if (geo.material_index != material)
-    {
-        return raster;
-    }
-    uint first       = geo.index_offset + 3u * RT_COMMITTED_PRIMITIVE(query);
-    float3x3 model   = float3x3(geo.object_to_world_0.xyz, geo.object_to_world_1.xyz, geo.object_to_world_2.xyz);
-    float3 p[3];
-    [unroll]
-    for (uint k = 0; k < 3; ++k)
-    {
-        p[k] = mul(load_pulled_vertex(geo.vertex_offset + geometry_indices[first + k]).position, model);
-    }
-    float2 bary = query.CommittedTriangleBarycentrics();
-    position    = float3(geo.object_to_world_0.w, geo.object_to_world_1.w, geo.object_to_world_2.w);
-    position   += p[0] * (1.0f - bary.x - bary.y) + p[1] * bary.x + p[2] * bary.y;
-    normal      = normalize(cross(p[1] - p[0], p[2] - p[0]));
-    return make_receiver(position, dot(normal, position - eye) > 0.0f ? -normal : normal);
-}
-#endif
-
 static const uint node_count = 4 * SPLIT_RC_MAX_PROBES;
 
 #if defined(RC_GATHER) || defined(RC_MARK) || defined(RC_COUNT)
@@ -80,16 +24,25 @@ void main_cs(uint2 gid : SV_DispatchThreadID)
     float3 eye = get_camera_position();
 
 #if defined(RC_GATHER)
-    // The raster G-buffer already resolved visibility, including masked cutouts.
+    // Use the visible raster surface for probe placement and the geometric normal for GI ray offsets.
     Receiver receiver = empty_receiver();
     float depth       = 0.0f;
-    if (get_depth(gid) > 0.0f)
+    float z           = get_depth(gid);
+    if (z > 0.0f)
     {
-        receiver = primary_receiver(gid, eye);
-        if (!missed(receiver))
+        // The inverse projection is unjittered. Reconstruct relative to the eye
+        // before adding the world translation, as in ray_traced_shadows.hlsl.
+        float2 uv       = (float2(gid) + 0.5f) / get_render_resolution_active();
+        float2 ndc      = uv_to_ndc(uv) - buffer_frame.taa_jitter_current;
+        float4 view     = mul(float4(ndc, z, 1.0f), get_projection_inverted());
+        float3 relative = mul(view.xyz / view.w, (float3x3)get_view_inverted());
+        float3 normal   = gbuffer_unpack_geometric_normal(tex_normal[gid]);
+        if (dot(normal, normal) == 0.0f)
         {
-            depth = mul(float4(receiver.position, 1.0f), get_view()).z;
+            normal = get_normal(gid);
         }
+        receiver = make_receiver(eye + relative, dot(normal, relative) > 0.0f ? -normal : normal);
+        depth    = view.z / view.w;
     }
     rc_receivers[pixel] = receiver;
     rc_depths[pixel]    = depth;
@@ -122,14 +75,15 @@ void main_cs(uint2 gid : SV_DispatchThreadID)
         return;
     }
     float2 weights;
-    uint2 lods = probe_level_range(receiver.position, eye, 12.0f, weights);
+    uint2 lods            = probe_level_range(receiver.position, eye, 12.0f, weights);
+    float3 probe_position = primary_probe_position(receiver);
     for (uint l = 0; l < 2; ++l)
     {
         if (weights[l] <= 0.0f)
         {
             continue;
         }
-        uint key = nearest_probe(receiver.position, lods[l]);
+        uint key = nearest_probe(probe_position, lods[l]);
 #if defined(RC_GATHER)
         insert_probe(0, key);
 #else

@@ -341,7 +341,7 @@ namespace spartan
             {
                 pass.CommonTextures(rhi_all_mips, false);
             }
-            if (shader == Renderer_Shader::split_rc_gather_c || (shader >= Renderer_Shader::split_rc_secondary_c && shader <= Renderer_Shader::split_rc_trace_c))
+            if (shader >= Renderer_Shader::split_rc_secondary_c && shader <= Renderer_Shader::split_rc_trace_c)
             {
                 pass.Bind(Renderer_BindingsSrv::tlas, tlas);
                 pass.Bind(Renderer_BindingsUav::geometry_info, Renderer_Buffer::GeometryInfo);

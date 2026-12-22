@@ -343,10 +343,11 @@ void main_cs(uint id : SV_DispatchThreadID)
     }
     float3 pos = receiver.position;
     float2 weights;
-    uint2 lods = probe_level_range(pos, eye, 12.0f, weights);
-    uint key   = nearest_probe(pos, lods.x);
-    uint upper = weights.y > 0.0f ? nearest_probe(pos, lods.y) : 0;
-    uint probe = find_probe_index(0, key);
+    uint2 lods            = probe_level_range(pos, eye, 12.0f, weights);
+    float3 probe_position = primary_probe_position(receiver);
+    uint key              = nearest_probe(probe_position, lods.x);
+    uint upper            = weights.y > 0.0f ? nearest_probe(probe_position, lods.y) : 0;
+    uint probe            = find_probe_index(0, key);
     if (probe >= SPLIT_RC_MAX_PROBES)
     {
         return;

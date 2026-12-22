@@ -334,7 +334,7 @@ namespace spartan
     TConsoleVar<float> cvar_split_rc_ray_rate               ("r.split_rc.ray_rate", 2.0f, "New GI rays per update (0 Full, 1 Half, 2 Quarter, 3 Double)", on_split_rc_ray_rate_change);
     TConsoleVar<float> cvar_split_rc_ray_mips               ("r.split_rc.ray_mips", 0.0f, "Filter indirect hit textures by ray footprint", on_split_rc_ray_mips_change);
     TConsoleVar<float> cvar_split_rc_multibounce            ("r.split_rc.multibounce", 1.0f, "Saved hit refresh (0 Off, 1 per 4x4, 2 Full, 3 Fine with half spacing and longer convergence)", on_split_rc_multibounce_change);
-    TConsoleVar<float> cvar_split_rc_contact                ("r.split_rc.contact", 1.0f, "Directional contact shadows (0 Off, 1 Adaptive, 2 Full)", on_split_rc_contact_change);
+    TConsoleVar<float> cvar_split_rc_contact                ("r.split_rc.contact", 0.0f, "Directional contact shadows (0 Off, 1 Adaptive, 2 Full)", on_split_rc_contact_change);
     TConsoleVar<float> cvar_split_rc_specular               ("r.split_rc.specular", 0.0f, "Split RC reflections (0 Off, 1 On, 2 Specular Only, 3 C3 Radiance)", on_split_rc_specular_change);
     TConsoleVar<float> cvar_split_rc_interval               ("r.split_rc.interval", 1.0f, "First cutoff multiplier, 0.65 to 4.00", on_split_rc_interval_change);
     TConsoleVar<float> cvar_split_rc_previous_reflections   ("r.split_rc.previous_reflections", 1.0f, "Deferred reflection choice restored when Specular is turned off", on_split_rc_previous_reflections_change);
