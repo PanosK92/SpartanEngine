@@ -178,6 +178,19 @@ namespace spartan
             vertex.tan = static_cast<uint32_t>(_mm_extract_epi32(packed, 1));
         }
 
+        // Imported weights can have empty slots before the one effective joint.
+        uint32_t single_bone(const SkeletalVertexInfluence& influence)
+        {
+            uint32_t bone = UINT32_MAX;
+            for (uint32_t i = 0; i < 4; ++i)
+            {
+                if (influence.bone_weights[i] == 0.0f) continue;
+                if (influence.bone_weights[i] != 1.0f || bone != UINT32_MAX) return UINT32_MAX;
+                bone = influence.bone_indices[i];
+            }
+            return bone;
+        }
+
         // Zero selects the original checked path for sparse or malformed weights.
         uint8_t packed_influence_count(const SkeletalVertexInfluence& influence, size_t bone_limit)
         {
@@ -757,6 +770,11 @@ namespace spartan
                         cached.influence_counts.resize(section.vertex_count);
                         cached.influences = section.influences.data();
                         cached.bone_limit = job.bone_limit;
+
+                        const uint32_t bone = single_bone(section.influences.front());
+                        const bool rigid = bone < job.bone_limit && all_of(section.influences.begin(), section.influences.end(),
+                            [&](const SkeletalVertexInfluence& v) { return single_bone(v) == bone; });
+                        cached.rigid_bone = rigid ? bone : UINT32_MAX;
                     }
                     job.decoded = cached.vertices.data();
                     job.influence_counts = cached.influence_counts.data();
@@ -788,6 +806,13 @@ namespace spartan
                         skin.Transpose();
                         job.affine = job.affine && skin.m30 == 0.0f && skin.m31 == 0.0f && skin.m32 == 0.0f && skin.m33 == 1.0f;
                     }
+                }
+                // Keep the exact palette entry used for this upload, including section-specific offsets.
+                if (bind_cache)
+                {
+                    SkinBindSection& cached = (*bind_cache)[section_index];
+                    if (cached.rigid_bone != UINT32_MAX)
+                        cached.rigid_pose = skin_matrices[job.matrix_offset + cached.rigid_bone].Transposed();
                 }
                 ++count;
                 total += section.vertex_count;

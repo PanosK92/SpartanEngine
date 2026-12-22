@@ -313,6 +313,9 @@ namespace spartan
         void InvalidateAllBlas();
         void RefitBlas(uint32_t sub_mesh_index);
         bool CanRefitBlas(uint32_t sub_mesh_index) const;
+        // Returns true if the published pose can be represented without a refit.
+        bool SetRigidBlasPose(uint32_t index, const math::Matrix* pose);
+        math::Matrix GetBlasInstanceTransform(uint32_t index, const math::Matrix& world) const;
 
     private:
         void BuildParentPages();
@@ -378,6 +381,15 @@ namespace spartan
         std::vector<ReferenceGeometry> m_reference_geometry;
 
         // acceleration structures
+        struct RigidBlasPose
+        {
+            math::Matrix skin;
+            math::Matrix inverse_build;
+            bool active = false;
+            bool captured = false;
+        };
+        void CaptureBlasPose(uint32_t index);
+        std::vector<RigidBlasPose> m_rigid_blas_poses;
         std::vector<std::unique_ptr<RHI_AccelerationStructure>> m_blas; // one blas per sub-mesh
 
         // set once createGpuBuffers has run and the global buffer offsets are finalized,

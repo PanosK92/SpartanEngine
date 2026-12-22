@@ -7266,6 +7266,16 @@ namespace spartan
         geometry_info.world_to_object_2 = Vector4(inverse.m20, inverse.m21, inverse.m22, 0.0f);
     }
 
+    // Hit shading reads the already skinned vertices. Only traversal needs the motion
+    // since the BLAS build, which can change independently of the entity transform.
+    static bool set_skinned_instance_transform(Render* render, const Matrix& world, RHI_AccelerationStructureInstance& instance)
+    {
+        const Matrix transform = render->GetMesh()->GetBlasInstanceTransform(render->GetSubMeshIndex(), world);
+        if (!is_transform_traceable(transform)) return false;
+        set_instance_transform(transform, instance);
+        return true;
+    }
+
     static void build_tlas_instance(
         Render* render,
         Material* material,
@@ -8232,6 +8242,11 @@ namespace spartan
                             cache.material_revision = mat_revision;
                             cache.material_override = render->GetMaterialOverride();
                             cache.is_skinned        = render->GetMesh()->IsSkinned();
+                            if (cache.is_skinned && !set_skinned_instance_transform(render, m, cache.instance))
+                            {
+                                fallback_to_full.store(true, memory_order_relaxed);
+                                return;
+                            }
                             fill_uv_draw_fields_from_render(cache.geometry, render);
                             cache.geometry.decal_offset = 0;
                             cache.geometry.decal_count  = 0;
@@ -8439,6 +8454,11 @@ namespace spartan
                     cache.material_revision = material->GetRevision();
                     cache.material_override = render->GetMaterialOverride();
                     cache.is_skinned        = render->GetMesh()->IsSkinned();
+                    if (cache.is_skinned && !set_skinned_instance_transform(render, m, cache.instance))
+                    {
+                        cache.invalid_transform = true;
+                        continue;
+                    }
                     fill_uv_draw_fields_from_render(cache.geometry, render);
                     // decal ranges were staged by draw preparation earlier this frame and are only read here
                     cache.geometry.decal_offset = 0;

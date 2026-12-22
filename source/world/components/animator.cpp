@@ -2107,12 +2107,53 @@ namespace spartan
             return;
         }
 
+        const auto* binding = mesh->GetSkeletalMeshBinding();
         for (Render* render : ResolveSkinRenders(mesh))
         {
-            if (!render->HasFlag(RenderFlags::ExcludeFromRayTracing))
+            if (render->HasFlag(RenderFlags::ExcludeFromRayTracing)) continue;
+
+            const uint32_t index = render->GetSubMeshIndex();
+            const Matrix* pose = nullptr;
+            if (binding && index < mesh->GetSubMeshCount() && mesh->GetRenderVertexOffset() == mesh->GetGlobalVertexOffset() &&
+                binding->GetSections().size() == m_last_skinned_sections.size())
             {
-                render->SetNeedsBlasRefit(true);
+                // A material can share vertices with another section. Preserve any pending refit
+                // when none of this frame's published ranges touched the mapped BLAS.
+                const auto& sections = binding->GetSections();
+                const GeometryRange range = mesh->GetBlasRange(index);
+                const uint64_t start = range.vertex_offset;
+                const uint64_t end = start + range.vertex_count;
+                const auto overlaps_range = [&](uint32_t offset, uint32_t count)
+                {
+                    const uint64_t first = uint64_t(mesh->GetGlobalVertexOffset()) + offset;
+                    return count && first < end && start < first + count;
+                };
+                size_t match = sections.size();
+                uint32_t overlaps = 0;
+                bool changed = false;
+                for (size_t s = 0; s < sections.size(); ++s)
+                {
+                    const auto& section = sections[s];
+                    if (!overlaps_range(section.vertex_input_offset, section.vertex_count)) continue;
+                    ++overlaps;
+                    changed |= m_last_skinned_sections[s] != 0;
+                    if (section.sub_mesh_index == index && section.vertex_count == range.vertex_count &&
+                        uint64_t(mesh->GetGlobalVertexOffset()) + section.vertex_input_offset == start && section.IsValid())
+                        match = s;
+                }
+                if (match < sections.size() && !changed) continue;
+
+                // Cloth and procedural face/hair motion can move vertices after palette skinning.
+                if (overlaps == 1 && match < sections.size() && match < m_skin_bind_cache.size() &&
+                    m_skin_bind_cache[match].rigid_bone != UINT32_MAX && !render->HasInstancing() && !m_procedural_eyes_enabled)
+                {
+                    const bool cloth = m_cloth_enabled && any_of(m_cloth_state.surfaces.begin(), m_cloth_state.surfaces.end(),
+                        [&](const ClothSurface& surface) { return overlaps_range(surface.vertex_offset, surface.vertex_count); });
+                    if (!cloth) pose = &m_skin_bind_cache[match].rigid_pose;
+                }
             }
+            if (!mesh->SetRigidBlasPose(index, pose))
+                render->SetNeedsBlasRefit(true);
         }
     }
 

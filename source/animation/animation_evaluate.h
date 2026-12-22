@@ -97,6 +97,8 @@ namespace spartan
             std::vector<uint8_t> influence_counts;
             const SkeletalVertexInfluence* influences = nullptr;
             std::size_t bone_limit = 0;
+            uint32_t rigid_bone = UINT32_MAX;
+            math::Matrix rigid_pose;
         };
 
         // skin with skin = global * inverse(bind_global), bind pose is identity

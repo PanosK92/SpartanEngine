@@ -3571,6 +3571,7 @@ namespace spartan
             string blas_name = m_object_name + "_blas_" + to_string(i);
             m_blas[i] = make_unique<RHI_AccelerationStructure>(RHI_AccelerationStructureType::Bottom, blas_name.c_str());
             m_blas[i]->BuildBottomLevel(geometries, primitive_counts, allow_update);
+            CaptureBlasPose(i);
             if (use_detail) m_reference_geometry[i].built = true;
         }
     }
@@ -3673,6 +3674,7 @@ namespace spartan
             return;
         }
 
+        CaptureBlasPose(sub_mesh_index);
         if (used_detail && sub_mesh_index < m_reference_geometry.size())
         {
             m_reference_geometry[sub_mesh_index].built = true;
@@ -3686,6 +3688,7 @@ namespace spartan
 
     void Mesh::InvalidateBlas(uint32_t sub_mesh_index)
     {
+        if (sub_mesh_index < m_rigid_blas_poses.size()) m_rigid_blas_poses[sub_mesh_index].captured = false;
         if (sub_mesh_index < m_reference_geometry.size()) m_reference_geometry[sub_mesh_index] = {};
         if (sub_mesh_index < m_blas.size())
         {
@@ -3698,6 +3701,7 @@ namespace spartan
         // Geometry edits and world teardown invalidate the built geometry. Moving
         // unchanged input buffers alone does not invalidate a completed BLAS.
         m_reference_geometry.clear();
+        for (auto& pose : m_rigid_blas_poses) pose.captured = false;
         for (auto& blas : m_blas)
         {
             blas.reset();
@@ -3749,6 +3753,43 @@ namespace spartan
         vector<uint32_t> primitive_counts                    = { range.index_count / 3 };
 
         m_blas[sub_mesh_index]->RefitBottomLevel(geometries, primitive_counts);
+        CaptureBlasPose(sub_mesh_index);
+    }
+
+    bool Mesh::SetRigidBlasPose(uint32_t index, const Matrix* pose)
+    {
+        if (!pose || index >= m_sub_meshes.size() || !pose->IsFinite() || pose->m03 != 0.0f ||
+            pose->m13 != 0.0f || pose->m23 != 0.0f || pose->m33 != 1.0f || !pose->Inverted().IsFinite())
+        {
+            if (index < m_rigid_blas_poses.size() && m_rigid_blas_poses[index].active)
+                m_rigid_blas_poses[index] = {};
+            return false;
+        }
+
+        if (m_rigid_blas_poses.size() <= index) m_rigid_blas_poses.resize(m_sub_meshes.size());
+        auto& state = m_rigid_blas_poses[index];
+        state.skin = *pose;
+        state.active = true;
+        // A pre-existing deformable BLAS needs one refit to establish its reference pose.
+        return state.captured || !HasBlas(index);
+    }
+
+    void Mesh::CaptureBlasPose(uint32_t index)
+    {
+        // The build may have been budgeted over several frames. Anchor to the actual input vertices.
+        if (index >= m_rigid_blas_poses.size()) return;
+        auto& state = m_rigid_blas_poses[index];
+        if (!state.active) return;
+        state.inverse_build = state.skin.Inverted();
+        state.inverse_build.m33 = 1.0f; // keep the affine translation exact when composing with world
+        state.captured = true;
+    }
+
+    Matrix Mesh::GetBlasInstanceTransform(uint32_t index, const Matrix& world) const
+    {
+        if (index >= m_rigid_blas_poses.size() || !m_rigid_blas_poses[index].captured) return world;
+        const auto& state = m_rigid_blas_poses[index];
+        return state.inverse_build * state.skin * world;
     }
 
     bool Mesh::CanRefitBlas(uint32_t sub_mesh_index) const
