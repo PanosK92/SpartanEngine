@@ -25,6 +25,17 @@ float3 sigma_visibility(uint2 pixel)
     return lerp(shadow.yzw, 1.0f, shadow.x);
 }
 
+// Depth a receiver plane covers across one mask pixel. A distant road seen at a grazing
+// angle spans metres per pixel, a fixed relative depth limit rejects its own neighbours.
+float receiver_depth_step(float2 uv, uint2 extent, float depth, float view_z)
+{
+    float3 normal   = get_geometric_normal(uv);
+    float3 to_eye   = get_camera_position() - get_position(depth, render_uv_to_screen_uv(uv));
+    float cos_view  = max(abs(dot(normal, normalize(to_eye))), 0.01f);
+    float pixel_size = 2.0f * abs(get_projection_inverted()[1][1]) / float(extent.y);
+    return min(view_z * pixel_size / cos_view, view_z * 0.12f);
+}
+
 // Smooth residual sampling noise only inside solar penumbras. Keep contacts
 // and silhouettes sharp by rejecting other receivers and large visibility jumps.
 float3 filter_sun_visibility(uint2 pixel, uint2 extent, float2 resolution, float depth, float3 center)
@@ -34,7 +45,8 @@ float3 filter_sun_visibility(uint2 pixel, uint2 extent, float2 resolution, float
     bool grass        = (material_parameters[receiver].flags & (1u << 11)) != 0u;
     float3 normal     = get_geometric_normal(uv);
     float view_z      = linearize_depth(depth);
-    float depth_scale = 50.0f / view_z; // reject a 2% depth jump
+    // reject a 2% depth jump, or two pixels along the receiver when that is larger
+    float depth_scale = 1.0f / max(view_z * 0.02f, 2.0f * receiver_depth_step(uv, extent, depth, view_z));
     float3 sum        = center * 4.0f;
     float weight_sum  = 4.0f;
     [unroll]
@@ -98,6 +110,8 @@ float3 stabilize_sun(uint2 pixel, float2 uv, uint2 extent, float depth, float3 c
 
     // Reject disocclusions per tap before interpolation so a foreground edge
     // cannot contaminate the background through a bilinear sample.
+    float view_z = linearize_depth(depth);
+    float depth_limit = max(previous_z * 0.015f, 2.0f * receiver_depth_step(uv, extent, depth, view_z));
     uint2 base = uint2(previous);
     float2 f = frac(previous);
     float3 sum = 0.0f;
@@ -108,7 +122,7 @@ float3 stabilize_sun(uint2 pixel, float2 uv, uint2 extent, float depth, float3 c
         uint2 offset = uint2(i & 1u, i >> 1u);
         float4 tap = tex2[min(base + offset, extent - 1u)];
         float2 w = lerp(1.0f - f, f, float2(offset));
-        float weight = abs(tap.g - previous_z) < previous_z * 0.015f ? w.x * w.y : 0.0f;
+        float weight = abs(tap.g - previous_z) < depth_limit ? w.x * w.y : 0.0f;
         sum += shadow_mask_unpack(tap) * weight;
         weight_sum += weight;
     }
@@ -117,7 +131,32 @@ float3 stabilize_sun(uint2 pixel, float2 uv, uint2 extent, float depth, float3 c
     // A moving caster can change visibility without moving the receiver.
     float3 delta = abs(current - history);
     float change = max(delta.r, max(delta.g, delta.b));
-    float trust = weight_sum * (1.0f - smoothstep(0.12f, 0.42f, change));
+    float agreement = 1.0f - smoothstep(0.12f, 0.42f, change);
+
+    // Far shadows are thinner than a pixel and flip with the subpixel jitter, which is not a
+    // moving caster. Keep the history there, bounded by what the neighbourhood sees now so a
+    // shadow that really moved still clears.
+    float far_weight = smoothstep(15.0f, 45.0f, view_z);
+    [branch]
+    if (change > 0.12f && far_weight > 0.0f)
+    {
+        float3 low  = current;
+        float3 high = current;
+        [loop]
+        for (int y = -2; y <= 2; y++)
+        {
+            [unroll]
+            for (int x = -1; x <= 1; x++)
+            {
+                float3 value = sigma_visibility(uint2(clamp(int2(pixel) + int2(x, y), 0, int2(extent) - 1)));
+                low          = min(low, value);
+                high         = max(high, value);
+            }
+        }
+        history   = lerp(history, clamp(history, low, high), far_weight);
+        agreement = lerp(agreement, 1.0f, far_weight);
+    }
+    float trust = weight_sum * agreement;
     float retention = lerp(31.0f / 32.0f, 0.90f, smoothstep(0.01f, 0.5f, length(motion)));
     return lerp(current, history, trust * retention);
 }

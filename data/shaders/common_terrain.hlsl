@@ -1314,6 +1314,26 @@ float terrain_macro_variation(float3 position_world)
     return clamp(a * b * c * 8.0f, 0.4f, 1.6f);
 }
 
+// bare slopes are never one even colour, bedding runs across them and soil washes down over it
+// returns an albedo multiplier that averages around 0.7, flat ground and sand are untouched
+float3 terrain_slope_weathering(float3 position_world, float3 geometric_normal, float sand)
+{
+    float steep = (1.0f - smoothstep(0.80f, 0.90f, geometric_normal.y)) * (1.0f - saturate(sand));
+    if (steep <= 0.0f)
+    {
+        return 1.0f;
+    }
+
+    float2 p     = position_world.xz * terrain_noise_rcp_scale;
+    float  warp  = noise_perlin(p * (1.0f / 45.0f));
+    float  bands = noise_perlin(float2(position_world.y * terrain_noise_rcp_scale * (1.0f / 14.0f) + warp * 1.5f, dot(p, float2(0.0031f, 0.0043f))));
+    float  soil  = noise_perlin(p * (1.0f / 22.0f) + 5.3f) * 0.65f + noise_perlin(p * (1.0f / 7.0f) + 2.1f) * 0.35f;
+
+    float  shade = 0.79f + 0.34f * bands + 0.18f * warp;
+    float3 stain = lerp(1.0f, float3(0.74f, 0.59f, 0.45f), smoothstep(-0.12f, 0.38f, soil));
+    return lerp(1.0f, clamp(shade, 0.55f, 1.15f) * stain, steep);
+}
+
 // resolve an already selected layer set
 TerrainSurface terrain_evaluate(
     MaterialParameters surface,
@@ -1463,6 +1483,7 @@ TerrainSurface terrain_evaluate(
     // large scale colour and roughness breakup
     float variation = lerp(1.0f, terrain_macro_variation(position_world), saturate(macro));
     albedo.rgb     *= lerp(1.0f, variation, 0.45f);
+    albedo.rgb     *= terrain_slope_weathering(position_world, geometric_normal, sand);
     orm.g          *= lerp(1.0f, 2.0f - variation, 0.25f);
 
     float film    = 0.0f;
@@ -1619,6 +1640,7 @@ TerrainSurface terrain_shade_lod(
 
     float variation = lerp(1.0f, terrain_macro_variation(position_world), saturate(layer.terrain_macro_strength));
     albedo.rgb     *= lerp(1.0f, variation, 0.45f);
+    albedo.rgb     *= terrain_slope_weathering(position_world, geometric_normal, layer.terrain_layer_sand() ? 1.0f : 0.0f);
 
     float film    = 0.0f;
     float coastal = terrain_coastal_wetness(position_world, geometric_normal, film);

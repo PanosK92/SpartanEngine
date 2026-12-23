@@ -49,14 +49,13 @@ struct gbuffer
 };
 
 // constants
-// Linear albedo calibrated to living spring chlorophyll reflectance: fresh emerald-green blades
-// transitioning from deep mossy-emerald roots to sunlit warm yellow-green tips (never muddy khaki
-// in shade and never nuclear neon).
-static const float3 grass_base          = float3(0.040f, 0.084f, 0.014f);
-static const float3 grass_mature         = float3(0.108f, 0.204f, 0.024f);
-static const float3 grass_fresh          = float3(0.168f, 0.268f, 0.032f);
-static const float3 grass_olive          = float3(0.172f, 0.214f, 0.030f);
-static const float3 grass_straw          = float3(0.265f, 0.222f, 0.056f);
+// Linear albedo of real grass. Green stays within about 1.5x of red and blue holds a quarter of
+// green, a purer green turns neon in direct sun whatever the grade does.
+static const float3 grass_base          = float3(0.036f, 0.060f, 0.017f);
+static const float3 grass_mature         = float3(0.096f, 0.142f, 0.036f);
+static const float3 grass_fresh          = float3(0.142f, 0.186f, 0.048f);
+static const float3 grass_olive          = float3(0.162f, 0.178f, 0.050f);
+static const float3 grass_straw          = float3(0.285f, 0.236f, 0.098f);
 static const float  grass_normal_lean    = 0.42f;
 static const float3 flower_stem_base    = float3(0.046f, 0.096f, 0.018f);
 static const float3 flower_stem_tip     = float3(0.106f, 0.192f, 0.028f);

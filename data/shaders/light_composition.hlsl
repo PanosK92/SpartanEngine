@@ -117,8 +117,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     if (surface.is_sky() && pass_is_opaque())
     {
         // clamp y to the upper hemisphere so the dimmed below horizon sky does not show a dark band
+        // the cubic filter reads two rows down, so stop two rows above the seam
+        float2 sky_size;
+        tex2.GetDimensions(sky_size.x, sky_size.y);
         float3 view_dir_sky  = surface.camera_to_pixel;
-        view_dir_sky.y       = max(view_dir_sky.y, 0.0f);
+        view_dir_sky.y       = max(view_dir_sky.y, 2.0f * PI / sky_size.y);
         view_dir_sky         = normalize(view_dir_sky);
         light_emissive       = sample_sky_catmull_rom(direction_sphere_uv(view_dir_sky));
         alpha                = 0.0f;
