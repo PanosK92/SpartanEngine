@@ -170,7 +170,7 @@ For engine calls use Spartan's `Vector3(x, y, z)`. Luau's built-in `vector.creat
 | `World` (environment) | `GetTimeOfDay(real_time)` (defaults to world time), `SetTimeOfDay`, `Get/SetWind`, `Get/SetPuddliness`, `Get/SetRain`, `Get/SetCloudCoverage`, `SetDateUtc`, `GetAirTemperature`, `GetRoadTemperature` |
 | `WorldSystems` | [World configuration](#world-configuration) for populations, roads, traffic and materials |
 | `WorldMap`, `RoadRace` | [World maps and road races](#world-maps-and-road-races) |
-| `Input` | `GetKey(key)`, `GetKeyDown(key)`, `GetKeyUp(key)`, `GetMouseDelta`, `GetMouseWheelDelta`, `GetGamepadThumbStickLeft` |
+| `Input` | `GetKey(key)`, `GetKeyDown(key)`, `GetKeyUp(key)`, `GetMouseDelta`, `GetMouseWheelDelta`, `GetGamepadThumbStickLeft`, `GetGamepadThumbStickRight`, `GetGamepadTriggerLeft`, `GetGamepadTriggerRight` |
 | `Timer` | `GetDeltaTimeSec`, `GetDeltaTimeMs`, `GetDeltaTimeRealSec`, `GetDeltaTimeSmoothedSec`, `GetTimeSec`, `GetTimeMs`, `GetSimTimeSec`, `Get/SetTimeScale`, `Get/SetFPSLimit` |
 | `Engine` | `IsEditorVisible`, `IsPlaying`, `IsPaused`, `Quit` |
 | `Console` | `Set(name, value)` with the value as a string, `Get(name)`, for [console variables](console_variables.md) |
@@ -294,6 +294,10 @@ Use a preset `field`, a forward `gear` starting at 1 or a numeric `default` for
 each setting's readout. Keep keys stable across releases since saves use them.
 The engine checks the resulting gearing, preserves shift RPM and rebuilds the
 vehicle. Physics steps use the resulting native values without calling Luau.
+
+### Photos
+
+`Graphics.TakePhoto(album)` saves the next frame as `photo_0001.png` and up in the `album` folder of the player's pictures, and returns the path, or `nil` while another picture is being written. What scripts draw with `Hud` is part of the picture. Stop drawing until `Graphics.IsPhotoPending(path)` returns false to leave it out. `World.SetActiveCamera(entity, focus_distance)` sets where `r.depth_of_field` is sharp, in meters. Leave the distance out to focus automatically.
 
 ### Graphics menus
 

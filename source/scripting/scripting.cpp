@@ -20,6 +20,10 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../rendering/render_thread.h"
 #include "../rhi/device.h"
 #include "../rhi/vendor_technology.h"
+#include "../file_system/file_system.h"
+SP_WARNINGS_OFF
+#include <SDL3/SDL.h>
+SP_WARNINGS_ON
 //=============================================
 
 //= NAMESPACES =====
@@ -194,6 +198,38 @@ namespace spartan::scripting
                 RHI_VendorTechnology::ResetHistory();
                 Renderer::ResetTaauHistory();
                 return true;
+            };
+
+            // Saves the next frame as a numbered png in the player's pictures folder. The hud is part of the
+            // picture, so scripts that want it out stop drawing it until IsPhotoPending clears.
+            graphics["TakePhoto"] = [](const std::string& album) -> std::optional<std::string>
+            {
+                if (album.empty() || album.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_- ") != std::string::npos)
+                    return std::nullopt;
+                if (Renderer::GetScreenshotSavesInFlight() > 0)
+                    return std::nullopt;
+
+                // the file system calls take plain ascii paths, anything else stays next to the game
+                const char* pictures = SDL_GetUserFolder(SDL_FOLDER_PICTURES);
+                std::string directory = pictures ? pictures : "";
+                if (std::any_of(directory.begin(), directory.end(), [](unsigned char c) { return c > 127; }))
+                    directory.clear();
+                directory += album + "/";
+
+                std::string path;
+                for (uint32_t index = 1; path.empty() || FileSystem::Exists(path); index++)
+                {
+                    char name[32];
+                    snprintf(name, sizeof(name), "photo_%04u.png", index);
+                    path = directory + name;
+                }
+                if (!Renderer::Screenshot(path))
+                    return std::nullopt;
+                return path;
+            };
+            graphics["IsPhotoPending"] = [](const std::string& path)
+            {
+                return Renderer::GetScreenshotSavesInFlight() > 0 || !FileSystem::Exists(path);
             };
 
             graphics["GetUpscalers"] = [](lua_State* lua)
@@ -399,6 +435,9 @@ namespace spartan::scripting
         InputTable["GetMouseCursorVisible"] = &Input::GetMouseCursorVisible;
         InputTable["SetMouseCursorVisible"] = &Input::SetMouseCursorVisible;
         InputTable["GetGamepadThumbStickLeft"] = &Input::GetGamepadThumbStickLeft;
+        InputTable["GetGamepadThumbStickRight"] = &Input::GetGamepadThumbStickRight;
+        InputTable["GetGamepadTriggerLeft"] = &Input::GetGamepadTriggerLeft;
+        InputTable["GetGamepadTriggerRight"] = &Input::GetGamepadTriggerRight;
         InputTable["IsGamepadConnected"] = &Input::IsGamepadConnected;
 
         visual::table EngineTable(state_view, "Engine");

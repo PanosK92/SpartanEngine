@@ -235,9 +235,10 @@ namespace spartan::scripting
             return camera ? camera->GetEntity() : nullptr;
         };
         // an entity with a camera component takes over the view until SetActiveCamera(nil)
-        WorldTable["SetActiveCamera"] = [](std::optional<Entity*> entity)
+        // depth of field focuses at focus_distance in meters, zero or nothing focuses automatically
+        WorldTable["SetActiveCamera"] = [](std::optional<Entity*> entity, std::optional<float> focus_distance)
         {
-            World::SetActiveCamera(entity.value_or(nullptr));
+            World::SetActiveCamera(entity.value_or(nullptr), std::max(focus_distance.value_or(0.0f), 0.0f));
         };
         WorldTable["GetActiveCameraOverride"] = &World::GetActiveCameraOverride;
         WorldTable["GetEntityByName"] = [](const std::string& name) -> Entity*
