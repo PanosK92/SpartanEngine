@@ -456,6 +456,10 @@ namespace spartan
         // material name to restore after mesh regeneration
         std::string m_saved_material_name;
 
+        // The render component is rebuilt with the mesh, its authored settings outlive it.
+        void KeepRenderSettings();
+        struct { bool valid = false; uint32_t flags = 0; float distance = 0.0f; float shadow_distance = 0.0f; } m_saved_render;
+
         // generated mesh
         std::shared_ptr<Mesh> m_mesh;
         std::vector<SplineFrame> m_base_road_frames;

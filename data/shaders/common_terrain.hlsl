@@ -1489,7 +1489,9 @@ TerrainSurface terrain_evaluate(
     wet = max(wet, coastal * 0.8f);
     pool *= 1.0f - coastal;
     float3 albedo_soil = albedo.rgb * lerp(1.0f, lerp(1.0f, lerp(0.2f, 0.55f, coastal), saturate(porosity)), wet);
-    float  rough_soil  = lerp(orm.g, lerp(0.06f, 0.32f, coastal), wet * 0.9f);
+    // moist soil only darkens, a dry summer plain at sea level has no water on it to shine
+    float  sheen       = max(max(surface.terrain_wetness, pool), coastal * 0.8f);
+    float  rough_soil  = lerp(orm.g, lerp(0.06f, 0.32f, coastal), sheen * 0.9f);
 
     // sand drinks the water into its pores, it darkens and saturates but stays a matte granular surface, it
     // only turns to a mirror while a film still stands on it, the seconds after the backwash drains
@@ -1636,7 +1638,7 @@ TerrainSurface terrain_shade_lod(
     else
     {
         albedo.rgb *= lerp(1.0f, lerp(1.0f, lerp(0.2f, 0.55f, coastal), saturate(layer.terrain_porosity)), wet);
-        rough       = lerp(rough, lerp(0.06f, 0.32f, coastal), wet * 0.9f);
+        rough       = lerp(rough, lerp(0.06f, 0.32f, coastal), max(surface.terrain_wetness, coastal * 0.8f) * 0.9f);
     }
 
     output.albedo    = albedo.rgb;

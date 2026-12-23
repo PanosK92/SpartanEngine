@@ -4949,7 +4949,7 @@ namespace spartan
         if (mapping.z <= 0.0f || mapping.w <= 0.0f) return;
         const Stopwatch timer;
         generated_cache::Hash hash;
-        hash.Add(uint32_t(5)); hash.Add(grid_size); hash.Add(mapping);
+        hash.Add(uint32_t(6)); hash.Add(grid_size); hash.Add(mapping);
         vector<Entity*> roads;
         for (Entity* entity : World::GetEntities())
         {
@@ -4986,6 +4986,7 @@ namespace spartan
                 const SubMesh& sub = mesh->GetSubMesh(render->GetSubMeshIndex());
                 const GeometryRange& root = sub.root;
                 digest.Add(part->GetMatrix());
+                digest.Add(uint32_t(part->HasTag("terrain_lawn")));
                 digest.Add(root.vertex_count); digest.Add(root.index_count);
                 append(mesh->GetVertices().data() + root.vertex_offset, size_t(root.vertex_count) * sizeof(RHI_Vertex_PosTexNorTan));
                 append(mesh->GetIndices().data() + root.index_offset, size_t(root.index_count) * sizeof(uint32_t));
@@ -5039,6 +5040,8 @@ namespace spartan
                 const Matrix& world = entity->GetMatrix();
                 const bool shoulder = entity->GetObjectName() == "spline_road_shoulder" && entity->GetParent() &&
                     entity->GetParent()->GetComponent<Spline>();
+                // A graded field, such as an airfield. Grass grows all over it, trees and rocks stay off.
+                const bool lawn = entity->HasTag("terrain_lawn");
                 for (size_t i = 0; i + 2 < indices.size(); i += 3)
                 {
                     const Vector3 a = world * vertices[indices[i]].get_position();
@@ -5047,13 +5050,14 @@ namespace spartan
                     const float area = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
                     if (fabsf(area) < 1e-6f) continue; // vertical curb faces have no footprint
                     Vector4 third(c.x, c.z, 0.0f, 0.0f);
-                    if (shoulder && abs(b.y - a.y) < 5.1f && abs(c.y - a.y) < 5.1f)
+                    if ((shoulder || lawn) && abs(b.y - a.y) < 5.1f && abs(c.y - a.y) < 5.1f)
                     {
                         // Use the two spare fields of an exclusion triangle. Keep a full precision
                         // height origin, two 10-bit centimetre deltas and three 3-bit bank distances.
                         // Bit 30 keeps the packed float finite and normal even on a flat shoulder.
                         auto bank = [&](size_t k)
                         {
+                            if (lawn) return 5u; // short and a little uneven, like mown ground
                             const float metres = abs(vertices[indices[i + k]].get_uv().x) * 2.25f;
                             return static_cast<uint32_t>(min(7.0f, metres * 4.0f + 0.5f));
                         };

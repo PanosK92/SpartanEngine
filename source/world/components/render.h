@@ -347,6 +347,7 @@ namespace spartan
         // flags
         bool HasFlag(const RenderFlags flag) const { return m_scene->flags & flag; }
         bool ExcludesTerrainBlend() const;
+        uint32_t GetFlags() const { return m_scene->flags; }
         void SetFlag(const RenderFlags flag, const bool enable = true);
 
         // Runtime motion metadata, not serialized. Physics can supply unwrapped world angular velocity.

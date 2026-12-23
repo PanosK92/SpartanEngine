@@ -1245,6 +1245,7 @@ namespace spartan
                 }
             }
 
+            KeepRenderSettings();
             m_entity_ptr->RemoveComponent<Render>();
             m_entity_ptr->RemoveComponent<Physics>();
         }
@@ -3076,6 +3077,12 @@ namespace spartan
         }
     }
 
+    void Spline::KeepRenderSettings()
+    {
+        Render* render = m_entity_ptr ? m_entity_ptr->GetComponent<Render>() : nullptr;
+        if (render) m_saved_render = {true, render->GetFlags(), render->GetMaxRenderDistance(), render->GetMaxShadowDistance()};
+    }
+
     void Spline::ClearRoadMesh(bool clear_sidewalk)
     {
         if (clear_sidewalk && m_entity_ptr)
@@ -3114,6 +3121,7 @@ namespace spartan
             // remove the render and physics components to avoid dangling mesh pointers
             if (m_entity_ptr)
             {
+                KeepRenderSettings();
                 m_entity_ptr->RemoveComponent<Physics>();
                 m_entity_ptr->RemoveComponent<Render>();
             }
@@ -4440,6 +4448,14 @@ namespace spartan
         if (!render)
         {
             render = m_entity_ptr->AddComponent<Render>();
+            if (m_saved_render.valid)
+            {
+                for (uint32_t flag = 1; flag; flag <<= 1)
+                    render->SetFlag(static_cast<RenderFlags>(flag), (m_saved_render.flags & flag) != 0);
+                render->SetMaxRenderDistance(m_saved_render.distance);
+                render->SetMaxShadowDistance(m_saved_render.shadow_distance);
+                m_saved_render.valid = false;
+            }
         }
         render->SetMesh(m_mesh.get(), 0);
 

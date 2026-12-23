@@ -198,29 +198,75 @@ namespace spartan::Renderer
             const auto& bounds = render->GetBoundingBox();
             float depth = nearest_depth(bounds.GetCenter(), bounds.GetExtents());
             const auto& groups = render->GetInstanceBoundsGroups();
+            // The instances around the camera, their clusters are measured one by one below.
+            constexpr size_t max_near = 16;
+            struct Near
+            {
+                float depth;
+                uint32_t index;
+            };
+            thread_local std::vector<Near> near_instances;
+            thread_local std::vector<math::Matrix> near_transforms;
+            near_instances.clear();
+            near_transforms.clear();
+            float nearest = depth;
             if (depth == near_plane && !groups.empty())
             {
                 // A forest tile can surround the camera even when its nearest visible
                 // stand is across the road. Each group already includes wind padding.
                 depth = std::numeric_limits<float>::max();
+                const float near_range = 4.0f * sub.root.aabb.GetExtents().Length() * render->GetInstanceScaleBound();
                 for (const auto& group : groups)
                 {
                     const auto center = group.bounds.GetCenter();
                     const auto extent = group.bounds.GetExtents();
                     const float group_depth = nearest_depth(center, extent);
-                    if (group_depth < depth && visible(group.bounds, center, extent))
-                        depth = group_depth;
-                    if (depth == near_plane) break;
+                    if (group_depth >= std::max(depth, near_range) || !visible(group.bounds, center, extent)) continue;
+                    if (group_depth >= near_range)
+                    {
+                        depth = std::min(depth, group_depth);
+                        continue;
+                    }
+                    // Standing under one tree must not ask for the finest leaves of every tree in its group.
+                    for (uint32_t j = group.offset; j < group.offset + group.count; ++j)
+                    {
+                        const uint32_t index = render->GetGroupedInstanceIndex(j);
+                        const auto& box = render->GetInstanceBounds(index);
+                        const auto box_center = box.GetCenter();
+                        const auto box_extent = box.GetExtents() + math::Vector3(render->GetInstanceWindPadding(index));
+                        const float instance_depth = nearest_depth(box_center, box_extent);
+                        if (visible(box, box_center, box_extent)) near_instances.push_back({instance_depth, index});
+                    }
+                }
+                if (near_instances.size() > max_near)
+                {
+                    std::nth_element(near_instances.begin(), near_instances.begin() + max_near, near_instances.end(),
+                        [](const Near& a, const Near& b) { return a.depth < b.depth; });
+                    for (size_t j = max_near; j < near_instances.size(); ++j) depth = std::min(depth, near_instances[j].depth);
+                    near_instances.resize(max_near);
+                }
+                nearest = depth;
+                for (const Near& instance : near_instances)
+                {
+                    nearest = std::min(nearest, instance.depth);
+                    near_transforms.push_back(render->GetInstanceData(instance.index).GetMatrix() * transform);
                 }
             }
-            const float inst_density = scale_bound / depth;
-            // All clusters in this batch use the same density and threshold.
-            if (sub.max_refinement_error * inst_density <= 1.0f)
+            if (sub.max_refinement_error * scale_bound / nearest <= 1.0f)
                 return false;
             PrepareExpandedClusters(sub.clusters, true, [&](size_t i, float& density)
             {
-                density = inst_density;
-                return sub.clusters[i].error * density > 1.0f;
+                const auto& cluster = sub.clusters[i];
+                float cluster_depth = depth;
+                for (const math::Matrix& near_transform : near_transforms)
+                {
+                    math::Vector3 center, extent;
+                    cluster.bounds.GetTransformedCenterExtents(near_transform, center, extent);
+                    const float instance_depth = nearest_depth(center, extent);
+                    if (instance_depth < cluster_depth && visible(cluster.bounds, center, extent)) cluster_depth = instance_depth;
+                }
+                density = scale_bound / cluster_depth;
+                return cluster.error * density > 1.0f;
             }, out);
             return true;
         }

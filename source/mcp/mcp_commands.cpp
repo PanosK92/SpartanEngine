@@ -6131,7 +6131,7 @@ namespace spartan
             const McpRequest& request
         )
         {
-            constexpr size_t max_vertex_count = 100000;
+            constexpr size_t max_vertex_count = 200000;
             constexpr size_t max_index_count  = 300000;
             constexpr size_t max_payload_size = 16 * 1024 * 1024;
 
@@ -6208,7 +6208,7 @@ namespace spartan
             )
             {
                 return json_error(
-                    "positions must be finite comma-separated triples with 3 to 100000 vertices"
+                    "positions must be finite comma-separated triples with 3 to 200000 vertices"
                 );
             }
             if (
@@ -6343,9 +6343,10 @@ namespace spartan
                     positions[index_c] - positions[index_a];
                 const math::Vector3 face_normal =
                     math::Vector3::Cross(edge_a, edge_b);
+                // small on purpose: the bevel of a bolt or a piano key has triangles far under a square millimetre
                 if (
                     face_normal.LengthSquared() <=
-                    0.000000000001f
+                    0.0000000000000000001f
                 )
                 {
                     return json_error(
@@ -6368,7 +6369,7 @@ namespace spartan
                     const float determinant =
                         delta_a.x * delta_b.y -
                         delta_a.y * delta_b.x;
-                    if (std::abs(determinant) > 0.00000001f)
+                    if (std::abs(determinant) > 0.0000000000001f)
                     {
                         const math::Vector3 tangent =
                             (

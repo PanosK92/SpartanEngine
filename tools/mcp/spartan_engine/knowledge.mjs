@@ -266,7 +266,7 @@ export const parametric_modeling_guide = [
   "- rounded_box segments: 2 for background props, 4 for normal environment props, 8 to 16 for hero assets, maximum 16",
   "- revolved_profile segments: 12 for small details, 24 for normal environment props, 48 to 64 for hero assets, maximum 64",
   "- profiles: 3 to 128 counter clockwise points. use 24 to 64 points and 12 to 32 loft stations for a hero body. a dense tessellation of an 8-point box still looks like a box",
-  "- generated mesh limit: 100000 vertices and 300000 indices",
+  "- generated mesh limit: 200000 vertices and 300000 indices",
   "- compound_create accepts 1 to 64 parts per call. that is a batch size, not an asset cap. keep calling for more parts",
   "",
   "## Dimensional patterns",
