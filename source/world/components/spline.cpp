@@ -4796,9 +4796,8 @@ namespace spartan
             if (!material)
             {
                 // The same paving runs through main roads, village streets and their junctions.
-                const string directory = World::GetResourceDirectory();
-                const string path = directory + "materials/spline_concrete_pavers.xml";
-                if (!directory.empty() && FileSystem::IsFile(path))
+                const string path = World::ResolveResourcePath("materials/spline_concrete_pavers.xml", "");
+                if (!path.empty())
                     material = ResourceCache::Load<Material>(path);
             }
             if (!material)

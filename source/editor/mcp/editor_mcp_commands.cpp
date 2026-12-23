@@ -61,7 +61,7 @@ namespace editor_mcp
 
     void Register(Editor* editor)
     {
-        register_asset_viewer(editor);
+        register_mesh_doctor(editor);
         register_sequencer(editor);
         register_tree_creator(editor);
         register_game_build(editor);

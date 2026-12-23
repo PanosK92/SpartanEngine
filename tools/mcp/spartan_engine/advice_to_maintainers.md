@@ -10,7 +10,7 @@ What the AI agents working on Spartan Engine ask the maintainers to fix. One lin
 - 2026-10-17 `compound_create`: some new parts never render until they are cloned and the original deleted (not reproduced on 2026-11-12 with box and revolved parts).
 - 2026-11-08 `material_semantic_create` and other generators move a requested `path` outside the generated resources into blockout/materials/<name>.xml; the receipt now reports it as `path_rewritten`. Wanted: decide whether a library path should be honored.
 - 2026-11-06 Pausing the sequencer releases the cars and shows the HUD, so a shot can only be frozen with `engine_set_mode` pause; drive event cars cannot start mid-take, `sequencer_playback {time}` only seeks the camera timeline.
-- A pending `asset_viewer_screenshot` can block `screenshot_take`.
+- A pending `mesh_doctor_screenshot` can block `screenshot_take`.
 - Static collision and raycasts only exist within 40-80 m of the active camera: entering play with the camera far from a car drops the car through the floor, and `world_raycast` misses distant ground.
 - ModelImporter reuses `<model_dir>/<material>.xml` and its cached packed textures, so changed GLB textures do not show until the xml is deleted and the engine restarted.
 - Exploratory Lua (API probing, `pairs()` on raw containers) has crashed the engine. Wanted: bindings that raise an error. Ids already pass as strings (`entity:GetObjectID()`, `World.GetEntityById`).

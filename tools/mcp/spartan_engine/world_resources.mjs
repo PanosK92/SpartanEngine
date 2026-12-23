@@ -10,7 +10,7 @@ import path from "node:path";
 
 const shared_library_directory = "cache/mcp/blockout";
 const asset_folders = new Set([
-  "atmosphere", "audio", "cars", "environment", "guardrail", "height_maps", "locations",
+  "atmosphere", "audio", "cars", "environment", "guardrail", "height_maps", "library", "locations",
   "materials", "meshes", "models", "music", "particles", "prefabs", "previews", "resources",
   "scripts", "surfaces", "terrain", "textures", "timelines", "trees", "wildlife",
 ]);

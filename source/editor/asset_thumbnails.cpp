@@ -10,7 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "resource/project_paths.h"
 #include "asset_thumbnails.h"
 #include "editor.h"
-#include "widgets/asset_viewer.h"
+#include "widgets/mesh_doctor_widget.h"
 #include "core/engine.h"
 #include "core/event.h"
 #include "core/progress_tracker.h"
@@ -875,12 +875,12 @@ namespace
         {
             return false;
         }
-        // the viewer shows the secondary view output directly, it owns the view while it is open
+        // mesh doctor shows the secondary view output directly, it owns the view while it is open
         if (editor)
         {
-            if (AssetViewer* viewer = editor->GetWidget<AssetViewer>())
+            if (MeshDoctor* doctor = editor->GetWidget<MeshDoctor>())
             {
-                if (viewer->GetVisible())
+                if (doctor->GetVisible())
                 {
                     return false;
                 }

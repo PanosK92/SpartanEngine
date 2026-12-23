@@ -144,29 +144,21 @@ const engine_tool_names = new Set([
   "tree_preview_capture",
   "tree_export",
   "tree_species_save",
-  "asset_viewer_open",
-  "asset_viewer_status",
-  "asset_viewer_select",
-  "asset_viewer_preview_entity",
-  "asset_viewer_set_view",
-  "asset_viewer_screenshot",
-  "asset_viewer_refresh",
-  "asset_viewer_list",
-  "asset_viewer_inspect",
-  "asset_viewer_set_selection",
-  "asset_viewer_set_display",
-  "asset_viewer_preview_path",
-  "asset_viewer_reload",
-  "asset_viewer_mesh",
-  "asset_viewer_mesh_save",
-  "asset_viewer_rename",
-  "asset_viewer_delete",
-  "asset_viewer_cleanup_scan",
-  "asset_viewer_cleanup_apply",
-  "asset_viewer_revision_status",
-  "asset_viewer_revision_preview",
-  "asset_viewer_revision_apply",
-  "asset_viewer_revision_discard",
+  "mesh_doctor_open",
+  "mesh_doctor_status",
+  "mesh_doctor_select",
+  "mesh_doctor_preview_entity",
+  "mesh_doctor_set_view",
+  "mesh_doctor_screenshot",
+  "mesh_doctor_scan",
+  "mesh_doctor_list",
+  "mesh_doctor_apply",
+  "mesh_doctor_restore",
+  "mesh_doctor_textures",
+  "world_asset_revision_status",
+  "world_asset_revision_preview",
+  "world_asset_revision_apply",
+  "world_asset_revision_discard",
   "entity_render_materials",
   "component_types",
   "primitive_types",
@@ -514,8 +506,8 @@ async function register_assistant_asset(
     const current_path = registration.asset?.path;
     if (asset_id && current_path)
     {
-      context.asset_viewer_asset_id = asset_id;
-      context.asset_viewer_current = {
+      context.mesh_doctor_asset_id = asset_id;
+      context.mesh_doctor_current = {
         asset_id,
         path: current_path,
       };
@@ -1004,10 +996,10 @@ async function screenshot_file_path(file_path)
   return resolve_readable_path(String(file_path ?? "").replaceAll("\\", "/"));
 }
 
-async function capture_asset_viewer_review(run, root_id, label)
+async function capture_mesh_doctor_review(run, root_id, label)
 {
   const preview = await run.tool(
-    "asset_viewer_preview_entity",
+    "mesh_doctor_preview_entity",
     {
       id: root_id,
     },
@@ -1022,7 +1014,7 @@ async function capture_asset_viewer_review(run, root_id, label)
     };
   }
   const camera = await run.tool(
-    "asset_viewer_set_view",
+    "mesh_doctor_set_view",
     {
       view: "perspective",
       zoom: 1,
@@ -1034,11 +1026,11 @@ async function capture_asset_viewer_review(run, root_id, label)
     return {
       ok: false,
       path: "",
-      error: camera.error ?? "asset viewer camera failed",
+      error: camera.error ?? "mesh doctor camera failed",
     };
   }
   const screenshot = await run.tool(
-    "asset_viewer_screenshot",
+    "mesh_doctor_screenshot",
     {
       path: `asset_${root_id}_${label}.png`,
       width: 768,
@@ -1051,7 +1043,7 @@ async function capture_asset_viewer_review(run, root_id, label)
     return {
       ok: false,
       path: "",
-      error: screenshot.error ?? "asset viewer screenshot failed",
+      error: screenshot.error ?? "mesh doctor screenshot failed",
     };
   }
   const ready = await wait_for_screenshot(
@@ -1063,7 +1055,7 @@ async function capture_asset_viewer_review(run, root_id, label)
     return {
       ok: false,
       path: "",
-      error: "asset viewer screenshot was not written",
+      error: "mesh doctor screenshot was not written",
     };
   }
   const disk_path = await screenshot_file_path(
@@ -1141,7 +1133,7 @@ async function review_scene(run, args) {
   };
 }
 
-async function review_asset_viewer(
+async function review_mesh_doctor(
   run,
   args,
   asset_id,
@@ -1153,11 +1145,11 @@ async function review_asset_viewer(
     return {
       ok: false,
       error:
-        "select or register a mesh or prefab in the Asset Viewer before visual review",
+        "select or register a mesh or prefab in Mesh Doctor before visual review",
     };
   }
   const selected = await run.tool(
-    "asset_viewer_select",
+    "mesh_doctor_select",
     {
       asset_id,
     },
@@ -1175,7 +1167,7 @@ async function review_asset_viewer(
     return {
       ok: false,
       error:
-        "Asset Viewer loaded a different asset file",
+        "Mesh Doctor loaded a different asset file",
       expected_path: current.path,
       loaded_path: selected.loaded_path,
     };
@@ -1200,7 +1192,7 @@ async function review_asset_viewer(
   for (const view of requested_views.slice(0, 4))
   {
     const camera = await run.tool(
-      "asset_viewer_set_view",
+      "mesh_doctor_set_view",
       {
         view,
         zoom: args.zoom ?? 1,
@@ -1215,7 +1207,7 @@ async function review_asset_viewer(
       };
     }
     const screenshot = await run.tool(
-      "asset_viewer_screenshot",
+      "mesh_doctor_screenshot",
       {
         path:
           `asset_${asset_id}_current_${view}.png`,
@@ -1236,7 +1228,7 @@ async function review_asset_viewer(
       {
         screenshot.ok = false;
         screenshot.error =
-          "Asset Viewer did not return a renderer generation";
+          "Mesh Doctor did not return a renderer generation";
       }
       screenshot.ready = await wait_for_screenshot(
         screenshot.path,
@@ -1246,12 +1238,12 @@ async function review_asset_viewer(
       {
         screenshot.ok = false;
         screenshot.error =
-          "Asset Viewer screenshot was not written within 10 seconds";
+          "Mesh Doctor screenshot was not written within 10 seconds";
       }
       if (screenshot.ok)
       {
         const renderer_status = await run.tool(
-          "asset_viewer_status",
+          "mesh_doctor_status",
           {},
           10000,
         );
@@ -1263,7 +1255,7 @@ async function review_asset_viewer(
         {
           screenshot.ok = false;
           screenshot.error =
-            "Asset Viewer renderer generation was not ready";
+            "Mesh Doctor renderer generation was not ready";
         }
         else if (
           current?.path &&
@@ -1272,7 +1264,7 @@ async function review_asset_viewer(
         {
           screenshot.ok = false;
           screenshot.error =
-            "Asset Viewer changed assets during renderer capture";
+            "Mesh Doctor changed assets during renderer capture";
         }
       }
     }
@@ -1291,7 +1283,7 @@ async function review_asset_viewer(
   }
   return {
     ok: true,
-    target: "asset_viewer",
+    target: "mesh_doctor",
     asset_id,
     loaded_path: selected.loaded_path,
     views,
@@ -2139,7 +2131,7 @@ const resource_writing_commands = new Set([
   "construction_grammar_create",
   "detail_pattern_create",
   "screenshot_take",
-  "asset_viewer_screenshot",
+  "mesh_doctor_screenshot",
   "world_asset_register",
 ]);
 
@@ -2148,10 +2140,8 @@ const revision_blocked_commands = new Set([
   "world_asset_fork",
   "world_material_fork",
   "world_material_publish",
-  "asset_viewer_mesh_save",
-  "asset_viewer_rename",
-  "asset_viewer_delete",
-  "asset_viewer_cleanup_apply",
+  "mesh_doctor_apply",
+  "mesh_doctor_restore",
   "execute_lua",
 ]);
 
@@ -2700,7 +2690,7 @@ async function dispatch_assistant_command(
     args.id = args.entity_id;
   }
   if (
-    command === "asset_viewer_select" &&
+    command === "mesh_doctor_select" &&
     args.asset &&
     !args.asset_id
   )
@@ -2708,12 +2698,12 @@ async function dispatch_assistant_command(
     args.asset_id = args.asset;
   }
   if (
-    command === "asset_viewer_select" &&
+    command === "mesh_doctor_select" &&
     args.entity_id
   )
   {
     return run.tool(
-      "asset_viewer_preview_entity",
+      "mesh_doctor_preview_entity",
       {
         id: args.entity_id,
       },
@@ -2721,7 +2711,7 @@ async function dispatch_assistant_command(
     );
   }
   if (
-    command === "asset_viewer_preview_entity" &&
+    command === "mesh_doctor_preview_entity" &&
     args.entity_id &&
     !args.id
   )
@@ -2897,17 +2887,17 @@ async function dispatch_assistant_command(
     };
   }
   if (
-    command === "asset_viewer_revision_status" ||
-    command === "asset_viewer_revision_preview" ||
-    command === "asset_viewer_revision_apply" ||
-    command === "asset_viewer_revision_discard"
+    command === "world_asset_revision_status" ||
+    command === "world_asset_revision_preview" ||
+    command === "world_asset_revision_apply" ||
+    command === "world_asset_revision_discard"
   )
   {
     if (
       context.asset_revision?.asset_id &&
       (
-        command === "asset_viewer_revision_apply" ||
-        command === "asset_viewer_revision_discard"
+        command === "world_asset_revision_apply" ||
+        command === "world_asset_revision_discard"
       )
     )
     {
@@ -2922,11 +2912,11 @@ async function dispatch_assistant_command(
       args.asset_id ??
       args.id ??
       context.asset_revision?.asset_id ??
-      context.asset_viewer_asset_id;
+      context.mesh_doctor_asset_id;
     if (!asset_id)
     {
       const viewer_status = await run.tool(
-        "asset_viewer_status",
+        "mesh_doctor_status",
         {},
         10000,
       );
@@ -2944,7 +2934,7 @@ async function dispatch_assistant_command(
       ...args,
       asset_id,
     };
-    if (command === "asset_viewer_revision_status")
+    if (command === "world_asset_revision_status")
     {
       return world_asset_candidate_status(
         catalog_root,
@@ -2952,7 +2942,7 @@ async function dispatch_assistant_command(
         candidate_args,
       );
     }
-    if (command === "asset_viewer_revision_apply")
+    if (command === "world_asset_revision_apply")
     {
       const applied = await world_asset_candidate_apply(
         catalog_root,
@@ -2961,20 +2951,15 @@ async function dispatch_assistant_command(
       );
       if (applied.ok)
       {
-        await run.tool(
-          "asset_viewer_refresh",
-          {},
-          10000,
-        );
-        applied.asset_viewer = await run.tool(
-          "asset_viewer_select",
+        applied.mesh_doctor = await run.tool(
+          "mesh_doctor_select",
           { asset_id },
           10000,
         );
       }
       return applied;
     }
-    if (command === "asset_viewer_revision_discard")
+    if (command === "world_asset_revision_discard")
     {
       const discarded =
         await world_asset_candidate_discard(
@@ -2984,8 +2969,8 @@ async function dispatch_assistant_command(
         );
       if (discarded.ok)
       {
-        discarded.asset_viewer = await run.tool(
-          "asset_viewer_select",
+        discarded.mesh_doctor = await run.tool(
+          "mesh_doctor_select",
           { asset_id },
           10000,
         );
@@ -3015,7 +3000,7 @@ async function dispatch_assistant_command(
     )
     {
       const preview = await run.tool(
-        "asset_viewer_preview_path",
+        "mesh_doctor_select",
         { path: status.candidate_path },
         10000,
       );
@@ -3062,7 +3047,7 @@ async function dispatch_assistant_command(
       return loaded;
     }
     const preview = await run.tool(
-      "asset_viewer_preview_entity",
+      "mesh_doctor_preview_entity",
       { id: created.entity.id },
       10000,
     );
@@ -3139,7 +3124,7 @@ async function dispatch_assistant_command(
       const current_path =
         result.asset?.path;
       const selection = await run.tool(
-        "asset_viewer_select",
+        "mesh_doctor_select",
         {
           asset_id,
         },
@@ -3147,15 +3132,15 @@ async function dispatch_assistant_command(
       );
       if (selection.ok)
       {
-        context.asset_viewer_asset_id =
+        context.mesh_doctor_asset_id =
           asset_id;
-        context.asset_viewer_current = {
+        context.mesh_doctor_current = {
           asset_id,
           path: current_path,
         };
         context.latest_prefab_path = current_path;
       }
-      result.asset_viewer = selection;
+      result.mesh_doctor = selection;
     }
     return result;
   }
@@ -3942,10 +3927,10 @@ async function dispatch_assistant_command(
     if (context.focused_asset_run)
     {
       const result = await run.tool(
-        context.asset_viewer_asset_id
-          ? "asset_viewer_set_view"
-          : "asset_viewer_open",
-        context.asset_viewer_asset_id
+        context.mesh_doctor_asset_id
+          ? "mesh_doctor_set_view"
+          : "mesh_doctor_open",
+        context.mesh_doctor_asset_id
           ? {
               view:
                 args.view === "side"
@@ -3957,11 +3942,11 @@ async function dispatch_assistant_command(
       );
       return {
         ...result,
-        target: "asset_viewer",
+        target: "mesh_doctor",
         note:
-          context.asset_viewer_asset_id
-            ? "framed in Asset Viewer"
-            : "Asset Viewer opened; register or select the reusable asset before framing",
+          context.mesh_doctor_asset_id
+            ? "framed in Mesh Doctor"
+            : "Mesh Doctor opened; register or select the reusable asset before framing",
       };
     }
     const view_aliases = {
@@ -4048,16 +4033,16 @@ async function dispatch_assistant_command(
     );
   }
   if (
-    command === "asset_viewer_open" ||
-    command === "asset_viewer_status" ||
-    command === "asset_viewer_select" ||
-    command === "asset_viewer_preview_entity" ||
-    command === "asset_viewer_set_view" ||
-    command === "asset_viewer_screenshot"
+    command === "mesh_doctor_open" ||
+    command === "mesh_doctor_status" ||
+    command === "mesh_doctor_select" ||
+    command === "mesh_doctor_preview_entity" ||
+    command === "mesh_doctor_set_view" ||
+    command === "mesh_doctor_screenshot"
   )
   {
     if (
-      command === "asset_viewer_screenshot" &&
+      command === "mesh_doctor_screenshot" &&
       context.focused_asset_run &&
       !context.finalizing_asset
     )
@@ -4069,7 +4054,7 @@ async function dispatch_assistant_command(
           "focused asset review runs once after final save",
       };
     }
-    if (command === "asset_viewer_screenshot")
+    if (command === "mesh_doctor_screenshot")
     {
       args = {
         ...args,
@@ -4080,7 +4065,7 @@ async function dispatch_assistant_command(
           args.file_path ??
           args.name ??
           `asset_${
-            context.asset_viewer_asset_id ?? "preview"
+            context.mesh_doctor_asset_id ?? "preview"
           }.png`,
       };
       delete args.filename;
@@ -4094,11 +4079,11 @@ async function dispatch_assistant_command(
       15000,
     );
     if (
-      command === "asset_viewer_select" &&
+      command === "mesh_doctor_select" &&
       result.ok
     )
     {
-      context.asset_viewer_asset_id =
+      context.mesh_doctor_asset_id =
         result.selected_asset_id ??
         args.asset_id ??
         args.id;
@@ -4109,7 +4094,7 @@ async function dispatch_assistant_command(
     // file, this path did not, so a direct capture answered ready false and whatever read the path next got
     // the leftover from an earlier capture instead of the asset as it is now
     if (
-      command === "asset_viewer_screenshot" &&
+      command === "mesh_doctor_screenshot" &&
       result.ok &&
       result.ready !== true
     )
@@ -4125,9 +4110,9 @@ async function dispatch_assistant_command(
           ...result,
           ok: false,
           error:
-            "the asset viewer did not finish rendering the screenshot, the file was never written",
+            "Mesh Doctor did not finish rendering the screenshot, the file was never written",
           suggested_action:
-            "confirm an asset is previewing with asset_viewer_status, then capture again",
+            "confirm an asset is previewing with mesh_doctor_status, then capture again",
         };
       }
     }
@@ -4948,7 +4933,7 @@ function incomplete_asset_continue_prompt(prompt, root_id, entity)
     `The previous window ended with ${parts} authored parts. That is not a finished asset.`,
     "Stop probing mesh_generate. Use a loft for the body: path_points along the length, one loft_profiles cross section per station, identical point counts. Parent every part to this root.",
     "A car still needs four wheels, glass, lights, and body volumes that match the reference photo. A hull alone is a fail.",
-    "Do not call prefab_save, world_asset_register, scene_visual_review, screenshot_take, or asset_viewer_screenshot.",
+    "Do not call prefab_save, world_asset_register, scene_visual_review, screenshot_take, or mesh_doctor_screenshot.",
     `Original request: ${prompt}`,
   ].join("\n");
 }
@@ -5015,14 +5000,14 @@ function focused_asset_quality_prompt_lines(
     "Build only the reusable object under its prepared root. Do not surround it with a ground pad, route, display structure, studio set, or review lights unless the user explicitly requests those as part of the asset.",
     ...(has_reference
       ? [
-          "Attached reference images are the acceptance test. A stranger looking at the Asset Viewer must name the same object as the photo. A wedge, slab, formula 1 tub, or generic hull is a failed build, even if it has paint.",
+          "Attached reference images are the acceptance test. A stranger looking at Mesh Doctor must name the same object as the photo. A wedge, slab, formula 1 tub, or generic hull is a failed build, even if it has paint.",
           "Do not substitute a library asset or a simpler vehicle for the photographed object. Model this specific object, including wheels, glass openings, light housings, and body volumes that match the photo.",
           "Keep constructing until the silhouette and the signature parts match. A painted wedge is not done.",
         ]
       : [
           "Use one construction pass. Build the current asset completely, then stop authoring. There are no automatic correction, polish, comparison, or alternate passes.",
         ]),
-    "Do not call prefab_save, world_asset_register, scene_visual_review, screenshot_take, or asset_viewer_screenshot. The run finalizer performs one game-ready pass, one final prefab save, one current-asset catalog registration, and one perspective Asset Viewer screenshot review.",
+    "Do not call prefab_save, world_asset_register, scene_visual_review, screenshot_take, or mesh_doctor_screenshot. The run finalizer performs one game-ready pass, one final prefab save, one current-asset catalog registration, and one perspective Mesh Doctor screenshot review.",
     "Saving the prefab merges every part that shares a material into one mesh, so splitting a surface off for a genuine material change is cheap. Split as often as the object needs distinct materials or construction.",
     "Never generate the same part twice. Before adding a part, check whether you already made it. A regenerated duplicate leaves two copies of the same geometry in the asset.",
     "Author repetition as one mesh instead of one mesh per copy. When the same shape repeats in the same material, generate it once with the array and mirror modifiers on that mesh_generate call: radial_count with radial_axis, radial_radius and radial_step_degrees for spokes, castors, legs, bolts, flutes and anything arranged around an axis; linear_count with linear_step for slats, ribs, treads, rungs and rows; mirror_axis with mirror_plane and mirror_copy true for a symmetric pair such as two armrests. A five-spoke base is one call, not five. This is identical geometry at a fraction of the parts, so prefer it over generating each copy separately.",
@@ -5031,12 +5016,12 @@ function focused_asset_quality_prompt_lines(
     "Work outward from the part that fixes the asset's scale and orientation, usually the primary body or the base, because every later part is positioned against what is already standing. Finish and place each part before starting the next one.",
     ...(has_reference
       ? [
-          "Do not rotate the main viewport or capture it while constructing. The run will screenshot the Asset Viewer and send it back to you if the result still does not match the photo.",
+          "Do not rotate the main viewport or capture it while constructing. The run will screenshot Mesh Doctor and send it back to you if the result still does not match the photo.",
         ]
       : [
           "Do not rotate or screenshot while constructing. Finish the current asset in one pass and leave finalization and review to the run finalizer.",
         ]),
-    "The Asset Viewer preview follows the root live, so the asset is visible as it grows. Never activate the workspace root or move it into the scene to look at it, and never capture the main viewport for this. Preview and screenshot through the Asset Viewer.",
+    "The Mesh Doctor preview follows the root live, so the asset is visible as it grows. Never activate the workspace root or move it into the scene to look at it, and never capture the main viewport for this. Preview and screenshot through Mesh Doctor.",
     ...(budget.tier === "blockout"
       ? [
           "For this blockout, stop after the construction pass. The run finalizer performs the single perspective review.",
@@ -5050,11 +5035,11 @@ function visual_match_prompt(prompt, root_id, pass)
   return [
     `Visual match pass ${pass} of 2.`,
     `Keep editing the existing asset root id ${root_id}. Do not create a second root and do not start over.`,
-    "The last attached image is the current Asset Viewer screenshot. The other attached images are the reference.",
+    "The last attached image is the current Mesh Doctor screenshot. The other attached images are the reference.",
     "If a stranger cannot name the same object from the screenshot as from the reference, the build has failed so far.",
     "A wedge, slab, formula 1 tub, display pad, or generic car hull is a fail. Missing wheels, missing glass, or the wrong body proportions is a fail. Paint on a blob is still a fail.",
     "Replace wrong parts. Add the missing wheels, glass, body volumes, and silhouette features from the photo. Keep constructing.",
-    "Do not call prefab_save, world_asset_register, scene_visual_review, screenshot_take, or asset_viewer_screenshot.",
+    "Do not call prefab_save, world_asset_register, scene_visual_review, screenshot_take, or mesh_doctor_screenshot.",
     `Original request: ${prompt}`,
   ].join("\n");
 }
@@ -5075,7 +5060,7 @@ function asset_revision_prompt_lines(revision)
 
   const lines = [
     "This request continues work on an asset that already exists. It is not a request for a new asset.",
-    `A copy-on-write candidate is loaded and previewing in the Asset Viewer as entity id ${revision.root_id} named ${revision.root_name}, copied from ${revision.source}. Work only on that candidate root. Do not create a second root, and do not delete and rebuild the asset from scratch.`,
+    `A copy-on-write candidate is loaded and previewing in Mesh Doctor as entity id ${revision.root_id} named ${revision.root_name}, copied from ${revision.source}. Work only on that candidate root. Do not create a second root, and do not delete and rebuild the asset from scratch.`,
     "The registered asset is read only during this run. Use the exact candidate mesh, material, and texture paths returned by inspection. Never address a resource by display name because that can resolve the registered resource instead of the candidate copy.",
     "Change only what the request asks for, and leave the rest of the asset exactly as it is. Everything you find already there was deliberate. If a requested change forces a neighbouring part to change with it, change that part too and say so, but do not take the opportunity to redesign anything else.",
     "Start by reading what is there before changing it. entity_get on the root with descendants, entity_render_materials for the material on each part, mesh_raw_get when you need the actual geometry of a part, and material_get for the properties and texture slots you are about to alter. A change made without reading the current value first is a guess.",
@@ -5103,7 +5088,7 @@ function asset_revision_prompt_lines(revision)
 
   lines.push(
     `Keep the same catalog asset id ${revision.asset_id}. Do not register it yourself. The run finalizer saves one persistent candidate and leaves the registered asset untouched.`,
-    "After the candidate is ready, stop. Only the user can apply or discard it through the Asset Viewer or a confirmed MCP command.",
+    "After the candidate is ready, stop. Only the user can have it applied or discarded, with a message that says so.",
     `Asset being revised: ${safe_json(
       {
         asset_id: revision.asset_id,
@@ -5135,21 +5120,21 @@ function task_kind_prompt_lines(intent, prompt, revision)
   {
     return [
       "TASK KIND: library asset revision.",
-      "This is not a new asset and not a scene command. Edit only the loaded candidate in Asset Viewer.",
+      "This is not a new asset and not a scene command. Edit only the loaded candidate in Mesh Doctor.",
     ];
   }
   if (intent?.kind === "focused_asset")
   {
     return [
       "TASK KIND: focused library asset creation.",
-      "Author one reusable object in Asset Viewer. Do not blockout a scene, do not dress a set around the object, and do not treat this as an engine command.",
+      "Author one reusable object in Mesh Doctor. Do not blockout a scene, do not dress a set around the object, and do not treat this as an engine command.",
     ];
   }
   if (intent?.kind === "city_develop")
   {
     return [
       "TASK KIND: city layout command.",
-      "Edit the live world. Do not open Asset Viewer. Do not create a library prefab for this request.",
+      "Edit the live world. Do not open Mesh Doctor. Do not create a library prefab for this request.",
     ];
   }
   if (
@@ -5159,7 +5144,7 @@ function task_kind_prompt_lines(intent, prompt, revision)
   {
     return [
       "TASK KIND: live scene greybox command.",
-      "This is not asset creation. Do not open Asset Viewer. Do not register a library prefab. Do not generate hero meshes or material sets.",
+      "This is not asset creation. Do not open Mesh Doctor. Do not register a library prefab. Do not generate hero meshes or material sets.",
       "Greybox in the current world with entity_create_primitive_batch and entity_create_light. Massing and proportions only. Stop when the volumes read.",
     ];
   }
@@ -5170,7 +5155,7 @@ function task_kind_prompt_lines(intent, prompt, revision)
   {
     return [
       "TASK KIND: live scene construction.",
-      "Build in the current world. This is not a focused Asset Viewer library asset.",
+      "Build in the current world. This is not a focused Mesh Doctor library asset.",
     ];
   }
   return [
@@ -5228,7 +5213,7 @@ function build_prompt(
     lines.push(
       "For a focused single-asset request, build one current asset in isolation. There is no part, material, or triangle cap. Create every part and material the object needs.",
       "Begin editing the prepared asset root immediately. Do not spend multiple minutes narrating, repeating lookups, or redesigning the prepared baseline before the first mutation.",
-      "Never move or capture the main scene viewport. The run finalizer performs the one Asset Viewer review.",
+      "Never move or capture the main scene viewport. The run finalizer performs the one Mesh Doctor review.",
       "Texture every material that represents a real surface. Use material_textured_create so the material and its color, roughness, normal and packed maps are made together. Its roughness and metalness go into the maps; for glaze, varnish, paint or lacquer also pass clearcoat 1, clearcoat_roughness 0.04 and ior 1.5 on the same call. It returns the resolved material_path, use that path afterwards.",
       "Closed 2d profiles (curved_profile, loft, extruded_profile) are implicitly closed and any scale is fine, list the points once counter clockwise. A rejection names the exact problem, fix that instead of rescaling.",
       "For entity_add_component pass exactly id and a valid component type, for example {id, type: \"physics\"}; call component_types when the exact type is unknown.",
@@ -5250,7 +5235,7 @@ function build_prompt(
     lines.push(
       "entity_create_light fully initializes intensity, range, angle, area size, shadows, and distances. Visible blockout defaults are point/spot 8500, area 12000, directional 120000.",
       "Do not pass tiny intensities like 25-100. If you omit intensity, the tool calibrates it.",
-      "Parent new volumes under the resolved scene root or the current selection. Do not create a library prefab or open Asset Viewer.",
+      "Parent new volumes under the resolved scene root or the current selection. Do not create a library prefab or open Mesh Doctor.",
     );
   }
   else if (
@@ -5613,7 +5598,7 @@ async function prepare_focused_asset_root(
   }
 
   await run.tool(
-    "asset_viewer_preview_entity",
+    "mesh_doctor_preview_entity",
     {
       id: created.entity.id,
     },
@@ -5642,7 +5627,7 @@ async function prepare_asset_revision({
   if (!asset_hint && intent?.use_selected)
   {
     const status = await run.tool(
-      "asset_viewer_status",
+      "mesh_doctor_status",
       {},
       10000,
     );
@@ -5799,12 +5784,12 @@ async function prepare_asset_revision({
     10000,
   );
   await run.tool(
-    "asset_viewer_open",
+    "mesh_doctor_open",
     {},
     10000,
   );
   await run.tool(
-    "asset_viewer_preview_entity",
+    "mesh_doctor_preview_entity",
     { id: root.id },
     10000,
   );
@@ -6351,14 +6336,14 @@ async function run_cursor_fallback_serial({ prompt, brief = "", api_key, model_i
       event,
       "scene_visual_review",
     );
-    const required_asset_viewer_reviews =
+    const required_mesh_doctor_reviews =
       2;
     const successful_visual_review =
       is_visual_review &&
       object_contains(event, (value) =>
         value.ok === true &&
         Array.isArray(value.views) &&
-        value.views.length >= required_asset_viewer_reviews &&
+        value.views.length >= required_mesh_doctor_reviews &&
         value.views.every((review) =>
           review?.camera?.ok === true &&
           review?.screenshot?.ok === true &&
@@ -6579,13 +6564,13 @@ async function run_cursor_fallback_serial({ prompt, brief = "", api_key, model_i
         if ((revision?.ambiguous ?? []).length > 0)
         {
           throw new Error(
-            "the revision target is ambiguous, select the asset in the Asset Viewer or name it explicitly",
+            "the revision target is ambiguous, select the asset in Mesh Doctor or name it explicitly",
           );
         }
         if (revision?.candidate_error)
         {
           throw new Error(
-            `${revision.candidate_error}, select the asset in the Asset Viewer or name it explicitly`,
+            `${revision.candidate_error}, select the asset in Mesh Doctor or name it explicitly`,
           );
         }
         run.receipt("asset revision declined", {
@@ -6651,7 +6636,7 @@ async function run_cursor_fallback_serial({ prompt, brief = "", api_key, model_i
       active_assistant_context.authoring_prefab_path =
         initial_root?.prefab_path ?? null;
       await run.tool(
-        "asset_viewer_open",
+        "mesh_doctor_open",
         {},
         10000,
       );
@@ -6850,7 +6835,7 @@ async function run_cursor_fallback_serial({ prompt, brief = "", api_key, model_i
         const review = await run.stage(
           `Capture Reference Match ${pass}`,
           "screenshotting the current asset against the reference",
-          () => capture_asset_viewer_review(
+          () => capture_mesh_doctor_review(
             run,
             active_assistant_context.authoring_root_id,
             `match_${pass}`,
@@ -7388,7 +7373,7 @@ async function run_cursor_fallback_serial({ prompt, brief = "", api_key, model_i
             }
             ensure_focused_time(5000);
             const preview = await run.tool(
-              "asset_viewer_preview_entity",
+              "mesh_doctor_preview_entity",
               {
                 id: root_id,
               },
@@ -7405,7 +7390,7 @@ async function run_cursor_fallback_serial({ prompt, brief = "", api_key, model_i
             if (preview.ok)
             {
               camera = await run.tool(
-                "asset_viewer_set_view",
+                "mesh_doctor_set_view",
                 {
                   view: "perspective",
                   zoom: 1,
@@ -7421,14 +7406,14 @@ async function run_cursor_fallback_serial({ prompt, brief = "", api_key, model_i
               ready: false,
               error:
                 preview.ok
-                  ? "asset viewer camera was not ready"
+                  ? "mesh doctor camera was not ready"
                   : "asset preview was not ready",
             };
             if (preview.ok && camera.ok)
             {
               ensure_focused_time(5000);
               screenshot = await run.tool(
-                "asset_viewer_screenshot",
+                "mesh_doctor_screenshot",
                 {
                   path:
                     `asset_${root_id}_final.png`,
@@ -7614,7 +7599,7 @@ async function run_cursor_fallback_serial({ prompt, brief = "", api_key, model_i
         focused_asset
           ? (
               prompt_image_paths.length > 0
-                ? "Prefab saved. Compare the Asset Viewer to your reference photo. If the silhouette still does not match, send another prompt describing what to change."
+                ? "Prefab saved. Compare Mesh Doctor to your reference photo. If the silhouette still does not match, send another prompt describing what to change."
                 : "Prop quality passed: renderable material content and perspective review are complete."
             )
           : `Quality gates passed: content ${audit.score}/100, layout ${layout_audit.score}/100, visual review complete.`,
@@ -7630,7 +7615,7 @@ async function run_cursor_fallback_serial({ prompt, brief = "", api_key, model_i
           : []),
         ...(revision && asset_prefab?.registration?.ok
           ? [
-              `Apply or discard candidate generation ${asset_prefab.registration.generation} in the Asset Viewer.`,
+              `Apply or discard candidate generation ${asset_prefab.registration.generation} by saying so here.`,
             ]
           : []),
         focused_asset

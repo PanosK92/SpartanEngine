@@ -26,7 +26,7 @@ All panels dock and are listed under **View**. They are registered in [`editor_w
 | **Terrain** | Create terrain, sculpt with brush tips, paint material layers and place vegetation (see [Terrain](terrain.md)) |
 | **Sequencer** | [Drive replays](#drive-replays) and [cinematic timelines](systems.md#cinematics) |
 | **Video Recorder** | [Record a walkthrough and review clips](#video-recorder) on Windows |
-| **Asset Viewer** | Inspect and edit a single asset in isolation |
+| **Mesh Doctor** | [Find meshes with more triangles than their size needs and make them lighter](#mesh-doctor) |
 | **Tree Creator** | Procedural tree species |
 | **Build Game** | The game builder |
 | **Spartan AI** | In-editor assistant over the [MCP bridge](mcp.md) |
@@ -35,6 +35,18 @@ All panels dock and are listed under **View**. They are registered in [`editor_w
 The **Documentation** panel reads the markdown in the repository's `docs/` folder, starting at `docs/readme.md` and following its links, plus the root `readme.md`. The sidebar lists the pages and the open page's sections. The search box (**Ctrl+F**) matches every word typed across all pages, lists each paragraph it finds and highlights the words on the page. Links to other markdown files open in the panel, `#anchor` links scroll to the heading, web links open in the browser, and links to source files open them with the system's default program. **Alt+Left** / **Alt+Right** or the mouse side buttons go back and forward, **Reload** picks up edits to the files, and code blocks have a **Copy** button. If local documentation is missing, the panel downloads the docs from GitHub in the background into `cache/docs/`, keeping the repository layout so links work the same. The saved copy opens instantly next time and is refreshed once per session (or with **Reload**). Pages linked from outside `docs/` download when opened, and links to source files open on GitHub.
 
 The **World Launcher** lists every `.world` in `worlds/`. Double-click a card or press Enter to open a world. Use F2 to rename it, Del to delete it and right-click for more actions. **Documentation (F1)** opens these pages inside the engine. For a new installation, the launcher installs [example assets](getting_started.md#world-assets) from a matching `project.7z` and fetches missing world files from GitHub.
+
+## Mesh Doctor
+
+Opening it scans every `.mesh`, `.gltf` and `.glb` of the project in the background. **Density** compares the triangle count with the size of the object: 1x is what the size needs, 10x is ten times more. **Can go** is not an estimate, every mesh is made lighter in memory and the result is measured. Results are remembered, so later scans only read new and changed files.
+
+Select a mesh to see the original next to the light version. **Wireframe** shows the triangles, **Shape change** colors the surface by how far it moved, **UV grid** shows whether textures would slide. Drag to orbit, drag with the right button to pan, use the wheel to zoom and double-click to reset.
+
+**Optimize** writes the light version over the file, in the same format and with the same materials, parts and names. No point of the surface moves further than the limit shown in the panel. Every loose piece in a file gets a limit for its own size, so a bolt on a car or a lamp on a runway keeps its shape, and only the places that would go too far stay as they are. Paint, chrome and glass show the smallest dent in a reflection, so they get a much tighter shading limit and never go past the normal strength. The original is kept in `cache/mesh_doctor/originals/` and **Restore original** brings it back. Optimizing twice starts from the original, so errors never add up. Files that cannot be treated safely are **Locked** and say why.
+
+The **Textures** tab lists images larger than 4k and exact copies. It does not change them.
+
+There are no LODs involved: full detail is streamed by the virtual geometry, this makes that full detail smaller.
 
 ## Project Health
 

@@ -26,7 +26,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "widgets/terrain_editor.h"
 #include "widgets/render_options.h"
 #include "widgets/texture_viewer.h"
-#include "widgets/asset_viewer.h"
+#include "widgets/mesh_doctor_widget.h"
 #include "widgets/tree_creator.h"
 #include "widgets/game_builder.h"
 #include "widgets/project_health_widget.h"
@@ -57,7 +57,7 @@ void Editor::RegisterWidgets()
     AddWidget<TerrainEditor>();
     AddWidget<RenderOptions>();
     AddWidget<TextureViewer>();
-    AddWidget<AssetViewer>();
+    AddWidget<MeshDoctor>();
     AddWidget<TreeCreator>();
     AddWidget<GameBuilder>();
     AddWidget<VisualScriptEditor>();

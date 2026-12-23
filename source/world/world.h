@@ -97,12 +97,14 @@ namespace spartan
         // Empty until a world has a file path; generated caches must not spill into the project root.
         static std::string GetResourceDirectory();
         static std::string GetResourceDirectory(const std::string& world_file_path);
-        // Prefer the active world's resource, then the shared path relative to the project directory.
+        // Where new meshes, materials and textures go: the project's library/ when it keeps one, else the resource directory.
+        static std::string GetContentDirectory();
+        // Prefer the active world's resource, then its library, then the shared path relative to the project directory.
         static std::string ResolveResourcePath(const std::string& world_path, const std::string& shared_path);
         // mcp ai blockout output, world save leaves these alone
         static void SetGeneratedResourceDirectory(const std::string& directory);
         static const std::string& GetGeneratedResourceDirectory();
-        // asset viewer curated library, separate from raw mcp blockout output
+        // curated asset library, separate from raw mcp blockout output
         static void SetLibraryResourceDirectory(const std::string& directory);
         static const std::string& GetLibraryResourceDirectory();
         static std::vector<std::string> GetLastResourceCleanup();

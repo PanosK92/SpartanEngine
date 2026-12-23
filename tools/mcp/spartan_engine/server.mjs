@@ -54,11 +54,9 @@ import {
 } from "./world_resources.mjs";
 import {
   auto_register_world_asset,
-  has_pending_world_asset_revision_requests,
   resolve_world_resource_directory,
   world_asset_candidate_apply,
   world_asset_candidate_discard,
-  world_asset_candidate_process_requests,
   world_asset_candidate_status,
   world_asset_fork,
   world_asset_inspect,
@@ -339,71 +337,6 @@ async function send_engine_command(command, args = {}) {
   return result;
 }
 
-let revision_request_processing = false;
-let revision_request_timer = null;
-
-function start_revision_request_timer()
-{
-  if (revision_request_timer || read_only_mode)
-  {
-    return;
-  }
-  revision_request_timer = setInterval(
-    async () =>
-    {
-      if (revision_request_processing || read_only_mode)
-      {
-        return;
-      }
-      revision_request_processing = true;
-      try
-      {
-        if (!(await has_pending_world_asset_revision_requests(project_root)))
-        {
-          return;
-        }
-        const receipt =
-          await world_asset_candidate_process_requests(
-            project_root,
-            await acquire_resource_directory(),
-          );
-        for (const processed of receipt.processed ?? [])
-        {
-          if (!processed.ok)
-          {
-            await append_debug_log({
-              type: "asset_revision_request",
-              ...processed,
-            });
-            continue;
-          }
-          await send_engine_command(
-            "asset_viewer_refresh",
-            {},
-          );
-          await send_engine_command(
-            "asset_viewer_select",
-            { asset_id: processed.asset_id },
-          );
-        }
-      }
-      catch (error)
-      {
-        await append_debug_log({
-          type: "asset_revision_request",
-          ok: false,
-          error: error.message,
-        });
-      }
-      finally
-      {
-        revision_request_processing = false;
-      }
-    },
-    2000,
-  );
-  revision_request_timer.unref?.();
-}
 
 function tool_result(result) {
   const normalized = normalize_result(result);
@@ -2671,7 +2604,7 @@ register_local_tool(
 );
 
 register_local_tool(
-  "asset_viewer_revision_status",
+  "world_asset_revision_status",
   {
     description:
       "Read the persistent revision candidate for one registered asset without changing either copy.",
@@ -2689,7 +2622,7 @@ register_local_tool(
 );
 
 register_local_tool(
-  "asset_viewer_revision_preview",
+  "world_asset_revision_preview",
   {
     description:
       "Load and preview a persistent revision candidate without changing the registered asset.",
@@ -2724,7 +2657,7 @@ register_local_tool(
       )
       {
         const preview = await send_engine_command(
-          "asset_viewer_preview_path",
+          "mesh_doctor_select",
           { path: status.candidate_path },
         );
         return {
@@ -2767,7 +2700,7 @@ register_local_tool(
         return loaded;
       }
       const preview = await send_engine_command(
-        "asset_viewer_preview_entity",
+        "mesh_doctor_preview_entity",
         { id: created.entity.id },
       );
       return {
@@ -2781,7 +2714,7 @@ register_local_tool(
 );
 
 register_local_tool(
-  "asset_viewer_revision_apply",
+  "world_asset_revision_apply",
   {
     description:
       "Atomically replace a registered asset with its reviewed candidate. Requires the current generation and explicit confirmation.",
@@ -2803,12 +2736,8 @@ register_local_tool(
       );
       if (result.ok)
       {
-        await send_engine_command(
-          "asset_viewer_refresh",
-          {},
-        );
-        result.asset_viewer = await send_engine_command(
-          "asset_viewer_select",
+        result.mesh_doctor = await send_engine_command(
+          "mesh_doctor_select",
           { asset_id: result.asset.id },
         );
       }
@@ -2818,7 +2747,7 @@ register_local_tool(
 );
 
 register_local_tool(
-  "asset_viewer_revision_discard",
+  "world_asset_revision_discard",
   {
     description:
       "Delete only a pending revision candidate and keep the registered asset unchanged. Requires the current generation and explicit confirmation.",
@@ -5797,85 +5726,155 @@ register_tool(
 
 register_tool(
   server,
-  "asset_viewer_open",
-  "Show or hide the Asset Viewer without changing the main scene viewport.",
+  "mesh_doctor_open",
+  "Show or hide the Mesh Doctor window. Opening it for the first time starts the scan.",
   {
     visible: z.boolean().optional(),
   },
-  "asset_viewer_open",
+  "mesh_doctor_open",
   { annotations: edit_tool, outputSchema: output_schemas.generic },
 );
 
 register_tool(
   server,
-  "asset_viewer_status",
-  "Read the Asset Viewer selection, loaded preview, and orbit state.",
+  "mesh_doctor_status",
+  "Progress of the running scan or write job, the mesh on show, its original and optimized counts, and how far the surface moved.",
   {},
-  "asset_viewer_status",
+  "mesh_doctor_status",
   { annotations: read_only, outputSchema: output_schemas.generic },
 );
 
 register_tool(
   server,
-  "asset_viewer_select",
-  "Select and load a catalog asset in the Asset Viewer without changing the main scene viewport.",
+  "mesh_doctor_scan",
+  "Scan every mesh and model of the project in the background and work out how many triangles each could lose without a visible change. Poll mesh_doctor_status until checked is true, then call mesh_doctor_list. Only new and changed files take time after the first scan.",
   {
+    stop: z.boolean().optional().describe("stop the running job instead"),
+  },
+  "mesh_doctor_scan",
+  { annotations: edit_tool, outputSchema: output_schemas.generic },
+);
+
+register_tool(
+  server,
+  "mesh_doctor_list",
+  "List scanned meshes, the ones with the most triangles to lose first. density 1 is what the size needs, 10 is ten times more.",
+  {
+    query: z.string().optional().describe("part of the path"),
+    verdict: z.enum(["unchecked", "healthy", "heavy", "critical", "treated", "locked"]).optional(),
+    sort: z.enum(["can_go", "triangles", "density", "size"]).optional(),
+    offset: z.number().int().min(0).optional(),
+    limit: z.number().int().min(1).max(500).optional(),
+  },
+  "mesh_doctor_list",
+  { annotations: read_only, outputSchema: output_schemas.generic },
+);
+
+register_tool(
+  server,
+  "mesh_doctor_select",
+  "Open a mesh, model, prefab or material in Mesh Doctor by path, catalog asset id or name. A mesh is shown next to its optimized version, nothing is written.",
+  {
+    path: z.string().optional(),
     asset_id: z.string().optional(),
     id: z.string().optional(),
     name: z.string().optional(),
   },
-  "asset_viewer_select",
+  "mesh_doctor_select",
   { annotations: edit_tool, outputSchema: output_schemas.generic },
 );
 
 register_tool(
   server,
-  "asset_viewer_preview_entity",
-  "Open the Asset Viewer and preview an isolated entity hierarchy without changing the main viewport.",
+  "mesh_doctor_preview_entity",
+  "Preview an isolated entity hierarchy in Mesh Doctor without changing the main viewport.",
   {
     id: z.union([z.string(), z.number().int()]),
   },
-  "asset_viewer_preview_entity",
+  "mesh_doctor_preview_entity",
   { annotations: edit_tool, outputSchema: output_schemas.generic },
 );
 
 register_tool(
   server,
-  "asset_viewer_set_view",
-  "Set the Asset Viewer orbit using a named view or explicit yaw, pitch, and zoom.",
+  "mesh_doctor_set_view",
+  "Set the camera, what Mesh Doctor shows, how it shows it, and how strong the optimization is.",
   {
-    view: z.enum([
-      "perspective",
-      "front",
-      "back",
-      "left",
-      "right",
-      "top",
-      "bottom",
-    ]).optional(),
+    view: z.enum(["perspective", "front", "back", "left", "right", "top", "bottom"]).optional(),
     yaw: z.number().optional(),
     pitch: z.number().min(-1.45).max(1.45).optional(),
-    zoom: z.number().min(0.2).max(8).optional(),
+    zoom: z.number().min(0.3).max(40).optional().describe("above 1 goes closer, use 4 to 12 with show original and then optimized to judge small details, compare puts them side by side and has a gap in the middle"),
+    focus_x: z.number().min(-4).max(4).optional().describe("what the zoom goes towards, 0 is the middle of the picture at zoom 1 and 1 is half the shorter side of the picture to the right"),
+    focus_y: z.number().min(-4).max(4).optional().describe("same, upwards"),
+    show: z.enum(["compare", "original", "optimized"]).optional().describe("compare puts the original on the left and the light version on the right"),
+    look: z.enum(["clay", "wireframe", "shape_change", "uv_grid"]).optional().describe("shape_change colors the surface from blue, did not move, to red, moved as far as the limit"),
+    strength: z.number().min(0.1).max(20).optional().describe("1 is the default limit for the size of the mesh, 2 lets the surface move twice as far"),
   },
-  "asset_viewer_set_view",
+  "mesh_doctor_set_view",
   { annotations: edit_tool, outputSchema: output_schemas.generic },
 );
 
 register_tool(
   server,
-  "asset_viewer_screenshot",
-  "Save a screenshot of the current Asset Viewer preview without capturing or moving the main scene viewport. Captures default to a solid render against the sky regardless of the panel display; pass shading or backdrop to override either.",
+  "mesh_doctor_screenshot",
+  "Save a picture of the mesh on show, without touching the main viewport. Takes the same view, show and look options as mesh_doctor_set_view.",
   {
-    path: z.string().optional(),
-    width: z.number().int().min(256).max(2048).optional(),
-    height: z.number().int().min(256).max(2048).optional(),
-    shading: z.enum(["solid", "wire", "vertices"]).optional(),
-    backdrop: z
-      .enum(["auto", "sky", "charcoal", "slate", "paper"])
-      .optional(),
+    path: z.string().optional().describe("file name only, it is written to the asset library's thumbnails folder"),
+    width: z.number().int().min(128).max(2048).optional(),
+    height: z.number().int().min(128).max(2048).optional(),
+    backdrop: z.enum(["sky", "charcoal", "slate", "paper"]).optional(),
+    view: z.enum(["perspective", "front", "back", "left", "right", "top", "bottom"]).optional(),
+    yaw: z.number().optional(),
+    pitch: z.number().min(-1.45).max(1.45).optional(),
+    zoom: z.number().min(0.3).max(40).optional().describe("above 1 goes closer, use 4 to 12 with show original and then optimized to judge small details, compare puts them side by side and has a gap in the middle"),
+    focus_x: z.number().min(-4).max(4).optional().describe("what the zoom goes towards, 0 is the middle of the picture at zoom 1 and 1 is half the shorter side of the picture to the right"),
+    focus_y: z.number().min(-4).max(4).optional().describe("same, upwards"),
+    show: z.enum(["compare", "original", "optimized"]).optional().describe("compare puts the original on the left and the light version on the right"),
+    look: z.enum(["clay", "wireframe", "shape_change", "uv_grid"]).optional().describe("shape_change colors the surface from blue, did not move, to red, moved as far as the limit"),
+    strength: z.number().min(0.1).max(20).optional().describe("1 is the default limit for the size of the mesh, 2 lets the surface move twice as far"),
   },
-  "asset_viewer_screenshot",
+  "mesh_doctor_screenshot",
   { annotations: edit_tool, outputSchema: output_schemas.generic },
+);
+
+register_tool(
+  server,
+  "mesh_doctor_apply",
+  "Write the optimized version over the given mesh files in the background. Originals are kept and mesh_doctor_restore brings them back. Look at compare and shape_change pictures first.",
+  {
+    paths: z.array(z.string()).optional().describe("mesh or model files, relative to the binaries folder as mesh_doctor_list returns them"),
+    verdict: z.enum(["healthy", "heavy", "critical", "treated"]).optional().describe("instead of paths, every scanned file with this verdict"),
+    strength: z.number().min(0.1).max(20).optional(),
+    confirm: z.literal(true),
+  },
+  "mesh_doctor_apply",
+  { annotations: destructive_tool, outputSchema: output_schemas.generic },
+);
+
+register_tool(
+  server,
+  "mesh_doctor_restore",
+  "Put the kept originals of optimized meshes back, byte for byte.",
+  {
+    paths: z.array(z.string()).optional().describe("mesh or model files, relative to the binaries folder as mesh_doctor_list returns them"),
+    verdict: z.enum(["healthy", "heavy", "critical", "treated"]).optional().describe("instead of paths, every scanned file with this verdict"),
+    confirm: z.literal(true),
+  },
+  "mesh_doctor_restore",
+  { annotations: destructive_tool, outputSchema: output_schemas.generic },
+);
+
+register_tool(
+  server,
+  "mesh_doctor_textures",
+  "List textures larger than 4k and exact copies. The first call reads every texture in the background, ask again once mesh_doctor_status shows no job.",
+  {
+    all: z.boolean().optional().describe("include textures without an issue"),
+    limit: z.number().int().min(1).max(500).optional(),
+    rescan: z.boolean().optional(),
+  },
+  "mesh_doctor_textures",
+  { annotations: read_only, outputSchema: output_schemas.generic },
 );
 
 const tree_controls_schema = {
@@ -6009,171 +6008,6 @@ register_tool(
   },
   "tree_species_save",
   { annotations: edit_tool, outputSchema: output_schemas.generic },
-);
-
-register_tool(
-  server,
-  "asset_viewer_refresh",
-  "Refresh the Asset Viewer catalog and disk-only asset index.",
-  {},
-  "asset_viewer_refresh",
-  { annotations: read_only, outputSchema: output_schemas.generic },
-);
-
-register_tool(
-  server,
-  "asset_viewer_list",
-  "List Asset Viewer catalog and disk-only assets with optional filtering, sorting, and pagination.",
-  {
-    query: z.string().optional(),
-    type: z
-      .enum(["all", "mesh", "material", "prefab", "texture"])
-      .optional(),
-    sort: z.enum(["name", "quality", "type"]).optional(),
-    offset: z.number().int().min(0).optional(),
-    limit: z.number().int().min(1).max(500).optional(),
-    include_disk_only: z.boolean().optional(),
-  },
-  "asset_viewer_list",
-  { annotations: read_only, outputSchema: output_schemas.generic },
-);
-
-register_tool(
-  server,
-  "asset_viewer_inspect",
-  "Inspect an Asset Viewer catalog asset, dependencies, and technical data.",
-  {
-    asset_id: z.string(),
-  },
-  "asset_viewer_inspect",
-  { annotations: read_only, outputSchema: output_schemas.generic },
-);
-
-register_tool(
-  server,
-  "asset_viewer_set_selection",
-  "Replace or modify the Asset Viewer multi-selection and optionally focus one selected asset.",
-  {
-    asset_ids: z.array(z.string()),
-    mode: z.enum(["replace", "add", "remove", "toggle"]),
-    focus_asset_id: z.string().optional(),
-  },
-  "asset_viewer_set_selection",
-  { annotations: edit_tool, outputSchema: output_schemas.generic },
-);
-
-register_tool(
-  server,
-  "asset_viewer_set_display",
-  "Set Asset Viewer shading, backdrop, statistics, turntable and framing options.",
-  {
-    shading: z.enum(["solid", "wire", "vertices"]).optional(),
-    backdrop: z
-      .enum(["auto", "sky", "charcoal", "slate", "paper"])
-      .optional(),
-    show_stats: z.boolean().optional(),
-    auto_rotate: z.boolean().optional(),
-    frame: z.boolean().optional(),
-    reset_camera: z.boolean().optional(),
-  },
-  "asset_viewer_set_display",
-  { annotations: edit_tool, outputSchema: output_schemas.generic },
-);
-
-register_tool(
-  server,
-  "asset_viewer_preview_path",
-  "Preview a linked asset file by path in the Asset Viewer.",
-  {
-    path: z.string(),
-  },
-  "asset_viewer_preview_path",
-  { annotations: edit_tool, outputSchema: output_schemas.generic },
-);
-
-register_tool(
-  server,
-  "asset_viewer_reload",
-  "Reload the selected catalog asset or linked file preview from disk.",
-  {},
-  "asset_viewer_reload",
-  { annotations: edit_tool, outputSchema: output_schemas.generic },
-);
-
-register_tool(
-  server,
-  "asset_viewer_mesh",
-  "Edit the loaded mesh in memory by simplifying, optimizing, reverting, or changing options.",
-  {
-    action: z.enum([
-      "simplify",
-      "optimize",
-      "revert",
-      "set_options",
-    ]),
-    target_ratio: z.number().min(0.01).max(1).optional(),
-    confirm: z.boolean().optional(),
-  },
-  "asset_viewer_mesh",
-  { annotations: destructive_tool, outputSchema: output_schemas.generic },
-);
-
-register_tool(
-  server,
-  "asset_viewer_mesh_save",
-  "Overwrite the loaded mesh file with the current Asset Viewer mesh edits.",
-  {
-    confirm: z.boolean(),
-  },
-  "asset_viewer_mesh_save",
-  { annotations: destructive_tool, outputSchema: output_schemas.generic },
-);
-
-register_tool(
-  server,
-  "asset_viewer_rename",
-  "Rename one Asset Viewer catalog asset or linked file.",
-  {
-    asset_id: z.string().optional(),
-    path: z.string().optional(),
-    new_name: z.string(),
-  },
-  "asset_viewer_rename",
-  { annotations: edit_tool, outputSchema: output_schemas.generic },
-);
-
-register_tool(
-  server,
-  "asset_viewer_delete",
-  "Permanently delete Asset Viewer catalog assets or one linked file. Prefabs include their owned dependency copies and always require confirm true.",
-  {
-    asset_ids: z.array(z.string()).optional(),
-    path: z.string().optional(),
-    confirm: z.boolean(),
-  },
-  "asset_viewer_delete",
-  { annotations: destructive_tool, outputSchema: output_schemas.generic },
-);
-
-register_tool(
-  server,
-  "asset_viewer_cleanup_scan",
-  "Scan the Asset Viewer library for orphaned files without deleting anything.",
-  {},
-  "asset_viewer_cleanup_scan",
-  { annotations: read_only, outputSchema: output_schemas.generic },
-);
-
-register_tool(
-  server,
-  "asset_viewer_cleanup_apply",
-  "Delete the orphan files in the latest Asset Viewer cleanup scan.",
-  {
-    confirm: z.boolean(),
-    generation: z.number().int().min(1),
-  },
-  "asset_viewer_cleanup_apply",
-  { annotations: destructive_tool, outputSchema: output_schemas.generic },
 );
 
 register_tool(
@@ -7827,11 +7661,6 @@ function shutdown(reason, exit_code = 0)
     return;
   }
   shutting_down = true;
-  if (revision_request_timer)
-  {
-    clearInterval(revision_request_timer);
-    revision_request_timer = null;
-  }
   const server_to_close = active_http_server;
   active_http_server = null;
   try
@@ -7935,7 +7764,6 @@ void ensure_advice().catch((error) =>
   console.error(`spartan MCP ensure_advice failed: ${error?.message ?? String(error)}`);
 });
 void ensure_headless_adopted();
-start_revision_request_timer();
 
 process.on("SIGINT", () => shutdown("SIGINT", 0));
 process.on("SIGTERM", () => shutdown("SIGTERM", 0));

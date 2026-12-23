@@ -67,7 +67,7 @@ namespace game_build
                 { "<terrain",       { "surfaces", "models/forest", "models/rock_2" } },
                 { "<pedestrians",   { "models/mannequiny" } },
                 { "body_type=\"6\"", { "models/human_male" } },
-                { "<spline",        { "surfaces/sidewalk" } },
+                { "<spline",        { "surfaces/sidewalk", "library/materials/spline_concrete_pavers.xml" } },
                 { "<traffic",       { "models/cars/shared/sounds", "models/cars/packaging.xml" } },
                 { "models/cars/", { "models/cars/packaging.xml", "models/cars/shared/sounds" } },
                 { "<race_driver",  { "models/cars/ferrari_laferrari/ferrari_laferrari.car", "models/cars/shared/sounds" } },

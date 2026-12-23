@@ -10,6 +10,6 @@ Commercial use requires written permission and negotiated payment terms.
 #pragma optimize("", off)
 #endif
 #include "../../editor/mcp/editor_mcp_commands.cpp"
-#include "../../editor/mcp/mcp_asset_viewer_commands.cpp"
+#include "../../editor/mcp/mcp_mesh_doctor_commands.cpp"
 #include "../../editor/mcp/mcp_game_build_commands.cpp"
 #include "../../editor/mcp/mcp_tree_creator_commands.cpp"

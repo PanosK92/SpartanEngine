@@ -574,7 +574,7 @@ namespace spartan
         vector<string> last_resource_cleanup_failures;
         // mcp ai blockout cache (cache/mcp/blockout), empty means none registered
         string generated_resource_directory;
-        // asset viewer library cache (cache/mcp/library)
+        // curated asset library cache (cache/mcp/library)
         string library_resource_directory;
         // world-scoped console variables: overridden on load and restored on ClearScene/Shutdown so presets never leak across worlds or into spartan.xml
         mutex world_cvar_mutex;
@@ -767,6 +767,13 @@ namespace spartan
                     }
                 }
             }
+        }
+
+        // a project with a shared asset library keeps new assets there, they are referenced in place and never pruned
+        string content_directory_of(const string& resource_directory)
+        {
+            const string library = resource_directory + "library/";
+            return FileSystem::IsDirectory(library + "materials") ? library : resource_directory;
         }
 
         string world_file_path_to_resource_directory(const string& world_file_path, bool log_directory = true)
@@ -2206,11 +2213,18 @@ namespace spartan
         );
     }
 
+    string World::GetContentDirectory()
+    {
+        return file_path.empty() ? string() : content_directory_of(GetResourceDirectory());
+    }
+
     string World::ResolveResourcePath(const string& world_path, const string& shared_path)
     {
-        const string directory = GetResourceDirectory();
-        if (!directory.empty() && FileSystem::Exists(directory + world_path))
-            return filesystem::path(directory + world_path).lexically_normal().generic_string();
+        for (const string& directory : { GetResourceDirectory(), GetContentDirectory() })
+        {
+            if (!directory.empty() && FileSystem::Exists(directory + world_path))
+                return filesystem::path(directory + world_path).lexically_normal().generic_string();
+        }
         return shared_path;
     }
 
@@ -2415,6 +2429,7 @@ namespace spartan
         {
             const string directory = world_file_path_to_resource_directory(file_path);
             if (directory.empty()) throw runtime_error("Invalid world filename: " + file_path);
+            const string content_directory = content_directory_of(directory);
             const bool primary = directory == "./";
             // Only a world's private resource directory may contain legacy bare
             // names. The checkout root also contains game.xml and engine files.
@@ -2687,7 +2702,7 @@ namespace spartan
                                 {
                                     name = resource->GetObjectName();
                                 }
-                                const string type_directory = directory + "textures/";
+                                const string type_directory = content_directory + "textures/";
                                 string unique_name = name;
                                 uint32_t suffix = 2;
                                 while (used_file_names.count(to_file_key(unique_name + source_ext)) != 0 ||
@@ -2731,7 +2746,7 @@ namespace spartan
                 const bool needs_native_path = resource->GetResourceType() == ResourceType::Texture && !FileSystem::IsEngineTextureFile(current_path);
                 if (from_mcp_cache || !local_resource(current_path) || needs_native_path)
                 {
-                    const string type_directory = directory + world_resources::GetTypeDirectory(name + ext);
+                    const string type_directory = content_directory + world_resources::GetTypeDirectory(name + ext);
                     string unique_name = name;
                     uint32_t suffix = 2;
                     while (used_file_names.count(to_file_key(unique_name + ext)) != 0 ||
@@ -3379,7 +3394,7 @@ namespace spartan
                             if (name.empty()) return;
                             if (!names_indexed)
                             {
-                                for (const char* folder : { "", "meshes/", "materials/", "textures/" })
+                                for (const char* folder : { "", "meshes/", "materials/", "textures/", "library/meshes/", "library/materials/", "library/textures/" })
                                 {
                                     // Root XML files such as game.xml are never material candidates.
                                     if (!*folder && directory == "./") continue;

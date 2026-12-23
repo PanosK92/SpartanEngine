@@ -19,7 +19,7 @@ namespace spartan
     class Entity;
 }
 
-// the orbit camera and lights a tool window renders its secondary view through, the asset viewer and the
+// the orbit camera and lights a tool window renders its secondary view through, mesh doctor and the
 // tree creator both preview a transient hierarchy that is inactive in the main viewport
 namespace preview_rig
 {

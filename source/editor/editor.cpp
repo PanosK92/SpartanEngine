@@ -19,6 +19,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "asset_thumbnails.h"
 #include "game_build.h"
 #include "widgets/menu_bar.h"
+#include "widgets/mesh_doctor_widget.h"
 #include "widgets/project_health_widget.h"
 #include "widgets/texture_viewer.h"
 #include "widgets/video_recorder.h"
@@ -193,6 +194,10 @@ Editor::~Editor()
     if (auto* health = GetWidget<ProjectHealthWidget>())
     {
         health->WaitForJob();
+    }
+    if (auto* doctor = GetWidget<MeshDoctor>())
+    {
+        doctor->WaitForJobs();
     }
     game_build::shutdown();
     editor_mcp::Unregister();

@@ -2875,7 +2875,7 @@ namespace spartan
             return;
         }
 
-        // Secondary views (Asset Viewer) and background texture mip residency swaps do not change the primary scene.
+        // Secondary views (Mesh Doctor) and background texture mip residency swaps do not change the primary scene.
         if (scene_materials_changed)
         {
             ++m_pass_state.path_tracing.scene_revision;

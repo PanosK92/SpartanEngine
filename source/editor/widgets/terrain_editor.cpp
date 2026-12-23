@@ -647,7 +647,7 @@ void TerrainEditor::DrawShape(Terrain* terrain)
                     }
                 });
             }
-            ImGuiSp::tooltip("click to browse, or drag a texture in from the asset viewer");
+            ImGuiSp::tooltip("click to browse, or drag a texture in from the asset browser");
             layout::caption("source");
         }
         ImGui::EndGroup();

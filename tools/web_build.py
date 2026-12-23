@@ -534,7 +534,7 @@ MODEL_EXTENSIONS = {".gltf", ".glb", ".obj", ".fbx", ".dae", ".blend"}
 SCRIPT_EXTENSIONS = {".lua", ".luau"}
 # Same project asset roots as source/resource/project_paths.h.
 CONTENT_FOLDERS = {
-    "atmosphere", "audio", "cars", "environment", "guardrail", "height_maps", "locations", "materials",
+    "atmosphere", "audio", "cars", "environment", "guardrail", "height_maps", "library", "locations", "materials",
     "meshes", "models", "music", "particles", "prefabs", "previews", "resources", "scripts", "surfaces",
     "terrain", "textures", "timelines", "trees", "wildlife",
 }

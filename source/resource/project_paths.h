@@ -16,7 +16,7 @@ namespace spartan::project_paths
     // The working directory is a checkout. Only these folders contain game assets.
     inline constexpr const char* content_folders[] = {
         "atmosphere", "audio", "cars", "environment", "guardrail", "height_maps",
-        "locations", "materials", "meshes", "models", "music", "particles", "prefabs",
+        "library", "locations", "materials", "meshes", "models", "music", "particles", "prefabs",
         "previews", "resources", "scripts", "surfaces", "terrain", "textures", "timelines",
         "trees", "wildlife"
     };

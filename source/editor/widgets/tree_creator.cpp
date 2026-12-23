@@ -632,7 +632,7 @@ bool TreeCreator::CapturePreview(const string& path, const uint32_t width, const
         FileSystem::CreateDirectory_(directory);
     }
 
-    // the capture is registered against a render and one more render is queued behind it, see AssetViewer::SavePreviewScreenshot
+    // the capture is registered against a render and one more render is queued behind it, see MeshDoctor::Capture
     const uint32_t w = clamp(width, 128u, 2048u);
     const uint32_t h = clamp(height, 128u, 2048u);
     if (!RequestPreviewRender(w, h) || !Renderer::ScreenshotSecondary(path))
