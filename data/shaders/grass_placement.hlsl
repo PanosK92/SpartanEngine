@@ -70,6 +70,7 @@ bool grass_excluded_by_road(float2 position, uint slot, uint seed, inout float w
         const uint2 tile = min(uint2((grid - cell) * 64u), 63u);
         range = uint4(terrain_road_exclusions[range.x + tile.y * 64u + tile.x], 0u, 2u);
         if (range.y == 0u) return false;
+        if (range.y == 0xffffffffu) return true; // paved edge to edge
     }
 
     // Match build_road_masks and pack_road_pairs. Each set bit selects a contiguous block that

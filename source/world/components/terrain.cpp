@@ -4878,8 +4878,13 @@ namespace spartan
             if (count <= 8) continue;
             const size_t offset = size;
             size += road_mask_records(count);
-            // Header offsets are floats. Keep the linear test if they would lose precision.
-            if (size > (1u << 24)) return;
+            // Header offsets are floats. Every one is even, so they stay exact up to 2^25.
+            // Past that only the linear test is left, which makes scatter crawl everywhere.
+            if (size > (1u << 25))
+            {
+                SP_LOG_WARNING("Road exclusions outgrew their tile masks, grass placement will be very slow");
+                return;
+            }
             occupied.push_back({ i, static_cast<uint32_t>(offset) });
         }
         if (occupied.empty()) return;
@@ -4949,7 +4954,7 @@ namespace spartan
         if (mapping.z <= 0.0f || mapping.w <= 0.0f) return;
         const Stopwatch timer;
         generated_cache::Hash hash;
-        hash.Add(uint32_t(6)); hash.Add(grid_size); hash.Add(mapping);
+        hash.Add(uint32_t(7)); hash.Add(grid_size); hash.Add(mapping);
         vector<Entity*> roads;
         for (Entity* entity : World::GetEntities())
         {
@@ -5209,17 +5214,58 @@ namespace spartan
     // pairs of words within each cell (three XZ positions and one shoulder profile per
     // triangle). Bitwise keys preserve every float and the packed shoulder bits.
 
-    // In dense cells even a single 16x16 mask can select thousands of triangles.
-    // Refine its four-triangle blocks once at upload, keeping the original order
-    // and the same packed palette references for the exact test in grass_placement.
-    static bool pack_dense_road_tiles(vector<RoadPair>& output, const vector<Vector4>& source, uint32_t cell,
-                                      uint32_t header, const vector<uint16_t>& indices)
+    // In dense cells even a single 16x16 mask can select thousands of triangles, a paved
+    // drive modelled brick by brick stacks hundreds of bevels and undersides per tile.
+    // Scatter only asks whether something covers a point, so keep the few triangles that
+    // decide it. A tile paved edge to edge needs none, it is flagged as covered instead.
+    static constexpr uint32_t road_dense_count   = 1024;
+    static constexpr uint32_t road_dense_side    = 64;
+    static constexpr uint32_t road_tile_covered  = UINT32_MAX; // grass_placement.hlsl
+
+    struct DenseRoadTiles
     {
-        constexpr uint32_t side = 64;
+        vector<RoadPair> ranges;    // first triangle and count per tile, or road_tile_covered
+        vector<uint32_t> triangles; // indices into the cell's original list
+    };
+
+    // Convex remainder of a tile, in metres from its centre.
+    struct RoadTilePiece
+    {
+        static constexpr uint32_t capacity = 12;
+        array<array<double, 2>, capacity> points;
+        uint32_t count = 0;
+
+        void add(const array<double, 2>& point)
+        {
+            // One past the capacity marks an overflow, the caller then keeps the whole piece.
+            if (count < capacity) points[count] = point;
+            count = min(count + 1, capacity + 1);
+        }
+
+        double area() const
+        {
+            double sum = 0.0;
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                const auto& a = points[i];
+                const auto& b = points[(i + 1) % count];
+                sum += a[0] * b[1] - b[0] * a[1];
+            }
+            return 0.5 * abs(sum);
+        }
+    };
+
+    static DenseRoadTiles build_dense_road_tiles(const vector<Vector4>& source, uint32_t cell)
+    {
+        constexpr uint32_t side       = road_dense_side;
+        constexpr uint32_t max_pieces = 64;
+        constexpr double sliver       = 1e-6; // a square millimetre, seams between bricks are not ground
         const Vector4& mapping = source[0];
         const Vector4& range = source[2 + cell];
         const uint32_t count = static_cast<uint32_t>(range.y);
-        const uint32_t words = (count + 127) / 128;
+        const uint32_t parent_side = 16; // build_road_masks
+        const uint32_t block = static_cast<uint32_t>(range.w);
+        const uint32_t words = (count + block * 32 - 1) / (block * 32);
         const Vector4* triangles = source.data() + static_cast<uint32_t>(range.x);
         const Vector4* masks = source.data() + static_cast<uint32_t>(range.z);
         const uint32_t width = static_cast<uint32_t>(source[1].x);
@@ -5228,39 +5274,177 @@ namespace spartan
         const float x0 = mapping.x + (cell % width) * side * dx;
         const float z0 = mapping.y + (cell / width) * side * dz;
         const float guard = road_projection_guard(mapping);
-        const uint32_t table = static_cast<uint32_t>(output.size());
-        output.resize(table + side * side);
+
+        // Shoulders and lawns shape the grass instead of removing it, all of them stay.
+        vector<double> areas(count);
+        vector<uint8_t> opaque(count);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const Vector4& ab = triangles[2 * i];
+            const Vector4& c  = triangles[2 * i + 1];
+            areas[i]  = abs((double(ab.z) - ab.x) * (double(c.y) - ab.y) - (double(ab.w) - ab.y) * (double(c.x) - ab.x));
+            opaque[i] = bit_cast<uint32_t>(c.w) == 0;
+        }
+
+        DenseRoadTiles tiles;
+        tiles.ranges.resize(side * side);
+        vector<uint32_t> candidates;
+        vector<RoadTilePiece> pieces, remaining;
         for (uint32_t z = 0; z < side; ++z)
         for (uint32_t x = 0; x < side; ++x)
         {
             const float px = x0 + (x + 0.5f) * dx;
             const float pz = z0 + (z + 0.5f) * dz;
-            const uint32_t parent = (z / 4) * 16 + x / 4;
-            const uint32_t start = static_cast<uint32_t>(output.size());
+            const uint32_t parent = (z * parent_side / side) * parent_side + x * parent_side / side;
+            candidates.clear();
             for (uint32_t w = 0; w < words; ++w)
             {
                 uint32_t mask;
                 memcpy(&mask, reinterpret_cast<const uint8_t*>(masks) + (parent * words + w) * sizeof(mask), sizeof(mask));
                 for (; mask; mask &= mask - 1)
                 {
-                    const uint32_t first = (w * 32 + countr_zero(mask)) * 4;
-                    for (uint32_t i = first; i < min(first + 4, count); ++i)
+                    const uint32_t first = (w * 32 + countr_zero(mask)) * block;
+                    for (uint32_t i = first; i < min(first + block, count); ++i)
                     {
-                        if (!road_overlaps_tile(triangles[2 * i], triangles[2 * i + 1], px, pz, 0.5f * dx + guard, 0.5f * dz + guard))
-                            continue;
-                        RoadPair packed;
-                        memcpy(packed.data(), indices.data() + 4 * i, sizeof(packed));
-                        output.push_back(packed);
+                        if (road_overlaps_tile(triangles[2 * i], triangles[2 * i + 1], px, pz, 0.5f * dx + guard, 0.5f * dz + guard))
+                            candidates.push_back(i);
                     }
                 }
             }
-            output[table + z * side + x] = {start, static_cast<uint32_t>(output.size()) - start};
-            // Very large overlapping triangles are cheaper to keep in the original mask.
-            if (output.size() - table > 32 * count)
+
+            // Large faces first, the bevels and undersides beneath them then add nothing.
+            sort(candidates.begin(), candidates.end(), [&](uint32_t a, uint32_t b)
             {
-                output.resize(table);
-                return false;
+                if (opaque[a] != opaque[b]) return opaque[a] > opaque[b];
+                return !opaque[a] || areas[a] == areas[b] ? a < b : areas[a] > areas[b];
+            });
+
+            const uint32_t start = static_cast<uint32_t>(tiles.triangles.size());
+            const double half_x = 0.5 * dx, half_z = 0.5 * dz;
+            pieces.resize(1);
+            pieces[0].count = 0;
+            pieces[0].add({-half_x, -half_z});
+            pieces[0].add({ half_x, -half_z});
+            pieces[0].add({ half_x,  half_z});
+            pieces[0].add({-half_x,  half_z});
+            for (uint32_t i : candidates)
+            {
+                if (!opaque[i] || pieces.size() > max_pieces)
+                {
+                    tiles.triangles.push_back(i);
+                    continue;
+                }
+                const Vector4& ab = triangles[2 * i];
+                const Vector4& c  = triangles[2 * i + 1];
+                const array<array<double, 2>, 3> corners =
+                {{
+                    {double(ab.x) - px, double(ab.y) - pz}, {double(ab.z) - px, double(ab.w) - pz}, {double(c.x) - px, double(c.y) - pz}
+                }};
+                const double winding = (corners[1][0] - corners[0][0]) * (corners[2][1] - corners[0][1]) -
+                    (corners[1][1] - corners[0][1]) * (corners[2][0] - corners[0][0]) >= 0.0 ? 1.0 : -1.0;
+
+                // Subtract the triangle from what is left of the tile.
+                bool contributes = false;
+                remaining.clear();
+                for (const RoadTilePiece& piece : pieces)
+                {
+                    RoadTilePiece inside = piece;
+                    const size_t first_outside = remaining.size();
+                    bool overflow = false;
+                    for (uint32_t e = 0; e < 3 && inside.count >= 3 && !overflow; ++e)
+                    {
+                        const auto& a = corners[e];
+                        const auto& b = corners[(e + 1) % 3];
+                        auto distance = [&](const array<double, 2>& p) { return winding * ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])); };
+                        RoadTilePiece kept, cut;
+                        for (uint32_t k = 0; k < inside.count; ++k)
+                        {
+                            const auto& p = inside.points[k];
+                            const auto& q = inside.points[(k + 1) % inside.count];
+                            const double dp = distance(p), dq = distance(q);
+                            if (dp >= 0.0) kept.add(p);
+                            if (dp <= 0.0) cut.add(p);
+                            if ((dp > 0.0 && dq < 0.0) || (dp < 0.0 && dq > 0.0))
+                            {
+                                const double t = dp / (dp - dq);
+                                const array<double, 2> crossing = {p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t};
+                                kept.add(crossing);
+                                cut.add(crossing);
+                            }
+                        }
+                        overflow = kept.count > RoadTilePiece::capacity || cut.count > RoadTilePiece::capacity;
+                        if (overflow) break;
+                        if (cut.count >= 3 && cut.area() > sliver) remaining.push_back(cut);
+                        inside = kept;
+                    }
+                    if (!overflow && (inside.count < 3 || inside.area() <= sliver))
+                    {
+                        remaining.resize(first_outside);
+                        remaining.push_back(piece);
+                        continue;
+                    }
+                    contributes = true;
+                    if (overflow)
+                    {
+                        remaining.resize(first_outside);
+                        remaining.push_back(piece);
+                    }
+                }
+                if (!contributes) continue;
+                tiles.triangles.push_back(i);
+                pieces.swap(remaining);
+                if (pieces.empty()) break;
             }
+
+            RoadPair& tile = tiles.ranges[z * side + x];
+            if (pieces.empty())
+            {
+                tiles.triangles.resize(start);
+                tile = {start, road_tile_covered};
+            }
+            else
+            {
+                tile = {start, static_cast<uint32_t>(tiles.triangles.size()) - start};
+            }
+        }
+        return tiles;
+    }
+
+    static bool pack_dense_road_tiles(vector<RoadPair>& output, const vector<Vector4>& source, const DenseRoadTiles& tiles, uint32_t cell, uint32_t header)
+    {
+        // The palette follows the header and only holds triangles some tile still refers to.
+        const Vector4* triangles = source.data() + static_cast<uint32_t>(source[2 + cell].x);
+        const uint32_t count = static_cast<uint32_t>(source[2 + cell].y);
+        vector<array<uint16_t, 4>> packed(count);
+        vector<uint8_t> seen(count);
+        unordered_map<uint64_t, uint32_t> palette;
+        for (uint32_t i : tiles.triangles)
+        {
+            if (seen[i]) continue;
+            seen[i] = 1;
+            RoadPair pairs[4];
+            memcpy(pairs, triangles + i * 2, sizeof(pairs));
+            for (uint32_t k = 0; k < 4; ++k)
+            {
+                const auto [entry, added] = palette.try_emplace((uint64_t(pairs[k][0]) << 32) | pairs[k][1], static_cast<uint32_t>(palette.size()));
+                if (added) output.push_back(pairs[k]);
+                if (entry->second > UINT16_MAX)
+                {
+                    output.resize(header + 2);
+                    return false;
+                }
+                packed[i][k] = static_cast<uint16_t>(entry->second);
+            }
+        }
+
+        const uint32_t table = static_cast<uint32_t>(output.size());
+        const uint32_t first = table + static_cast<uint32_t>(tiles.ranges.size());
+        for (const RoadPair& tile : tiles.ranges) output.push_back({first + tile[0], tile[1]});
+        for (uint32_t i : tiles.triangles)
+        {
+            RoadPair reference;
+            memcpy(reference.data(), packed[i].data(), sizeof(reference));
+            output.push_back(reference);
         }
         output[header] = {table, count};
         output[header + 1] = {0, 3}; // 64x64 tile ranges of four 16-bit palette indices
@@ -5338,6 +5522,25 @@ namespace spartan
         memcpy(output.data(), source.data(), sizeof(Vector4));
         output[2] = {width, height};
 
+        // The cells are independent and a paved one takes milliseconds.
+        vector<uint32_t> dense_cells;
+        for (uint32_t cell = 0; cell < width * height; ++cell)
+        {
+            const Vector4& range = source[2 + cell];
+            if (range.y > road_dense_count && range.z != 0) dense_cells.push_back(cell);
+        }
+        vector<DenseRoadTiles> dense_tiles(dense_cells.size());
+        if (!dense_cells.empty())
+        {
+            atomic<uint32_t> next = 0;
+            ThreadPool::ParallelLoop([&](uint32_t, uint32_t)
+            {
+                for (uint32_t i = next.fetch_add(1); i < dense_cells.size(); i = next.fetch_add(1))
+                    dense_tiles[i] = build_dense_road_tiles(source, dense_cells[i]);
+            }, static_cast<uint32_t>(dense_cells.size()));
+        }
+        size_t dense_cursor = 0;
+
         array<uint32_t, 4096> lookup = {};
         vector<RoadPair> palette;
         vector<uint16_t> indices;
@@ -5350,6 +5553,8 @@ namespace spartan
             const uint32_t header = static_cast<uint32_t>(output.size());
             output[3 + cell / 2][cell % 2] = header;
             output.resize(header + 2);
+            if (dense_cursor < dense_cells.size() && dense_cells[dense_cursor] == cell && pack_dense_road_tiles(output, source, dense_tiles[dense_cursor++], cell, header))
+                continue;
             const Vector4* triangles = source.data() + static_cast<uint32_t>(range.x);
 
             // The direct-mapped lookup is just an accelerator. A collision adds a
@@ -5388,8 +5593,6 @@ namespace spartan
             else
             {
                 output.insert(output.end(), palette.begin(), palette.end());
-                if (count > 2048 && range.z != 0 && pack_dense_road_tiles(output, source, cell, header, indices))
-                    continue;
                 const uint32_t start = static_cast<uint32_t>(output.size());
                 output[header] = {start, count};
                 output[header + 1][1] = words;
