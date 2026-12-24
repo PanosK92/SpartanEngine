@@ -281,6 +281,7 @@ namespace spartan::player_body
             math::Vector3 facing          = math::Vector3::Forward;
             bool has_lean                 = false;
             float lean                    = 0.0f;
+            float face_in_view            = 0.0f; // seconds a close camera has had the driver's head in frame
         };
 
         inline State state;
@@ -1283,8 +1284,22 @@ namespace spartan::player_body
         const bool visible_in_car = in_car_active && (external || car->GetView() != CarView::Interior);
         Camera* view = World::GetCamera();
         const float range = state.animator->GetStrandHairEnabled() ? 3.5f : 3.0f;
-        const bool close_driver = visible_in_car && view && view->GetEntity() &&
+        bool close_driver = visible_in_car && view && view->GetEntity() &&
             (view->GetEntity()->GetPosition() - seat->GetPosition()).LengthSquared() < range * range;
+        if (close_driver)
+        {
+            // A bonnet or bumper camera is just as close but looks away from him. The frustum
+            // still belongs to the previous view on a cut, so the head has to stay in frame.
+            const math::Vector3 head = state.root->GetPosition() + state.root->GetRotation() * state.animator->GetJointPosition("head");
+            const math::Vector3 reach = math::Vector3::One * (state.animator->GetStrandHairEnabled() ? 0.6f : 0.3f);
+            const bool in_frame = view->IsInViewFrustum(math::BoundingBox(head - reach, head + reach));
+            state.face_in_view = in_frame ? state.face_in_view + dt : 0.0f;
+            close_driver = state.face_in_view > 0.1f;
+        }
+        else
+        {
+            state.face_in_view = 0.0f;
+        }
         const bool portrait = World::GetCameraFocusDistance() > 0.0f ||
             (on_foot_active && external) || close_driver;
         state.animator->SetProceduralEyesEnabled(portrait);
