@@ -467,11 +467,15 @@ namespace spartan
         if (m_camera.GetFlag(CameraFlags::PhysicalBodyAnimation) && is_playing && has_physics_body)
         {
             const float step_frequency   = 1.8f;    // steps per second at 1.4 m/s, cadence scales with the square root of speed like real gait
-            const float bob_vertical     = 0.014f;  // vertical travel in meters
-            const float bob_lateral      = 0.009f;  // lateral sway in meters
+            // kept small on purpose, view rotation and lateral sway are what cause motion sickness
+            const float bob_vertical     = 0.005f;  // vertical travel in meters
+            const float bob_lateral      = 0.0025f; // lateral sway in meters
+            const float sway_roll        = 0.3f;    // radians of roll per meter of lateral sway
+            const float strafe_roll      = 0.003f;  // radians of roll per m/s of strafe
+            const float nod_pitch        = 0.008f;  // radians of pitch per m/s of vertical head motion
             const float spring_stiffness = 250.0f;  // spring rate of the neck and torso
             const float spring_damping   = 24.0f;   // slightly under critical so impacts settle with a small organic overshoot
-            const float step_impact      = 0.10f;   // downward velocity injected at each heel strike in m/s
+            const float step_impact      = 0.035f;  // downward velocity injected at each heel strike in m/s
             const float land_impact      = 0.06f;   // fraction of fall speed turned into a landing dip
             const float breath_frequency = 0.25f;   // breaths per second when idle
             const float breath_amplitude = 0.0025f; // vertical breathing travel in meters
@@ -542,8 +546,8 @@ namespace spartan
                 1.0f - exp(-10.0f * delta_time)
             );
 
-            float roll               = -m_anim_spring_offset.x * 1.2f - m_strafe_speed * 0.01f;
-            float pitch              = -m_anim_spring_velocity.y * 0.03f;
+            float roll               = -m_anim_spring_offset.x * sway_roll - m_strafe_speed * strafe_roll;
+            float pitch              = -m_anim_spring_velocity.y * nod_pitch;
             Quaternion anim_rotation = Quaternion::FromAxisAngle(Vector3::Forward, roll) * Quaternion::FromAxisAngle(Vector3::Right, pitch);
             m_camera.GetEntity()->SetRotationLocal((m_camera.GetEntity()->GetRotationLocal() * anim_rotation).Normalized());
             m_anim_rotation_previous = anim_rotation;
