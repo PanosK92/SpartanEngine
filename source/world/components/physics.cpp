@@ -4471,9 +4471,13 @@ namespace spartan
         }
 
         // extract geometry from the render's mesh
+        SP_PROFILE_CPU();
         vector<uint32_t> indices;
         vector<RHI_Vertex_PosTexNorTan> vertices;
-        render->GetGeometry(&indices, &vertices);
+        {
+            ScopedTimeBlock block("cloth_read_geometry");
+            render->GetGeometry(&indices, &vertices);
+        }
         if (vertices.empty() || indices.empty())
         {
             SP_LOG_ERROR("Cloth mesh has no geometry");
@@ -4490,8 +4494,11 @@ namespace spartan
         vector<RHI_Vertex_PosTexNorTan> cloth_mesh_vertices = vertices;
         vector<uint32_t> cloth_mesh_indices = indices;
         cloth_mesh->SetDynamic(true);
-        cloth_mesh->AddGeometry(cloth_mesh_vertices, cloth_mesh_indices, source_sub_mesh_index);
-        cloth_mesh->CreateGpuBuffers();
+        {
+            ScopedTimeBlock block("cloth_create_mesh");
+            cloth_mesh->AddGeometry(cloth_mesh_vertices, cloth_mesh_indices, source_sub_mesh_index);
+            cloth_mesh->CreateGpuBuffers();
+        }
         render->SetMesh(cloth_mesh.get(), source_sub_mesh_index);
         m_cloth_mesh = move(cloth_mesh);
 
@@ -4529,29 +4536,32 @@ namespace spartan
             const float weld_epsilon = 1e-4f;
 
             m_cloth_weld_map.resize(vertices.size());
-            map<tuple<int32_t, int32_t, int32_t>, uint32_t> position_to_canonical;
             const float quantize = 1.0f / weld_epsilon;
 
-            for (uint32_t i = 0; i < static_cast<uint32_t>(m_cloth_particles.size()); i++)
+            // sorted, equal positions sit side by side and the lowest index of each run is the canonical one
+            const uint32_t particle_count = static_cast<uint32_t>(m_cloth_particles.size());
+            vector<tuple<int32_t, int32_t, int32_t, uint32_t>> keys(particle_count);
+            for (uint32_t i = 0; i < particle_count; i++)
             {
                 const Vector3& pos = m_cloth_particles[i].position;
-                auto key = make_tuple(
-                    static_cast<int32_t>(roundf(pos.x * quantize)),
-                    static_cast<int32_t>(roundf(pos.y * quantize)),
-                    static_cast<int32_t>(roundf(pos.z * quantize))
-                );
+                keys[i] = make_tuple(static_cast<int32_t>(roundf(pos.x * quantize)), static_cast<int32_t>(roundf(pos.y * quantize)), static_cast<int32_t>(roundf(pos.z * quantize)), i);
+            }
+            sort(keys.begin(), keys.end());
 
-                auto it = position_to_canonical.find(key);
-                if (it != position_to_canonical.end())
+            uint32_t canonical = 0;
+            for (uint32_t k = 0; k < particle_count; k++)
+            {
+                const uint32_t i = get<3>(keys[k]);
+                const bool same  = k > 0 && get<0>(keys[k]) == get<0>(keys[k - 1]) && get<1>(keys[k]) == get<1>(keys[k - 1]) && get<2>(keys[k]) == get<2>(keys[k - 1]);
+                if (same)
                 {
-                    m_cloth_weld_map[i] = it->second;
                     m_cloth_particles[i].inverse_mass = 0.0f; // slave: driven by canonical
                 }
                 else
                 {
-                    position_to_canonical[key] = i;
-                    m_cloth_weld_map[i] = i;
+                    canonical = i;
                 }
+                m_cloth_weld_map[i] = canonical;
             }
         }
 
@@ -4584,6 +4594,9 @@ namespace spartan
         unordered_map<uint64_t, uint32_t> edge_opposite;
         unordered_map<uint64_t, uint32_t> edge_uses;
         unordered_set<uint64_t> seen_bends;
+        edge_opposite.reserve(indices.size() / 2);
+        edge_uses.reserve(indices.size() / 2);
+        seen_bends.reserve(indices.size() / 2);
         m_cloth_canonical_triangles.reserve(indices.size());
         for (size_t i = 0; i + 2 < indices.size(); i += 3)
         {
@@ -4761,33 +4774,52 @@ namespace spartan
                 }
             }
 
-            for (uint32_t i = 0; i < static_cast<uint32_t>(m_cloth_particles.size()) && !pins.empty(); i++)
+            if (pins.empty())
             {
-                if (m_cloth_weld_map[i] != i || m_cloth_particles[i].pinned)
-                {
-                    continue;
-                }
+                return;
+            }
 
-                // A gathered sheet can fold back on itself. For sliding pins
-                // follow the weave (U) first, then the closest pin along it.
-                const bool guided     = m_cloth_pin_guide != Vector3::Zero;
-                const float u         = guided ? m_cloth_base_vertices[i].get_uv().x : 0.0f;
-                float nearest_u       = FLT_MAX;
-                uint32_t nearest      = pins[0];
-                float nearest_squared = FLT_MAX;
-                for (uint32_t pin_index : pins)
+            // every particle looks at every pin, so the search is spread out and the results are gathered in order
+            const uint32_t particle_count = static_cast<uint32_t>(m_cloth_particles.size());
+            vector<ClothConstraint> nearest_pins(particle_count, ClothConstraint{ UINT32_MAX, 0, 0.0f });
+            ThreadPool::ParallelLoop([&](uint32_t start, uint32_t end)
+            {
+                for (uint32_t i = start; i < end; i++)
                 {
-                    const float du = guided ? fabsf(m_cloth_base_vertices[pin_index].get_uv().x - u) : 0.0f;
-                    const float distance_squared = Vector3::DistanceSquared(m_cloth_particles[i].rest_local, m_cloth_particles[pin_index].rest_local);
-                    if (du < nearest_u || (du == nearest_u && distance_squared < nearest_squared))
+                    if (m_cloth_weld_map[i] != i || m_cloth_particles[i].pinned)
                     {
-                        nearest_u       = du;
-                        nearest_squared = distance_squared;
-                        nearest         = pin_index;
+                        continue;
                     }
+
+                    // A gathered sheet can fold back on itself. For sliding pins
+                    // follow the weave (U) first, then the closest pin along it.
+                    const bool guided     = m_cloth_pin_guide != Vector3::Zero;
+                    const float u         = guided ? m_cloth_base_vertices[i].get_uv().x : 0.0f;
+                    float nearest_u       = FLT_MAX;
+                    uint32_t nearest      = pins[0];
+                    float nearest_squared = FLT_MAX;
+                    for (uint32_t pin_index : pins)
+                    {
+                        const float du = guided ? fabsf(m_cloth_base_vertices[pin_index].get_uv().x - u) : 0.0f;
+                        const float distance_squared = Vector3::DistanceSquared(m_cloth_particles[i].rest_local, m_cloth_particles[pin_index].rest_local);
+                        if (du < nearest_u || (du == nearest_u && distance_squared < nearest_squared))
+                        {
+                            nearest_u       = du;
+                            nearest_squared = distance_squared;
+                            nearest         = pin_index;
+                        }
+                    }
+                    nearest_pins[i] = { i, nearest, sqrtf(nearest_squared) };
                 }
-                m_cloth_particle_tether[i] = static_cast<uint32_t>(m_cloth_tethers.size());
-                m_cloth_tethers.push_back({ i, nearest, sqrtf(nearest_squared) });
+            }, particle_count);
+
+            for (uint32_t i = 0; i < particle_count; i++)
+            {
+                if (nearest_pins[i].index_a != UINT32_MAX)
+                {
+                    m_cloth_particle_tether[i] = static_cast<uint32_t>(m_cloth_tethers.size());
+                    m_cloth_tethers.push_back(nearest_pins[i]);
+                }
             }
         }
     }
@@ -4900,7 +4932,7 @@ namespace spartan
             }
         }
 
-        if (!is_playing)
+        if (!is_playing || m_cloth_sleeping)
         {
             return;
         }
@@ -4965,7 +4997,7 @@ namespace spartan
         active.clear();
         for (Physics* cloth : cloth_registry::cloths)
         {
-            if (cloth->m_cloth_was_playing && !cloth->m_cloth_particles.empty())
+            if (cloth->m_cloth_was_playing && !cloth->m_cloth_sleeping && !cloth->m_cloth_particles.empty())
             {
                 active.push_back(cloth);
             }
@@ -5517,6 +5549,17 @@ namespace spartan
             }
         }
         m_cloth_released = true;
+    }
+
+    void Physics::SetClothSleeping(bool sleeping)
+    {
+        if (m_cloth_sleeping == sleeping)
+        {
+            return;
+        }
+
+        m_cloth_sleeping = sleeping;
+        ResetCloth();
     }
 
     void Physics::ResetCloth()

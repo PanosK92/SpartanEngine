@@ -286,6 +286,9 @@ namespace spartan
         void ReleaseCloth();
         void ResetCloth();
         bool IsClothReleased() const { return m_cloth_released; }
+        // a sleeping cloth hangs in its rest shape and costs nothing, waking it is free, unlike creating it again
+        void SetClothSleeping(bool sleeping);
+        bool IsClothSleeping() const { return m_cloth_sleeping; }
         // the player can take hold of a cloth at the point a ray hits it and drag that point around
         static Physics* RaycastCloth(const math::Vector3& origin, const math::Vector3& direction, float max_distance, float& distance, math::Vector3& hit_position);
         static bool IsCloth(const Physics* physics);
@@ -457,6 +460,7 @@ namespace spartan
         uint32_t m_cloth_canonical_count      = 0;
         uint32_t m_cloth_wind_cursor          = 0;
         bool m_cloth_released                 = false;
+        bool m_cloth_sleeping                 = false;
         bool m_cloth_was_playing              = false;
         bool m_cloth_stepped                  = false;   // the physics thread moved the particles, the render copy is stale
         math::Vector3 m_cloth_entity_position  = math::Vector3::Zero;  // read on the main thread, the physics thread pins to it
