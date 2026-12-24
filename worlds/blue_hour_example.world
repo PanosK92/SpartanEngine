@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<World name="blue_hour_example" description="A house alone by the sea at an hour that never ends, with a breeze in the curtains">
+ <Environment utc_days="9661.267" latitude="36.4" longitude="25.4" elevation="0" time_scale="0" north_degrees="-20" annual_temperature="18" seasonal_amplitude="7" daily_amplitude="3" sea_level_pressure="101325" wind_x="-0.8" wind_y="0" wind_z="-3.2" puddliness="0" rain="0" cloud_coverage="0" />
+ <ConsoleVariables>
+  <Variable name="r.grid" value="0.000000" />
+  <Variable name="r.atmosphere.mist_density" value="1.2" />
+  <Variable name="r.atmosphere.mist_height" value="60.000000" />
+  <Variable name="r.atmosphere.ground_mist" value="0.600000" />
+  <Variable name="r.grade.exposure" value="-0.2" />
+  <Variable name="r.grade.warmth" value="-0.2" />
+  <Variable name="r.vhs" value="0.000000" />
+ </ConsoleVariables>
+ <Entities>
+  <Entity name="physics_body_camera" id="2002000000000000001" active="true" position="0.15 2.3 -2.5" rotation="0 0 0 1" scale="1 1 1">
+   <audio_source path="audio/footsteps/footsteps_tiles.wav" is_3d="false" mute="false" loop="false" play_on_start="false" volume="0.35" pitch="1" reverb_enabled="true" reverb_room_size="0.45" reverb_decay="0.4" reverb_wet="0.18" />
+   <physics mass="1" friction="1" friction_rolling="0.8" restitution="0.1" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" body_type="6" />
+   <Entity name="component_camera" id="2002000000000000002" active="true" position="0 0.77 0" rotation="-0.02 0 0 0.9998" scale="1 1 1">
+    <camera auto_exposure_compensation="0" flags="17" preset="1" exposure_mode="1" auto_exposure_adaptation_speed="1" aperture="2.8" shutter_speed="0.0166667" iso="800" fov_horizontal="1.4660766" near_plane="0.1" far_plane="10000" projection="0" />
+    <script file_path="scripts/footsteps.lua" />
+   </Entity>
+  </Entity>
+  <Entity name="light_directional" id="2002000000000000003" active="true" position="0 2 0" rotation="0 0 0 1" scale="1 1 1">
+   <light flags="11" light_type="0" color_r="1" color_g="1" color_b="1" temperature="5000" intensity="8" intensity_photometric="120000" range="3.40282347e+38" angle="0.52359879" preset="2" area_width="1" area_height="1" draw_distance="512" distance_shadows="64" distance_volumetric="32" />
+  </Entity>
+  <Entity name="ocean" id="2002000000000000004" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+   <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="water_fft" material_path="" material_default="false" flags="2" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   <water>
+    <water biome="2" wave_size="0.6" surf_size="0.6" clarity="0.75" sea_level="0" />
+   </water>
+  </Entity>
+  <Entity name="ocean_sound" id="2002000000000000005" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+   <audio_source path="audio/ambient/ocean.mp3" is_3d="false" mute="false" loop="true" play_on_start="true" volume="0.4" pitch="0.92" reverb_enabled="false" reverb_room_size="0.5" reverb_decay="0.5" reverb_wet="0.3" />
+  </Entity>
+  <Entity name="stone_pine" id="2002000000000000006" active="true" position="-11.5 0.7 -9.5" rotation="0 0.5 0 0.8660254" scale="0.75 0.75 0.75">
+   <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+  </Entity>
+  <Entity name="blue_hour_generator" id="2002000000000000007" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+   <script file_path="resources/blue_hour_example/scripts/blue_hour_example.lua" Initialize="" Tick="" />
+  </Entity>
+ </Entities>
+</World>

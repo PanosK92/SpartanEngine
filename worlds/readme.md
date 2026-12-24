@@ -46,6 +46,7 @@ The engine repository tracks the world XML files. The example archive supplies t
 | `visual_scripting_example.world` | The visual scripting tutorial, four stations with commented graphs |
 | `liminal_space_example.world` | An infinite procedural floor of buildings streamed in chunks, with a stalker and a soundscape |
 | `dreamcore_example.world` | A procedural walkable tile city over the ocean |
+| `blue_hour_example.world` | A house alone by the sea at an endless blue hour, with cloth curtains in the breeze, stepping stones to a door in the water and drifting lanterns |
 | `terrain_example.world` | A sculpted island with six hands-on workshop boards, an editable dirt trail and brush-stamped rock |
 | `weather_example.world` | A coastal observatory with a harbour light, a wind-driven anemometer and four weather presets |
 | `ocean_example.world` | Pure open ocean with FFT waves, live marine life (whales, sharks, fish, jellyfish), underwater sun caustics, buoyancy cargo drops, swimming, and a drivable buoyant motorboat with live wakes. F boards/exits the boat (W/S/A/D/Shift, V camera), 1–4 switch sea states, C cycles clarity, M cycles marine life, G drops cargo, R resets |
