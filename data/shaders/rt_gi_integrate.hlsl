@@ -275,6 +275,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float  cache_conf;
         float  cache_open;
         float3 cache_direct;
+        radiance_cache_ride(radiance_cache_receiver_rides(thread_id.xy, pos, render_uv_to_screen_uv(uv)));
         float3 cache_bounced = radiance_cache_lookup_filtered(pos, sample_n, 0.0f, cache_conf, cache_open, cache_direct);
 
         float4 near_irrad = 0.0f;

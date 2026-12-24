@@ -273,9 +273,20 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float  static_px      = length(mv_static * float2(active_resolution));
         float  dyn_px         = length((mv - mv_static) * float2(active_resolution));
 
-        // Note: NRD's cameraAttachedReflectionMaterialID is ONLY for reflections OF camera-attached objects,
-        // NOT camera-attached reflectors (like a driving car reflecting the static world). Keep material_id = 0
-        // on moving cars so REBLUR uses virtual-image hit-distance motion tracking instead of smearing reflections.
+        // NRD's cameraAttachedReflectionMaterialID is for reflections OF camera-attached objects. A cabin surface
+        // reflecting its own gauges qualifies: both ride with the camera, so tracking the virtual image as if it were
+        // fixed in the world looks up the wrong history. Paint and mirrors reflecting the world stay at material_id = 0.
+        float attached_px = length(mv * float2(active_resolution));
+        float attached_dz = abs(depth_motion) / max(view_z, 0.1f);
+        if (dyn_px > 0.6f && attached_px < 2.0f && attached_dz < 0.02f)
+        {
+            uint2  hit_texel = checkerboard ? uint2(thread_id.x >> 1u, thread_id.y) : thread_id.xy;
+            float  hit_dist  = abs(tex[hit_texel].a);
+            if ((hit_dist > 0.0f && hit_dist < 2.5f) || nrd_roughness > 0.25f)
+            {
+                material_id = 1.0f;
+            }
+        }
         // Only apply the tangent-plane mirror invariance override for truly stationary-camera turntables (static_px < 0.25),
         // never on moving cars whose horizontal roofs/hoods translate inside their tangent plane.
         if (static_px < 0.25f && dyn_px > 0.25f)

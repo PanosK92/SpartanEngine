@@ -966,7 +966,9 @@ namespace spartan
         };
 
         // Eight occlusion levels with four pigment columns per level.
-        for (uint32_t s = 0; s < strand_count; ++s)
+        if (strand_count) ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
+        {
+        for (uint32_t s = first; s < last; ++s)
         {
             const uint32_t v_base = s * verts_per_strand;
             const uint32_t i_base = s * indices_per_strand;
@@ -993,6 +995,7 @@ namespace spartan
                 indices[o + 5] = r1 + 0;
             }
         }
+        }, strand_count);
 
         m_strand_mesh = make_shared<Mesh>();
         m_strand_mesh->SetObjectName("strand_hair_groom");
@@ -2491,12 +2494,17 @@ namespace spartan
             out_w[1] = w1 * inv_sum;
         };
 
-        for (uint32_t oi = 0; oi < order.size() && (authored || m_strands.size() < k_max_strands - 650); ++oi)
+        // Every authored strip is one independent fiber, tens of thousands of them.
+        if (authored && !order.empty())
         {
-            const uint32_t si       = order[oi];
-            const ExtractedStrip& s = strips[si];
-            if (authored)
+            vector<ChildStrand> fibers(order.size());
+            vector<uint8_t> kept(order.size(), 0);
+            ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
             {
+            for (uint32_t oi = first; oi < last; ++oi)
+            {
+                const uint32_t si       = order[oi];
+                const ExtractedStrip& s = strips[si];
                 ChildStrand fiber{};
                 copy_n(s.center_head, k_nodes_per_strand, fiber.rest_head);
                 fiber.width_root = clamp(s.width_root * 1.15f, 0.000035f, 0.000165f);
@@ -2522,10 +2530,22 @@ namespace spartan
                 {
                     if (fiber.mobility > 0.0f)
                         find_two_guides(s.center_head[0], s.flow_dir, fiber.guide_idx, fiber.guide_w);
-                    m_strands.push_back(fiber);
+                    fibers[oi] = fiber;
+                    kept[oi]   = 1;
                 }
-                continue;
             }
+            }, static_cast<uint32_t>(order.size()));
+            // Compact in order, the result does not depend on how the work was split.
+            for (size_t oi = 0; oi < fibers.size(); ++oi)
+            {
+                if (kept[oi]) m_strands.push_back(fibers[oi]);
+            }
+        }
+
+        for (uint32_t oi = 0; !authored && oi < order.size() && m_strands.size() < k_max_strands - 650; ++oi)
+        {
+            const uint32_t si       = order[oi];
+            const ExtractedStrip& s = strips[si];
             uint32_t sub_count = 5u;
             if (s.is_short_side)
             {

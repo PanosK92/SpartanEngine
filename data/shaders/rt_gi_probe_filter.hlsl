@@ -420,6 +420,18 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float2 j2     = (rt_gi_r2(probe_tile.x * 37u + probe_tile.y * 17u + buffer_frame.frame) - 0.5f) * 0.5f;
             float3 jitter = basis_t * j2.x + basis_b * j2.y;
             radiance_cache_update_bounced(probe.position, probe.normal, jitter, gs_exact_irrad.rgb, gs_exact_irrad.a);
+
+            // Rays inside a moving cabin read cells that travel with it. The world
+            // cells above still serve passes that do not track the receiver.
+            uint2  probe_px = rt_gi_unpack_pixel(probe.screen_packed);
+            float2 full_res;
+            tex_depth.GetDimensions(full_res.x, full_res.y);
+            if (radiance_cache_receiver_rides(probe_px, probe.position, render_uv_to_screen_uv((float2(probe_px) + 0.5f) / full_res)))
+            {
+                radiance_cache_ride(true);
+                radiance_cache_update_bounced(probe.position, probe.normal, jitter, gs_exact_irrad.rgb, gs_exact_irrad.a);
+                radiance_cache_ride(false);
+            }
         }
     }
 }

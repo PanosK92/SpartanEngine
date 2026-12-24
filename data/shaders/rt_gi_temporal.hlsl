@@ -305,7 +305,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         // Matrix disagreement selects the object's motion vector. Once that
         // vector finds matching geometry it need not force a lighting reset.
         float stability        = leaf ? 0.0f : rt_gi_surface_stability(vel_px, depth, object_prev_z) * support;
-        float dynamic_response = dyn_blend * (1.0f - 0.90f * stability);
+        // Hands and wheels exceed the stable range, but matching depth and normal
+        // at the end of their own motion vector still identifies the same surface.
+        float tracked          = !leaf && valid_motion ? 0.92f * smoothstep(0.35f, 0.85f, support) : 0.0f;
+        float dynamic_response = dyn_blend * (1.0f - max(0.99f * stability, tracked));
         float is_static_px = (1.0f - motion_t * (1.0f - 0.8f * support)) * (1.0f - dynamic_response);
         float react_lo     = lerp(0.14f, 0.55f, is_static_px);
         float react_hi     = lerp(0.40f, 1.05f, is_static_px);

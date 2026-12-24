@@ -209,7 +209,12 @@ void reflections_feed_cache(float3 position, float3 normal, uint2 pixel, inout u
     float3 incoming;
     [branch]
     if (far_end.hit)
+    {
+        bool rides = radiance_cache_space != 0u;
+        radiance_cache_ride(radiance_cache_hit_rides(rides, far_end.position, far_end.hit_distance));
         incoming = ray_surface_shade_secondary(far_end, -bounce, tex4, mip_count, float2(pixel), light_count);
+        radiance_cache_ride(rides);
+    }
     else
         incoming = tex4.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(bounce), mip_count * 0.5f).rgb;
     bool emissive = far_end.hit && any(far_end.emission > 1e-4f);
@@ -291,7 +296,12 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             {
                 refresh_converged = ((feed_pixel.x * 7u + feed_pixel.y * 13u + frame) & 7u) == 0u;
             }
+            float  feed_depth = tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), feed_uv, 0).r;
+            float2 feed_screen = render_uv_to_screen_uv(feed_uv);
+            bool   feed_rides = radiance_cache_receiver_rides(gbuffer_texel(feed_uv), get_position(feed_depth, feed_screen), feed_screen);
+            radiance_cache_ride(own_cell ? feed_rides : radiance_cache_hit_rides(feed_rides, hit.xyz, hit.w));
             reflections_feed_cache(feed_position, feed_normal, feed_pixel, seed, mip_count, light_count, refresh_converged);
+            radiance_cache_ride(false);
         }
     }
 
@@ -327,6 +337,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
     float3 position       = gbuffer_position.xyz;
     float3 normal         = gbuffer_normal.xyz;
+    bool   source_rides   = radiance_cache_receiver_rides(gbuffer_texel(uv_source), source_pos, render_uv_to_screen_uv(uv_source));
+    bool   hit_rides      = radiance_cache_hit_rides(source_rides, position, hit_distance);
+    radiance_cache_ride(hit_rides);
     uint   material_index = unpack_material_index(gbuffer_normal.w);
     float3 albedo         = gbuffer_albedo.rgb;
     float  roughness      = gbuffer_albedo.a;
@@ -583,7 +596,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             RaySurface second  = ray_surface_trace(ray, cone);
             [branch]
             if (second.hit)
+            {
+                radiance_cache_ride(radiance_cache_hit_rides(hit_rides, second.position, second.hit_distance));
                 bounce_light = ray_surface_shade_secondary(second, -reflect_dir, tex4, mip_count, float2(pixel), light_count);
+                radiance_cache_ride(hit_rides);
+            }
             else
                 bounce_light = tex4.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(reflect_dir), env_roughness * env_roughness * (mip_count - 1.0f)).rgb;
         }

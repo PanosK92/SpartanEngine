@@ -42,6 +42,42 @@ uint radiance_cache_payload(uint base)
     return 2u * radiance_cache_capacity + 2u * base;
 }
 
+// Cells are fixed in the world. A cabin at speed crosses one every few frames and would keep
+// reading cells some other surface filled, so light on surfaces that travel with the camera is
+// kept in a second set of cells addressed relative to it. The tag bit keeps the two sets apart.
+static float3 radiance_cache_origin = 0.0f;
+static uint   radiance_cache_space  = 0u;
+
+void radiance_cache_ride(bool rides)
+{
+    radiance_cache_origin = rides ? get_camera_position() : float3(0.0f, 0.0f, 0.0f);
+    radiance_cache_space  = rides ? (1u << 7u) : 0u;
+}
+
+// True when the surface at a g-buffer pixel kept its place relative to a travelling camera.
+bool radiance_cache_receiver_rides(uint2 pixel, float3 position, float2 screen_uv)
+{
+    precise float3 camera_delta = buffer_frame.camera_position - buffer_frame.camera_position_previous;
+    float travel = length(camera_delta);
+    float4 velocity   = tex_velocity[pixel];
+    float  previous_z = abs(velocity.w);
+    if (travel < 0.004f || previous_z <= 0.0f || previous_z >= FLT_MAX_16U)
+        return false;
+
+    float2 previous_uv   = screen_uv - buffer_frame.taa_jitter_current * float2(0.5f, -0.5f) + velocity.xy * float2(-0.5f, 0.5f);
+    float2 previous_ndc  = uv_to_ndc(previous_uv);
+    float2 focal         = max(abs(float2(buffer_frame.projection_previous[0][0], buffer_frame.projection_previous[1][1])), 1e-4f);
+    float3 previous_view = float3(previous_ndc * previous_z / focal, previous_z);
+    float3 previous      = mul((float3x3)buffer_frame.view_previous, previous_view);
+    return length((position - get_camera_position()) - previous) < travel * 0.35f;
+}
+
+// A short ray from such a surface that stays near the camera has hit the same cabin.
+bool radiance_cache_hit_rides(bool receiver_rides, float3 position, float hit_distance)
+{
+    return receiver_rides && hit_distance < 2.0f && length(position - get_camera_position()) < 2.2f;
+}
+
 struct RadianceCacheKey
 {
     uint slot;
@@ -82,9 +118,9 @@ RadianceCacheKey radiance_cache_key_face(float3 position, float3 normal, float3 
     // offset along surface normal and by an irrational cell phase so architectural floors/walls at round world
     // coordinates (e.g. exact 0.25m multiples) never straddle a cell boundary and flicker between adjacent cells
     jitter        -= normal * dot(jitter, normal);
-    float3 biased  = position / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f) + jitter;
+    float3 biased  = (position - radiance_cache_origin) / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f) + jitter;
     int3 cell      = int3(floor(biased));
-    uint tag       = level | (face << 4u);
+    uint tag       = level | (face << 4u) | radiance_cache_space;
 
     return radiance_cache_cell_key(cell, tag);
 }
@@ -195,13 +231,13 @@ float3 radiance_cache_lookup_bounced_smooth(float3 position, float3 normal, out 
     uint   ax_u = (axis == 0u) ? 1u : 0u;
     uint   ax_v = (axis == 2u) ? 1u : 2u;
 
-    float3 biased  = position / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f);
+    float3 biased  = (position - radiance_cache_origin) / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f);
     float2 f_uv    = float2(biased[ax_u], biased[ax_v]) - 0.5f;
     int2   base_uv = int2(floor(f_uv));
     float2 frac_uv = saturate(f_uv - float2(base_uv));
     frac_uv        = frac_uv * frac_uv * (3.0f - 2.0f * frac_uv);
     int    base_n  = int(floor(biased[axis]));
-    uint   tag     = level | (face << 4u);
+    uint   tag     = level | (face << 4u) | radiance_cache_space;
 
     float3 bounced_sum = 0.0f;
     float  conf_sum    = 0.0f;
@@ -296,12 +332,12 @@ float3 radiance_cache_lookup_filtered(float3 position, float3 normal, float3 jit
     uint   ax_v = (axis == 2u) ? 1u : 2u;
 
     jitter       -= normal * dot(jitter, normal);
-    float3 biased = position / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f) + jitter;
+    float3 biased = (position - radiance_cache_origin) / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f) + jitter;
     float2 f_uv   = float2(biased[ax_u], biased[ax_v]) - 0.5f;
     int2   base_uv = int2(floor(f_uv));
     float2 frac_uv = saturate(f_uv - float2(base_uv));
     int    base_n  = int(floor(biased[axis]));
-    uint   tag     = level | (face << 4u);
+    uint   tag     = level | (face << 4u) | radiance_cache_space;
 
     float3 bounced_sum = 0.0f;
     float3 direct_sum  = 0.0f;
@@ -452,12 +488,12 @@ float3 radiance_cache_lookup_smooth(float3 position, float3 normal, float3 jitte
     uint   ax_v = (axis == 2u) ? 1u : 2u;
 
     jitter        -= normal * dot(jitter, normal);
-    float3 biased  = position / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f) + jitter;
+    float3 biased  = (position - radiance_cache_origin) / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f) + jitter;
     float2 coord   = float2(biased[ax_u], biased[ax_v]);
     int2   base_uv = int2(floor(coord));
     float2 f       = (coord - float2(base_uv)) - 0.5f;
     int    base_n  = int(floor(biased[axis]));
-    uint   tag     = level | (face << 4u);
+    uint   tag     = level | (face << 4u) | radiance_cache_space;
 
     float3 wu = float3(0.5f * (0.5f - f.x) * (0.5f - f.x), 0.75f - f.x * f.x, 0.5f * (0.5f + f.x) * (0.5f + f.x));
     float3 wv = float3(0.5f * (0.5f - f.y) * (0.5f - f.y), 0.75f - f.y * f.y, 0.5f * (0.5f + f.y) * (0.5f + f.y));

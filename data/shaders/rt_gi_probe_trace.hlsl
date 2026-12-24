@@ -27,6 +27,9 @@ float3 rt_gi_reflected_sun(RaySurface hit, float3 diffuse, float3 view_dir, floa
 // tex_uav = rt_gi_probe_radiance (rgb = radiance, a = hit distance)
 // tex_uav2 = current coverage, reprojected with the same weights as radiance
 
+// The receiving probe travels with the camera, as cabin trim and hands do.
+static bool gi_receiver_rides = false;
+
 float4 rt_gi_trace_single_ray(
     float3    ray_origin,
     float3    dir,
@@ -79,6 +82,8 @@ float4 rt_gi_trace_single_ray(
     else
     {
         hit_dist = hit.hit_distance;
+        bool hit_rides = radiance_cache_hit_rides(gi_receiver_rides, hit.position, hit_dist);
+        radiance_cache_ride(hit_rides);
 
         float3 hit_diffuse = hit.albedo * (1.0f - hit.metallic);
         bool has_diffuse   = any(hit_diffuse > 0.0f);
@@ -182,7 +187,9 @@ float4 rt_gi_trace_single_ray(
                 }
                 else
                 {
+                    radiance_cache_ride(radiance_cache_hit_rides(hit_rides, far_end.position, far_end.hit_distance));
                     incoming = ray_surface_shade_secondary_gi(far_end, -bounce_dir, tex, mip_count, ray_seed_px + float2(31.0f, 47.0f), light_count);
+                    radiance_cache_ride(hit_rides);
                     float3 diffuse = far_end.albedo * (1.0f - far_end.metallic);
                     bounce_sun_luma = luminance(diffuse * radiance_cache_sun_diffuse(far_end.normal));
                 }
@@ -386,6 +393,8 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     uint locked_prev_idx = rt_gi_probe_invalid;
     bool is_stationary   = reproj_valid && probe_dyn_blend < 0.05f && length(prev_px_unjit - curr_px_center) < 0.50f && obj_vel_px < 0.35f;
     bool follows_camera  = reproj_valid && stable_motion && probe_dyn_blend > 0.5f;
+    // The receiver itself moves and its velocity leads back to its own surface.
+    bool tracked_motion  = reproj_valid && !leaf && probe_dyn_blend > 0.5f && object_prev_z > 0.0f && object_prev_z < FLT_MAX_16U;
 
     if (probe_index < uniform_count)
     {
@@ -575,6 +584,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         if (fraction > 0.02f && fraction < 0.98f)
             sample_count = 4u;
     }
+    gi_receiver_rides = radiance_cache_receiver_rides(probe_px, probe.position, render_uv_to_screen_uv(curr_px_center / full_res));
     float sun_luma = 0.0f;
     float4 sample_ray = 0.0f;
     float2 coverage = 0.0f;
@@ -714,7 +724,8 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float  d_jump         = abs(final_dist - prev_dist) / max_d;
             // Rays in one cell can alternate between a nearby panel and the
             // sky through a window even when the receiver is unchanged.
-            bool   occluder_cleared = !leaf && !stable_receiver && prev_dist < 4.0f && final_dist > max(prev_dist * 3.0f, 6.0f);
+            bool   steady_receiver  = stable_receiver || tracked_motion;
+            bool   occluder_cleared = !leaf && !steady_receiver && prev_dist < 4.0f && final_dist > max(prev_dist * 3.0f, 6.0f);
             if (emitter_hit)
             {
                 final_rad = radiance_limit_emitter(final_rad, prev_rad);
@@ -724,19 +735,24 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                 // soft-compress single-frame stray sky and reflected spikes relative to converged history in exposure-aware units
                 // so indoor probes peeking through narrow gaps do not pop into glowing clouds
                 float prev_luma   = luminance(prev_rad);
-                float spike_cap   = stable_receiver
+                float spike_cap   = steady_receiver
                     ? max(prev_luma * 2.2f + paper_white * 0.15f, paper_white * 0.25f)
                     : max(prev_luma * 3.0f + paper_white * 0.25f, paper_white * 0.40f);
                 final_rad         = rt_gi_compress_radiance(max(final_rad, 0.0f), max(spike_cap, sun_luma), spike_cap);
             }
             // A stationary tile traces on 1/3 + 2/3 * 1/8 of frames. Preserve
             // the previous time constant (0.97 raised to 12/5 updates).
-            float  history_weight = exact_lock ? 0.9295f : (0.86f * saturate(prev_wsum * 2.0f));
+            // A receiver riding with the camera traces every frame, so it needs a
+            // longer history to average as many rays as a parked one.
+            float  moving_weight  = stable_receiver ? 0.96f : (tracked_motion ? 0.93f : 0.86f);
+            float  history_weight = exact_lock ? 0.9295f : (moving_weight * saturate(prev_wsum * 2.0f));
             // On unlocked probes, aggressively drop stale history when a near dynamic occluder arrives or departs
             // so moving vehicles never leave dark GI trails behind them on static asphalt.
             // A thin emitter entering a directional cell is not a new receiver.
             // Keep its history so a single sample cannot dominate during a pan.
-            if (!leaf && !stable_receiver && !emitter_hit && min_d < 5.0f && d_jump > 0.55f)
+            // Inside a moving cabin one direction alternates between trim and window
+            // every frame. That is sampling noise, not an arriving occluder.
+            if (!leaf && !steady_receiver && !emitter_hit && min_d < 5.0f && d_jump > 0.55f)
             {
                 float drop_floor = (min_d < 4.0f && d_jump > 0.75f) ? 0.10f : 0.45f;
                 history_weight  *= lerp(1.0f, drop_floor, smoothstep(0.55f, 0.85f, d_jump));
