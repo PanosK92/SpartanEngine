@@ -394,11 +394,6 @@ namespace spartan
         fxaa_c,
         taau_c,
         dlss_reactivity_c,
-#if defined(API_GRAPHICS_METAL)
-        metalfx_guides_c,
-        metalfx_reflections_c,
-        metalfx_prefilter_c,
-#endif
         upscaler_exposure_c,
         film_grain_c,
         cinematic_c,
@@ -483,8 +478,12 @@ namespace spartan
         reflections_shade_c,
         reflections_shade_few_lights_c,
         reflections_apply_c,
-        nrd_pack_reflections_c,
-        nrd_unpack_reflections_c,
+        reflections_pack_c,
+        reflections_unpack_c,
+        reflections_prepare_c,
+        reflections_reproject_c,
+        reflections_prefilter_c,
+        reflections_resolve_c,
         // ray traced shadows
         shadows_ray_generation_r,
         ray_traced_shadows_fill_c,
@@ -683,13 +682,6 @@ namespace spartan
         frame_output_2,
         screenshot_sdr,
         screenshot_sdr_2,
-#if defined(API_GRAPHICS_METAL)
-        metalfx_diffuse,
-        metalfx_specular,
-        metalfx_normal,
-        metalfx_roughness,
-        metalfx_hit_distance,
-#endif
         taau_history,
         dlss_reactivity,
         dlss_reactivity_previous,

@@ -8,3 +8,4 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "../../rhi/command_list.cpp"
 #include "../../rhi/frame_generation.cpp"
+#include "../../rhi/vendor_technology.cpp"

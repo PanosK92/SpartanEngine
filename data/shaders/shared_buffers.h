@@ -549,6 +549,14 @@ namespace pass_reflections_shade
     static const SHARED_UINT checkerboard  = 3; // bool, thread x is a packed column
 }
 
+namespace pass_dnsr
+{
+    static const SHARED_UINT width         = 0;
+    static const SHARED_UINT height        = 1;
+    static const SHARED_UINT history_valid = 2;
+    static const SHARED_UINT stability     = 3;
+}
+
 namespace pass_nrd_reflections
 {
     static const SHARED_UINT checkerboard = 0; // bool, the radiance holds one pixel of each horizontal pair, packed to the left half

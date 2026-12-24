@@ -1,0 +1,393 @@
+/*
+Copyright(c) 2015-2026 Panos Karabelas
+Licensed under the Spartan Engine License. See license.md in the repository root.
+https://github.com/PanosK92/SpartanEngine/blob/master/license.md
+Commercial use requires written permission and negotiated payment terms.
+*/
+
+#include "pch.h"
+#include "vendor_technology.h"
+#include "device.h"
+#include "../rendering/renderer_internal.h"
+
+namespace spartan
+{
+    Renderer_AntiAliasing_Upsampling RHI_VendorTechnology::DefaultUpscaler()
+    {
+        using Method = Renderer_AntiAliasing_Upsampling;
+        const auto& caps = RHI_Device::Caps();
+        if (caps.dlss)
+            return Method::AA_Dlss_Upscale_Dlss;
+        if (caps.metalfx)
+            return Method::AA_MetalFx_Upscale_MetalFx;
+        return Method::AA_Taau_Upscale_Taau;
+    }
+
+    bool RHI_VendorTechnology::IsUpscalerSelectable(Renderer_AntiAliasing_Upsampling method)
+    {
+        using Method = Renderer_AntiAliasing_Upsampling;
+        const auto& caps = RHI_Device::Caps();
+        switch (method)
+        {
+            // Scripted menus keep the MetalFX choice even when it resolves to TAAU.
+            case Method::AA_MetalFx_Upscale_MetalFx:
+            case Method::AA_Off_Upscale_Linear:
+            case Method::AA_Fxaa_Upscale_Linear:
+            case Method::AA_Taau_Upscale_Taau: return true;
+            case Method::AA_Xess_Upscale_Xess: return caps.xess;
+            case Method::AA_Fsr_Upscale_Fsr:   return FSR_IsAvailable();
+            case Method::AA_Dlss_Upscale_Dlss:
+            {
+                if (!caps.dlss || !DLSS_IsReady())
+                    return false;
+
+                // NGX must expose a mode for the current output size.
+                const auto& output = Renderer::GetResolutionOutput();
+                const uint32_t width  = static_cast<uint32_t>(output.x);
+                const uint32_t height = static_cast<uint32_t>(output.y);
+                uint32_t w = width;
+                uint32_t h = height;
+                return DLSS_SanitizeRenderResolution(w, h, width, height);
+            }
+        }
+        return false;
+    }
+
+    Renderer_AntiAliasing_Upsampling RHI_VendorTechnology::ResolveUpscaler(Renderer_AntiAliasing_Upsampling requested)
+    {
+        using Method = Renderer_AntiAliasing_Upsampling;
+        const auto& caps = RHI_Device::Caps();
+        const char* unavailable = nullptr;
+        switch (requested)
+        {
+            case Method::AA_Xess_Upscale_Xess:       if (!caps.xess)    unavailable = "XeSS";    break;
+            case Method::AA_Dlss_Upscale_Dlss:       if (!caps.dlss)    unavailable = "DLSS";    break;
+            case Method::AA_MetalFx_Upscale_MetalFx: if (!caps.metalfx) unavailable = "MetalFX"; break;
+            default: break;
+        }
+        if (unavailable)
+        {
+            SP_LOG_INFO("%s is not available on this device, using TAAU", unavailable);
+            return Method::AA_Taau_Upscale_Taau;
+        }
+        return requested;
+    }
+
+    bool RHI_VendorTechnology::IsVendorUpscaler(Renderer_AntiAliasing_Upsampling method)
+    {
+        using Method = Renderer_AntiAliasing_Upsampling;
+        return method == Method::AA_Xess_Upscale_Xess || method == Method::AA_Dlss_Upscale_Dlss ||
+               method == Method::AA_Fsr_Upscale_Fsr   || method == Method::AA_MetalFx_Upscale_MetalFx;
+    }
+
+    Renderer_AntiAliasing_Upsampling RHI_VendorTechnology::UpscalerForFrame(Renderer_AntiAliasing_Upsampling method, bool stereo)
+    {
+        // Vendor contexts have one history. DLSS can still be loading in the background.
+        using Method = Renderer_AntiAliasing_Upsampling;
+        if ((stereo && IsVendorUpscaler(method)) || (method == Method::AA_Dlss_Upscale_Dlss && !DLSS_IsReady()))
+            return Method::AA_Taau_Upscale_Taau;
+
+        return method;
+    }
+
+    float RHI_VendorTechnology::Upscaler_GetResolutionScaleMin(Renderer_AntiAliasing_Upsampling method, const math::Vector2& render, const math::Vector2& output)
+    {
+        using Method = Renderer_AntiAliasing_Upsampling;
+        switch (method)
+        {
+            case Method::AA_Dlss_Upscale_Dlss:       return DLSS_GetResolutionScaleMin(render, output);
+            case Method::AA_Xess_Upscale_Xess:       return XeSS_GetResolutionScaleMin(render, output);
+            case Method::AA_MetalFx_Upscale_MetalFx: return MetalFx_GetResolutionScaleMin(render, output);
+            default: return 0.0f;
+        }
+    }
+
+    bool RHI_VendorTechnology::Upscaler_GenerateJitterSample(Renderer_AntiAliasing_Upsampling method, math::Vector2& jitter)
+    {
+        using Method = Renderer_AntiAliasing_Upsampling;
+        switch (method)
+        {
+            case Method::AA_Dlss_Upscale_Dlss: DLSS_GenerateJitterSample(&jitter.x, &jitter.y); return true;
+            case Method::AA_Xess_Upscale_Xess: XeSS_GenerateJitterSample(&jitter.x, &jitter.y); return true;
+            case Method::AA_Fsr_Upscale_Fsr:   FSR_GenerateJitterSample(&jitter.x, &jitter.y);  return true;
+            default: return false; // MetalFX accepts the renderer's Halton sequence.
+        }
+    }
+
+    RHI_VendorTechnology::UpscaleResult RHI_VendorTechnology::Upscaler_Dispatch(Renderer_AntiAliasing_Upsampling method, RHI_Texture* color,
+        RHI_Texture* depth, RHI_Texture* velocity, RHI_Texture* output, RHI_Texture* reactive)
+    {
+        using Method = Renderer_AntiAliasing_Upsampling;
+        switch (method)
+        {
+            case Method::AA_Xess_Upscale_Xess:
+                return XeSS_Dispatch(color, depth, velocity, output, reactive) ? UpscaleResult::Success : UpscaleResult::Retry;
+            case Method::AA_Dlss_Upscale_Dlss:
+                return DLSS_Dispatch(color, depth, velocity, output, reactive) ? UpscaleResult::Success : UpscaleResult::Retry;
+            case Method::AA_Fsr_Upscale_Fsr:
+                return FSR_Dispatch(color, depth, velocity, output, reactive) ? UpscaleResult::Success : UpscaleResult::Unavailable;
+            case Method::AA_MetalFx_Upscale_MetalFx:
+                return MetalFx_Dispatch(color, depth, velocity, output) ? UpscaleResult::Success : UpscaleResult::Unavailable;
+            default: return UpscaleResult::Unavailable;
+        }
+    }
+
+    namespace
+    {
+        using Denoiser = RHI_VendorTechnology::ReflectionDenoiser;
+
+        // Only these backends link the NRD integration. Use the same fallback for
+        // new profiles, settings loaded on another platform and live changes.
+#if defined(_WIN32) && (defined(API_GRAPHICS_D3D12) || defined(API_GRAPHICS_VULKAN))
+        constexpr bool nrd_supported = true;
+#else
+        constexpr bool nrd_supported = false;
+#endif
+        constexpr Denoiser default_denoiser = nrd_supported ? Denoiser::Nrd : Denoiser::FidelityFx;
+
+        void on_reflection_denoiser_change(const CVarVariant& value);
+        TConsoleVar<float> cvar_reflection_denoiser("r.reflection_denoiser", static_cast<float>(default_denoiser),
+            "Ray-traced reflection denoiser (0 Off, 1 NVIDIA NRD, 2 AMD FidelityFX). Without NRD, 1 selects FidelityFX.",
+            on_reflection_denoiser_change);
+        TConsoleVar<float> cvar_fidelityfx_reflections_stability("r.fidelityfx_reflections_stability", 0.8f,
+            "FidelityFX reflection history clipping (0.1 responsive, 1 stable)");
+
+        void on_reflection_denoiser_change(const CVarVariant& value)
+        {
+            const float requested = std::get<float>(value);
+            if (requested != static_cast<float>(Denoiser::Off) && requested != static_cast<float>(Denoiser::FidelityFx))
+                cvar_reflection_denoiser.SetValue(static_cast<float>(default_denoiser));
+        }
+    }
+
+    std::array<RHI_VendorTechnology::ReflectionShader, 6> RHI_VendorTechnology::Reflections_GetShaders()
+    {
+        return {{
+            { Renderer_Shader::reflections_pack_c,      nrd_supported ? "nrd_pack_reflections.hlsl" : nullptr },
+            { Renderer_Shader::reflections_unpack_c,    nrd_supported ? "nrd_unpack_reflections.hlsl" : nullptr },
+            { Renderer_Shader::reflections_prepare_c,   "reflections_checkerboard.hlsl" },
+            { Renderer_Shader::reflections_reproject_c, "dnsr.hlsl", "DNSR_REPROJECT" },
+            { Renderer_Shader::reflections_prefilter_c, "dnsr.hlsl", "DNSR_PREFILTER" },
+            { Renderer_Shader::reflections_resolve_c,   "dnsr.hlsl", "DNSR_RESOLVE" }
+        }};
+    }
+
+    void RHI_VendorTechnology::Reflections_Prepare(ReflectionFilter& filter, RHI_Texture* output, bool checkerboard, bool half_resolution)
+    {
+        using namespace Renderer;
+        const auto ready = [](Renderer_Shader id)
+        {
+            RHI_Shader* shader = GetShader(id);
+            return shader && shader->IsCompiled();
+        };
+
+        using Target = Renderer_RenderTarget;
+        const Denoiser requested = cvar_reflection_denoiser.GetValueAs<Denoiser>();
+        if (filter.denoiser != requested)
+            filter.history_valid = false;
+
+        filter.input = output;
+        filter.denoiser = Denoiser::Off;
+        RHI_Texture* scratch = GetRenderTarget(Target::nrd_in_spec_radiance);
+        const bool targets_ready = scratch && GetRenderTarget(Target::nrd_out_spec_radiance) && GetRenderTarget(Target::nrd_screen_viewz);
+
+        // NRD consumes the packed checkerboard directly. Its first half-resolution
+        // frame needs every sample before alternating the traced pixels.
+        if (requested == Denoiser::Nrd && targets_ready && GetRenderTarget(Target::nrd_screen_mv) &&
+            GetRenderTarget(Target::nrd_screen_normal_roughness) && ready(Renderer_Shader::reflections_pack_c) &&
+            ready(Renderer_Shader::reflections_unpack_c))
+        {
+            filter.denoiser = Denoiser::Nrd;
+            filter.checkerboard = checkerboard && (!half_resolution || filter.history_valid);
+            filter.history.reset();
+            return;
+        }
+
+        // FidelityFX reads full rows. Expand the packed samples into a separate
+        // target first, including when temporal filtering is explicitly disabled.
+        if (requested == Denoiser::FidelityFx && !IsStereoView() && targets_ready &&
+            ready(Renderer_Shader::reflections_reproject_c) && ready(Renderer_Shader::reflections_prefilter_c) &&
+            ready(Renderer_Shader::reflections_resolve_c))
+        {
+            filter.denoiser = Denoiser::FidelityFx;
+        }
+        filter.checkerboard = checkerboard && scratch && (!half_resolution || filter.denoiser == Denoiser::FidelityFx) &&
+            ready(Renderer_Shader::reflections_prepare_c);
+        filter.input = filter.checkerboard ? scratch : output;
+    }
+
+    static void dispatch_nrd_reflections(RHI_VendorTechnology::ReflectionFilter& filter, RHI_Texture* tex_reflections, uint32_t eye_layer)
+    {
+        using namespace Renderer;
+        RHI_Texture* tex_mv          = GetRenderTarget(Renderer_RenderTarget::nrd_screen_mv);
+        RHI_Texture* tex_normal      = GetRenderTarget(Renderer_RenderTarget::nrd_screen_normal_roughness);
+        RHI_Texture* tex_view_z      = GetRenderTarget(Renderer_RenderTarget::nrd_screen_viewz);
+        RHI_Texture* tex_in          = GetRenderTarget(Renderer_RenderTarget::nrd_in_spec_radiance);
+        RHI_Texture* tex_out         = GetRenderTarget(Renderer_RenderTarget::nrd_out_spec_radiance);
+        const bool checkerboard      = filter.checkerboard;
+        RenderPass pass("reflections_denoise");
+
+        RHI_CommandList::BeginMarker("nrd_pack");
+        {
+            pass.CommonTextures(eye_layer, false);
+            pass.Shader(Renderer_Shader::reflections_pack_c, "nrd_pack_reflections");
+            pass.Bind(Renderer_BindingsSrv::tex, tex_reflections);
+            if (RHI_Texture* tex_norm_prev = GetRenderTarget(Renderer_RenderTarget::gbuffer_normal_previous))
+            {
+                pass.Bind(Renderer_BindingsSrv::gbuffer_normal_previous, tex_norm_prev);
+            }
+            pass.Bind(Renderer_BindingsUav::tex, tex_mv);
+            pass.Bind(Renderer_BindingsUav::tex2, tex_normal);
+            pass.Bind(Renderer_BindingsUav::tex3, tex_view_z);
+            pass.Bind(Renderer_BindingsUav::tex4, tex_in);
+            pass.Set(pass_nrd_reflections::checkerboard, checkerboard);
+            pass.Dispatch(tex_reflections, GetResolutionScale());
+        }
+        RHI_CommandList::EndMarker();
+
+        bool denoised = false;
+        RHI_CommandList::BeginMarker("nrd_dispatch");
+        {
+            const uint32_t eye = eye_layer == rhi_all_mips ? 0 : eye_layer;
+            denoised = RHI_VendorTechnology::NRD_Dispatch(Nrd_Preset::Reflections, tex_mv, tex_normal, tex_view_z, tex_in, tex_out, nullptr, 0, eye, nullptr, nullptr, checkerboard);
+        }
+        RHI_CommandList::EndMarker();
+
+        // Restore full sampling on half-resolution targets if reconstruction
+        // is unavailable. Unpack this frame even on a failed dispatch.
+        filter.history_valid = denoised;
+        if (denoised || checkerboard)
+        {
+            RHI_CommandList::BeginMarker("nrd_unpack");
+            {
+                pass.Shader(Renderer_Shader::reflections_unpack_c, "nrd_unpack_reflections");
+                pass.Bind(Renderer_BindingsSrv::tex, denoised ? tex_out : tex_in);
+                pass.Bind(Renderer_BindingsUav::tex, tex_reflections);
+                pass.Set(pass_nrd_reflections::checkerboard, !denoised);
+                pass.Dispatch(tex_reflections, GetResolutionScale());
+            }
+            RHI_CommandList::EndMarker();
+        }
+    }
+
+    struct RHI_VendorTechnology::ReflectionHistory
+    {
+        std::shared_ptr<RHI_Texture> radiance;
+        std::shared_ptr<RHI_Texture> surface;
+        std::shared_ptr<RHI_Texture> depth;
+        std::shared_ptr<RHI_Texture> average;
+        uint64_t frame  = 0;
+        uint64_t target = 0;
+        uint32_t width  = 0;
+        uint32_t height = 0;
+    };
+
+    void RHI_VendorTechnology::Reflections_Dispatch(ReflectionFilter& filter, RHI_Texture* reflections, uint32_t eye_layer)
+    {
+        using namespace Renderer;
+        using Target = Renderer_RenderTarget;
+        if (filter.denoiser == Denoiser::Nrd)
+        {
+            dispatch_nrd_reflections(filter, reflections, eye_layer);
+            return;
+        }
+
+        if (filter.checkerboard)
+        {
+            RenderPass pass("reflections_checkerboard", Renderer_Shader::reflections_prepare_c);
+            pass.CommonTextures(eye_layer, false);
+            pass.Bind(Renderer_BindingsSrv::tex, filter.input);
+            pass.Bind(Renderer_BindingsUav::tex, reflections);
+            pass.Dispatch(reflections, GetResolutionScale());
+        }
+
+        if (filter.denoiser == Denoiser::Off)
+        {
+            filter.history_valid = false;
+            filter.history.reset();
+            return;
+        }
+
+        if (!filter.history)
+            filter.history = std::make_shared<ReflectionHistory>();
+        auto& state = *filter.history;
+        const uint32_t width  = GetScaledDimension(reflections->GetWidth());
+        const uint32_t height = GetScaledDimension(reflections->GetHeight());
+        const uint32_t tiles_x = (width + 7) / 8;
+        const uint32_t tiles_y = (height + 7) / 8;
+        bool history_valid = filter.history_valid && state.frame + 1 == GetFrameNumber() &&
+                             state.width == width && state.height == height &&
+                             state.target == reflections->GetObjectId();
+        auto target = [&](std::shared_ptr<RHI_Texture>& texture, RHI_Format format, const char* name, bool tiled = false)
+        {
+            // Reserve the maximum rectangle so a scale change never reallocates the history.
+            const uint32_t w = tiled ? (reflections->GetWidth() + 7) / 8 : reflections->GetWidth();
+            const uint32_t h = tiled ? (reflections->GetHeight() + 7) / 8 : reflections->GetHeight();
+            if (!texture || texture->GetWidth() != w || texture->GetHeight() != h)
+            {
+                history_valid = false;
+                texture = std::make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, w, h, 1, 1, format, RHI_Texture_Srv | RHI_Texture_Uav, name);
+            }
+            return texture.get();
+        };
+
+        // Reprojection consumes all three histories before resolve replaces them.
+        RHI_Texture* history  = target(state.radiance, RHI_Format::R16G16B16A16_Float, "dnsr_history");
+        RHI_Texture* surface  = target(state.surface,  RHI_Format::R16G16B16A16_Float, "dnsr_surface");
+        RHI_Texture* depth    = target(state.depth,    RHI_Format::R32G32_Float,       "dnsr_depth");
+        RHI_Texture* average  = target(state.average,  RHI_Format::R16G16B16A16_Float, "dnsr_average", true);
+        RHI_Texture* filtered = GetRenderTarget(Target::nrd_in_spec_radiance);
+        RHI_Texture* previous = GetRenderTarget(Target::nrd_out_spec_radiance);
+        RHI_Texture* samples  = GetRenderTarget(Target::nrd_screen_viewz);
+        const float stability = std::clamp(cvar_fidelityfx_reflections_stability.GetValue(), 0.1f, 1.0f);
+        auto dispatch = [&](RenderPass& pass)
+        {
+            pass.Set(pass_dnsr::width, width);
+            pass.Set(pass_dnsr::height, height);
+            pass.Set(pass_dnsr::history_valid, history_valid);
+            pass.Set(pass_dnsr::stability, stability);
+            pass.Dispatch(tiles_x, tiles_y);
+        };
+
+        {
+            RenderPass pass("dnsr_reproject", Renderer_Shader::reflections_reproject_c);
+            pass.CommonTextures(eye_layer, false);
+            pass.Bind(Renderer_BindingsSrv::tex,  reflections);
+            pass.Bind(Renderer_BindingsSrv::tex2, history);
+            pass.Bind(Renderer_BindingsSrv::tex3, surface);
+            pass.Bind(Renderer_BindingsSrv::tex4, depth);
+            pass.Bind(Renderer_BindingsUav::tex,  previous);
+            pass.Bind(Renderer_BindingsUav::tex2, samples);
+            pass.Bind(Renderer_BindingsUav::tex3, average);
+            dispatch(pass);
+        }
+        {
+            RenderPass pass("dnsr_prefilter", Renderer_Shader::reflections_prefilter_c);
+            pass.CommonTextures(eye_layer, false);
+            pass.Bind(Renderer_BindingsSrv::tex,  reflections);
+            pass.Bind(Renderer_BindingsSrv::tex2, previous);
+            pass.Bind(Renderer_BindingsSrv::tex3, average);
+            pass.Bind(Renderer_BindingsUav::tex,  filtered);
+            dispatch(pass);
+        }
+        {
+            RenderPass pass("dnsr_resolve", Renderer_Shader::reflections_resolve_c);
+            pass.CommonTextures(eye_layer, false);
+            pass.Bind(Renderer_BindingsSrv::tex,  filtered);
+            pass.Bind(Renderer_BindingsSrv::tex2, previous);
+            pass.Bind(Renderer_BindingsSrv::tex3, average);
+            pass.Bind(Renderer_BindingsSrv::tex4, samples);
+            pass.Bind(Renderer_BindingsUav::tex,  reflections);
+            pass.Bind(Renderer_BindingsUav::tex2, history);
+            pass.Bind(Renderer_BindingsUav::tex3, surface);
+            pass.Bind(Renderer_BindingsUav::tex4, depth);
+            dispatch(pass);
+        }
+        state.width = width;
+        state.height = height;
+        state.target = reflections->GetObjectId();
+        state.frame = GetFrameNumber();
+        filter.history_valid = true;
+    }
+
+}

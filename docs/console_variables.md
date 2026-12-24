@@ -77,6 +77,8 @@ Split RC requires inline ray tracing and 32-lane waves. D3D12 uses DXR 1.1 and S
 
 Reflections use `r.ray_traced_reflections` (0 Off, 1 Ray Traced, 2 Split RC). Split RC shares one field when selected for both GI and reflections. See the [Split Radiance Cascades reference implementation](https://github.com/entropylost/chandra).
 
+For ray-traced reflections, `r.reflection_denoiser` selects Off (0), NVIDIA NRD (1) or AMD FidelityFX (2). Windows D3D12 and Vulkan builds default to NRD. Builds without NRD, including macOS, default to FidelityFX and switch an NRD selection to FidelityFX. Off stays off. The upscaler is independent. `r.fidelityfx_reflections_stability` controls the FidelityFX history weight (0.1 to 1, default 0.8).
+
 **RT sun shadows** (`r.ray_traced_sun_shadows`) and **RT local shadows** (`r.ray_traced_local_shadows`) are independent in Render Options → Lighting. Both default to 1 on ray-tracing devices. They control direct lighting and shadow visibility at indirect hits, including Split RC primary and multibounce hits. Each light still needs its Shadows flag. Changing either setting refreshes the field.
 
 | Sun | Local | Direct lighting | Shadow rays at Split RC hits |

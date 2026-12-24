@@ -52,35 +52,6 @@ namespace spartan::scripting
             return !Renderer::IsStereoView();
         }
 
-        bool supports_upscaler(Upscaler method)
-        {
-            const auto& caps = RHI_Device::Caps();
-            switch (method)
-            {
-                case Upscaler::AA_Off_Upscale_Linear:
-                case Upscaler::AA_Fxaa_Upscale_Linear:
-                case Upscaler::AA_Taau_Upscale_Taau:       return true;
-                case Upscaler::AA_Xess_Upscale_Xess:       return caps.xess;
-                case Upscaler::AA_Fsr_Upscale_Fsr:         return RHI_VendorTechnology::FSR_IsAvailable();
-                case Upscaler::AA_MetalFx_Upscale_MetalFx: return caps.metalfx;
-                case Upscaler::AA_Dlss_Upscale_Dlss:
-                {
-                    if (!caps.dlss || !RHI_VendorTechnology::DLSS_IsReady())
-                        return false;
-
-                    // The NVIDIA device flag alone does not guarantee NGX
-                    // could initialise or expose a mode for this output.
-                    const auto& output = Renderer::GetResolutionOutput();
-                    const uint32_t width  = static_cast<uint32_t>(output.x);
-                    const uint32_t height = static_cast<uint32_t>(output.y);
-                    uint32_t w = width;
-                    uint32_t h = height;
-                    return RHI_VendorTechnology::DLSS_SanitizeRenderResolution(w, h, width, height);
-                }
-            }
-            return false;
-        }
-
         bool supports_aether()
         {
             return RHI_Device::Caps().ray_tracing && !Renderer::IsStereoView();
@@ -126,7 +97,7 @@ namespace spartan::scripting
                 const uint32_t width  = static_cast<uint32_t>(output.x);
                 const uint32_t height = static_cast<uint32_t>(output.y);
                 const auto method = cvar_antialiasing_upsampling.GetValueAs<Upscaler>();
-                const bool dlss = method == Upscaler::AA_Dlss_Upscale_Dlss && supports_upscaler(method);
+                const bool dlss = method == Upscaler::AA_Dlss_Upscale_Dlss && RHI_VendorTechnology::IsUpscalerSelectable(method);
                 uint32_t count = 0;
                 uint32_t last_height = 0;
                 if (!width || !height) return modes;
@@ -241,7 +212,7 @@ namespace spartan::scripting
                 uint32_t count = 0;
                 const auto add = [&](Upscaler method, const char* label)
                 {
-                    if (supports_upscaler(method))
+                    if (RHI_VendorTechnology::IsUpscalerSelectable(method))
                         options.set(++count, luau::create_table_with(lua, "id", static_cast<uint32_t>(method), "label", label));
                 };
                 add(Upscaler::AA_Off_Upscale_Linear,      "Off (bilinear)");
@@ -256,7 +227,7 @@ namespace spartan::scripting
             graphics["GetUpscaler"] = []() { return cvar_antialiasing_upsampling.GetValueAs<uint32_t>(); };
             graphics["SetUpscaler"] = [](uint32_t id)
             {
-                if (!graphics_ready() || !supports_upscaler(static_cast<Upscaler>(id)))
+                if (!graphics_ready() || !RHI_VendorTechnology::IsUpscalerSelectable(static_cast<Upscaler>(id)))
                     return false;
 
                 // Finish pending vendor work before changing the dispatch path.

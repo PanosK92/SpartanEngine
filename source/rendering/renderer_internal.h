@@ -11,6 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "renderer.h"
 #include "resources/buffers.h"
 #include "../rhi/device.h"
+#include "../rhi/vendor_technology.h"
 #include "../rhi/command_list.h"
 #include "../rhi/texture.h"
 #include "../rhi/vertex.h"
@@ -246,12 +247,7 @@ namespace spartan
             uint64_t sun_history_id      = 0;
             bool cleared_reactivity      = false;
             bool skip_rt_trace           = false;
-            // set by the reflections trace, shade and denoise must agree with the layout it wrote
-#if defined(API_GRAPHICS_METAL)
-            bool reflections_metalfx = false;
-#endif
-            bool reflections_checkerboard = false;
-            bool reflections_denoised = false;
+            RHI_VendorTechnology::ReflectionFilter reflection_filter;
             bool depth_history_cleared = false;
             // gbuffer_depth_hiz holds a complete depth pyramid from the previous frame the early cull can test against
             bool hiz_history_valid = false;
@@ -414,6 +410,7 @@ namespace spartan
                 water_visibility_written = 0;
                 water_visible_hold_frames = 30;
                 sun_history_id = 0;
+                reflection_filter = {};
                 ssao_history.Reset();
                 rt_gi_history.Reset();
                 fog_history.Reset();
@@ -425,6 +422,7 @@ namespace spartan
                 water_visibility_written = 0;
                 water_visible_hold_frames = 30;
                 sun_history_id = 0;
+                reflection_filter = {};
                 cloud_history.Reset();
                 cloud_environment.environment_dirty = true;
                 ssao_history.Reset();

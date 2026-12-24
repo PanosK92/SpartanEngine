@@ -7,8 +7,8 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include "common.hlsl"
 
-// The denoiser sees a composed frame, so fill only untraced checkerboard pixels
-// before composition. The four axial neighbors were all traced this frame.
+// Unpack the traced samples and fill missing pixels from the four traced
+// neighbors. Keep hit distance for FidelityFX reprojection.
 [numthreads(8, 8, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID)
 {

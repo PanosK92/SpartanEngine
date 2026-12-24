@@ -688,9 +688,6 @@ namespace spartan
         void Pass_PostProcess_DisplayEffects(RHI_Texture*& tex_in, RHI_Texture*& tex_out, bool apply_dithering = true, bool force_sdr = false);
         void Pass_Tonemap(RHI_Texture* tex_in, RHI_Texture* tex_out, bool force_sdr = false, bool output_linear = false);
         void Pass_Bloom(RHI_Texture* tex_in, RHI_Texture* tex_out);
-#if defined(API_GRAPHICS_METAL)
-        bool IsMetalFxDenoisingEnabled();
-#endif
         void Pass_AA_Upscale(uint32_t eye_layer = rhi_all_mips);
         void Pass_Upscaler_Reactivity(uint32_t eye_layer);
         void Pass_AutoExposure(RHI_Texture* tex_in, RHI_Texture* depth = nullptr, uint32_t eye_layer = rhi_all_mips);

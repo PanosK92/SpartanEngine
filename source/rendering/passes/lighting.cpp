@@ -177,6 +177,9 @@ namespace spartan
 
     void Renderer::Pass_Reflections_Trace(uint32_t eye_layer /*= rhi_all_mips*/)
     {
+        auto& filter = m_pass_state.reflection_filter;
+        filter.input = nullptr;
+
         const uint32_t min_rt_dimension = 64;
         if (Window::IsMinimized())
         {
@@ -192,9 +195,6 @@ namespace spartan
         {
             return;
         }
-#if defined(API_GRAPHICS_METAL)
-        m_pass_state.reflections_metalfx = false;
-#endif
         // rt reflections owns primary specular across the full roughness range
         // a secondary view is excluded, it is not in the tlas and its denoiser history belongs to the primary
         const bool rt_reflections_active =
@@ -243,36 +243,16 @@ namespace spartan
         pass.Bind(Renderer_BindingsUav::tex3, tex_reflections_albedo);
         pass.Bind(Renderer_BindingsUav::tex4, Renderer_RenderTarget::gbuffer_reflections_emissive);
 
-        // Checkerboard needs a resolve for the untraced pixels. Keep full rate until the shaders are ready.
-        // Keep half-resolution targets at full rate unless the project opts in.
-        RHI_Shader* shader_pack   = GetShader(Renderer_Shader::nrd_pack_reflections_c);
-        RHI_Shader* shader_unpack = GetShader(Renderer_Shader::nrd_unpack_reflections_c);
-        const bool is_half_res    = tex_reflections_position->GetWidth() < static_cast<uint32_t>(GetResolutionRender().x);
-        m_pass_state.reflections_checkerboard =
-            (!is_half_res || (cvar_rt_half_res_checkerboard.GetValueAs<bool>() && m_pass_state.reflections_denoised)) &&
-            !force_full_rate_reflections.load(memory_order_relaxed) &&
+        const bool half_resolution = tex_reflections_position->GetWidth() < static_cast<uint32_t>(GetResolutionRender().x);
+        const bool checkerboard    = !force_full_rate_reflections.load(memory_order_relaxed) &&
             cvar_ray_traced_reflections_checkerboard.GetValueAs<bool>() &&
-            shader_pack && shader_pack->IsCompiled() &&
-            shader_unpack && shader_unpack->IsCompiled() &&
-            GetRenderTarget(Renderer_RenderTarget::nrd_screen_mv) &&
-            GetRenderTarget(Renderer_RenderTarget::nrd_screen_normal_roughness) &&
-            GetRenderTarget(Renderer_RenderTarget::nrd_screen_viewz) &&
-            GetRenderTarget(Renderer_RenderTarget::nrd_in_spec_radiance) &&
-            GetRenderTarget(Renderer_RenderTarget::nrd_out_spec_radiance);
-
-#if defined(API_GRAPHICS_METAL)
-        // Keep the choice fixed from trace to resolve, including during shader reloads.
-        RHI_Shader* filter = GetShader(Renderer_Shader::metalfx_prefilter_c);
-        RHI_Shader* resolve = GetShader(Renderer_Shader::metalfx_reflections_c);
-        m_pass_state.reflections_metalfx = IsMetalFxDenoisingEnabled() && filter && filter->IsCompiled() &&
-            GetRenderTarget(Renderer_RenderTarget::nrd_in_spec_radiance) &&
-            (!m_pass_state.reflections_checkerboard || (resolve && resolve->IsCompiled()));
-#endif
+            (!half_resolution || cvar_rt_half_res_checkerboard.GetValueAs<bool>());
+        RHI_VendorTechnology::Reflections_Prepare(filter, tex_reflections, checkerboard, half_resolution);
 
         // the ray generation shader detects checkerboard from a launch narrower than its active rect
         uint32_t width  = GetScaledDimension(tex_reflections_position->GetWidth());
         uint32_t height = GetScaledDimension(tex_reflections_position->GetHeight());
-        pass.TraceRays(m_pass_state.reflections_checkerboard ? (width + 1) / 2 : width, height);
+        pass.TraceRays(filter.checkerboard ? (width + 1) / 2 : width, height);
     }
 
     void Renderer::Pass_Reflections_Shade(uint32_t eye_layer /*= rhi_all_mips*/)
@@ -287,13 +267,14 @@ namespace spartan
             return;
         }
 
-        RHI_Texture* tex_reflections          = GetRenderTarget(Renderer_RenderTarget::reflections);
+        const auto& filter = m_pass_state.reflection_filter;
+        RHI_Texture* tex_reflections          = filter.input;
         RHI_Texture* tex_reflections_position = GetRenderTarget(Renderer_RenderTarget::gbuffer_reflections_position);
         RHI_Texture* tex_reflections_normal   = GetRenderTarget(Renderer_RenderTarget::gbuffer_reflections_normal);
         RHI_Texture* tex_reflections_albedo   = GetRenderTarget(Renderer_RenderTarget::gbuffer_reflections_albedo);
         RHI_Texture* tex_skysphere            = GetLightingEnvironment();
 
-        if (!tex_reflections_position)
+        if (!tex_reflections || !tex_reflections_position)
         {
             return;
         }
@@ -306,11 +287,6 @@ namespace spartan
         pass.Bind(Renderer_BindingsSrv::tex3, tex_reflections_albedo);
         pass.Bind(Renderer_BindingsSrv::tex4, tex_skysphere);
         pass.Bind(Renderer_BindingsSrv::tex5, Renderer_RenderTarget::gbuffer_reflections_emissive);
-#if defined(API_GRAPHICS_METAL)
-        // Reuse the idle NRD input as scratch so the resolve never reads its own writes.
-        if (m_pass_state.reflections_metalfx && !m_pass_state.reflections_checkerboard)
-            tex_reflections = GetRenderTarget(Renderer_RenderTarget::nrd_in_spec_radiance);
-#endif
         pass.Bind(Renderer_BindingsUav::tex, tex_reflections);
         pass.Bind("tex_fog_extinction", Renderer_RenderTarget::fog_extinction);
         pass.Bind("tex_fog_air_source", m_pass_state.fog_source);
@@ -334,8 +310,8 @@ namespace spartan
         pass.Set(pass_reflections_shade::light_count, m_count_shading_lights);
         pass.Set(pass_reflections_shade::mip_count, static_cast<float>(tex_skysphere->GetMipCount()));
         pass.Set(pass_reflections_shade::light_culling, cvar_rt_light_culling.GetValueAs<bool>());
-        pass.Set(pass_reflections_shade::checkerboard, m_pass_state.reflections_checkerboard);
-        if (m_pass_state.reflections_checkerboard)
+        pass.Set(pass_reflections_shade::checkerboard, filter.checkerboard);
+        if (filter.checkerboard)
         {
             const uint32_t thread_group_size = 8;
             const uint32_t active_width      = GetScaledDimension(tex_reflections->GetWidth());
@@ -361,101 +337,10 @@ namespace spartan
             return;
         }
 
-        RHI_Texture* tex_reflections = GetRenderTarget(Renderer_RenderTarget::reflections);
-#if defined(API_GRAPHICS_METAL)
-        if (m_pass_state.reflections_metalfx)
+        auto& filter = m_pass_state.reflection_filter;
+        if (filter.input)
         {
-            // Suppress isolated bright samples before composition. Full-rate shading
-            // starts in scratch, checkerboard shading ends with a spatial resolve.
-            const bool packed = m_pass_state.reflections_checkerboard;
-            RHI_Texture* scratch = GetRenderTarget(Renderer_RenderTarget::nrd_in_spec_radiance);
-            {
-                RenderPass pass("metalfx_prefilter", Renderer_Shader::metalfx_prefilter_c);
-                pass.CommonTextures(eye_layer, false);
-                pass.Bind(Renderer_BindingsSrv::tex, packed ? tex_reflections : scratch);
-                pass.Bind(Renderer_BindingsUav::tex4, packed ? scratch : tex_reflections);
-                pass.Set(pass_nrd_reflections::checkerboard, packed);
-                const uint32_t width = GetScaledDimension(tex_reflections->GetWidth());
-                const uint32_t height = GetScaledDimension(tex_reflections->GetHeight());
-                pass.Dispatch(((packed ? (width + 1) / 2 : width) + 7) / 8, (height + 7) / 8);
-            }
-            if (packed)
-            {
-                RenderPass pass("metalfx_reflections", Renderer_Shader::metalfx_reflections_c);
-                pass.CommonTextures(eye_layer, false);
-                pass.Bind(Renderer_BindingsSrv::tex, Renderer_RenderTarget::nrd_in_spec_radiance);
-                pass.Bind(Renderer_BindingsUav::tex, tex_reflections);
-                pass.Dispatch(tex_reflections, GetResolutionScale());
-            }
-            return;
-        }
-#endif
-        RHI_Texture* tex_mv          = GetRenderTarget(Renderer_RenderTarget::nrd_screen_mv);
-        RHI_Texture* tex_normal      = GetRenderTarget(Renderer_RenderTarget::nrd_screen_normal_roughness);
-        RHI_Texture* tex_view_z      = GetRenderTarget(Renderer_RenderTarget::nrd_screen_viewz);
-        RHI_Texture* tex_in          = GetRenderTarget(Renderer_RenderTarget::nrd_in_spec_radiance);
-        RHI_Texture* tex_out         = GetRenderTarget(Renderer_RenderTarget::nrd_out_spec_radiance);
-        if (!tex_reflections || !tex_mv || !tex_normal || !tex_view_z || !tex_in || !tex_out)
-        {
-            return;
-        }
-
-        const uint32_t min_rt_dimension = 64;
-        if (tex_reflections->GetWidth() < min_rt_dimension || tex_reflections->GetHeight() < min_rt_dimension)
-        {
-            return;
-        }
-
-        RHI_Shader* shader_pack   = GetShader(Renderer_Shader::nrd_pack_reflections_c);
-        RHI_Shader* shader_unpack = GetShader(Renderer_Shader::nrd_unpack_reflections_c);
-        if (!shader_pack || !shader_unpack || !shader_pack->IsCompiled() || !shader_unpack->IsCompiled())
-        {
-            return;
-        }
-
-        const bool checkerboard = m_pass_state.reflections_checkerboard;
-        RenderPass pass("reflections_denoise");
-
-        RHI_CommandList::BeginMarker("nrd_pack");
-        {
-            pass.CommonTextures(eye_layer, false);
-            pass.Shader(shader_pack, "nrd_pack_reflections");
-            pass.Bind(Renderer_BindingsSrv::tex, tex_reflections);
-            if (RHI_Texture* tex_norm_prev = GetRenderTarget(Renderer_RenderTarget::gbuffer_normal_previous))
-            {
-                pass.Bind(Renderer_BindingsSrv::gbuffer_normal_previous, tex_norm_prev);
-            }
-            pass.Bind(Renderer_BindingsUav::tex, tex_mv);
-            pass.Bind(Renderer_BindingsUav::tex2, tex_normal);
-            pass.Bind(Renderer_BindingsUav::tex3, tex_view_z);
-            pass.Bind(Renderer_BindingsUav::tex4, tex_in);
-            pass.Set(pass_nrd_reflections::checkerboard, checkerboard);
-            pass.Dispatch(tex_reflections, GetResolutionScale());
-        }
-        RHI_CommandList::EndMarker();
-
-        bool denoised = false;
-        RHI_CommandList::BeginMarker("nrd_dispatch");
-        {
-            const uint32_t eye = eye_layer == rhi_all_mips ? 0 : eye_layer;
-            denoised = RHI_VendorTechnology::NRD_Dispatch(Nrd_Preset::Reflections, tex_mv, tex_normal, tex_view_z, tex_in, tex_out, nullptr, 0, eye, nullptr, nullptr, checkerboard);
-        }
-        RHI_CommandList::EndMarker();
-
-        // Restore full sampling on half-resolution targets if reconstruction
-        // is unavailable. Unpack this frame even on a failed dispatch.
-        m_pass_state.reflections_denoised = denoised;
-        if (denoised || checkerboard)
-        {
-            RHI_CommandList::BeginMarker("nrd_unpack");
-            {
-                pass.Shader(shader_unpack, "nrd_unpack_reflections");
-                pass.Bind(Renderer_BindingsSrv::tex, denoised ? tex_out : tex_in);
-                pass.Bind(Renderer_BindingsUav::tex, tex_reflections);
-                pass.Set(pass_nrd_reflections::checkerboard, !denoised);
-                pass.Dispatch(tex_reflections, GetResolutionScale());
-            }
-            RHI_CommandList::EndMarker();
+            RHI_VendorTechnology::Reflections_Dispatch(filter, GetRenderTarget(Renderer_RenderTarget::reflections), eye_layer);
         }
     }
 

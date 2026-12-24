@@ -249,33 +249,14 @@ namespace spartan
 
         void on_antialiasing_change(const CVarVariant& value)
         {
-            float v = get<float>(value);
-
-            // a vendor upscaler the device lacks (every one of them on webgpu) falls back to the engine's own taau
-            const bool xess_missing = v == static_cast<float>(Renderer_AntiAliasing_Upsampling::AA_Xess_Upscale_Xess) && !RHI_Device::Caps().xess;
-            const bool dlss_missing    = v == static_cast<float>(Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss) && !RHI_Device::Caps().dlss;
-            const bool metalfx_missing = v == static_cast<float>(Renderer_AntiAliasing_Upsampling::AA_MetalFx_Upscale_MetalFx) && !RHI_Device::Caps().metalfx;
-            if (xess_missing || dlss_missing || metalfx_missing)
+            const auto requested = static_cast<Renderer_AntiAliasing_Upsampling>(get<float>(value));
+            const auto method = RHI_VendorTechnology::ResolveUpscaler(requested);
+            if (method != requested)
             {
-                const char* name = "MetalFX";
-                if (xess_missing)
-                {
-                    name = "XeSS";
-                }
-                else if (dlss_missing)
-                {
-                    name = "DLSS";
-                }
-                SP_LOG_INFO("%s is not available on this device, using TAAU", name);
-                v = static_cast<float>(Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau);
-                *ConsoleRegistry::Get().Find("r.antialiasing_upsampling")->m_value_ptr = v;
+                *ConsoleRegistry::Get().Find("r.antialiasing_upsampling")->m_value_ptr = static_cast<float>(method);
             }
 
-            if (v == static_cast<float>(Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau) ||
-                v == static_cast<float>(Renderer_AntiAliasing_Upsampling::AA_Xess_Upscale_Xess) ||
-                v == static_cast<float>(Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss) ||
-                v == static_cast<float>(Renderer_AntiAliasing_Upsampling::AA_Fsr_Upscale_Fsr) ||
-                v == static_cast<float>(Renderer_AntiAliasing_Upsampling::AA_MetalFx_Upscale_MetalFx))
+            if (method == Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau || RHI_VendorTechnology::IsVendorUpscaler(method))
             {
                 RHI_VendorTechnology::ResetHistory();
                 Renderer::ResetTaauHistory();

@@ -25,6 +25,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../memory/gpu_memory.h"
 #include "../testing/smoke_test.h"
 #include "../rhi/device.h"
+#include "../rhi/vendor_technology.h"
 #include "../xr/xr.h"
 #include "../commands/console/console_commands.h"
 #ifndef SP_RUNTIME
@@ -191,15 +192,7 @@ namespace spartan
                 ConsoleRegistry::Get().SetValueFromString("r.ray_traced_gi", std::to_string(static_cast<float>(ray_tracing_supported)));
                 ConsoleRegistry::Get().SetValueFromString("r.mesh_shaders", std::to_string(static_cast<float>(RHI_Device::Caps().mesh_shaders)));
 
-                Renderer_AntiAliasing_Upsampling aa = Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau;
-                if (RHI_Device::Caps().dlss)
-                {
-                    aa = Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss;
-                }
-                else if (RHI_Device::Caps().metalfx)
-                {
-                    aa = Renderer_AntiAliasing_Upsampling::AA_MetalFx_Upscale_MetalFx;
-                }
+                const auto aa = RHI_VendorTechnology::DefaultUpscaler();
                 ConsoleRegistry::Get().SetValueFromString("r.antialiasing_upsampling", std::to_string(static_cast<float>(aa)));
             }
 

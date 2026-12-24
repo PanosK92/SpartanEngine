@@ -10,6 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "render_options.h"
 #include "core/timer.h"
 #include "rhi/device.h"
+#include "rhi/vendor_technology.h"
 #include "rendering/renderer.h"
 #include "world/world.h"
 #include "../imgui/imgui_extension.h"
@@ -105,11 +106,7 @@ namespace
     bool upscaler_is_temporal()
     {
         const Renderer_AntiAliasing_Upsampling method = upscaler();
-        return method == Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau ||
-               method == Renderer_AntiAliasing_Upsampling::AA_Xess_Upscale_Xess ||
-               method == Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss ||
-               method == Renderer_AntiAliasing_Upsampling::AA_Fsr_Upscale_Fsr ||
-               method == Renderer_AntiAliasing_Upsampling::AA_MetalFx_Upscale_MetalFx;
+        return method == Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau || RHI_VendorTechnology::IsVendorUpscaler(method);
     }
 
     const char* upscaler_short_name()
@@ -419,9 +416,9 @@ namespace
         row_end();
     }
 
-    void cvar_combo(const char* label, const char* cvar, const vector<string>& options, const char* tooltip = nullptr, const char* keywords = nullptr)
+    void cvar_combo(const char* label, const char* cvar, const vector<string>& options, const char* tooltip = nullptr, const char* keywords = nullptr, const int depth = 0)
     {
-        if (!row_begin(label, tooltip, cvar, 0, keywords))
+        if (!row_begin(label, tooltip, cvar, depth, keywords))
         {
             return;
         }
@@ -649,18 +646,10 @@ namespace
                 row_note(note, style::color_text_faint);
             }
 
-            // Keep indices stable on every GPU (the cvar callback rejects unsupported DLSS and MetalFX).
+            // Keep selection indices stable across devices. Unsupported upscalers fall back to TAAU.
             vector<string> upscalers = { "None (bilinear)", "FXAA (bilinear)", "TAAU", "Intel XeSS 3",
                 "NVIDIA DLSS 4.5", "AMD FSR 4 (3.1 fallback)", "Apple MetalFX" };
-            cvar_combo("Upscaler", "r.antialiasing_upsampling", upscalers, "Anti-aliasing and upscaling from render to output resolution. TAAU, XeSS, DLSS, FSR and MetalFX reconstruct detail over time, the others stretch the image.");
-
-#if defined(API_GRAPHICS_METAL)
-            if (upscaler() == Renderer_AntiAliasing_Upsampling::AA_MetalFx_Upscale_MetalFx)
-            {
-                const vector<string> modes = { "Off", "Auto", "Always" };
-                cvar_combo("MetalFX denoising", "r.metalfx_denoise", modes, "Auto denoises ray-traced reflections and ReSTIR. Always includes Split RC. Dynamic resolution uses standard MetalFX.");
-            }
-#endif
+            cvar_combo("Upscaler", "r.antialiasing_upsampling", upscalers, "Anti-aliasing and upscaling from render to output resolution. TAAU, XeSS, DLSS, FSR and MetalFX reconstruct detail over time. Unavailable upscalers fall back to TAAU.");
 
             if (!filter.IsActive() && !upscaler_is_temporal() && percent < 99.5f)
             {
@@ -742,6 +731,18 @@ namespace
                 cvar_combo("Reflections", "r.ray_traced_reflections",
                     split_supported ? vector<string>{ "Off", "Ray Traced", "Split RC" } : vector<string>{ "Off", "Ray Traced" },
                     "Off keeps environment reflections. Ray Traced traces off-screen surfaces. Split RC filters the shared probes without extra reflection rays.", "Ray Traced Split RC");
+                if (cvar_ray_traced_reflections.GetValue() == 1.0f)
+                {
+                    cvar_combo("Reflection denoiser", "r.reflection_denoiser", { "Off", "NVIDIA NRD", "AMD FidelityFX" },
+                        "Filter ray-traced reflections independently of the upscaler. If NRD is unavailable, selecting it uses AMD FidelityFX.",
+                        "NVIDIA NRD AMD FidelityFX", 1);
+                    if (cvar_get("r.reflection_denoiser") == static_cast<float>(RHI_VendorTechnology::ReflectionDenoiser::FidelityFx))
+                    {
+                        cvar_slider("Temporal stability", "r.fidelityfx_reflections_stability",
+                            "Higher values retain more reflection history to reduce flicker. Lower values respond faster to movement and lighting changes.",
+                            0.1f, 1.0f, "%.0f%%", 100.0f, 0.0f, 2);
+                    }
+                }
                 cvar_toggle("RT sun shadows", "r.ray_traced_sun_shadows",
                     "Trace sun shadows in direct lighting, GI and reflections. With only RT local shadows on, sunlight passes through walls. Turn both off for raster shadows in direct lighting and Split RC.");
                 cvar_toggle("RT local shadows", "r.ray_traced_local_shadows",

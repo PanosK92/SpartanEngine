@@ -18,6 +18,8 @@ struct FrameBufferData;
 namespace spartan
 {
     using Cb_Frame = FrameBufferData;
+    enum class Renderer_AntiAliasing_Upsampling : uint32_t;
+    enum class Renderer_Shader : uint8_t;
 
     // easy nrd entry points, each maps to a tuned denoiser
     enum class Nrd_Preset : uint32_t
@@ -36,6 +38,41 @@ namespace spartan
         static void Shutdown();
         static void Tick(Cb_Frame* cb_frame, const math::Vector2& resolution_render, const math::Vector2& resolution_output, const float resolution_scale);
         static void ResetHistory();
+
+        // Unsupported selections fall back to TAAU. A temporary failure keeps the user's selection.
+        enum class UpscaleResult { Success, Retry, Unavailable };
+        static Renderer_AntiAliasing_Upsampling DefaultUpscaler();
+        static Renderer_AntiAliasing_Upsampling ResolveUpscaler(Renderer_AntiAliasing_Upsampling requested);
+        static bool IsUpscalerSelectable(Renderer_AntiAliasing_Upsampling method);
+        static bool IsVendorUpscaler(Renderer_AntiAliasing_Upsampling method);
+        static Renderer_AntiAliasing_Upsampling UpscalerForFrame(Renderer_AntiAliasing_Upsampling method, bool stereo);
+        static float Upscaler_GetResolutionScaleMin(Renderer_AntiAliasing_Upsampling method, const math::Vector2& render, const math::Vector2& output);
+        static bool Upscaler_GenerateJitterSample(Renderer_AntiAliasing_Upsampling method, math::Vector2& jitter);
+        static UpscaleResult Upscaler_Dispatch(Renderer_AntiAliasing_Upsampling method, RHI_Texture* color, RHI_Texture* depth,
+                                               RHI_Texture* velocity, RHI_Texture* output, RHI_Texture* reactive);
+
+        // The backend supplies its kernels to the regular shader cache and hot reload path.
+        struct ReflectionShader
+        {
+            Renderer_Shader slot;
+            const char* file;
+            const char* define = nullptr;
+        };
+        static std::array<ReflectionShader, 6> Reflections_GetShaders();
+
+        // Trace and shade must use the same layout through the end of the frame.
+        enum class ReflectionDenoiser { Off, Nrd, FidelityFx };
+        struct ReflectionHistory;
+        struct ReflectionFilter
+        {
+            RHI_Texture* input           = nullptr;
+            ReflectionDenoiser denoiser  = ReflectionDenoiser::Off;
+            bool checkerboard            = false;
+            bool history_valid           = false;
+            std::shared_ptr<ReflectionHistory> history;
+        };
+        static void Reflections_Prepare(ReflectionFilter& filter, RHI_Texture* output, bool checkerboard, bool half_resolution);
+        static void Reflections_Dispatch(ReflectionFilter& filter, RHI_Texture* output, uint32_t eye_layer);
 
         // FSR SDK selects FSR 4 on supported hardware and FSR 3.1 otherwise.
         static bool FSR_IsAvailable();
@@ -75,12 +112,6 @@ namespace spartan
             RHI_Texture* tex_bias = nullptr
         );
 
-#if defined(API_GRAPHICS_METAL)
-        static bool MetalFx_CanDenoise();
-        static bool MetalFx_Denoise(const Cb_Frame& frame, RHI_Texture* color, RHI_Texture* depth, RHI_Texture* motion,
-                                    RHI_Texture* output, RHI_Texture* diffuse, RHI_Texture* specular, RHI_Texture* normal,
-                                    RHI_Texture* roughness, RHI_Texture* hit_distance);
-#endif
         // metalfx, false when it could not run, the caller falls back to taau
         static float MetalFx_GetResolutionScaleMin(const math::Vector2& resolution_render, const math::Vector2& resolution_output);
         static bool MetalFx_Dispatch(

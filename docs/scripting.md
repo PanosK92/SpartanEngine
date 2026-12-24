@@ -314,7 +314,7 @@ A photo mode pauses the world. These `WorldSystems` functions bring back what st
 
 ### Graphics menus
 
-Use `Graphics.GetUpscalers()` to populate choices with `id` and `label`. Select by ID with `Graphics.SetUpscaler(id)`. Refresh `Graphics.GetRenderResolutions()` after changing upscaler or resizing the window. Each entry has `width` and `height`. Pass these to `Graphics.SetRenderResolution(width, height)` to choose a fixed internal size. This turns off dynamic resolution and the world's input height cap. The output window stays the same size.
+Use `Graphics.GetUpscalers()` to populate choices with `id` and `label`. Select by ID with `Graphics.SetUpscaler(id)`. Apple MetalFX appears on all graphics APIs. Selecting it on an unsupported device activates TAAU. Refresh `Graphics.GetRenderResolutions()` after changing upscaler or resizing the window. Each entry has `width` and `height`. Pass these to `Graphics.SetRenderResolution(width, height)` to choose a fixed internal size. This turns off dynamic resolution and the world's input height cap. The output window stays the same size.
 
 Read the active values with `Graphics.GetUpscaler()` and `Graphics.GetRenderResolution()`. The latter also returns `requestedWidth` and `requestedHeight` before scaling. To restore an editor allocation, use `Graphics.SetRenderResolution(requestedWidth, requestedHeight, true)` and restore the previous scale, dynamic resolution and height cap. Check the boolean result of each setter. Query supported modes when opening the menu, since a query may wait for the render thread.
 

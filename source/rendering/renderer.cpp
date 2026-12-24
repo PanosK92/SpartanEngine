@@ -507,7 +507,7 @@ namespace spartan
                     const auto slot = static_cast<Renderer_Shader>(i);
                     if ((!prewarm_split_rc && slot >= Renderer_Shader::split_rc_reset_c && slot <= Renderer_Shader::split_rc_diagnostic_c) ||
                         (!prewarm_reflections && slot != Renderer_Shader::reflections_apply_c &&
-                         slot >= Renderer_Shader::reflections_ray_generation_r && slot <= Renderer_Shader::nrd_unpack_reflections_c) ||
+                         slot >= Renderer_Shader::reflections_ray_generation_r && slot < Renderer_Shader::shadows_ray_generation_r) ||
                         (!prewarm_restir && slot >= Renderer_Shader::restir_pt_temporal_c && slot <= Renderer_Shader::restir_pt_repair_c) ||
                         (!prewarm_gi && slot >= Renderer_Shader::rt_gi_probe_place_c && slot <= Renderer_Shader::rt_gi_denoise_c))
                     {
@@ -3540,23 +3540,9 @@ namespace spartan
             return Renderer::view().frame.resolution_scale;
         }
 
-        // dlss and xess reject a render subrect below their minimum input and leave the output untouched,
-        // so the effective scale stops there, the cvar keeps what the user asked for
-        float scale_min = 0.0f;
-        const Renderer_AntiAliasing_Upsampling upsampling_mode = cvar_antialiasing_upsampling.GetValueAs<Renderer_AntiAliasing_Upsampling>();
-        if (upsampling_mode == Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss)
-        {
-            scale_min = RHI_VendorTechnology::DLSS_GetResolutionScaleMin(m_resolution_render, m_resolution_output);
-        }
-        else if (upsampling_mode == Renderer_AntiAliasing_Upsampling::AA_Xess_Upscale_Xess)
-        {
-            scale_min = RHI_VendorTechnology::XeSS_GetResolutionScaleMin(m_resolution_render, m_resolution_output);
-        }
-        else if (upsampling_mode == Renderer_AntiAliasing_Upsampling::AA_MetalFx_Upscale_MetalFx)
-        {
-            scale_min = RHI_VendorTechnology::MetalFx_GetResolutionScaleMin(m_resolution_render, m_resolution_output);
-        }
-
+        // Keep the user's scale but respect the active upscaler's minimum input size.
+        const auto method = cvar_antialiasing_upsampling.GetValueAs<Renderer_AntiAliasing_Upsampling>();
+        const float scale_min = RHI_VendorTechnology::Upscaler_GetResolutionScaleMin(method, m_resolution_render, m_resolution_output);
         return sanitize_resolution_scale(max(cvar_resolution_scale.GetValue(), scale_min));
     }
 
@@ -3632,10 +3618,16 @@ namespace spartan
             return;
         }
 
-        if (upsampling_mode == Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau ||
-            upsampling_mode == Renderer_AntiAliasing_Upsampling::AA_MetalFx_Upscale_MetalFx)
+        auto& jitter = Renderer::view().jitter_offset;
+        if (upsampling_mode != Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau && !RHI_VendorTechnology::IsVendorUpscaler(upsampling_mode))
         {
-            // halton-2,3 jitter, taau and metalfx use it to reconstruct sub-pixel detail
+            jitter = Vector2::Zero;
+            return;
+        }
+
+        if (!RHI_VendorTechnology::Upscaler_GenerateJitterSample(upsampling_mode, jitter))
+        {
+            // Use Halton-2,3 when the upscaler does not provide its own sequence.
             auto halton = [](uint32_t index, uint32_t base) -> float
             {
                 float result = 0.0f;
@@ -3660,30 +3652,10 @@ namespace spartan
             const float scale    = GetResolutionScale();
             const float render_w = static_cast<float>(GetScaledDimension(static_cast<uint32_t>(m_resolution_render.x), scale));
             const float render_h = static_cast<float>(GetScaledDimension(static_cast<uint32_t>(m_resolution_render.y), scale));
-            Renderer::view().jitter_offset.x = 2.0f * jx / render_w;
-            Renderer::view().jitter_offset.y = -2.0f * jy / render_h;
-
-            Renderer::view().frame.projection *= Matrix::CreateTranslation(Vector3(Renderer::view().jitter_offset.x, Renderer::view().jitter_offset.y, 0.0f));
+            jitter.x = 2.0f * jx / render_w;
+            jitter.y = -2.0f * jy / render_h;
         }
-        else if (upsampling_mode == Renderer_AntiAliasing_Upsampling::AA_Fsr_Upscale_Fsr)
-        {
-            RHI_VendorTechnology::FSR_GenerateJitterSample(&Renderer::view().jitter_offset.x, &Renderer::view().jitter_offset.y);
-            Renderer::view().frame.projection *= Matrix::CreateTranslation(Vector3(Renderer::view().jitter_offset.x, Renderer::view().jitter_offset.y, 0.0f));
-        }
-        else if (upsampling_mode == Renderer_AntiAliasing_Upsampling::AA_Xess_Upscale_Xess)
-        {
-            RHI_VendorTechnology::XeSS_GenerateJitterSample(&Renderer::view().jitter_offset.x, &Renderer::view().jitter_offset.y);
-            Renderer::view().frame.projection *= Matrix::CreateTranslation(Vector3(Renderer::view().jitter_offset.x, Renderer::view().jitter_offset.y, 0.0f));
-        }
-        else if (upsampling_mode == Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss)
-        {
-            RHI_VendorTechnology::DLSS_GenerateJitterSample(&Renderer::view().jitter_offset.x, &Renderer::view().jitter_offset.y);
-            Renderer::view().frame.projection *= Matrix::CreateTranslation(Vector3(Renderer::view().jitter_offset.x, Renderer::view().jitter_offset.y, 0.0f));
-        }
-        else
-        {
-            Renderer::view().jitter_offset = Vector2::Zero;
-        }
+        Renderer::view().frame.projection *= Matrix::CreateTranslation(Vector3(jitter.x, jitter.y, 0.0f));
     }
 
     void Renderer::UpdateFrameCb_ViewProjectionAndCameraFields()
@@ -10124,7 +10096,7 @@ namespace spartan
             // screen-probe ray traced gi runs before opaque ibl so indirect bounce is baked into frame_render before water refraction copies it
             if (rt_gi_async && rt_gi_timeline)
             {
-                // overlap NRD reflection denoising on Graphics with Pass_RayTracedGI running on Async Compute when reflections ran early,
+                // overlap reflection denoising on Graphics with Pass_RayTracedGI running on Async Compute when reflections ran early,
                 // then submit this pre-IBL batch waiting only on ComputeB so Graphics waits on RT GI right before Pass_Light_Ibl
                 if (reflections_shaded_early)
                 {

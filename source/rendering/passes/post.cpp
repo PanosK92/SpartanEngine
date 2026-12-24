@@ -734,72 +734,6 @@ namespace spartan
         pass.Dispatch(tex_reactivity, GetResolutionScale());
     }
 
-#if defined(API_GRAPHICS_METAL)
-    namespace Renderer
-    {
-        static TConsoleVar<float> metalfx_denoise_mode("r.metalfx_denoise", 1.0f, "MetalFX denoising (0 Off, 1 Auto for RT reflections and ReSTIR, 2 Always)");
-
-        bool IsMetalFxDenoisingEnabled()
-        {
-            const float mode = metalfx_denoise_mode.GetValue();
-            if (mode < 1.0f || IsSecondaryViewActive() || IsStereoView() || IsPathTracingActive() ||
-                cvar_antialiasing_upsampling.GetValueAs<Renderer_AntiAliasing_Upsampling>() != Renderer_AntiAliasing_Upsampling::AA_MetalFx_Upscale_MetalFx)
-                return false;
-
-            // The denoised scaler is fixed-size. Keep the existing dynamic scaler
-            // when the renderer changes the active rectangle every frame.
-            if (cvar_dynamic_resolution.GetValueAs<bool>() || cvar_debug_view.GetValue() ||
-                cvar_ray_traced_gi_debug.GetValue() || cvar_split_rc_specular.GetValue() > 1.0f ||
-                (IsRestirActive() && cvar_restir_pt_reference.GetValueAs<bool>()))
-                return false;
-
-            if (mode < 2.0f && cvar_ray_traced_reflections.GetValue() != 1.0f && !IsRestirActive())
-                return false;
-
-            RHI_Shader* guides = GetShader(Renderer_Shader::metalfx_guides_c);
-            return guides && guides->IsCompiled() && RHI_VendorTechnology::MetalFx_CanDenoise();
-        }
-
-        static bool metalfx_denoise(RHI_Texture* color, RHI_Texture* depth, RHI_Texture* motion, RHI_Texture* output)
-        {
-            const uint32_t width = GetScaledDimension(color->GetWidth());
-            const uint32_t height = GetScaledDimension(color->GetHeight());
-            const auto guide = [&](Renderer_RenderTarget id, RHI_Format format, const char* name)
-            {
-                auto& target = GetRenderTargets()[static_cast<uint32_t>(id)];
-                if (!target || target->GetWidth() != width || target->GetHeight() != height)
-                {
-                    target = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1,
-                        format, RHI_Texture_Uav | RHI_Texture_Srv, name);
-                }
-                return target.get();
-            };
-
-            RHI_Texture* diffuse   = guide(Renderer_RenderTarget::metalfx_diffuse, RHI_Format::R8G8B8A8_Unorm, "metalfx_diffuse");
-            RHI_Texture* specular  = guide(Renderer_RenderTarget::metalfx_specular, RHI_Format::R8G8B8A8_Unorm, "metalfx_specular");
-            RHI_Texture* normal    = guide(Renderer_RenderTarget::metalfx_normal, RHI_Format::R16G16B16A16_Float, "metalfx_normal");
-            RHI_Texture* roughness = guide(Renderer_RenderTarget::metalfx_roughness, RHI_Format::R16_Float, "metalfx_roughness");
-            RHI_Texture* distance  = guide(Renderer_RenderTarget::metalfx_hit_distance, RHI_Format::R16_Float, "metalfx_hit_distance");
-            {
-                RenderPass pass("metalfx_guides", Renderer_Shader::metalfx_guides_c);
-                pass.CommonTextures(rhi_all_mips, false);
-                if (m_pass_state.reflections_metalfx && !m_pass_state.skip_rt_trace && cvar_ray_traced_reflections.GetValue() == 1.0f && !IsRestirActive())
-                    pass.Bind(Renderer_BindingsSrv::tex, Renderer_RenderTarget::reflections);
-                else
-                    pass.Bind(Renderer_BindingsSrv::tex, Renderer_StandardTexture::Black);
-                pass.Bind(Renderer_BindingsUav::tex, diffuse);
-                pass.Bind(Renderer_BindingsUav::tex2, specular);
-                pass.Bind(Renderer_BindingsUav::tex3, normal);
-                pass.Bind(Renderer_BindingsUav::tex4, roughness);
-                pass.Bind(Renderer_BindingsUav::tex5, distance);
-                pass.Dispatch(diffuse);
-            }
-
-            return RHI_VendorTechnology::MetalFx_Denoise(view().frame, color, depth, motion, output, diffuse, specular, normal, roughness, distance);
-        }
-    }
-#endif
-
     Renderer_AntiAliasing_Upsampling Renderer::GetActiveUpscaler()
     {
         return active_upscaler.load(memory_order_relaxed);
@@ -823,31 +757,14 @@ namespace spartan
             method = Renderer_AntiAliasing_Upsampling::AA_Off_Upscale_Linear;
         }
 
-        // vendor upscalers keep one global temporal context, cannot run twice per frame for two eyes
-        if (is_stereo &&
-            (method == Renderer_AntiAliasing_Upsampling::AA_Xess_Upscale_Xess ||
-             method == Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss ||
-             method == Renderer_AntiAliasing_Upsampling::AA_Fsr_Upscale_Fsr ||
-             method == Renderer_AntiAliasing_Upsampling::AA_MetalFx_Upscale_MetalFx))
-        {
-            method = Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau;
-        }
-
-        // the first frames after launch show while dlss is still loading in the background
-        if (method == Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss && !RHI_VendorTechnology::DLSS_IsReady())
-        {
-            method = Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau;
-        }
+        method = RHI_VendorTechnology::UpscalerForFrame(method, is_stereo);
+        const bool vendor_upscale = RHI_VendorTechnology::IsVendorUpscaler(method);
 
         // the frame is radiometric, at night it sits around 1e-4, vendor upscalers round values that small into bands and
         // lose the dim end next to a lamp, so they get the frame in display range with its highlights compressed and their
         // output is brought back, taau works in float and needs neither
         RHI_Shader* shader_exposure = GetShader(Renderer_Shader::upscaler_exposure_c);
-        const bool scale_exposure   = shader_exposure && shader_exposure->IsCompiled() &&
-            (method == Renderer_AntiAliasing_Upsampling::AA_Xess_Upscale_Xess ||
-             method == Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss ||
-             method == Renderer_AntiAliasing_Upsampling::AA_Fsr_Upscale_Fsr ||
-             method == Renderer_AntiAliasing_Upsampling::AA_MetalFx_Upscale_MetalFx);
+        const bool scale_exposure   = vendor_upscale && shader_exposure && shader_exposure->IsCompiled();
         const auto pass_exposure = [&](const char* name, RHI_Texture* texture, const bool inverse, const float scale)
         {
             RenderPass pass(name, shader_exposure);
@@ -868,64 +785,16 @@ namespace spartan
 
             RHI_Texture* tex_reactivity = GetRenderTarget(get_reactivity_target(m_pass_state.reactivity_history.Write()));
             bool upscaled = false;
-            if (method == Renderer_AntiAliasing_Upsampling::AA_Fsr_Upscale_Fsr)
+            if (vendor_upscale)
             {
-                upscaled = RHI_VendorTechnology::FSR_Dispatch(tex_in, tex_depth, tex_velocity, tex_out, tex_reactivity);
+                using Result = RHI_VendorTechnology::UpscaleResult;
+                const auto result = RHI_VendorTechnology::Upscaler_Dispatch(method, tex_in, tex_depth, tex_velocity, tex_out, tex_reactivity);
+                upscaled = result == Result::Success;
                 if (!upscaled)
                 {
                     method = Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau;
-                    cvar_antialiasing_upsampling.SetValue(static_cast<float>(method));
-                    m_taau_reset_history = true;
-                }
-            }
-            else if (method == Renderer_AntiAliasing_Upsampling::AA_MetalFx_Upscale_MetalFx)
-            {
-#if defined(API_GRAPHICS_METAL)
-                if (IsMetalFxDenoisingEnabled())
-                {
-                    upscaled = metalfx_denoise(tex_in, tex_depth, tex_velocity, tex_out);
-                    if (m_pass_state.reflections_metalfx && !IsRestirActive())
-                        m_pass_state.reflections_denoised = upscaled;
-                }
-#endif
-                if (!upscaled)
-                {
-                    upscaled = RHI_VendorTechnology::MetalFx_Dispatch(tex_in, tex_depth, tex_velocity, tex_out);
-                }
-                if (!upscaled)
-                {
-                    method = Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau;
-                    cvar_antialiasing_upsampling.SetValue(static_cast<float>(method));
-                    m_taau_reset_history = true;
-                }
-            }
-            else if (!is_stereo && method == Renderer_AntiAliasing_Upsampling::AA_Xess_Upscale_Xess)
-            {
-                upscaled = RHI_VendorTechnology::XeSS_Dispatch(
-                    tex_in,
-                    tex_depth,
-                    tex_velocity,
-                    tex_out,
-                    tex_reactivity
-                );
-                if (!upscaled)
-                {
-                    method               = Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau;
-                    m_taau_reset_history = true;
-                }
-            }
-            else if (!is_stereo && method == Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss)
-            {
-                upscaled = RHI_VendorTechnology::DLSS_Dispatch(
-                    tex_in,
-                    tex_depth,
-                    tex_velocity,
-                    tex_out,
-                    tex_reactivity
-                );
-                if (!upscaled)
-                {
-                    method               = Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau;
+                    if (result == Result::Unavailable)
+                        cvar_antialiasing_upsampling.SetValue(static_cast<float>(method));
                     m_taau_reset_history = true;
                 }
             }
