@@ -858,7 +858,6 @@ namespace spartan
             shared_ptr<RHI_Texture> output;
             RHI_Texture* sdr_frame = nullptr;
             bool requested = false;
-            bool include_hud = false;
         } video;
 
         // RotateFrameBuffers has already waited for this slot's graphics submission,
@@ -886,7 +885,6 @@ namespace spartan
             video.requested = render_world && !Xr::IsSessionRunning() &&
                 RHI_CommandList::PrepareColorBlit(RHI_Format::B8R8G8A8_Unorm) &&
                 Video::RequestFrame(slot.request);
-            video.include_hud = !Engine::IsFlagSet(EngineMode::EditorVisible) && !Renderer::m_present_in_renderer;
         }
 #endif
         uint32_t screenshot_index = 0;
@@ -2337,8 +2335,8 @@ namespace spartan
             if (!video_ready && m_frame_packet.scene_recorded && !m_pass_state.skip_rt_trace && RHI_Device::GetPipelineCompilingCount() == 0)
                 video_ready = true;
 
-            // With the editor visible, take just the camera image before any floating panels.
-            if (video.requested && !video.include_hud)
+            // Nothing draws a UI when the renderer presents by itself. Otherwise CaptureUi records the frame.
+            if (video.requested && m_present_in_renderer)
                 record_video_frame(m_frame_resource_index, nullptr);
 #endif
 
@@ -9081,14 +9079,17 @@ namespace spartan
     void Renderer::CaptureUi(uint32_t width, uint32_t height, const math::Rectangle& frame_rect, const UiReplay& replay)
     {
 #ifdef _WIN32
-        if (video.requested && video.include_hud)
+        if (video.requested)
         {
-            // Keep the scene if the UI replay pipeline is still compiling.
-            RHI_Texture* composited = nullptr;
-            if (ensure_ui_target(video.ui, width, height, RHI_Format::R8G8B8A8_Unorm, "video_ui"))
+            // The 3D view and the game's UI at their size on screen, never the editor's panels. Keep the plain scene
+            // if the view is not showing or the UI replay pipeline is still compiling.
+            RHI_Texture* composited    = nullptr;
+            const uint32_t view_width  = static_cast<uint32_t>(max(0.0f, round(frame_rect.width)));
+            const uint32_t view_height = static_cast<uint32_t>(max(0.0f, round(frame_rect.height)));
+            if (view_width != 0 && view_height != 0 && ensure_ui_target(video.ui, view_width, view_height, RHI_Format::R8G8B8A8_Unorm, "video_ui"))
             {
                 RHI_CommandList::ClearTexture(video.ui.get(), Color::standard_black);
-                if (replay("imgui_video", video.ui.get(), true))
+                if (replay("imgui_video", video.ui.get(), true, UiReplayContent::Game))
                     composited = video.ui.get();
             }
             record_video_frame(m_frame_resource_index, composited);
@@ -9098,7 +9099,7 @@ namespace spartan
         if (RHI_Texture* window = GetUiScreenshotTarget(width, height))
         {
             RHI_CommandList::ClearTexture(window, Color::standard_black);
-            if (replay("imgui_screenshot", window, true))
+            if (replay("imgui_screenshot", window, true, UiReplayContent::Window))
                 SetUiScreenshotRecorded();
             return;
         }
@@ -9110,17 +9111,28 @@ namespace spartan
         if (RHI_Texture* sdr = GetViewportUiScreenshotTarget(width, height, hdr))
         {
             RHI_CommandList::ClearTexture(sdr, Color::standard_black);
-            if (!replay("imgui_screenshot_viewport", sdr, true))
+            if (!replay("imgui_screenshot_viewport", sdr, true, UiReplayContent::Window))
                 return;
 
             if (hdr)
             {
                 RHI_CommandList::ClearTexture(hdr, Color::standard_black);
-                if (!replay("imgui_screenshot_viewport_hdr", hdr, false))
+                if (!replay("imgui_screenshot_viewport_hdr", hdr, false, UiReplayContent::Window))
                     return;
             }
             SetViewportUiScreenshotRecorded(frame_rect);
         }
+    }
+
+    void Renderer::CaptureWithoutUi()
+    {
+#ifdef _WIN32
+        if (video.requested && RHI_Device::IsRecording(RHI_Frame_List::Graphics))
+        {
+            RHI_Device::Bind(RHI_Frame_List::Graphics);
+            record_video_frame(m_frame_resource_index, nullptr);
+        }
+#endif
     }
 
     RHI_Texture* Renderer::GetUiScreenshotTarget(uint32_t width, uint32_t height)

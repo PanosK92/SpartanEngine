@@ -157,8 +157,48 @@ namespace ImGui::RHI
             const ImGuiWindow* window = nullptr;
             ImRect rect;
             float rounding = 0.0f;
+            float alpha    = 1.0f; // lets a pane fade in and out with what is drawn on it
         };
         vector<GlassPane> g_glass_panes;
+
+        // the draw lists that belong to the game's ui this frame, everything else is the editor's
+        vector<const ImDrawList*> g_game_lists;
+
+        // the part of the ui a pass draws, it fills the target
+        struct PassView
+        {
+            ImVec2 pos;
+            ImVec2 size;
+            ImVec2 scale;
+            bool game_only = false; // just the 3d view and the game's ui over it
+
+            math::Rectangle scissor(const ImVec4& clip) const
+            {
+                float x0 = (clip.x - pos.x) * scale.x;
+                float y0 = (clip.y - pos.y) * scale.y;
+                float x1 = (clip.z - pos.x) * scale.x;
+                float y1 = (clip.w - pos.y) * scale.y;
+                if (game_only)
+                {
+                    // a game window can hang over the edge of the 3d view
+                    x0 = IM_ROUND(ImClamp(x0, 0.0f, size.x * scale.x));
+                    y0 = IM_ROUND(ImClamp(y0, 0.0f, size.y * scale.y));
+                    x1 = IM_ROUND(ImClamp(x1, x0, size.x * scale.x));
+                    y1 = IM_ROUND(ImClamp(y1, y0, size.y * scale.y));
+                }
+                return math::Rectangle(x0, y0, x1 - x0, y1 - y0);
+            }
+        };
+
+        PassView game_pass_view(const ImVec2& frame_min, const ImVec2& frame_max, const RHI_Texture* target)
+        {
+            PassView view;
+            view.pos       = frame_min;
+            view.size      = ImVec2(frame_max.x - frame_min.x, frame_max.y - frame_min.y);
+            view.scale     = ImVec2(static_cast<float>(target->GetWidth()) / view.size.x, static_cast<float>(target->GetHeight()) / view.size.y);
+            view.game_only = true;
+            return view;
+        }
 
         bool has_glass_panes(const ImGuiWindow* window)
         {
@@ -606,18 +646,33 @@ namespace ImGui::RHI
         }
     }
 
-    void add_glass_pane(const ImVec2& min, const ImVec2& max, const float rounding)
+    void add_glass_pane(const ImVec2& min, const ImVec2& max, const float rounding, const float alpha)
     {
         ImGuiWindow* window = GetCurrentWindowRead();
         if (window && max.x > min.x && max.y > min.y)
         {
-            g_glass_panes.push_back({ window, ImRect(min, max), rounding });
+            g_glass_panes.push_back({ window, ImRect(min, max), rounding, ImSaturate(alpha) });
         }
     }
 
     void clear_glass_panes()
     {
         g_glass_panes.clear();
+    }
+
+    void add_game_list(const ImDrawList* list)
+    {
+        g_game_lists.push_back(list);
+    }
+
+    void clear_game_lists()
+    {
+        g_game_lists.clear();
+    }
+
+    bool is_game_list(const ImDrawList* list)
+    {
+        return std::find(g_game_lists.begin(), g_game_lists.end(), list) != g_game_lists.end();
     }
 
     // releases backend-owned imgui texture holders, must run while the imgui context is still alive
@@ -827,6 +882,7 @@ namespace ImGui::RHI
         uint32_t preview_flags          = 0;
         vector<GlassSegment> glass_segments;
         vector<MainWindowSnapshotCmd> cmds;
+        vector<uint8_t> game_lists; // one per draw list, set when the game owns it
     };
 
     inline MainWindowSnapshot g_main_window_snapshot;
@@ -840,6 +896,7 @@ namespace ImGui::RHI
         g_main_window_snapshot.recording_indicator = UINT32_MAX;
         g_main_window_snapshot.cmds.clear();
         g_main_window_snapshot.glass_segments.clear();
+        g_main_window_snapshot.game_lists.clear();
 
         if (!draw_data || Renderer::GetFrameNumber() < 2)
         {
@@ -1096,7 +1153,7 @@ namespace ImGui::RHI
                 }
                 for (const GlassPane& pane : window_panes)
                 {
-                    draw_list->AddImageRounded(backdrop_ref, pane.rect.Min, pane.rect.Max, backdrop_uv(pane.rect.Min), backdrop_uv(pane.rect.Max), IM_COL32_WHITE, pane.rounding, ImDrawFlags_RoundCornersAll);
+                    draw_list->AddImageRounded(backdrop_ref, pane.rect.Min, pane.rect.Max, backdrop_uv(pane.rect.Min), backdrop_uv(pane.rect.Max), IM_COL32(255, 255, 255, static_cast<int>(pane.alpha * 255.0f + 0.5f)), pane.rounding, ImDrawFlags_RoundCornersAll);
                 }
                 glass_push_segment(glass_segments, list, false, GlassStep::Backdrop, index_start, panes_bounds);
 
@@ -1111,7 +1168,7 @@ namespace ImGui::RHI
                 }
                 for (const GlassPane& pane : window_panes)
                 {
-                    glass_add_sheen(draw_list, pane.rect, pane.rounding, 0.07f);
+                    glass_add_sheen(draw_list, pane.rect, pane.rounding, 0.07f * pane.alpha);
                 }
                 glass_push_segment(glass_segments, list, false, GlassStep::Plain, index_start, panes_bounds);
 
@@ -1243,6 +1300,7 @@ namespace ImGui::RHI
         for (int i = 0; i < draw_data->CmdListsCount; i++)
         {
             const ImDrawList* cmd_list_imgui = draw_data->CmdLists[i];
+            g_main_window_snapshot.game_lists.push_back(is_game_list(cmd_list_imgui) ? 1 : 0);
             if (is_recording_indicator(cmd_list_imgui))
                 g_main_window_snapshot.recording_indicator = static_cast<uint32_t>(i);
             for (int cmd_i = 0; cmd_i < cmd_list_imgui->CmdBuffer.Size; cmd_i++)
@@ -1354,15 +1412,17 @@ namespace ImGui::RHI
             RHI_CommandList::SetCullMode(RHI_CullMode::None);
         };
 
-        auto draw_pass = [&](const char* name, const bool gpu_timing, const bool sdr_capture, const bool frame_only, RHI_Texture* target_texture, const Color& initial_clear, RHI_Texture* glass)
+        const PassView window_view = { snap.display_pos, snap.display_size, snap.framebuffer_scale };
+
+        auto draw_pass = [&](const char* name, const PassView& view, const bool gpu_timing, const bool sdr_capture, const bool frame_only, RHI_Texture* target_texture, const Color& initial_clear, RHI_Texture* glass)
         {
             RHI_CommandList::BeginPass(name, gpu_timing);
             setup_render_state(target_texture, initial_clear);
 
-            const float L = snap.display_pos.x;
-            const float R = snap.display_pos.x + snap.display_size.x;
-            const float T = snap.display_pos.y;
-            const float B = snap.display_pos.y + snap.display_size.y;
+            const float L = view.pos.x;
+            const float R = view.pos.x + view.size.x;
+            const float T = view.pos.y;
+            const float B = view.pos.y + view.size.y;
             Matrix projection
             (
                 2.0f / (R - L), 0.0f, 0.0f, (R + L) / (L - R),
@@ -1429,10 +1489,7 @@ namespace ImGui::RHI
                     texture = g_font_atlas.get();
                 }
 
-                math::Rectangle rectangle;
-                rectangle.width  = snap.display_size.x * snap.framebuffer_scale.x;
-                rectangle.height = snap.display_size.y * snap.framebuffer_scale.y;
-                RHI_CommandList::SetScissorRectangle(rectangle);
+                RHI_CommandList::SetScissorRectangle(view.scissor(ImVec4(L, T, R, B)));
                 RHI_CommandList::SetTexture(static_cast<uint32_t>(Renderer_BindingsSrv::tex), texture);
                 rhi_resources->push_constant_buffer_pass.set(pass_imgui::flags, flags);
                 rhi_resources->push_constant_buffer_pass.set(pass_imgui::mip_level, 0.0f);
@@ -1447,7 +1504,8 @@ namespace ImGui::RHI
             size_t cmd_cursor = 0;
             for (uint32_t i = 0; i < snap.cmd_lists_count; i++)
             {
-                const bool draw_glass_steps = glass && draw_index != numeric_limits<uint32_t>::max();
+                const bool in_view          = !view.game_only || snap.game_lists[i];
+                const bool draw_glass_steps = glass && in_view && draw_index != numeric_limits<uint32_t>::max();
                 while (glass_cursor < glass_segments.size() && glass_segments[glass_cursor].list == i && !glass_segments[glass_cursor].after_list)
                 {
                     if (draw_glass_steps)
@@ -1474,19 +1532,12 @@ namespace ImGui::RHI
 
                     spartan::RHI_Texture* texture_cmd = reinterpret_cast<spartan::RHI_Texture*>(pcmd.tex_id);
                     const bool is_frame_cmd           = texture_cmd && texture_cmd->GetRhiResource() && texture_cmd->GetObjectId() == frame_output_id;
-                    if (frame_only && (!is_frame_cmd || !RHI_FrameGeneration::GetScene()))
+                    if ((frame_only && (!is_frame_cmd || !RHI_FrameGeneration::GetScene())) || (!in_view && !is_frame_cmd))
                     {
                         continue;
                     }
 
-                    {
-                        math::Rectangle rectangle;
-                        rectangle.x      = (pcmd.clip_rect.x - snap.display_pos.x) * snap.framebuffer_scale.x;
-                        rectangle.y      = (pcmd.clip_rect.y - snap.display_pos.y) * snap.framebuffer_scale.y;
-                        rectangle.width  = (pcmd.clip_rect.z - pcmd.clip_rect.x) * snap.framebuffer_scale.x;
-                        rectangle.height = (pcmd.clip_rect.w - pcmd.clip_rect.y) * snap.framebuffer_scale.y;
-                        RHI_CommandList::SetScissorRectangle(rectangle);
-                    }
+                    RHI_CommandList::SetScissorRectangle(view.scissor(pcmd.clip_rect));
 
                     {
                         float mip_level            = 0.0f;
@@ -1581,7 +1632,7 @@ namespace ImGui::RHI
         }
 
         const Color main_clear   = snap.glass_target ? rhi_color_load : (snap.clear ? Color::standard_black : rhi_color_dont_care);
-        const bool main_recorded = draw_pass("imgui_window_main", true, false, false, snap.glass_target, main_clear, snap.glass_target);
+        const bool main_recorded = draw_pass("imgui_window_main", window_view, true, false, false, snap.glass_target, main_clear, snap.glass_target);
 
         if (snap.glass_target)
         {
@@ -1601,13 +1652,14 @@ namespace ImGui::RHI
         if (RHI_Texture* hudless = snap.frame_rect_found && RHI_FrameGeneration::GetScene() ? RHI_FrameGeneration::GetHudlessTarget(swapchain->GetWidth(), swapchain->GetHeight(), swapchain->GetFormat()) : nullptr)
         {
             RHI_CommandList::ClearTexture(hudless, Color::standard_black);
-            draw_pass("imgui_frame_generation_hudless", false, false, true, hudless, rhi_color_load, nullptr);
+            draw_pass("imgui_frame_generation_hudless", window_view, false, false, true, hudless, rhi_color_load, nullptr);
             RHI_FrameGeneration::SetHudlessRecorded();
         }
 
-        Renderer::CaptureUi(swapchain->GetWidth(), swapchain->GetHeight(), frame_rect, [&](const char* name, RHI_Texture* capture, bool sdr)
+        Renderer::CaptureUi(swapchain->GetWidth(), swapchain->GetHeight(), frame_rect, [&](const char* name, RHI_Texture* capture, bool sdr, Renderer::UiReplayContent content)
         {
-            return draw_pass(name, false, sdr, false, capture, rhi_color_load, snap.glass_target ? capture : nullptr);
+            const PassView view = content == Renderer::UiReplayContent::Game ? game_pass_view(snap.frame_rect_min, snap.frame_rect_max, capture) : window_view;
+            return draw_pass(name, view, false, sdr, false, capture, rhi_color_load, snap.glass_target ? capture : nullptr);
         });
 
         return main_recorded;
@@ -1894,7 +1946,7 @@ namespace ImGui::RHI
                 }
                 for (const GlassPane& pane : window_panes)
                 {
-                    draw_list->AddImageRounded(backdrop_ref, pane.rect.Min, pane.rect.Max, backdrop_uv(pane.rect.Min), backdrop_uv(pane.rect.Max), IM_COL32_WHITE, pane.rounding, ImDrawFlags_RoundCornersAll);
+                    draw_list->AddImageRounded(backdrop_ref, pane.rect.Min, pane.rect.Max, backdrop_uv(pane.rect.Min), backdrop_uv(pane.rect.Max), IM_COL32(255, 255, 255, static_cast<int>(pane.alpha * 255.0f + 0.5f)), pane.rounding, ImDrawFlags_RoundCornersAll);
                 }
                 glass_push_segment(glass_segments, list, false, GlassStep::Backdrop, index_start, panes_bounds);
 
@@ -1909,7 +1961,7 @@ namespace ImGui::RHI
                 }
                 for (const GlassPane& pane : window_panes)
                 {
-                    glass_add_sheen(draw_list, pane.rect, pane.rounding, 0.07f);
+                    glass_add_sheen(draw_list, pane.rect, pane.rounding, 0.07f * pane.alpha);
                 }
                 glass_push_segment(glass_segments, list, false, GlassStep::Plain, index_start, panes_bounds);
 
@@ -2074,15 +2126,16 @@ namespace ImGui::RHI
         // frame_only replays just the 3d view draws, the frame generation hudless image
         // glass is the texture the pass draws into, null when glass windows are drawn without a backdrop
         // returns false when a capture is missing draws, a pipeline that is still compiling drops them and the target stays black
-        auto draw_pass = [&](const char* name, const bool gpu_timing, const bool run_callbacks, const bool sdr_capture, const bool frame_only, RHI_Texture* target_texture, const Color& initial_clear, RHI_Texture* glass)
+        const PassView window_view = { draw_data->DisplayPos, draw_data->DisplaySize, draw_data->FramebufferScale };
+        auto draw_pass = [&](const char* name, const PassView& view, const bool gpu_timing, const bool run_callbacks, const bool sdr_capture, const bool frame_only, RHI_Texture* target_texture, const Color& initial_clear, RHI_Texture* glass)
         {
             RHI_CommandList::BeginPass(name, gpu_timing);
             setup_render_state(target_texture, initial_clear);
 
-            const float L = draw_data->DisplayPos.x;
-            const float R = draw_data->DisplayPos.x + draw_data->DisplaySize.x;
-            const float T = draw_data->DisplayPos.y;
-            const float B = draw_data->DisplayPos.y + draw_data->DisplaySize.y;
+            const float L = view.pos.x;
+            const float R = view.pos.x + view.size.x;
+            const float T = view.pos.y;
+            const float B = view.pos.y + view.size.y;
             Matrix projection
             (
                 2.0f / (R - L), 0.0f, 0.0f, (R + L) / (L - R),
@@ -2154,10 +2207,7 @@ namespace ImGui::RHI
                     texture = g_font_atlas.get();
                 }
 
-                math::Rectangle rectangle;
-                rectangle.width  = draw_data->DisplaySize.x * draw_data->FramebufferScale.x;
-                rectangle.height = draw_data->DisplaySize.y * draw_data->FramebufferScale.y;
-                RHI_CommandList::SetScissorRectangle(rectangle);
+                RHI_CommandList::SetScissorRectangle(view.scissor(ImVec4(L, T, R, B)));
                 RHI_CommandList::SetTexture(static_cast<uint32_t>(Renderer_BindingsSrv::tex), texture);
                 rhi_resources->push_constant_buffer_pass.set(pass_imgui::flags, flags);
                 rhi_resources->push_constant_buffer_pass.set(pass_imgui::mip_level, 0.0f);
@@ -2175,7 +2225,8 @@ namespace ImGui::RHI
 
                 // everything drawn so far is what the pane floats over, blur it and lay it down before the pane draws
                 const bool skip_indicator = !run_callbacks && is_recording_indicator(cmd_list_imgui);
-                const bool draw_glass_steps = glass && draw_index != numeric_limits<uint32_t>::max();
+                const bool in_view          = !view.game_only || is_game_list(cmd_list_imgui);
+                const bool draw_glass_steps = glass && in_view && draw_index != numeric_limits<uint32_t>::max();
                 while (glass_cursor < glass_segments.size() && glass_segments[glass_cursor].list == i && !glass_segments[glass_cursor].after_list)
                 {
                     if (draw_glass_steps)
@@ -2217,7 +2268,7 @@ namespace ImGui::RHI
 
                         spartan::RHI_Texture* texture_cmd = reinterpret_cast<spartan::RHI_Texture*>(pcmd->GetTexID());
                         const bool is_frame_cmd           = texture_cmd && texture_cmd->GetRhiResource() && texture_cmd->GetObjectId() == frame_output_id;
-                        if (frame_only && (!is_frame_cmd || !RHI_FrameGeneration::GetScene()))
+                        if ((frame_only && (!is_frame_cmd || !RHI_FrameGeneration::GetScene())) || (!in_view && !is_frame_cmd))
                         {
                             continue;
                         }
@@ -2235,16 +2286,7 @@ namespace ImGui::RHI
                             frame_rect_found = true;
                         }
 
-                        // set scissor rectangle
-                        {
-                            math::Rectangle rectangle;
-                            rectangle.x      = (pcmd->ClipRect.x - draw_data->DisplayPos.x) * draw_data->FramebufferScale.x;
-                            rectangle.y      = (pcmd->ClipRect.y - draw_data->DisplayPos.y) * draw_data->FramebufferScale.y;
-                            rectangle.width  = (pcmd->ClipRect.z - pcmd->ClipRect.x) * draw_data->FramebufferScale.x;
-                            rectangle.height = (pcmd->ClipRect.w - pcmd->ClipRect.y) * draw_data->FramebufferScale.y;
-
-                            RHI_CommandList::SetScissorRectangle(rectangle);
-                        }
+                        RHI_CommandList::SetScissorRectangle(view.scissor(pcmd->ClipRect));
 
                         // set texture and update texture viewer parameters
                         {
@@ -2355,7 +2397,7 @@ namespace ImGui::RHI
         }
 
         const Color main_clear   = glass_target ? rhi_color_load : (clear ? Color::standard_black : rhi_color_dont_care);
-        const bool main_recorded = draw_pass(is_main_window ? "imgui_window_main" : "imgui_window_child", is_main_window, true, false, false, glass_target, main_clear, glass_target);
+        const bool main_recorded = draw_pass(is_main_window ? "imgui_window_main" : "imgui_window_child", window_view, is_main_window, true, false, false, glass_target, main_clear, glass_target);
 
         if (glass_target)
         {
@@ -2378,13 +2420,14 @@ namespace ImGui::RHI
             if (RHI_Texture* hudless = frame_rect_found && RHI_FrameGeneration::GetScene() ? RHI_FrameGeneration::GetHudlessTarget(swapchain->GetWidth(), swapchain->GetHeight(), swapchain->GetFormat()) : nullptr)
             {
                 RHI_CommandList::ClearTexture(hudless, Color::standard_black);
-                draw_pass("imgui_frame_generation_hudless", false, false, false, true, hudless, rhi_color_load, nullptr);
+                draw_pass("imgui_frame_generation_hudless", window_view, false, false, false, true, hudless, rhi_color_load, nullptr);
                 RHI_FrameGeneration::SetHudlessRecorded();
             }
 
-            Renderer::CaptureUi(swapchain->GetWidth(), swapchain->GetHeight(), frame_rect, [&](const char* name, RHI_Texture* capture, bool sdr)
+            Renderer::CaptureUi(swapchain->GetWidth(), swapchain->GetHeight(), frame_rect, [&](const char* name, RHI_Texture* capture, bool sdr, Renderer::UiReplayContent content)
             {
-                return draw_pass(name, false, false, sdr, false, capture, rhi_color_load, glass_target ? capture : nullptr);
+                const PassView view = content == Renderer::UiReplayContent::Game ? game_pass_view(frame_rect_min, frame_rect_max, capture) : window_view;
+                return draw_pass(name, view, false, false, sdr, false, capture, rhi_color_load, glass_target ? capture : nullptr);
             });
         }
 

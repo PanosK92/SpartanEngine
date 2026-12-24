@@ -35,6 +35,82 @@ namespace
         SDL_Event* event_sdl = static_cast<SDL_Event*>(get<void*>(data));
         ImGui_ImplSDL3_ProcessEvent(event_sdl);
     }
+
+    ImDrawList* game_list = nullptr;
+    vector<const ImGuiWindow*> game_windows;
+
+    // child windows, popups and tooltips follow the window that opened them
+    bool is_game_window(const ImGuiWindow* window)
+    {
+        for (; window; window = window->ParentWindowInBeginStack)
+        {
+            if (find(game_windows.begin(), game_windows.end(), window) != game_windows.end())
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void begin_game_layer()
+    {
+        ImGui::RHI::clear_game_lists();
+        game_windows.clear();
+        if (!game_list)
+        {
+            game_list = IM_NEW(ImDrawList)(ImGui::GetDrawListSharedData());
+            game_list->_OwnerName = "##game_ui";
+        }
+        game_list->_ResetForNewFrame();
+        game_list->PushTexture(ImGui::GetIO().Fonts->TexRef);
+        game_list->PushClipRectFullScreen();
+    }
+
+    // tells the backend which draw lists are the game's and slots the game's own list in over the 3d view and the game's windows
+    void end_game_layer()
+    {
+        ImDrawData* draw_data = ImGui::GetDrawData();
+        if (!draw_data || !game_list)
+        {
+            return;
+        }
+
+        for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+        {
+            if (window->Active && is_game_window(window))
+            {
+                ImGui::RHI::add_game_list(window->DrawList);
+            }
+        }
+
+        const spartan::RHI_Texture* frame = spartan::Renderer::GetRenderTarget(spartan::Renderer_RenderTarget::frame_output);
+        const ImTextureID frame_id        = reinterpret_cast<ImTextureID>(frame);
+        const int count                   = draw_data->CmdListsCount;
+        int position                      = 0;
+        for (int i = 0; i < count; i++)
+        {
+            const ImDrawList* list = draw_data->CmdLists[i];
+            const bool shows_frame = frame && any_of(list->CmdBuffer.begin(), list->CmdBuffer.end(), [frame_id](const ImDrawCmd& cmd)
+            {
+                return !cmd.UserCallback && !cmd.TexRef._TexData && cmd.TexRef._TexID == frame_id;
+            });
+            if (shows_frame || ImGui::RHI::is_game_list(list))
+            {
+                position = i + 1;
+            }
+        }
+
+        draw_data->AddDrawList(game_list);
+        if (draw_data->CmdListsCount == count)
+        {
+            return; // nothing was drawn
+        }
+        ImGui::RHI::add_game_list(game_list);
+        if (position != 0)
+        {
+            rotate(draw_data->CmdLists.begin() + position, draw_data->CmdLists.end() - 1, draw_data->CmdLists.end());
+        }
+    }
 }
 
 void spartan::gui::initialize(bool editor)
@@ -109,6 +185,11 @@ void spartan::gui::shutdown()
     }
 
     RenderThread::WaitForIdle();
+    if (game_list)
+    {
+        IM_DELETE(game_list);
+        game_list = nullptr;
+    }
     if (!Engine::IsStartupSmokeTest())
     {
         ImGui::RHI::shutdown();
@@ -117,9 +198,21 @@ void spartan::gui::shutdown()
     ImGui::DestroyContext();
 }
 
-void spartan::gui::glass_pane(const ImVec2& min, const ImVec2& max, const float rounding)
+void spartan::gui::glass_pane(const ImVec2& min, const ImVec2& max, const float rounding, const float alpha)
 {
-    ImGui::RHI::add_glass_pane(min, max, rounding);
+    ImGui::RHI::add_glass_pane(min, max, rounding, alpha);
+}
+
+ImDrawList* spartan::gui::game_draw_list()
+{
+    return game_list;
+}
+
+bool spartan::gui::begin_game_window(const char* name, bool* open, const int flags)
+{
+    const bool visible = ImGui::Begin(name, open, flags);
+    game_windows.push_back(ImGui::GetCurrentWindow());
+    return visible;
 }
 
 void spartan::gui::begin_frame()
@@ -127,6 +220,7 @@ void spartan::gui::begin_frame()
     ImGui::RHI::clear_glass_panes();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+    begin_game_layer();
 
     if (spartan::Engine::IsHeadless())
     {
@@ -156,6 +250,7 @@ void spartan::gui::prepare_render()
     {
         spartan::ScopedTimeBlock block("ui_layout");
         ImGui::Render();
+        end_game_layer();
     }
 }
 
@@ -189,6 +284,7 @@ void spartan::gui::execute_render_on_render_thread()
     {
         spartan::ScopedTimeBlock block("ui_record");
         ui_rendered = ImGui::RHI::execute_main_window();
+        spartan::Renderer::CaptureWithoutUi();
     }
 
     const spartan::RHI_Work submitted = spartan::RHI_Device::EndFrame();
@@ -208,6 +304,7 @@ void spartan::gui::render_prepared_sync()
     {
         spartan::ScopedTimeBlock block("ui_record");
         ui_rendered = ImGui::RHI::render(ImGui::GetDrawData());
+        spartan::Renderer::CaptureWithoutUi();
     }
 
     if (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable)

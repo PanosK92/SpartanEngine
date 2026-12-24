@@ -57,7 +57,7 @@ namespace spartan::hud
                 return nullptr;
             }
 
-            ImDrawList* draw_list = ImGui::GetForegroundDrawList();
+            ImDrawList* draw_list = gui::game_draw_list();
             draw_list->PushClipRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), false);
             return draw_list;
         }
@@ -70,6 +70,19 @@ namespace spartan::hud
         ImU32 to_color(const Vector4& color)
         {
             return ImGui::ColorConvertFloat4ToU32(ImVec4(color.x, color.y, color.z, color.w));
+        }
+
+        // recolours white vertices added since first by position, anti-aliased fringes keep their fade
+        template<typename F>
+        void paint(ImDrawList* draw_list, int first, F&& color_at)
+        {
+            for (int i = first; i < draw_list->VtxBuffer.Size; i++)
+            {
+                ImDrawVert& vertex = draw_list->VtxBuffer[i];
+                Vector4 color      = color_at(vertex.pos);
+                color.w           *= static_cast<float>((vertex.col >> IM_COL32_A_SHIFT) & 0xFF) / 255.0f;
+                vertex.col         = to_color(color);
+            }
         }
 
         ImFont* get_font(const string& key)
@@ -176,12 +189,85 @@ namespace spartan::hud
         }
     }
 
-    void rect_gradient(float x, float y, float w, float h, const Vector4& top_left, const Vector4& top_right, const Vector4& bottom_right, const Vector4& bottom_left)
+    void rect_gradient(float x, float y, float w, float h, const Vector4& top_left, const Vector4& top_right, const Vector4& bottom_right, const Vector4& bottom_left, float rounding)
     {
         ImVec2 origin;
+        if (w <= 0.0f || h <= 0.0f)
+        {
+            return;
+        }
         if (ImDrawList* draw_list = begin_draw(origin))
         {
-            draw_list->AddRectFilledMultiColor(ImVec2(origin.x + x, origin.y + y), ImVec2(origin.x + x + w, origin.y + y + h), to_color(top_left), to_color(top_right), to_color(bottom_right), to_color(bottom_left));
+            const ImVec2 corner(origin.x + x, origin.y + y);
+            const ImVec2 opposite(corner.x + w, corner.y + h);
+            if (rounding > 0.0f)
+            {
+                const int first = draw_list->VtxBuffer.Size;
+                draw_list->AddRectFilled(corner, opposite, IM_COL32_WHITE, rounding);
+                paint(draw_list, first, [&](const ImVec2& position)
+                {
+                    const float u        = clamp((position.x - corner.x) / w, 0.0f, 1.0f);
+                    const float v        = clamp((position.y - corner.y) / h, 0.0f, 1.0f);
+                    const Vector4 top    = top_left + (top_right - top_left) * u;
+                    const Vector4 bottom = bottom_left + (bottom_right - bottom_left) * u;
+                    return top + (bottom - top) * v;
+                });
+            }
+            else
+            {
+                draw_list->AddRectFilledMultiColor(corner, opposite, to_color(top_left), to_color(top_right), to_color(bottom_right), to_color(bottom_left));
+            }
+            end_draw(draw_list);
+        }
+    }
+
+    void glass(float x, float y, float w, float h, float rounding, float alpha)
+    {
+        ImGuiContext* context = ImGui::GetCurrentContext();
+        ImVec2 origin, size;
+        if (alpha <= 0.0f || w <= 0.0f || h <= 0.0f || !context || !context->WithinFrameScope || !region(origin, size))
+        {
+            return;
+        }
+
+        // panes belong to a window, this one only exists to lie between the world and the hud's own list
+        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoDocking;
+        ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+        ImGui::SetNextWindowPos(origin, ImGuiCond_Always);
+        ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+        if (gui::begin_game_window("##hud_glass", nullptr, flags))
+        {
+            const ImVec2 corner(max(origin.x + x, origin.x), max(origin.y + y, origin.y));
+            const ImVec2 opposite(min(origin.x + x + w, origin.x + size.x), min(origin.y + y + h, origin.y + size.y));
+            if (opposite.x > corner.x && opposite.y > corner.y)
+            {
+                gui::glass_pane(corner, opposite, rounding, alpha);
+                // imgui drops the list of a window that draws nothing, and its panes with it
+                ImGui::GetWindowDrawList()->AddRectFilled(corner, ImVec2(corner.x + 1.0f, corner.y + 1.0f), IM_COL32(0, 0, 0, 1));
+            }
+        }
+        ImGui::End();
+    }
+
+    void shadow(float x, float y, float w, float h, const Vector4& color, float spread, float rounding)
+    {
+        ImVec2 origin;
+        if (spread <= 0.0f || w <= 0.0f || h <= 0.0f)
+        {
+            return;
+        }
+        if (ImDrawList* draw_list = begin_draw(origin))
+        {
+            const int rings  = clamp(static_cast<int>(spread / 2.0f), 6, 24);
+            const float step = spread / static_cast<float>(rings);
+            for (int i = 0; i < rings; i++)
+            {
+                const float fade   = 1.0f - (static_cast<float>(i) + 0.5f) / static_cast<float>(rings);
+                const float expand = step * (static_cast<float>(i) + 0.5f);
+                draw_list->AddRect(ImVec2(origin.x + x - expand, origin.y + y - expand), ImVec2(origin.x + x + w + expand, origin.y + y + h + expand),
+                    to_color(Vector4(color.x, color.y, color.z, color.w * fade * fade)), rounding + expand, step + 0.5f);
+            }
             end_draw(draw_list);
         }
     }
@@ -209,6 +295,34 @@ namespace spartan::hud
             {
                 draw_list->AddCircleFilled(ImVec2(origin.x + x, origin.y + y), radius, to_color(color));
             }
+            end_draw(draw_list);
+        }
+    }
+
+    void arc(float x, float y, float radius, float start, float end, const Vector4& color, float thickness, const Vector4& end_color)
+    {
+        const float sweep = end - start;
+        ImVec2 origin;
+        if (radius <= 0.0f || thickness <= 0.0f || sweep <= 0.0f)
+        {
+            return;
+        }
+        if (ImDrawList* draw_list = begin_draw(origin))
+        {
+            const float to_radians = 3.14159265f / 180.0f;
+            const ImVec2 center(origin.x + x, origin.y + y);
+            const int first = draw_list->VtxBuffer.Size;
+            draw_list->PathArcTo(center, radius, start * to_radians, end * to_radians, max(4, static_cast<int>(ceilf(sweep / 2.0f))));
+            draw_list->PathStroke(IM_COL32_WHITE, thickness);
+
+            // one stroke has no seams, so a translucent blend is painted onto its vertices instead of being cut into pieces
+            paint(draw_list, first, [&](const ImVec2& position)
+            {
+                float along = fmodf(atan2f(position.y - center.y, position.x - center.x) / to_radians - start, 360.0f);
+                along       = along < 0.0f ? along + 360.0f : along;
+                along       = along > (sweep + 360.0f) * 0.5f ? 0.0f : min(along / sweep, 1.0f);
+                return color + (end_color - color) * along;
+            });
             end_draw(draw_list);
         }
     }

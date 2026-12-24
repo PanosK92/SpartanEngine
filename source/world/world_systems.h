@@ -98,6 +98,7 @@ namespace spartan::world_systems
         std::vector<CourseOption> course_options;
         bool ambient_atmosphere = false;
         bool road_details       = false;
+        bool driver_hud         = true; // off when the world's scripts draw their own gauges
         std::string map_title; // optional display name exposed to the world script
         std::string watermark_text;
         std::string player_model; // optional compatible player rig, selected before play

@@ -45,7 +45,7 @@ The [unity build files](../source/build/unity) list their members with relative 
 
 HLSL shaders are in [`data/shaders`](../data/shaders), shared with C++ through `shared_buffers.h`.
 
-On Windows, the [recorder panel](editor.md#video-recorder), keyboard shortcuts and [agent bridge](mcp.md#record-a-walkthrough) share [`spartan::Video`](../source/video/video.h). The renderer captures frames and calls back into the UI to draw the HUD when needed. The encoder timestamps audio, video and feedback markers on one clock that excludes pauses. The [library](../source/video/video_library.h) manages MP4s and their notes, [editing](../source/video/video_edit.h) exports clips and stills, and [transcription](../source/video/video_transcription.h) runs locally on a worker.
+On Windows, the [recorder panel](editor.md#video-recorder), keyboard shortcuts and [agent bridge](mcp.md#record-a-walkthrough) share [`spartan::Video`](../source/video/video.h). The renderer captures each frame by asking the UI to redraw the 3D view with the game's UI over it. Game UI is anything drawn into `gui::game_draw_list()` or a window opened with `gui::begin_game_window()`, both in [`imgui.h`](../source/ui/imgui.h). Scripts get this through `Hud` and `WorldMap`. Plain ImGui windows count as editor UI and are never recorded. The encoder timestamps audio, video and feedback markers on one clock that excludes pauses. The [library](../source/video/video_library.h) manages MP4s and their notes, [editing](../source/video/video_edit.h) exports clips and stills, and [transcription](../source/video/video_transcription.h) runs locally on a worker.
 
 ## Engine lifecycle
 

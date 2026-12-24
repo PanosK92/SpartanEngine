@@ -289,6 +289,8 @@ namespace spartan
         // a sleeping cloth hangs in its rest shape and costs nothing, waking it is free, unlike creating it again
         void SetClothSleeping(bool sleeping);
         bool IsClothSleeping() const { return m_cloth_sleeping; }
+        // keeps simulating until the cloth has swung to a stop, then puts it to sleep in the pose it came to rest in
+        void SettleCloth();
         // the player can take hold of a cloth at the point a ray hits it and drag that point around
         static Physics* RaycastCloth(const math::Vector3& origin, const math::Vector3& direction, float max_distance, float& distance, math::Vector3& hit_position);
         static bool IsCloth(const Physics* physics);
@@ -461,6 +463,9 @@ namespace spartan
         uint32_t m_cloth_wind_cursor          = 0;
         bool m_cloth_released                 = false;
         bool m_cloth_sleeping                 = false;
+        bool m_cloth_settling                 = false;   // falls asleep by itself once it hangs still
+        float m_cloth_settle_time             = 0.0f;    // simulated seconds since it was told to settle
+        float m_cloth_still_time              = 0.0f;    // simulated seconds without visible motion
         bool m_cloth_was_playing              = false;
         bool m_cloth_stepped                  = false;   // the physics thread moved the particles, the render copy is stale
         math::Vector3 m_cloth_entity_position  = math::Vector3::Zero;  // read on the main thread, the physics thread pins to it

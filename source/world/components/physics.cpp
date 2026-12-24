@@ -4870,6 +4870,9 @@ namespace spartan
         constexpr float cloth_max_body_dv      = 8.0f;          // meters per second a body can gain from the cloth in one step
         constexpr float cloth_bounce_min_speed = 1.0f;          // meters per second, slower arrivals settle instead of jittering on the restitution
         constexpr float cloth_player_mass      = 80.0f;         // kilograms, for a character controller authored without a mass
+        constexpr float cloth_still_speed      = 0.008f;        // meters per second, no particle of a settled cloth moves faster than this
+        constexpr float cloth_still_duration   = 0.5f;          // seconds it has to stay that slow, a swing is also slow where it turns around
+        constexpr float cloth_settle_limit     = 12.0f;         // seconds, a cloth that keeps creeping goes to sleep anyway
         constexpr float cloth_grab_max_step    = 0.1f;          // meters a held point moves per step, a flick of the mouse cannot tear the weave apart
 
         // two sided, the distance along the ray or a negative value on a miss
@@ -4986,6 +4989,13 @@ namespace spartan
         SP_PROFILE_CPU_START("cloth_upload");
         UploadCloth();
         SP_PROFILE_CPU_END();
+
+        // the pose just uploaded is the one it sleeps in, so nothing moves on the frame the simulation stops
+        if (m_cloth_settling && (m_cloth_still_time >= cloth_still_duration || m_cloth_settle_time >= cloth_settle_limit))
+        {
+            m_cloth_settling = false;
+            m_cloth_sleeping = true;
+        }
     }
 
     void Physics::StepClothAll(float dt)
@@ -5531,6 +5541,19 @@ namespace spartan
                 m_cloth_particles[i].previous_position = m_cloth_particles[canonical].previous_position;
             }
         }
+
+        if (m_cloth_settling)
+        {
+            float fastest = 0.0f;
+            for (const ClothParticle& p : m_cloth_particles)
+            {
+                fastest = max(fastest, Vector3::DistanceSquared(p.position, p.previous_position));
+            }
+
+            const float still_step = cloth_still_speed * dt;
+            m_cloth_still_time     = fastest < still_step * still_step ? m_cloth_still_time + dt : 0.0f;
+            m_cloth_settle_time   += dt;
+        }
     }
 
     void Physics::ReleaseCloth()
@@ -5553,13 +5576,37 @@ namespace spartan
 
     void Physics::SetClothSleeping(bool sleeping)
     {
+        m_cloth_settling = false;
         if (m_cloth_sleeping == sleeping)
         {
             return;
         }
 
         m_cloth_sleeping = sleeping;
+
+        // a cloth that settled wakes up from the pose it hangs in, unless its entity was moved in the meantime
+        if (!sleeping && m_cloth_stepped_position == GetEntity()->GetPosition() && m_cloth_stepped_rotation == GetEntity()->GetRotation())
+        {
+            for (ClothParticle& p : m_cloth_particles)
+            {
+                p.previous_position = p.position;
+            }
+            return;
+        }
+
         ResetCloth();
+    }
+
+    void Physics::SettleCloth()
+    {
+        if (m_cloth_particles.empty() || m_cloth_sleeping || m_cloth_settling)
+        {
+            return;
+        }
+
+        m_cloth_settling    = true;
+        m_cloth_settle_time = 0.0f;
+        m_cloth_still_time  = 0.0f;
     }
 
     void Physics::ResetCloth()
@@ -5584,6 +5631,7 @@ namespace spartan
         }
         m_cloth_released   = false;
         m_cloth_stepped    = false;
+        m_cloth_settling   = false;
         m_cloth_grab_index = UINT32_MAX;
         UploadCloth();
     }

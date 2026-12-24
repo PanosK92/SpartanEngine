@@ -473,9 +473,9 @@ namespace spartan::car_hud
             ImGuiWindowFlags_NoInputs |
             ImGuiWindowFlags_NoDocking;
 
-        if (ImGui::Begin("##car_driver_hud", nullptr, flags))
+        if (gui::begin_game_window("##car_driver_hud", nullptr, flags))
         {
-            ImDrawList* dl = ImGui::GetForegroundDrawList();
+            ImDrawList* dl = gui::game_draw_list();
             ImVec2 origin = ImGui::GetCursorScreenPos();
             ImVec2 panel_tl(
                 origin.x + (region_width - panel_w) * 0.5f,
@@ -746,7 +746,7 @@ namespace spartan::car_hud
     {
         ImGui::SetNextWindowSize(ImVec2(330, 350), ImGuiCond_FirstUseEver);
         Car* chosen = nullptr;
-        if (ImGui::Begin("Cars  /  F3###car_picker", nullptr, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings))
+        if (gui::begin_game_window("Cars  /  F3###car_picker", nullptr, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings))
             chosen = draw_car_rows(nullptr);
         ImGui::End();
         return chosen;
@@ -1077,7 +1077,7 @@ namespace spartan::car_hud
         auto& style = ImGui::GetStyle();
         const auto previous_menu_position = style.WindowMenuButtonPosition;
         style.WindowMenuButtonPosition = ImGuiDir_Left;
-        const bool visible = ImGui::Begin("Driving panel    /    F3###driving_panel", &open,
+        const bool visible = gui::begin_game_window("Driving panel    /    F3###driving_panel", &open,
             ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         style.WindowMenuButtonPosition = previous_menu_position;
         const auto pos = ImGui::GetWindowPos();
@@ -1233,7 +1233,7 @@ namespace spartan::car_hud
         ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
         ImGui::SetNextWindowPos(ImVec2(region_pos.x + panel_x * scale, region_pos.y + panel_y * scale), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(panel_w * scale, panel_h * scale), ImGuiCond_Always);
-        if (ImGui::Begin("##race_hud", nullptr, flags))
+        if (gui::begin_game_window("##race_hud", nullptr, flags))
         {
             const telemetry::painter panel{ ImGui::GetWindowDrawList(), ImGui::GetWindowPos(), scale, IM_COL32(14, 22, 31, 208) };
             panel.rect(0, 0, panel_w, panel_h, panel.fill, 10);
@@ -1487,7 +1487,7 @@ namespace spartan::car_hud
                 ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse;
             ImGui::SetNextWindowPos(ImVec2(region_pos.x + panel_x * scale, region_pos.y + panel_y * scale), ImGuiCond_Always);
             ImGui::SetNextWindowSize(ImVec2(panel_w * scale, panel_h * scale), ImGuiCond_Always);
-            if (ImGui::Begin("##car_showroom_controls", nullptr, flags))
+            if (gui::begin_game_window("##car_showroom_controls", nullptr, flags))
             {
                 const telemetry::painter panel{ImGui::GetWindowDrawList(), ImGui::GetWindowPos(), scale, IM_COL32(14, 22, 31, 215)};
                 panel.card(0, 0, panel_w, panel_h, "");
@@ -1729,7 +1729,7 @@ namespace spartan::car_hud
 
         ImGui::SetNextWindowPos(ImVec2(region_pos.x + panel_x * scale, region_pos.y + panel_y * scale), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(panel_w * scale, panel_h * scale), ImGuiCond_Always);
-        if (ImGui::Begin("##car_paint_picker", nullptr, flags))
+        if (gui::begin_game_window("##car_paint_picker", nullptr, flags))
         {
             const telemetry::painter panel{ImGui::GetWindowDrawList(), ImGui::GetWindowPos(), scale, IM_COL32(14, 22, 31, 215)};
             ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1926,7 +1926,7 @@ namespace spartan::car_hud
         int chosen = -1;
         ImGui::SetNextWindowPos(ImVec2(region_pos.x + panel_x * scale, region_pos.y + panel_y * scale), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(panel_w * scale, panel_h * scale), ImGuiCond_Always);
-        if (ImGui::Begin("##car_service_menu", nullptr, flags))
+        if (gui::begin_game_window("##car_service_menu", nullptr, flags))
         {
             const telemetry::painter panel{ImGui::GetWindowDrawList(), ImGui::GetWindowPos(), scale, IM_COL32(14, 22, 31, 215)};
             panel.card(0, 0, panel_w, panel_h, "");

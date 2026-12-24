@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "car_dyno.h"
 #include "car.h"
 #include "car_simulation.h"
+#include "../ui/imgui.h"
 #include "imgui/source/imgui.h"
 
 namespace spartan::car_hud
@@ -107,7 +108,7 @@ namespace spartan::car_hud
         auto* sim = CarPhysics::Get(*physics).GetVehicleSimulation();
         auto& d = sim->dyno;
         ImGui::SetNextWindowSize(ImVec2(670, 840), ImGuiCond_FirstUseEver);
-        if (!ImGui::Begin("Dyno | Drivetrain laboratory")) { ImGui::End(); return; }
+        if (!gui::begin_game_window("Dyno | Drivetrain laboratory")) { ImGui::End(); return; }
         ImGui::TextWrapped("Speed-controlled hub dyno. Production drivetrain; tires, roller losses and road load excluded.");
         ImGui::BeginDisabled(d.running);
         ImGui::SetNextItemWidth(330);

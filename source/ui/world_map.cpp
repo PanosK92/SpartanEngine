@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "world_map.h"
 #include "map_terrain.h"
 #include "hud.h"
+#include "imgui.h"
 #include "imgui/source/imgui.h"
 #include "imgui/source/imgui_internal.h"
 #include "../car/car.h"
@@ -48,6 +49,7 @@ namespace spartan::world_map
             Vector2 center;
             float scale = 0; // pixels per metre
             Vector2 up = {0, 1}; // world XZ direction at the top of the map
+            float fade = 0; // fraction of the radius a round map dissolves over, zero for a rectangle
 
             Vector2 Mid() const { return (min + max) * 0.5f; }
             // Project onto right and down. The screen Y flip makes this transform its own inverse.
@@ -372,17 +374,76 @@ namespace spartan::world_map
             flush();
         }
 
+        // Dissolve everything drawn since first towards the rim of a round map. Roads and
+        // the disc have enough vertices for the blend between them to read as smooth.
+        void feather(ImDrawList* dl, const View& view, int first)
+        {
+            if (view.fade <= 0) return;
+            const Vector2 mid = view.Mid();
+            const Vector2 size = view.max - view.min;
+            const float radius = min(size.x, size.y) * 0.5f;
+            const float band = max(1.0f, radius * min(view.fade, 1.0f));
+            for (int i = first; i < dl->VtxBuffer.Size; ++i)
+            {
+                ImDrawVert& vertex = dl->VtxBuffer[i];
+                float k = clamp((radius - Vector2::Distance({vertex.pos.x, vertex.pos.y}, mid)) / band, 0.0f, 1.0f);
+                k = k * k * (3 - 2 * k);
+                const ImU32 alpha = static_cast<ImU32>(((vertex.col >> IM_COL32_A_SHIFT) & 0xFF) * k + 0.5f);
+                vertex.col = (vertex.col & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
+            }
+        }
+
+        // The sea, or the relief when there is a texture, under a round map. Its rings give
+        // feather() vertices to blend between.
+        void draw_disc(ImDrawList* dl, const View& view, RHI_Texture* texture, const Vector2& inset, ImU32 tint)
+        {
+            constexpr int rings = 14, sides = 64;
+            const Vector2 low = map_terrain::GetMin();
+            const Vector2 span = map_terrain::GetMax() - low;
+            const Vector2 size = view.max - view.min;
+            const float radius = min(size.x, size.y) * 0.5f;
+            const ImVec2 solid = ImGui::GetFontTexUvWhitePixel();
+            if (texture) dl->PushTexture(ImTextureRef(reinterpret_cast<ImTextureID>(texture)));
+            dl->PrimReserve(rings * sides * 6, (rings + 1) * (sides + 1));
+            const unsigned int base = dl->_VtxCurrentIdx;
+            for (int ring = 0; ring <= rings; ++ring)
+            for (int side = 0; side <= sides; ++side)
+            {
+                const float angle = side * 6.2831853f / sides;
+                const Vector2 point = view.Mid() + Vector2(cosf(angle), sinf(angle)) * (radius * ring / rings);
+                const Vector2 world = view.WorldPoint(point) - low;
+                const ImVec2 relief(clamp(world.x / span.x, inset.x, 1 - inset.x), clamp(world.y / span.y, inset.y, 1 - inset.y));
+                dl->PrimWriteVtx(pixel(point), texture ? relief : solid, tint);
+            }
+            for (int ring = 0; ring < rings; ++ring)
+            for (int side = 0; side < sides; ++side)
+            {
+                const unsigned int a = base + ring * (sides + 1) + side, b = a + sides + 1;
+                for (const unsigned int index : {a, b, b + 1, a, b + 1, a + 1})
+                    dl->PrimWriteIdx(static_cast<ImDrawIdx>(index));
+            }
+            if (texture) dl->PopTexture();
+        }
+
         void draw_surface(ImDrawList* dl, const View& view, float s, const Palette& colors)
         {
-            dl->AddRectFilled(pixel(view.min), pixel(view.max), color_of(colors.ocean));
             const Vector2 low = map_terrain::GetMin();
             const Vector2 high = map_terrain::GetMax();
             RHI_Texture* texture = map_terrain::GetTexture();
             const float u = 0.5f / texture->GetWidth(), v = 0.5f / texture->GetHeight();
-            dl->AddImageQuad(reinterpret_cast<ImTextureID>(texture),
-                pixel(view.Screen({low.x, high.y})), pixel(view.Screen(high)),
-                pixel(view.Screen({high.x, low.y})), pixel(view.Screen(low)),
-                {u, 1 - v}, {1 - u, 1 - v}, {1 - u, v}, {u, v});
+            if (view.fade > 0)
+            {
+                draw_disc(dl, view, nullptr, {}, color_of(colors.ocean));
+                draw_disc(dl, view, texture, {u, v}, color_of(colors.terrain));
+            }
+            else
+            {
+                dl->AddRectFilled(pixel(view.min), pixel(view.max), color_of(colors.ocean));
+                dl->AddImageQuad(reinterpret_cast<ImTextureID>(texture),
+                    pixel(view.Screen({low.x, high.y})), pixel(view.Screen(high)),
+                    pixel(view.Screen({high.x, low.y})), pixel(view.Screen(low)),
+                    {u, 1 - v}, {1 - u, 1 - v}, {1 - u, v}, {u, v}, color_of(colors.terrain));
+            }
 
             if (view.scale > 0.09f)
             {
@@ -547,7 +608,7 @@ namespace spartan::world_map
         return {low.x, low.y, high.x, high.y};
     }
 
-    bool DrawSurface(const Vector4& rect, const Vector2& center, const Vector2& direction, float scale, float s, const Palette& colors)
+    bool DrawSurface(const Vector4& rect, const Vector2& center, const Vector2& direction, float scale, float s, const Palette& colors, float fade)
     {
         if (!can_draw() || !map_terrain::GetTexture() || !(scale > 0 && s > 0 && rect.z > 0 && rect.w > 0)) return false;
         const Vector2 up = direction.Normalized();
@@ -556,10 +617,12 @@ namespace spartan::world_map
         SP_PROFILE_CPU();
         refresh_features();
         const Vector2 corner = hud::get_origin() + Vector2(rect.x, rect.y);
-        current_view = {corner, corner + Vector2(rect.z, rect.w), center, scale, up};
-        ImDrawList* dl = ImGui::GetForegroundDrawList();
+        current_view = {corner, corner + Vector2(rect.z, rect.w), center, scale, up, max(0.0f, fade)};
+        ImDrawList* dl = gui::game_draw_list();
         dl->PushClipRect(pixel(current_view.min), pixel(current_view.max), false);
+        const int first = dl->VtxBuffer.Size;
         draw_surface(dl, current_view, s, colors);
+        feather(dl, current_view, first);
         dl->PopClipRect();
         return true;
     }
@@ -582,8 +645,9 @@ namespace spartan::world_map
         const View& view = current_view;
         if (!can_draw() || view.scale <= 0 || !(s > 0)) return {};
         update_route(position, destination, arrival_radius);
-        ImDrawList* dl = ImGui::GetForegroundDrawList();
+        ImDrawList* dl = gui::game_draw_list();
         dl->PushClipRect(pixel(view.min), pixel(view.max), false);
+        const int first = dl->VtxBuffer.Size;
         const Vector2 player_pos = view.Screen(position);
         const Vector2 finish = view.Screen(destination);
         const ImU32 tint = color_of(color);
@@ -609,6 +673,7 @@ namespace spartan::world_map
             dots(player_pos, finish);
         }
 
+        feather(dl, view, first);
         dl->PopClipRect();
         return {target.distance, !target.route.empty()};
     }

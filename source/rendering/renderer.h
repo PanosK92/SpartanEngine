@@ -346,8 +346,15 @@ namespace spartan
         // when it replays its ui for the capture, null when the frame on screen is sdr already
         RHI_Texture* GetScreenshotSdrFrame();
         // The UI supplies only a draw callback. The renderer owns capture requests and targets.
-        using UiReplay = std::function<bool(const char* name, RHI_Texture* target, bool sdr)>;
+        enum class UiReplayContent : uint8_t
+        {
+            Window, // everything in the window, as it is on screen
+            Game    // the 3d view and the game's ui, filling the target
+        };
+        using UiReplay = std::function<bool(const char* name, RHI_Texture* target, bool sdr, UiReplayContent content)>;
         void CaptureUi(uint32_t width, uint32_t height, const math::Rectangle& frame_rect, const UiReplay& replay);
+        // records the plain scene when a video frame is due and the ui was not drawn, such as in a minimized window
+        void CaptureWithoutUi();
 #ifdef _WIN32
         bool CanRecordVideo();
 #endif

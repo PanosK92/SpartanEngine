@@ -24,6 +24,7 @@ namespace spartan::world_map
     struct Palette
     {
         math::Vector4 ocean, building, outline, main, road, muted, highlight;
+        math::Vector4 terrain = {1.0f, 1.0f, 1.0f, 1.0f}; // tints the relief
     };
 
     bool IsOpen();
@@ -33,8 +34,9 @@ namespace spartan::world_map
 
     // A HUD-relative rectangle (x, y, width, height), centre in world XZ, unit up direction and pixels per metre.
     // Project, Unproject and DrawRoute use the most recent surface in the same frame.
+    // A fade above zero makes the map a disc that dissolves over that fraction of its radius, routes included.
     bool DrawSurface(const math::Vector4& rect, const math::Vector2& center, const math::Vector2& direction,
-                     float scale, float ui_scale, const Palette& colors);
+                     float scale, float ui_scale, const Palette& colors, float fade = 0.0f);
     std::tuple<float, float> Project(float x, float z);
     std::tuple<float, float> Unproject(float x, float y);
     std::tuple<float, bool> DrawRoute(const math::Vector2& position, const math::Vector2& destination,

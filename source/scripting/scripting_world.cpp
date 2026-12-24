@@ -330,13 +330,13 @@ namespace spartan::scripting
         map["Unproject"]        = &world_map::Unproject;
         map["DrawRoute"]        = &world_map::DrawRoute;
         map["DrawSurface"]      = [](const Vector4& rect, const Vector2& center, const Vector2& up,
-                                     float scale, float ui_scale, luau::Table palette)
+                                     float scale, float ui_scale, luau::Table palette, std::optional<float> fade)
         {
             return world_map::DrawSurface(rect, center, up, scale, ui_scale, {
                 palette.get<Vector4>("ocean"), palette.get<Vector4>("building"), palette.get<Vector4>("outline"),
                 palette.get<Vector4>("main"), palette.get<Vector4>("road"), palette.get<Vector4>("muted"),
-                palette.get<Vector4>("highlight")
-            });
+                palette.get<Vector4>("highlight"), palette.get<std::optional<Vector4>>("terrain").value_or(Vector4(1.0f, 1.0f, 1.0f, 1.0f))
+            }, fade.value_or(0.0f));
         };
 
         visual::table race(lua, "RoadRace");
@@ -370,6 +370,7 @@ namespace spartan::scripting
         table["ControlWildlife"]      = &world_systems::ControlWildlife;
         table["SetAmbientAtmosphere"] = [](bool enabled) { world_systems::GetMutableConfig().ambient_atmosphere = enabled; };
         table["SetRoadDetails"]       = [](bool enabled) { world_systems::GetMutableConfig().road_details = enabled; };
+        table["SetDriverHud"]         = [](bool enabled) { world_systems::GetMutableConfig().driver_hud = enabled; };
         table["SetPlayerModel"]       = [](const std::string& path) { world_systems::GetMutableConfig().player_model = path; };
         table["GetPlayerModel"]           = &world_systems::GetPlayerModel;
         table["GetPlayerEyeOffset"]       = [] { return Vector3(0, player_motion::eye_up, -player_motion::eye_forward); };

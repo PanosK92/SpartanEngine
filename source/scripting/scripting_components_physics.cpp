@@ -89,6 +89,7 @@ namespace spartan::scripting
                 "IsClothReleased",              &Physics::IsClothReleased,
                 "SetClothSleeping",             &Physics::SetClothSleeping,
                 "IsClothSleeping",              &Physics::IsClothSleeping,
+                "SettleCloth",                  &Physics::SettleCloth,
                 "IsGrounded",                   &Physics::IsGrounded,
                 "GetGroundEntity",              &Physics::GetGroundEntity,
                 "Move",                         &Physics::Move,

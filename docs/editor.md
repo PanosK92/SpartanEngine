@@ -80,7 +80,7 @@ The recorder samples the player, driver, wheel effects, engine and tire sound co
 
 ## Video Recorder
 
-Open the camera button beside **Screenshot** or choose **View > Widgets > Video Recorder**. On Windows, both DirectX 12 and Vulkan record the viewport. When the editor is hidden, the clip includes the game HUD. The recording timer stays out of the clip.
+Open the camera button beside **Screenshot** or choose **View > Widgets > Video Recorder**. On Windows, both DirectX 12 and Vulkan record the viewport. The clip shows the 3D view with the game's UI over it: HUD, menus, maps and in-game panels, whether the editor is visible or hidden. Editor panels and the recording timer stay out of the clip.
 
 ### Record a walkthrough
 

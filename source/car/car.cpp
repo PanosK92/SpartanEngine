@@ -29,6 +29,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../rendering/renderer.h"
 #include "../resource/resource_cache.h"
 #include "../world/world.h"
+#include "../world/world_systems.h"
 #include "../world/entity.h"
 #include "../world/components/audio_source.h"
 #include "../world/components/camera.h"
@@ -3401,7 +3402,7 @@ namespace spartan
         TickBodyParts();
 
         if (world_map::IsOpen()) return; // keep map clicks out of the telemetry and car picker windows
-        if (IsViewed() && !m_cinematic)
+        if (IsViewed() && !m_cinematic && world_systems::GetConfig().driver_hud)
         {
             Physics* hud_physics = m_vehicle_entity ? m_vehicle_entity->GetComponent<Physics>() : nullptr;
             car_hud::draw_driver_hud(hud_physics, !m_show_telemetry);

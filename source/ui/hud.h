@@ -27,10 +27,16 @@ namespace spartan::hud
     void rect(float x, float y, float w, float h, const math::Vector4& color, float rounding);
     void rect_outline(float x, float y, float w, float h, const math::Vector4& color, float thickness, float rounding);
     // corners clockwise from the top left
-    void rect_gradient(float x, float y, float w, float h, const math::Vector4& top_left, const math::Vector4& top_right, const math::Vector4& bottom_right, const math::Vector4& bottom_left);
+    void rect_gradient(float x, float y, float w, float h, const math::Vector4& top_left, const math::Vector4& top_right, const math::Vector4& bottom_right, const math::Vector4& bottom_left, float rounding);
+    // blurs the world behind a rectangle. Always lies under everything else the hud draws
+    void glass(float x, float y, float w, float h, float rounding, float alpha);
+    // a soft edge around the outside of a rectangle, a shadow when dark and a glow when bright
+    void shadow(float x, float y, float w, float h, const math::Vector4& color, float spread, float rounding);
     void line(float x1, float y1, float x2, float y2, const math::Vector4& color, float thickness);
     // a thickness of zero or less fills the circle
     void circle(float x, float y, float radius, const math::Vector4& color, float thickness);
+    // degrees run clockwise from the right, the colour blends from one end of the arc to the other
+    void arc(float x, float y, float radius, float start, float end, const math::Vector4& color, float thickness, const math::Vector4& end_color);
     void triangle(float x1, float y1, float x2, float y2, float x3, float y3, const math::Vector4& color);
 
     // font is a name given to load_font, or regular, bold or mono

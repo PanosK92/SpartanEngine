@@ -51,6 +51,12 @@ vertex main_vs(Vertex_Pos2dUvColor input)
     output.color    = input.color;
     output.uv       = input.uv;
 
+    // the glass backdrop is a blurred copy of the target, a pass that shows only part of the ui still has to line up with it
+    if ((pass_uint(pass_imgui::flags) & (1u << 12)) != 0)
+    {
+        output.uv = output.position.xy * float2(0.5f, -0.5f) + 0.5f;
+    }
+
     return output;
 }
 

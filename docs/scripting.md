@@ -225,13 +225,17 @@ The engine exposes enums as read-only tables. Access a value with `BodyType.Vehi
 
 ### HUD
 
-`Hud` draws in game-view pixels and is meant to be called from `Tick`:
+`Hud` draws in game-view pixels and is meant to be called from `Tick`. Everything it draws is part of the game's UI, so [video recordings](editor.md#video-recorder) always include it:
 
 | Function | |
 | -------- | - |
 | `GetSize()`, `GetMousePosition()` | Game view size and cursor, two return values each |
 | `LoadFont(name, path)` | Registers a font for `Text` |
-| `Rect`, `RectOutline`, `RectGradient`, `Line`, `Circle`, `Triangle` | Primitives |
+| `Rect`, `RectOutline`, `RectGradient`, `Line`, `Circle`, `Triangle` | Primitives. `RectGradient` takes an optional corner rounding last |
+| `Arc(x, y, radius, start, end, color, thickness, end_color)` | Part of a ring in degrees, clockwise from the right. With `end_color` it blends along its length |
+| `Shadow(x, y, w, h, color, spread, rounding)` | A soft edge around a rectangle: a shadow in a dark colour, a glow in a bright one |
+| `Glass(x, y, w, h, rounding, alpha)` | Blurs the game behind a rectangle. Glass always lies below everything else the HUD draws |
+| `GetCar()` | The driven or spectated car's `speed` in km/h, `rpm`, `redline`, `max_rpm`, `gear`, `throttle`, `boost`, assists and condition. `nil` on foot and in cinematics |
 | `Text(text, x, y, size, color, font, align, spacing)` | Returns the drawn width |
 | `TextWidth(text, size, font, spacing)` | Measures text |
 
@@ -247,12 +251,13 @@ Call these `WorldSystems` functions at the top level of the companion script. Ea
 - `SetTreeWood(name_fragment, strength, stiffness, density, anchorage)` sets breaking strength and stiffness in Pa, density in kg/m³ and root anchorage in N·m/kg. The first matching fragment wins. Use an empty fragment last for a default.
 - `SetRoadDetails(bool)`, `SetLayeredRoads(parent, material_dir, prefix)` and `SetBakedRoadTextures(directory)` configure road generation.
 - `SetAmbientAtmosphere(bool)` enables local atmospheric effects. `SetPlayerModel(path)` selects a compatible player rig. `SetWatermarkText(text)` supplies the label shown when `r.watermark` is enabled.
+- `SetDriverHud(false)` hides the engine's own dial for a game that draws one from `Hud.GetCar()`.
 
 ### World maps and road races
 
 Use `WorldMap.GetTitle()` for the optional world title and `GetFocus()` for the viewed entity and a driving flag. `GetBounds()` returns minimum and maximum XZ coordinates, all zero until terrain is ready. `SetOpen(bool)` manages pause and cursor capture. Check `IsOpen()` before drawing a full-screen view.
 
-In `Draw`, call `WorldMap.DrawSurface(rect, center, up, scale, ui_scale, palette)`. Supply a HUD rectangle as `Vector4(x, y, width, height)`, two XZ vectors for the centre and up direction, and a scale in pixels per metre. The palette contains `Vector4` colours named `ocean`, `building`, `outline`, `main`, `road`, `muted` and `highlight`. After a successful draw, `Project(x,z)` and `Unproject(x,y)` use that projection. `DrawRoute(from, to, arrival_radius, ui_scale, colour)` takes two XZ vectors and returns the distance and whether a connected route was found.
+In `Draw`, call `WorldMap.DrawSurface(rect, center, up, scale, ui_scale, palette, fade)`. A `fade` above 0 draws a round map whose edge dissolves over that share of its radius. Supply a HUD rectangle as `Vector4(x, y, width, height)`, two XZ vectors for the centre and up direction, and a scale in pixels per metre. The palette contains `Vector4` colours named `ocean`, `building`, `outline`, `main`, `road`, `muted` and `highlight`, and an optional `terrain` tint. After a successful draw, `Project(x,z)` and `Unproject(x,y)` use that projection. `DrawRoute(from, to, arrival_radius, ui_scale, colour)` takes two XZ vectors and returns the distance and whether a connected route was found.
 
 For labels, `World.GetEntitiesWithTag(tag)` matches complete tags. Pass `true` as its second argument for prefix matching. `entity:GetTagValue(prefix)` returns the suffix of the first match or `nil`.
 
