@@ -113,6 +113,8 @@ namespace spartan
     extern TConsoleVar<float> cvar_restir_pt_reference;
     extern TConsoleVar<float> cvar_motion_blur;
     extern TConsoleVar<float> cvar_depth_of_field;
+    extern TConsoleVar<float> cvar_depth_of_field_blades;
+    extern TConsoleVar<float> cvar_depth_of_field_squeeze;
     extern TConsoleVar<float> cvar_film_grain;
     extern TConsoleVar<float> cvar_lens_rain;
     extern TConsoleVar<float> cvar_vhs;
@@ -179,8 +181,44 @@ namespace spartan
         float fade              = 0.5f; // seconds of the entry and exit animation
     };
 
+    // What moves while a photo of the paused game is exposed. The scene itself holds still, so none of
+    // this reaches the velocity buffer that temporal filters read.
+    struct PhotoMotion
+    {
+        static constexpr uint32_t body_max = 63; // the shader's first slot is the world itself
+        static constexpr float frame_time  = 1.0f / 60.0f; // seconds the spin of a wheel is measured over
+
+        enum class Mode : uint32_t
+        {
+            Live,   // no photo, motion blur follows the game
+            Off,
+            Wheels, // only what spins
+            Full
+        };
+
+        struct Body
+        {
+            uint64_t roots[2]      = {}; // everything under these entities moves with it
+            math::Vector3 position = math::Vector3::Zero; // it turns about this point
+            math::Vector3 linear   = math::Vector3::Zero; // m/s
+            math::Vector3 angular  = math::Vector3::Zero; // rad/s about a world axis
+            math::Vector3 center   = math::Vector3::Zero;
+            float radius           = 0.0f;
+        };
+
+        Mode mode                     = Mode::Live;
+        float shutter                 = 1.0f / 60.0f;
+        // a camera that rides with a car holds still relative to it, through its travel and its turn about the pivot
+        math::Vector3 camera_velocity = math::Vector3::Zero;
+        math::Vector3 camera_angular  = math::Vector3::Zero;
+        math::Vector3 camera_pivot    = math::Vector3::Zero;
+        std::vector<Body> bodies;
+    };
+
     namespace Renderer
     {
+        void SetPhotoMotion(const PhotoMotion& motion);
+        const PhotoMotion& GetPhotoMotion();
         void SetSurfaceWater(const SurfaceWater& water);
         const SurfaceWater& GetSurfaceWater();
         void SetLensWater(const LensWater& water);
@@ -489,6 +527,7 @@ namespace spartan
         void UpdateFrameCb_FeatureBits();
         void UpdateFrameCb_StereoXr();
         void UpdateFrameCb_RadialBlurHubs();
+        void UpdatePhotoMotion();
         void UpdateFrameCb_VegetationInteraction();
         void UpdateFrameCb_TerrainDeformation();
         bool IsTerrainDeformationReady();

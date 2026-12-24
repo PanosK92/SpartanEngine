@@ -1184,6 +1184,10 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::frame_output_stereo)         = nullptr;
             at(view_targets(), Renderer_RenderTarget::bloom)                       = nullptr;
             at(view_targets(), Renderer_RenderTarget::lens_rain_layer)             = nullptr;
+            for (Renderer_RenderTarget rt : { Renderer_RenderTarget::dof_color, Renderer_RenderTarget::dof_coc, Renderer_RenderTarget::dof_tile, Renderer_RenderTarget::dof_tile_dilated, Renderer_RenderTarget::dof_background, Renderer_RenderTarget::dof_foreground })
+            {
+                at(view_targets(), rt) = nullptr;
+            }
             at(view_targets(), Renderer_RenderTarget::outline)                     = nullptr;
             at(view_targets(), Renderer_RenderTarget::gbuffer_depth_opaque_output) = nullptr;
         }
@@ -1744,12 +1748,17 @@ namespace spartan
 
             { Renderer_Shader::output_c,                              RHI_Shader_Type::Compute, "output.hlsl"                                                                },
             { Renderer_Shader::motion_blur_c,                         RHI_Shader_Type::Compute, "motion_blur.hlsl"                                                           },
+            { Renderer_Shader::photo_motion_c,                        RHI_Shader_Type::Compute, "photo_motion.hlsl"                                                          },
             { Renderer_Shader::ssao_c,                                RHI_Shader_Type::Compute, "ssao.hlsl"                                                                  },
             { Renderer_Shader::ssao_prepass_c,                        RHI_Shader_Type::Compute, "ssao.hlsl",                                  RHI_Vertex_Type::Max, "SSAO_PREPASS" },
             { Renderer_Shader::ssao_temporal_c,                       RHI_Shader_Type::Compute, "ssao.hlsl",                                  RHI_Vertex_Type::Max, "SSAO_TEMPORAL" },
             { Renderer_Shader::ssao_denoise_c,                        RHI_Shader_Type::Compute, "ssao.hlsl",                                  RHI_Vertex_Type::Max, "SSAO_DENOISE" },
             { Renderer_Shader::sss_c_bend,                            RHI_Shader_Type::Compute, "screen_space_shadows/bend_sss.hlsl"                                         },
             { Renderer_Shader::depth_of_field_focus_c,                RHI_Shader_Type::Compute, "depth_of_field.hlsl", RHI_Vertex_Type::Max, "DOF_FOCUS" },
+            { Renderer_Shader::depth_of_field_prefilter_c,            RHI_Shader_Type::Compute, "depth_of_field.hlsl", RHI_Vertex_Type::Max, "DOF_PREFILTER" },
+            { Renderer_Shader::depth_of_field_mip_c,                  RHI_Shader_Type::Compute, "depth_of_field.hlsl", RHI_Vertex_Type::Max, "DOF_MIP" },
+            { Renderer_Shader::depth_of_field_tile_c,                 RHI_Shader_Type::Compute, "depth_of_field.hlsl", RHI_Vertex_Type::Max, "DOF_TILE" },
+            { Renderer_Shader::depth_of_field_gather_c,               RHI_Shader_Type::Compute, "depth_of_field.hlsl", RHI_Vertex_Type::Max, "DOF_GATHER" },
             { Renderer_Shader::depth_of_field_c,                      RHI_Shader_Type::Compute, "depth_of_field.hlsl"                                                        },
             { Renderer_Shader::variable_rate_shading_c,               RHI_Shader_Type::Compute, "variable_rate_shading.hlsl"                                                 },
             { Renderer_Shader::blit_c,                                RHI_Shader_Type::Compute, "blit.hlsl"                                                                  },

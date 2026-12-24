@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "weather.h"
 #include "../world.h"
+#include "../world_systems.h"
 #include "../entity.h"
 #include "rain_sound_synthesis.h"
 #include "environment.h"
@@ -310,11 +311,20 @@ namespace spartan
             return entity ? entity->GetComponent<AudioSource>() : nullptr;
         }
 
-        void tick_particles(const Vector3& camera_position)
+        void tick_particles(const Vector3& camera_position, float delta_time)
         {
             ParticleSystem* particles = rain_particles(rain > 0.0f);
             if (!particles)
                 return;
+
+            // rain called up in photo mode has to fall into the picture, the pause would hold it in the clouds
+            static bool own_clock = false;
+            const bool photo      = world_systems::GetConfig().photo.open && Engine::IsFlagSet(EngineMode::Paused);
+            if (photo || own_clock)
+            {
+                particles->SetPlaybackMotion(photo ? delta_time : -1.0f, Vector3::Zero);
+                own_clock = photo;
+            }
 
             Entity* entity = particles->GetEntity();
             if (rain <= 0.0f)
@@ -461,7 +471,7 @@ namespace spartan
             shelter += (sheltered - shelter) * min(1.0f, delta_time * 3.0f);
         }
 
-        tick_particles(camera_position);
+        tick_particles(camera_position, delta_time);
         tick_audio();
     }
 

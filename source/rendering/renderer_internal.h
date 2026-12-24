@@ -206,6 +206,7 @@ namespace spartan
 
         struct PassState
         {
+            std::shared_ptr<RHI_Buffer> photo_motion;
             bool brdf_lut_produced       = false;
             uint64_t brdf_lut_shader_hash = 0;
             struct PathTracingState
@@ -577,6 +578,13 @@ namespace spartan
 
             // screen-space shadow directional light forwards (ordered by slice index)
             std::vector<math::Vector3> sss_directional_forwards;
+
+            // photo mode's exposure, the upload is laid out like photo_motion in photo_motion.hlsl
+            PhotoMotion::Mode photo_mode     = PhotoMotion::Mode::Live;
+            float photo_shutter              = 0.0f;
+            uint32_t photo_body_count        = 0;
+            uint32_t photo_id_count          = 0;
+            std::vector<uint32_t> photo_upload;
 
             // uploads submission handoff from PrepareFrame -> ProduceFrame
             RHI_SyncPrimitive* uploads_timeline = nullptr;

@@ -1901,6 +1901,8 @@ namespace spartan
             return;
         }
 
+        UpdatePhotoMotion();
+
         if (Camera* camera = GetViewCamera())
         {
             m_frame_packet.has_camera                        = true;
@@ -4137,13 +4139,15 @@ namespace spartan
         records.clear();
         record_of_id.clear();
         frame++;
-        if (!Engine::IsPlayingUnpaused())
+        // a photo of the paused game exposes the spin the wheels were paused with, nothing else turns
+        const bool photo = GetPhotoMotion().mode >= PhotoMotion::Mode::Wheels && !Engine::IsPlayingUnpaused();
+        if (!Engine::IsPlayingUnpaused() && !photo)
         {
             Renderer::view().frame.radial_blur_bounds    = Vector4(1.0f, 1.0f, 0.0f, 0.0f);
             Renderer::view().frame.radial_blur_hub_count = 0.0f;
             return;
         }
-        const float dt = Renderer::view().frame.delta_time;
+        const float dt = photo ? PhotoMotion::frame_time : Renderer::view().frame.delta_time;
 
         // The cylinder a part sweeps. The face centers of its mesh box lie on its rim and on its axis
         // whatever the spin, unlike the corners or a world box.
@@ -4254,6 +4258,8 @@ namespace spartan
             const uint32_t id = render->GetMotionBlurId();
             if (!id || render->HasInstancing() || !render->IsVisible())
                 continue;
+            if (photo && !render->HasMotionBlurAngularVelocity())
+                continue;
             Entity* entity = render->GetEntity();
             const uint64_t group = render->GetMotionBlurGroup();
 
@@ -4275,7 +4281,7 @@ namespace spartan
 
             const Matrix& current  = body->GetMatrix();
             const Matrix& previous = body->GetMatrixPrevious();
-            if (&current == &previous || current == previous || !current.IsFinite() || !previous.IsFinite())
+            if ((!photo && (&current == &previous || current == previous)) || !current.IsFinite() || !previous.IsFinite())
                 continue;
 
             SpinRecord record;
@@ -4391,7 +4397,8 @@ namespace spartan
             Vector2 travel        = Vector2::Zero;
             const Vector4 clip    = Vector4(record.pivot.x, record.pivot.y, record.pivot.z, 1.0f) * view_projection;
             const Vector4 clip_previous = Vector4(record.pivot_previous.x, record.pivot_previous.y, record.pivot_previous.z, 1.0f) * view_projection_previous;
-            if (clip.w > 0.0f && clip_previous.w > 0.0f)
+            // photo_motion.hlsl moves the whole car over the exposure, wheels included
+            if (clip.w > 0.0f && clip_previous.w > 0.0f && !photo)
             {
                 travel.x = 0.5f * (clip_previous.x / clip_previous.w - clip.x / clip.w);
                 travel.y = -0.5f * (clip_previous.y / clip_previous.w - clip.y / clip.w);
@@ -4414,6 +4421,73 @@ namespace spartan
         }
         Renderer::view().frame.radial_blur_bounds    = bounds;
         Renderer::view().frame.radial_blur_hub_count = static_cast<float>(records.size());
+    }
+
+    // Hands the render thread the moving bodies and which of them every motion id on screen belongs to.
+    void Renderer::UpdatePhotoMotion()
+    {
+        const PhotoMotion& photo = GetPhotoMotion();
+        if (IsSecondaryViewActive() || Engine::IsPlayingUnpaused())
+            return;
+
+        m_frame_packet.photo_mode    = photo.mode;
+        m_frame_packet.photo_shutter = photo.shutter;
+        if (photo.mode != PhotoMotion::Mode::Full || (photo.bodies.empty() && photo.camera_velocity == Vector3::Zero))
+            return;
+
+        // positions are relative to the camera and velocities to its travel, slot 0 is everything that stands still
+        constexpr uint32_t body_words = 16;
+        vector<uint32_t>& upload = m_frame_packet.photo_upload;
+        upload.assign((PhotoMotion::body_max + 1) * body_words, 0);
+        const Vector3 eye = Renderer::view().frame.camera_position;
+        auto write = [&](uint32_t slot, uint32_t row, const Vector3& value, float w)
+        {
+            const float values[4] = { value.x, value.y, value.z, w };
+            memcpy(&upload[slot * body_words + row * 4], values, sizeof(values));
+        };
+        write(0, 0, photo.camera_pivot - eye, 0.0f);
+        write(0, 1, -photo.camera_velocity, 0.0f);
+        write(0, 2, -photo.camera_angular, 0.0f);
+        unordered_map<uint64_t, uint32_t> slots;
+        for (uint32_t i = 0; i < static_cast<uint32_t>(photo.bodies.size()); i++)
+        {
+            const PhotoMotion::Body& body = photo.bodies[i];
+            write(i + 1, 0, body.position - eye, body.radius);
+            const Vector3 carried = photo.camera_velocity + Vector3::Cross(photo.camera_angular, body.position - photo.camera_pivot);
+            write(i + 1, 1, body.linear - carried, 0.0f);
+            write(i + 1, 2, body.angular - photo.camera_angular, 0.0f);
+            write(i + 1, 3, body.center - eye, 0.0f);
+            for (uint64_t root : body.roots)
+            {
+                if (root)
+                    slots[root] = i + 1;
+            }
+        }
+
+        uint32_t id_count    = 0;
+        const size_t ids     = upload.size();
+        for (uint32_t i = 0; i < m_draw_call_count && !slots.empty(); i++)
+        {
+            const Render* render = m_draw_calls[i].render;
+            const uint32_t id    = render ? render->GetMotionBlurId() : 0;
+            if (!id)
+                continue;
+            for (Entity* entity = render->GetEntity(); entity; entity = entity->GetParent())
+            {
+                const auto slot = slots.find(entity->GetObjectId());
+                if (slot == slots.end())
+                    continue;
+                if (id >= id_count)
+                {
+                    id_count = (id + 4) & ~3u;
+                    upload.resize(ids + id_count, 0);
+                }
+                upload[ids + id] = slot->second;
+                break;
+            }
+        }
+        m_frame_packet.photo_body_count = static_cast<uint32_t>(photo.bodies.size());
+        m_frame_packet.photo_id_count   = id_count;
     }
 
     void Renderer::UpdateFrameConstantBuffer()

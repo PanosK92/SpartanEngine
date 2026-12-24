@@ -85,6 +85,23 @@ namespace spartan::world_systems
         bool circuits_only;
     };
 
+    // A script's photo mode over the paused game: what stays alive for the picture and how its motion is exposed.
+    struct PhotoMode
+    {
+        enum class Blur : uint8_t
+        {
+            Off,
+            Wheels,   // only what spins
+            Tracking, // the camera travels with the player's car, the world streaks past
+            Tripod    // the camera stands still, whatever moves streaks
+        };
+
+        bool open           = false;
+        bool driver_visible = true;
+        Blur blur           = Blur::Off;
+        float shutter       = 1.0f / 60.0f; // seconds
+    };
+
     // Optional world systems, enabled by the world or its companion script.
     // Reset before every load so one world's setup never leaks into the next.
     struct Config
@@ -99,6 +116,7 @@ namespace spartan::world_systems
         bool ambient_atmosphere = false;
         bool road_details       = false;
         bool driver_hud         = true; // off when the world's scripts draw their own gauges
+        PhotoMode photo;
         std::string map_title; // optional display name exposed to the world script
         std::string watermark_text;
         std::string player_model; // optional compatible player rig, selected before play
@@ -117,5 +135,6 @@ namespace spartan::world_systems
     }
     bool ControlWildlife(Entity* entity, float respawn_delay);
     bool GetPlayerEyes(math::Vector3& eyes, math::Vector3& forward);
+    Entity* GetPlayerBody(); // the visible rig on foot or at the wheel, null while there is none
     void Initialize();
 }

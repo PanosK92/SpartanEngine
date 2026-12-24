@@ -406,7 +406,12 @@ namespace spartan
         lens_rain_composite_c,
         lens_drops_c,
         motion_blur_c,
+        photo_motion_c,
         depth_of_field_focus_c,
+        depth_of_field_prefilter_c,
+        depth_of_field_mip_c,
+        depth_of_field_tile_c,
+        depth_of_field_gather_c,
         depth_of_field_c,
         chromatic_aberration_c,
         vhs_c,
@@ -717,6 +722,13 @@ namespace spartan
         // cinematic dof focus pull history, 1x1 meters
         dof_focus,
         dof_focus_previous,
+        // half resolution, created the first time a frame is out of focus
+        dof_color,
+        dof_coc,
+        dof_tile,
+        dof_tile_dilated,
+        dof_background,
+        dof_foreground,
         // ray traced shadows
         ray_traced_shadows,
         ray_traced_shadows_local,

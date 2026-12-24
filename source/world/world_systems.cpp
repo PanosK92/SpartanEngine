@@ -131,6 +131,13 @@ namespace spartan::world_systems
         return true;
     }
 
+    Entity* GetPlayerBody()
+    {
+        using namespace player_body::detail;
+        const bool present = state.started && state.root && World::EntityExists(state.root) && (state.root->GetActive() || state.photo);
+        return present ? state.root : nullptr;
+    }
+
     void Initialize()
     {
         road_surface::enabled = layered_road_surface::Enabled;

@@ -780,12 +780,25 @@ namespace pass_depth_of_field
 {
     static const SHARED_UINT aperture = 0; // float
     static const SHARED_UINT focus_distance = 1; // meters, zero selects autofocus
+    static const SHARED_UINT blades         = 2; // float, below 3 the opening is round
+    static const SHARED_UINT squeeze        = 3; // float, 1 spherical, 2 anamorphic
+    static const SHARED_UINT strength       = 4; // float, 1 is what the lens would do
+    static const SHARED_UINT photo          = 5; // uint, spend the taps of a photo
+    static const SHARED_UINT dilate         = 6; // uint, how many tiles the largest foreground blur reaches, 0 builds the tiles
 }
 
 namespace pass_motion_blur
 {
     static const SHARED_UINT shutter_speed = 0; // float
     static const SHARED_UINT mode          = 1; // float, above 1.5 shows the radial mask
+    static const SHARED_UINT photo_frame_time = 2; // float, the time the spin of a photo's wheels is given over, 0 while the game runs
+}
+
+namespace pass_photo_motion
+{
+    static const SHARED_UINT shutter    = 0; // float, seconds
+    static const SHARED_UINT body_count = 1; // uint, the world in slot 0 not counted
+    static const SHARED_UINT id_count   = 2; // uint
 }
 
 namespace pass_cas

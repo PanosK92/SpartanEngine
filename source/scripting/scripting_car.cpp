@@ -67,6 +67,7 @@ namespace spartan::scripting
         type["GetVehicleHeadlightLevel"] = [](Physics& self) { return CarPhysics::Get(self).GetCar() ? CarPhysics::Get(self).GetCar()->GetHeadlightLevel() : 0.0f; };
         type["GetVehicleRearLampLevel"] = [](Physics& self) { return CarPhysics::Get(self).GetCar() ? CarPhysics::Get(self).GetCar()->GetRearLampLevel() : 0.0f; };
         type["GetVehicleStopLamp"] = [](Physics& self) { return CarPhysics::Get(self).GetCar() ? CarPhysics::Get(self).GetCar()->GetStopLamp() : 0.0f; };
+        type["SetVehicleStopLamp"] = [](Physics& self, bool on) { if (CarPhysics::Get(self).GetCar()) CarPhysics::Get(self).GetCar()->SetStopLamp(on); };
         type["GetVehicleSteering"] = vehicle_method(&CarPhysics::GetVehicleSteering);
         // The handwheel follows the physical column, including torsion.
         // Keep the legacy rack accessor in input units for existing scripts.

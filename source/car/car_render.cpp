@@ -17,6 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "car_simulation.h"
 #include "../physics/physics_world.h"
 #include "../world/world.h"
+#include "../world/world_systems.h"
 #include "../world/entity.h"
 #include "../world/components/physics.h"
 #include "../world/components/camera.h"
@@ -27,6 +28,104 @@ using namespace std;
 using namespace spartan::math;
 namespace spartan
 {
+    namespace
+    {
+        // The motion a photo of the paused game exposes. Simulated cars keep their velocity through the
+        // pause, traffic follows a path without one, so its last moving frame is remembered here.
+        void SubmitPhotoMotion()
+        {
+            struct Motion
+            {
+                Vector3 linear;
+                Vector3 angular; // radians per second about a world axis
+            };
+            static unordered_map<uint64_t, Motion> traffic;
+
+            using Blur        = world_systems::PhotoMode::Blur;
+            const auto& photo = world_systems::GetConfig().photo;
+            PhotoMotion result;
+            const bool paused = Engine::IsFlagSet(EngineMode::Paused);
+            if (!paused)
+            {
+                traffic.clear();
+                const float dt = static_cast<float>(Timer::GetDeltaTimeSec());
+                for (Car* car : Car::GetAll())
+                {
+                    Entity* root     = car ? car->GetRootEntity() : nullptr;
+                    Physics* physics = root && root->IsActive() ? root->GetComponent<Physics>() : nullptr;
+                    if (!physics || physics->GetBodyType() != BodyType::Custom || dt <= 0.0f)
+                        continue;
+                    const Matrix& current  = root->GetMatrix();
+                    const Matrix& previous = root->GetMatrixPrevious();
+                    Motion motion;
+                    motion.linear = (current.GetTranslation() - previous.GetTranslation()) / dt;
+                    const Quaternion turn = current.GetRotation() * previous.GetRotation().Inverse();
+                    motion.angular = Vector3(turn.x, turn.y, turn.z) * ((turn.w < 0.0f ? -2.0f : 2.0f) / dt);
+                    // a car that was just placed did not drive there
+                    if (motion.linear.Length() < 120.0f && motion.angular.Length() < 20.0f)
+                        traffic[root->GetObjectId()] = motion;
+                }
+            }
+            else if (photo.open)
+            {
+                result.mode    = photo.blur == Blur::Off ? PhotoMotion::Mode::Off : photo.blur == Blur::Wheels ? PhotoMotion::Mode::Wheels : PhotoMotion::Mode::Full;
+                result.shutter = photo.shutter;
+                Camera* camera = World::GetCamera();
+                if (result.mode == PhotoMotion::Mode::Full && camera)
+                {
+                    const Vector3 eye  = camera->GetEntity()->GetPosition();
+                    Car* player        = nullptr;
+                    Entity* rider      = world_systems::GetPlayerBody();
+                    constexpr float range = 300.0f;
+                    for (Car* car : Car::GetAll())
+                    {
+                        if (car && car->IsOccupied())
+                            player = car;
+                    }
+                    const bool at_the_wheel = player != nullptr;
+                    if (!player)
+                        player = Car::GetPlayerCar();
+                    for (Car* car : Car::GetAll())
+                    {
+                        Entity* root     = car ? car->GetRootEntity() : nullptr;
+                        Physics* physics = root && root->IsActive() ? root->GetComponent<Physics>() : nullptr;
+                        if (!physics)
+                            continue;
+                        const auto remembered = traffic.find(root->GetObjectId());
+                        PhotoMotion::Body body;
+                        body.position = root->GetPosition();
+                        body.linear   = remembered != traffic.end() ? remembered->second.linear : physics->GetLinearVelocity();
+                        body.angular  = remembered != traffic.end() ? remembered->second.angular : physics->GetAngularVelocity();
+                        if (car == player && photo.blur == Blur::Tracking)
+                        {
+                            result.camera_velocity = body.linear;
+                            result.camera_angular  = body.angular;
+                            result.camera_pivot    = body.position;
+                        }
+                        const bool still = body.linear.LengthSquared() < 0.01f && body.angular.LengthSquared() < 0.0025f;
+                        if (still || Vector3::DistanceSquared(body.position, eye) > range * range)
+                            continue;
+                        const BoundingBox box = car->GetCarAABB();
+                        if (box.IsInfinite())
+                            continue;
+                        body.center   = box.GetCenter();
+                        body.radius   = box.GetExtents().Length();
+                        body.roots[0] = root->GetObjectId();
+                        body.roots[1] = car == player && at_the_wheel && rider ? rider->GetObjectId() : 0;
+                        result.bodies.push_back(body);
+                    }
+                    sort(result.bodies.begin(), result.bodies.end(), [&](const PhotoMotion::Body& a, const PhotoMotion::Body& b)
+                    {
+                        return Vector3::DistanceSquared(a.center, eye) < Vector3::DistanceSquared(b.center, eye);
+                    });
+                    if (result.bodies.size() > PhotoMotion::body_max)
+                        result.bodies.resize(PhotoMotion::body_max);
+                }
+            }
+            Renderer::SetPhotoMotion(result);
+        }
+    }
+
     void SubmitCarRendering()
     {
         // Match the renderer's world gate: loader workers may still be assembling cars.
@@ -35,8 +134,10 @@ namespace spartan
             Renderer::SetSurfaceInteraction({});
             Renderer::SetSurfaceWater({});
             Renderer::SetLensWater({});
+            Renderer::SetPhotoMotion({});
             return;
         }
+        SubmitPhotoMotion();
         Renderer::SetLensWater(CarLens::Consume());
         SurfaceWater water;
         CarRain::FillSurfaceWater(water);

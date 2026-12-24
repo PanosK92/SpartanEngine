@@ -282,6 +282,9 @@ namespace spartan::player_body
             bool has_lean                 = false;
             float lean                    = 0.0f;
             float face_in_view            = 0.0f; // seconds a close camera has had the driver's head in frame
+            bool photo                    = false; // photo mode decides what of him is drawn
+            bool photo_head               = false; // what it found, put back when it closes
+            bool photo_groom              = false;
         };
 
         inline State state;
@@ -1174,6 +1177,53 @@ namespace spartan::player_body
         }
     }
 
+    // The pause holds the pose, so a photo only decides what of him is drawn. The view he was
+    // paused in may have hidden his head, the photo camera looks at him from outside.
+    inline void TickPhoto()
+    {
+        using namespace detail;
+        const auto& photo = world_systems::GetConfig().photo;
+        if (!state.root || !state.animator || !World::EntityExists(state.root))
+        {
+            state.photo = false;
+            return;
+        }
+        if (!photo.open)
+        {
+            if (state.photo)
+            {
+                state.photo = false;
+                show_body(true);
+                show_head(state.photo_head);
+                state.animator->SetProceduralEyesEnabled(state.photo_groom);
+                state.animator->SetStrandHairEnabled(state.photo_groom);
+            }
+            return;
+        }
+        if (!state.photo)
+        {
+            if (state.visible != 1)
+            {
+                return;
+            }
+            state.photo       = true;
+            state.photo_head  = state.head_visible == 1;
+            state.photo_groom = state.animator->GetStrandHairEnabled();
+        }
+        show_body(photo.driver_visible);
+        if (!photo.driver_visible)
+        {
+            return;
+        }
+        show_head(true);
+        Camera* view = World::GetCamera();
+        const math::Vector3 head = state.root->GetPosition() + state.root->GetRotation() * state.animator->GetJointPosition("head");
+        const float range = state.animator->GetStrandHairEnabled() ? 9.0f : 8.0f;
+        const bool close  = view && view->GetEntity() && (view->GetEntity()->GetPosition() - head).LengthSquared() < range * range;
+        state.animator->SetProceduralEyesEnabled(close);
+        state.animator->SetStrandHairEnabled(close);
+    }
+
     // Start after companion scripts choose the model, in parallel with terrain
     // preparation. Do not claim an existing authored rig for the editor camera.
     inline void BeginPreparation()
@@ -1243,9 +1293,14 @@ namespace spartan::player_body
             }
             return;
         }
-        if (Engine::IsFlagSet(EngineMode::Paused) && state.started)
+        if (state.started && (Engine::IsFlagSet(EngineMode::Paused) || state.photo))
         {
-            return;
+            TickPhoto();
+            if (Engine::IsFlagSet(EngineMode::Paused))
+            {
+                return;
+            }
+            state.photo = false;
         }
 
         // An external shot must not move the character to the lens or hide the first-person body.

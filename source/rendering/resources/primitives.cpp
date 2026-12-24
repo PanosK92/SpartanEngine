@@ -27,10 +27,13 @@ namespace spartan
         SurfaceInteraction surface_interaction;
         SurfaceWater surface_water;
         LensWater lens_water;
+        PhotoMotion photo_motion;
         vector<uint64_t> editor_selection;
         int editor_selected_instance = -1;
         uint64_t gameplay_highlight  = 0;
     }
+    void Renderer::SetPhotoMotion(const PhotoMotion& input) { photo_motion = input; }
+    const PhotoMotion& Renderer::GetPhotoMotion() { return photo_motion; }
     void Renderer::SetSurfaceWater(const SurfaceWater& input) { surface_water = input; }
     const SurfaceWater& Renderer::GetSurfaceWater() { return surface_water; }
     void Renderer::SetLensWater(const LensWater& input) { lens_water = input; }

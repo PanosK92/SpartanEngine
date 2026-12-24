@@ -304,6 +304,14 @@ vehicle. Physics steps use the resulting native values without calling Luau.
 
 `Graphics.TakePhoto(album)` saves the next frame as `photo_0001.png` and up in the `album` folder of the player's pictures, and returns the path, or `nil` while another picture is being written. What scripts draw with `Hud` is part of the picture. Stop drawing until `Graphics.IsPhotoPending(path)` returns false to leave it out. `World.SetActiveCamera(entity, focus_distance)` sets where `r.depth_of_field` is sharp, in meters. Leave the distance out to focus automatically.
 
+A photo mode pauses the world. These `WorldSystems` functions bring back what stops with it, until `SetPhotoMode(false)` ends them all:
+
+- `SetPhotoMode(open)` keeps rain, wet surfaces and lamps up to date during the pause.
+- `SetPhotoBlur(mode, shutter)` exposes the frame for `shutter` seconds from how fast everything was moving. `"wheels"` blurs only spinning wheels, `"tracking"` rides with the player's car, `"tripod"` stands still and `"off"` freezes everything.
+- `SetPhotoDriver(visible)` shows the driver with his head, or an empty seat. `HasPlayerBody()` tells whether there is a driver to show.
+
+`Physics:SetVehicleStopLamp(on)` holds a car's brake lights on. The aperture of the active camera and its field of view decide how much is blurred, `r.depth_of_field` scales it with 1 being a true lens. `r.depth_of_field.blades` sets the shape of the opening (0 is round) and `r.depth_of_field.squeeze` above 1 gives the ovals of an anamorphic lens.
+
 ### Graphics menus
 
 Use `Graphics.GetUpscalers()` to populate choices with `id` and `label`. Select by ID with `Graphics.SetUpscaler(id)`. Refresh `Graphics.GetRenderResolutions()` after changing upscaler or resizing the window. Each entry has `width` and `height`. Pass these to `Graphics.SetRenderResolution(width, height)` to choose a fixed internal size. This turns off dynamic resolution and the world's input height cap. The output window stays the same size.

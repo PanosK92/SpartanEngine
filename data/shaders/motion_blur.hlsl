@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= includes =========
 #include "common.hlsl"
+#include "motion_blur_common.hlsl"
 //====================
 
 // tuning parameters
@@ -355,12 +356,6 @@ spinner spinner_load(uint index)
     return s;
 }
 
-// maps an unjittered post-upscale output uv to the jittered g-buffer uv
-float2 gbuffer_uv(float2 uv)
-{
-    return uv + buffer_frame.taa_jitter_current * float2(0.5f, -0.5f);
-}
-
 // every draw writes its motion id, the sign only says whether its material asked for radial blur
 float motion_id(float2 uv)
 {
@@ -388,36 +383,6 @@ bool spinner_find(float id, out uint index)
 bool spinner_covers(spinner s, float2 uv)
 {
     return motion_id(uv) == s.id;
-}
-
-float depth_raw(float2 uv)
-{
-    return tex_depth.SampleLevel(samplers[sampler_point_clamp], gbuffer_uv(uv) * get_render_uv_scale(), 0).r;
-}
-
-float3 view_point(float2 uv, float depth)
-{
-    // The inverse projection is captured before TAA jitter. Keep the ray relative
-    // to the camera: subtracting kilometre-scale positions quantizes a near-plane
-    // ray, and intersecting it with the wheel magnifies that error across the rim.
-    float4 view = mul(float4(uv_to_ndc(uv), depth, 1.0f), get_projection_inverted());
-    return mul(view.xyz / view.w, (float3x3)get_view_inverted());
-}
-
-float4 view_clip(float3 position)
-{
-    matrix view_projection = pass_is_right_eye() ? buffer_frame.view_projection_unjittered_right : buffer_frame.view_projection_unjittered;
-    // Use only the linear part of the unjittered transform and the projection's
-    // homogeneous offset. No round trip through absolute world coordinates.
-    return mul(float4(position, 0.0f), view_projection) + get_projection()[3];
-}
-
-// unjittered output uv (matches post-upscale color texture); view_depth is not positive behind the camera
-float2 screen_point(float3 position, out float view_depth)
-{
-    float4 clip = view_clip(position);
-    view_depth  = clip.w;
-    return clip.w > 1e-6f ? ndc_to_uv(clip.xy / clip.w) : 0.0f;
 }
 
 float3 scene_point(float2 uv)
@@ -1007,8 +972,9 @@ float4 motion_blur_reconstruction(
 
     // A swept pixel moves with the scene before the spokes pass over it.
     // Both kinds of spinner use the same reconstruction and shutter samples.
+    // In a photo only the wheels are exposed here, the travel comes after in photo_motion.hlsl.
     float4 color = center_color;
-    if (!spinning)
+    if (!spinning && pass_float(pass_motion_blur::photo_frame_time) <= 0.0f)
         color = motion_blur_linear(uv, resolution, shutter_ratio, noise, center_color, velocity_sample);
     if (spinning || swept)
         color.rgb = spin_blur(uv, resolution, exposure, s, anchor, swept, color.rgb);
@@ -1036,9 +1002,10 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
 
     float shutter_speed = pass_float(pass_motion_blur::shutter_speed);
+    float photo_time    = pass_float(pass_motion_blur::photo_frame_time);
     float frame_time =
         max(
-            buffer_frame.delta_time_real,
+            photo_time > 0.0f ? photo_time : buffer_frame.delta_time_real,
             MIN_FRAME_TIME
         );
     float shutter_ratio =

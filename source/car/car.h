@@ -164,6 +164,8 @@ namespace spartan
         // when true, external control owns vehicle input and interaction
         void SetExternallyControlled(bool controlled) { m_externally_controlled = controlled; }
         bool IsExternallyControlled() const { return m_externally_controlled; }
+        // bounding box of all render components in the hierarchy
+        math::BoundingBox GetCarAABB() const;
 
         // an ai driver takes the wheel of this car, the player's included, nullptr hands the controls back
         // the car owns and ticks the driver during play, stopping play releases it
@@ -216,6 +218,8 @@ namespace spartan
         CarHeadlights GetHeadlights() const { return m_headlights; }
         void CycleHeadlights();
         void SetRearLamps(bool on);
+        // the pedal lets go of the stop lamps while the game is paused, a photo can press it
+        void SetStopLamp(bool on) { m_stop_target = on ? 1.0f : 0.0f; }
         bool GetRearLamps() const { return m_rear_lamps; }
         // how lit each lamp is right now, 0 dark to 1 lit, they ease towards their switch the way a real lamp warms up and cools down
         // the stop lamps follow the brake pedal and flash while the abs works a hard stop
@@ -278,9 +282,6 @@ namespace spartan
         std::shared_ptr<CarSurfaceEffects> m_surface_effects;
         Car() = default;
         ~Car();
-
-        // helper to compute bounding box from all render components in hierarchy
-        math::BoundingBox GetCarAABB() const;
 
         // creation helpers
         Entity* CreateBody(std::vector<Entity*>* out_excluded_entities = nullptr);

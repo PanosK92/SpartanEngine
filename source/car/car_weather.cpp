@@ -18,6 +18,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "car.h"
 #include "../world/environment/weather.h"
 #include "../world/world.h"
+#include "../world/world_systems.h"
 #include "../world/entity.h"
 #include "../world/components/physics.h"
 #include "../world/components/camera.h"
@@ -273,7 +274,9 @@ namespace spartan
         const float wetness = Weather::GetWetness();
         const float rain = Weather::GetRain();
         // the water on the car lives on the car's clock, it holds still while the game is paused
-        if (Engine::IsFlagSet(EngineMode::Paused))
+        // photo mode picks its own weather, so the car keeps gathering its rain
+        const bool photo = world_systems::GetConfig().photo.open;
+        if (Engine::IsFlagSet(EngineMode::Paused) && !photo)
         {
             delta_time = 0.0f;
         }
@@ -328,6 +331,24 @@ namespace spartan
             drop_wetness       = wetness * exposure;
             drop_velocity_last = velocity_world;
             drop_acceleration  = Vector3::Zero;
+        }
+
+        // the photo's weather soaks or dries the car at once, and the car leaves with the water it came with
+        static bool photo_water     = false;
+        static float photo_wetness  = 0.0f;
+        if (photo || photo_water)
+        {
+            if (!photo_water)
+            {
+                photo_wetness = drop_wetness;
+            }
+            const float target = photo ? wetness * exposure : photo_wetness;
+            if (target <= 0.0f && drop_wetness > 0.0f)
+            {
+                CarRain::Dry();
+            }
+            drop_wetness = target;
+            photo_water  = photo;
         }
 
         // measured from the body's own velocity, so braking, cornering, bumps and crashes all reach the water

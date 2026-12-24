@@ -146,6 +146,9 @@ namespace spartan::scripting::visual
             { "CarTuning.Service",             "car, service" },
             { "CarTuning.PreviewStats",        "car, part, stage -> stats" },
             { "WorldSystems.SetLayeredRoads",  "parent name, material directory, material prefix" },
+            { "WorldSystems.SetPhotoMode",     "open" },
+            { "WorldSystems.SetPhotoBlur",     "mode, [shutter seconds]" },
+            { "WorldSystems.SetPhotoDriver",   "visible" },
             { "ResourceCache.LoadMesh",        "path, flags -> mesh" },
         };
 

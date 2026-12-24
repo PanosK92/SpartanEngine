@@ -204,21 +204,100 @@ namespace spartan
                 pass.Dispatch(1, 1, 1);
             }
 
-            if (tex_in->HasPerMipViews() && tex_in->GetMipCount() > 1)
+            bool ready = tex_dof_focus != nullptr;
+            for (Renderer_Shader kernel : { Renderer_Shader::depth_of_field_prefilter_c, Renderer_Shader::depth_of_field_mip_c, Renderer_Shader::depth_of_field_tile_c, Renderer_Shader::depth_of_field_gather_c, Renderer_Shader::depth_of_field_c })
             {
-                Pass_Downscale(tex_in, Renderer_DownsampleFilter::Average);
+                RHI_Shader* shader = GetShader(kernel);
+                ready              = ready && shader && shader->IsCompiled();
             }
+            if (ready)
+            {
+                constexpr uint32_t tile_size = 16; // TILE_SIZE in depth_of_field.hlsl
+                constexpr uint32_t mip_count = 5;
+                const uint32_t width         = max(tex_out->GetWidth() / 2, 1u << (mip_count - 1));
+                const uint32_t height        = max(tex_out->GetHeight() / 2, 1u << (mip_count - 1));
+                const uint32_t tiles_x       = (width + tile_size - 1) / tile_size;
+                const uint32_t tiles_y       = (height + tile_size - 1) / tile_size;
+                auto target = [&](const Renderer_RenderTarget rt, const uint32_t w, const uint32_t h, const uint32_t mips, const RHI_Format format, const char* name)
+                {
+                    auto& texture = GetRenderTargets()[static_cast<uint32_t>(rt)];
+                    if (!texture || texture->GetWidth() != w || texture->GetHeight() != h)
+                    {
+                        texture = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, w, h, 1, mips, format, RHI_Texture_Uav | RHI_Texture_Srv | (mips > 1 ? RHI_Texture_PerMipViews : 0), name);
+                    }
+                    return texture.get();
+                };
+                RHI_Texture* tex_color      = target(Renderer_RenderTarget::dof_color, width, height, mip_count, RHI_Format::R16G16B16A16_Float, "dof_color");
+                RHI_Texture* tex_coc        = target(Renderer_RenderTarget::dof_coc, width, height, mip_count, RHI_Format::R16_Float, "dof_coc");
+                RHI_Texture* tex_tile       = target(Renderer_RenderTarget::dof_tile, tiles_x, tiles_y, 1, RHI_Format::R16G16_Float, "dof_tile");
+                RHI_Texture* tex_dilated    = target(Renderer_RenderTarget::dof_tile_dilated, tiles_x, tiles_y, 1, RHI_Format::R16G16_Float, "dof_tile_dilated");
+                RHI_Texture* tex_background = target(Renderer_RenderTarget::dof_background, width, height, 1, RHI_Format::R16G16B16A16_Float, "dof_background");
+                RHI_Texture* tex_foreground = target(Renderer_RenderTarget::dof_foreground, width, height, 1, RHI_Format::R16G16B16A16_Float, "dof_foreground");
 
-            {
-                RenderPass pass("depth_of_field", Renderer_Shader::depth_of_field_c);
-                pass.CommonTextures(eye_layer);
-                pass.Bind(Renderer_BindingsSrv::tex,  tex_in);
-                pass.Bind(Renderer_BindingsUav::tex,  tex_out);
-                pass.Bind(Renderer_BindingsSrv::tex2, tex_dof_focus);
-                pass.Set(pass_depth_of_field::aperture, m_frame_packet.valid ? m_frame_packet.camera_aperture : Renderer::GetViewCamera()->GetAperture());
-                pass.Dispatch(tex_out);
+                auto set_lens = [&](RenderPass& pass)
+                {
+                    pass.Set(pass_depth_of_field::aperture, m_frame_packet.valid ? m_frame_packet.camera_aperture : Renderer::GetViewCamera()->GetAperture());
+                    pass.Set(pass_depth_of_field::blades, cvar_depth_of_field_blades.GetValue());
+                    pass.Set(pass_depth_of_field::squeeze, clamp(cvar_depth_of_field_squeeze.GetValue(), 1.0f, 2.0f));
+                    pass.Set(pass_depth_of_field::strength, clamp(cvar_depth_of_field.GetValue(), 0.0f, 8.0f));
+                    pass.Set(pass_depth_of_field::photo, m_frame_packet.photo_mode != PhotoMotion::Mode::Live ? 1u : 0u);
+                };
+                {
+                    RenderPass pass("depth_of_field_prefilter", Renderer_Shader::depth_of_field_prefilter_c);
+                    pass.CommonTextures(eye_layer);
+                    set_lens(pass);
+                    pass.Bind(Renderer_BindingsSrv::tex, tex_in);
+                    pass.Bind(Renderer_BindingsSrv::tex6, tex_dof_focus);
+                    pass.Bind(Renderer_BindingsUav::tex, tex_color, 0, 1);
+                    pass.Bind(Renderer_BindingsUav::tex2, tex_coc, 0, 1);
+                    pass.Dispatch((width + 7) / 8, (height + 7) / 8, 1);
+                }
+                {
+                    RenderPass pass("depth_of_field_mips", Renderer_Shader::depth_of_field_mip_c);
+                    for (uint32_t mip = 1; mip < mip_count; mip++)
+                    {
+                        pass.Bind(Renderer_BindingsSrv::tex, tex_color, mip - 1, 1);
+                        pass.Bind(Renderer_BindingsSrv::tex2, tex_coc, mip - 1, 1);
+                        pass.Bind(Renderer_BindingsUav::tex, tex_color, mip, 1);
+                        pass.Bind(Renderer_BindingsUav::tex2, tex_coc, mip, 1);
+                        pass.Dispatch(((width >> mip) + 7) / 8, ((height >> mip) + 7) / 8, 1);
+                    }
+                }
+                {
+                    RenderPass pass("depth_of_field_tiles", Renderer_Shader::depth_of_field_tile_c);
+                    pass.Set(pass_depth_of_field::dilate, 0u);
+                    pass.Bind(Renderer_BindingsSrv::tex, tex_coc, 0, 1);
+                    pass.Bind(Renderer_BindingsUav::tex, tex_tile);
+                    pass.Dispatch((tiles_x + 7) / 8, (tiles_y + 7) / 8, 1);
+                    // COC_MAX of the height is the furthest any blur reaches
+                    pass.Set(pass_depth_of_field::dilate, static_cast<uint32_t>(ceil(0.06f * height / tile_size)) + 1u);
+                    pass.Bind(Renderer_BindingsSrv::tex, tex_tile);
+                    pass.Bind(Renderer_BindingsUav::tex, tex_dilated);
+                    pass.Dispatch((tiles_x + 7) / 8, (tiles_y + 7) / 8, 1);
+                }
+                {
+                    RenderPass pass("depth_of_field_gather", Renderer_Shader::depth_of_field_gather_c);
+                    set_lens(pass);
+                    pass.Bind(Renderer_BindingsSrv::tex, tex_color);
+                    pass.Bind(Renderer_BindingsSrv::tex2, tex_coc);
+                    pass.Bind(Renderer_BindingsSrv::tex3, tex_dilated);
+                    pass.Bind(Renderer_BindingsUav::tex, tex_background);
+                    pass.Bind(Renderer_BindingsUav::tex2, tex_foreground);
+                    pass.Dispatch((width + 7) / 8, (height + 7) / 8, 1);
+                }
+                {
+                    RenderPass pass("depth_of_field", Renderer_Shader::depth_of_field_c);
+                    pass.CommonTextures(eye_layer);
+                    set_lens(pass);
+                    pass.Bind(Renderer_BindingsSrv::tex, tex_in);
+                    pass.Bind(Renderer_BindingsSrv::tex2, tex_background);
+                    pass.Bind(Renderer_BindingsSrv::tex3, tex_foreground);
+                    pass.Bind(Renderer_BindingsSrv::tex6, tex_dof_focus);
+                    pass.Bind(Renderer_BindingsUav::tex, tex_out);
+                    pass.Dispatch(tex_out);
+                }
+                swap(tex_in, tex_out);
             }
-            swap(tex_in, tex_out);
 
             if (update_focus_history)
             {
@@ -226,7 +305,10 @@ namespace spartan
             }
         }
 
-        if (cvar_motion_blur.GetValueAs<bool>() && !xr_stereo)
+        // a photo of the paused game chooses its own blur, whatever the setting for driving says
+        const PhotoMotion::Mode photo_mode = m_frame_packet.photo_mode;
+        const bool live_blur               = photo_mode == PhotoMotion::Mode::Live;
+        if ((live_blur ? cvar_motion_blur.GetValueAs<bool>() : photo_mode >= PhotoMotion::Mode::Wheels) && !xr_stereo && (live_blur || !IsSecondaryViewActive()))
         {
             {
                 RenderPass pass("motion_blur", Renderer_Shader::motion_blur_c);
@@ -237,11 +319,44 @@ namespace spartan
                 const bool use_cloud_velocity = m_pass_state.cloud_history.valid && !IsSecondaryViewActive();
                 pass.Bind(Renderer_BindingsSrv::gbuffer_velocity, use_cloud_velocity ? Renderer_RenderTarget::cloud_velocity : Renderer_RenderTarget::gbuffer_velocity, rhi_all_mips, 0, eye_layer);
                 // mode 2 enables the radial mask debug view
-                pass.Set(pass_motion_blur::shutter_speed, m_frame_packet.valid ? m_frame_packet.camera_shutter_speed : Renderer::GetViewCamera()->GetShutterSpeed());
+                const float shutter = m_frame_packet.valid ? m_frame_packet.camera_shutter_speed : Renderer::GetViewCamera()->GetShutterSpeed();
+                pass.Set(pass_motion_blur::shutter_speed, live_blur ? shutter : m_frame_packet.photo_shutter);
                 pass.Set(pass_motion_blur::mode, cvar_motion_blur.GetValue());
+                pass.Set(pass_motion_blur::photo_frame_time, live_blur ? 0.0f : PhotoMotion::frame_time);
                 pass.Dispatch(tex_out);
             }
             swap(tex_in, tex_out);
+
+            // the wheels are blurred where they stand, now the cars or the world travel
+            const vector<uint32_t>& upload = m_frame_packet.photo_upload;
+            RHI_Shader* photo_shader       = GetShader(Renderer_Shader::photo_motion_c);
+            if (!upload.empty() && photo_shader && photo_shader->IsCompiled())
+            {
+                auto& buffer = m_pass_state.photo_motion;
+                const uint32_t rows = static_cast<uint32_t>(upload.size() / 4);
+                if (!buffer || buffer->GetObjectSize() < upload.size() * sizeof(uint32_t))
+                {
+                    buffer = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, 16, max(rows, 8192u), nullptr, false, "photo_motion");
+                }
+
+                RenderPass pass("photo_motion", Renderer_Shader::photo_motion_c);
+                const uint64_t bytes          = upload.size() * sizeof(uint32_t);
+                constexpr uint64_t chunk_size = 65536;
+                for (uint64_t offset = 0; offset < bytes; offset += chunk_size)
+                {
+                    RHI_CommandList::UpdateBuffer(buffer.get(), offset, min(chunk_size, bytes - offset), reinterpret_cast<const uint8_t*>(upload.data()) + offset, false);
+                }
+                pass.CommonTextures(eye_layer);
+                pass.Bind("photo_motion", buffer.get());
+                pass.Bind(Renderer_BindingsSrv::tex, tex_in);
+                pass.Bind(Renderer_BindingsUav::tex, tex_out);
+                pass.Bind(Renderer_BindingsSrv::gbuffer_velocity, Renderer_RenderTarget::gbuffer_velocity, rhi_all_mips, 0, eye_layer);
+                pass.Set(pass_photo_motion::shutter, m_frame_packet.photo_shutter);
+                pass.Set(pass_photo_motion::body_count, m_frame_packet.photo_body_count);
+                pass.Set(pass_photo_motion::id_count, m_frame_packet.photo_id_count);
+                pass.Dispatch(tex_out);
+                swap(tex_in, tex_out);
+            }
         }
 
         // the drops sit on the lens itself, the scene's focus and motion blur never reach them, the bloom does

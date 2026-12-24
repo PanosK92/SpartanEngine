@@ -354,7 +354,9 @@ namespace spartan
     TConsoleVar<float> cvar_restir_pt_reference            ("r.restir_pt_reference",            0.0f,   "validation: 0 normal, 1 reference path sum, 2 initial RIS, 3 temporal, 4 spatial, 5 spatial without temporal history, 6 full reuse without duplication map; modes 1-6 bypass denoising");
     TConsoleVar<float> cvar_restir_pt_scale                ("r.restir_pt_scale",                1.0f,   "restir resolution scale (0.1-1.0)", on_restir_pt_scale_change);
     TConsoleVar<float> cvar_motion_blur                    ("r.motion_blur",                    1.0f,   "motion blur");
-    TConsoleVar<float> cvar_depth_of_field                 ("r.depth_of_field",                 1.0f,   "depth of field");
+    TConsoleVar<float> cvar_depth_of_field                 ("r.depth_of_field",                 1.0f,   "depth of field, 0 is off, 1 blurs as much as the lens would, above exaggerates it");
+    TConsoleVar<float> cvar_depth_of_field_blades          ("r.depth_of_field.blades",          9.0f,   "aperture blades, they show in out of focus lights once the lens is stopped down, 0 is perfectly round");
+    TConsoleVar<float> cvar_depth_of_field_squeeze         ("r.depth_of_field.squeeze",         1.0f,   "1 is a spherical lens, 1.33 to 2 an anamorphic one with oval out of focus lights");
     TConsoleVar<float> cvar_film_grain                     ("r.film_grain",                     0.0f,   "film grain effect");
     TConsoleVar<float> cvar_lens_rain                      ("r.lens_rain",                      1.0f,   "rain drops on the lens of the chase and hood cameras, the value scales how much rain reaches the lens, 0 is off");
     TConsoleVar<float> cvar_vhs                            ("r.vhs",                            0.0f,   "NTSC VHS playback: tape jitter, colour bandwidth loss, dropouts and head switching");

@@ -371,6 +371,21 @@ namespace spartan::scripting
         table["SetAmbientAtmosphere"] = [](bool enabled) { world_systems::GetMutableConfig().ambient_atmosphere = enabled; };
         table["SetRoadDetails"]       = [](bool enabled) { world_systems::GetMutableConfig().road_details = enabled; };
         table["SetDriverHud"]         = [](bool enabled) { world_systems::GetMutableConfig().driver_hud = enabled; };
+        // Everything photo mode asks of the engine ends with SetPhotoMode(false).
+        table["SetPhotoMode"]         = [](bool open)
+        {
+            world_systems::GetMutableConfig().photo      = {};
+            world_systems::GetMutableConfig().photo.open = open;
+        };
+        table["SetPhotoDriver"]       = [](bool visible) { world_systems::GetMutableConfig().photo.driver_visible = visible; };
+        table["SetPhotoBlur"]         = [](const std::string& mode, std::optional<float> shutter)
+        {
+            using Blur = world_systems::PhotoMode::Blur;
+            auto& photo   = world_systems::GetMutableConfig().photo;
+            photo.blur    = mode == "wheels" ? Blur::Wheels : mode == "tracking" ? Blur::Tracking : mode == "tripod" ? Blur::Tripod : Blur::Off;
+            photo.shutter = std::clamp(shutter.value_or(photo.shutter), 1.0f / 8000.0f, 0.125f);
+        };
+        table["HasPlayerBody"]        = [] { return world_systems::GetPlayerBody() != nullptr; };
         table["SetPlayerModel"]       = [](const std::string& path) { world_systems::GetMutableConfig().player_model = path; };
         table["GetPlayerModel"]           = &world_systems::GetPlayerModel;
         table["GetPlayerEyeOffset"]       = [] { return Vector3(0, player_motion::eye_up, -player_motion::eye_forward); };

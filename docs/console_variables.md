@@ -104,7 +104,7 @@ Related controls include `r.ssao`, `r.ray_traced_reflections_checkerboard`, `r.r
 
 ### Renderer: post-processing
 
-`r.bloom`, `r.bloom_scatter`, `r.motion_blur`, `r.depth_of_field`, `r.film_grain`, `r.chromatic_aberration`, `r.vhs`, `r.lens_rain`, `r.dithering`, `r.sharpness`, `r.tonemapping` (ACES, AgX, Reinhard, ACES Nautilus, Gran Turismo 7), `r.watermark`, `r.watermark_interval`.
+`r.bloom`, `r.bloom_scatter`, `r.motion_blur`, `r.depth_of_field` (0 off, 1 a true lens, more exaggerates), `r.depth_of_field.blades` (0 round), `r.depth_of_field.squeeze` (1 spherical, above 1 anamorphic), `r.film_grain`, `r.chromatic_aberration`, `r.vhs`, `r.lens_rain`, `r.dithering`, `r.sharpness`, `r.tonemapping` (ACES, AgX, Reinhard, ACES Nautilus, Gran Turismo 7), `r.watermark`, `r.watermark_interval`.
 
 ### Renderer: resolution, upscaling and output
 
