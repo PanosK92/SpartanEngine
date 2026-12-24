@@ -29,13 +29,14 @@ Audio runs on SDL3. Playback is the [`AudioSource`](../source/world/components/a
 
 On Windows, [`spartan::Video`](../source/video/video.h) uses Media Foundation to encode and decode MP4 recordings. The renderer captures the viewport on DirectX 12 and Vulkan. The [encoder](../source/video/video.cpp) targets 30 fps at up to 1920 × 1080 with H.264 video and optional 48 kHz stereo AAC audio.
 
-Include `video/video.h` and call `spartan::Video::Start(game_audio, microphone)` once the viewport is rendering. Enable the default microphone only when the user opts in.
+Include `video/video.h` and call `spartan::Video::Start(game_audio, microphone, desktop_audio)` once the viewport is rendering. Enable the default microphone and desktop audio only when the user opts in.
 
 | Call in `spartan::Video` | Sound in the recording |
 | --- | --- |
 | `Start(true, false)` | Game audio only |
 | `Start(false, true)` | Microphone only |
 | `Start(true, true)` | [`AudioCapture`](../source/audio/audio_capture.cpp) mixes both into one track, lowering the game volume only in the recording |
+| `Start(true, false, true)` | Game audio plus every other app on the PC. Windows leaves this process out of the desktop capture, so the game is never recorded twice |
 | `Start(false, false)` | No audio track |
 
 If `Start` returns `false`, check `Error()` and whether a recording is already active or saving. To finish, call `Stop()` once. The engine reserves the filename at startup, so wait across frames until both `IsRecording()` and `IsSaving()` are false. Check that `Error()` is empty before using `Path()`. `ListRecordings()` finds saved clips in the project working directory.

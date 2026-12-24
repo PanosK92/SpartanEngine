@@ -1276,7 +1276,7 @@ namespace spartan
             {
                 if (Video::IsRecording() || Video::IsSaving())
                     return json_error("A recording is already in progress or being saved.");
-                // Local recording defaults to narration. Automation must never open the mic.
+                // Local recording defaults to narration. Automation must never open the mic or listen to other apps.
                 if (!Video::Start(Video::game_audio, false))
                     return json_error(Video::Error());
             }

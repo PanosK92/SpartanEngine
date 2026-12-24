@@ -224,27 +224,33 @@ void VideoRecorder::DrawCapture()
         if (recording)
             Video::Stop();
         else
-            Video::Start(Video::game_audio, Video::microphone);
+            Video::Start(Video::game_audio, Video::microphone, Video::desktop_audio);
     }
     ui::pop_primary_button();
     ImGui::EndDisabled();
     ImGuiSp::tooltip("Start or stop recording with F9, even in fullscreen.");
     ImGui::SameLine(0, ui::scaled(14));
     ImGui::BeginDisabled(Video::IsRecording() || Video::IsSaving());
-    ImGui::Checkbox("Game audio", &Video::game_audio);
-    ImGui::SameLine();
-    ImGui::Checkbox("Microphone", &Video::microphone);
-    ImGuiSp::tooltip("Use the default microphone when recording starts.");
-
-    // Keep room for the live mic meter and settings in narrow panels.
-    ImGui::SameLine();
+    // Wrap in narrow panels. The last option also keeps room for the live mic meter and settings.
+    const auto option = [](const char* label, bool* value, float reserved = 0.0f)
+    {
+        const float width = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
+        if (ImGui::GetContentRegionAvail().x < width + reserved)
+            ImGui::NewLine();
+        ImGui::Checkbox(label, value);
+    };
     const bool show_meter = Video::IsMicrophoneActive();
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    const float cursor_width = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Mouse cursor").x;
-    const float controls_width = ui::toolbar_button_size().x + (show_meter ? ui::scaled(meter_width) + spacing : 0.0f);
-    if (ImGui::GetContentRegionAvail().x < cursor_width + spacing + controls_width)
-        ImGui::NewLine();
-    ImGui::Checkbox("Mouse cursor", &Video::capture_cursor);
+    const float controls_width = ui::toolbar_button_size().x + spacing + (show_meter ? ui::scaled(meter_width) + spacing : 0.0f);
+    option("Game audio", &Video::game_audio);
+    ImGui::SameLine();
+    option("Desktop audio", &Video::desktop_audio);
+    ImGuiSp::tooltip("Record what other apps are playing, such as music, a browser or a voice call. The game is not included, so it never doubles with Game audio.");
+    ImGui::SameLine();
+    option("Microphone", &Video::microphone);
+    ImGuiSp::tooltip("Use the default microphone when recording starts.");
+    ImGui::SameLine();
+    option("Mouse cursor", &Video::capture_cursor, controls_width);
     ImGuiSp::tooltip("Include the mouse cursor in the recording when it is visible over the viewport.");
     ImGui::EndDisabled();
 
@@ -270,16 +276,17 @@ void VideoRecorder::DrawCapture()
                 volume = percent / 100;
         };
         gain("Game audio", Video::game_volume);
+        gain("Desktop audio", Video::desktop_volume);
         gain("Microphone", Video::microphone_volume);
         ImGui::Checkbox("Level microphone automatically", &Video::level_microphone);
         ImGuiSp::tooltip("Raises quiet words, softens loud speech and adds clarity to consonants. The Microphone slider applies afterwards.");
-        ImGui::Checkbox("Lower game audio while speaking", &Video::duck_game_audio);
-        ImGuiSp::tooltip("Compares the game with your voice and lowers loud music and effects more than quiet ambience. Only affects the recording.");
+        ImGui::Checkbox("Lower game and desktop audio while speaking", &Video::duck_game_audio);
+        ImGuiSp::tooltip("Compares the game and desktop audio with your voice and lowers loud music and effects more than quiet ambience. Only affects the recording.");
         if (Video::duck_game_audio)
         {
             ImGui::SetNextItemWidth(ui::scaled(155));
             ImGui::SliderFloat("Maximum reduction", &Video::max_reduction_db, 1.0f, 36.0f, "%.0f dB", ImGuiSliderFlags_AlwaysClamp);
-            ImGuiSp::tooltip("Limits how far the game can drop below the Game audio setting. Raise this if music still covers your voice.");
+            ImGuiSp::tooltip("Limits how far game and desktop audio can drop below their settings. Raise this if music still covers your voice.");
             if (Video::IsMicrophoneActive())
                 ImGui::TextDisabled("Current reduction  %.1f dB", Video::GameReductionDb());
         }

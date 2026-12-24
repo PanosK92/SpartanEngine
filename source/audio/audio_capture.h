@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 
 struct SDL_AudioSpec;
@@ -25,6 +26,7 @@ namespace spartan
         struct Mix
         {
             float game_volume;
+            float desktop_volume;
             float microphone_volume;
             bool duck_game_audio;
             float max_reduction_db;
@@ -37,13 +39,14 @@ namespace spartan
             float reduction_db;
         };
 
-        AudioCapture() = default;
+        AudioCapture();
         AudioCapture(const AudioCapture&) = delete;
         AudioCapture& operator=(const AudioCapture&) = delete;
         ~AudioCapture();
 
         // The recording worker owns the streams. Read fills stereo frames and returns the meter levels.
-        bool Start(bool game_audio, bool microphone, std::string& error);
+        // Desktop audio is everything the PC plays except this process, so it never doubles the game.
+        bool Start(bool game_audio, bool microphone, bool desktop_audio, std::string& error);
         Levels Read(int16_t* samples, uint32_t frames, const Mix& mix);
         void Stop();
 
@@ -57,7 +60,7 @@ namespace spartan
         struct AutoMix
         {
             // Returns true for the first packet of a new phrase.
-            bool Update(const float* game, float* voice, uint32_t frames, uint32_t mic_frames, const Mix& mix);
+            bool Update(const float* background, float* voice, uint32_t frames, uint32_t mic_frames, const Mix& mix);
 
             float rumble[channels] = {};
             float bass[channels] = {};
@@ -65,7 +68,7 @@ namespace spartan
             float previous[channels] = {};
             float noise_rms = 0.0004f;
             float voice_rms = 0.0f;
-            float game_power = 0.0f;
+            float background_power = 0.0f;
             float mic_db = 0.0f;
             float reduction_db = 0.0f;
             float limiter = 1.0f;
@@ -73,8 +76,11 @@ namespace spartan
             uint32_t hold = 0;
         };
 
+        class DesktopSource;
         SDL_AudioStream* m_game       = nullptr;
         SDL_AudioStream* m_microphone = nullptr;
+        SDL_AudioStream* m_desktop    = nullptr;
+        std::unique_ptr<DesktopSource> m_desktop_source;
         float m_mic_peak              = 0.0f;
         AutoMix m_mix;
     };

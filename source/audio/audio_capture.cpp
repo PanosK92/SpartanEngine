@@ -8,11 +8,21 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #ifdef _WIN32
 #include "audio_capture.h"
+#include <future>
+#include <thread>
 SP_WARNINGS_OFF
 #include <SDL3/SDL_audio.h>
+#include <Windows.h>
+#include <audioclient.h>
+#include <audioclientactivationparams.h>
+#include <mmdeviceapi.h>
+#include <wrl/client.h>
+#include <wrl/implements.h>
 SP_WARNINGS_ON
+#pragma comment(lib, "mmdevapi.lib")
 
 using namespace std;
+using Microsoft::WRL::ComPtr;
 
 namespace spartan
 {
@@ -40,12 +50,142 @@ namespace spartan
         }
     }
 
+    // Windows mixes every other process into a virtual loopback device. It follows the
+    // default output and keeps working when the user switches headphones.
+    class AudioCapture::DesktopSource
+    {
+    public:
+        bool Start(SDL_AudioStream* stream)
+        {
+            promise<HRESULT> opened;
+            future<HRESULT> result = opened.get_future();
+            m_worker = jthread([this, stream, opened = move(opened)](stop_token stop) mutable { Run(stop, stream, opened); });
+            return SUCCEEDED(result.get());
+        }
+
+        void Pause(bool paused)
+        {
+            m_paused = paused;
+        }
+
+    private:
+        struct Activation : Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, Microsoft::WRL::FtmBase, IActivateAudioInterfaceCompletionHandler>
+        {
+            HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+
+            ~Activation()
+            {
+                CloseHandle(done);
+            }
+
+            STDMETHOD(ActivateCompleted)(IActivateAudioInterfaceAsyncOperation*) override
+            {
+                SetEvent(done);
+                return S_OK;
+            }
+        };
+
+        static HRESULT Open(HANDLE packet_ready, ComPtr<IAudioClient>& client, ComPtr<IAudioCaptureClient>& capture)
+        {
+            AUDIOCLIENT_ACTIVATION_PARAMS source = {};
+            source.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
+            source.ProcessLoopbackParams.TargetProcessId = GetCurrentProcessId();
+            source.ProcessLoopbackParams.ProcessLoopbackMode = PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE;
+            PROPVARIANT parameters = {};
+            parameters.vt = VT_BLOB;
+            parameters.blob.cbSize = sizeof(source);
+            parameters.blob.pBlobData = reinterpret_cast<BYTE*>(&source);
+
+            ComPtr<Activation> activation = Microsoft::WRL::Make<Activation>();
+            ComPtr<IActivateAudioInterfaceAsyncOperation> operation;
+            HRESULT result = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient), &parameters, activation.Get(), &operation);
+            if (FAILED(result))
+                return result;
+            if (WaitForSingleObject(activation->done, 3000) != WAIT_OBJECT_0)
+                return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+
+            HRESULT activated = E_FAIL;
+            ComPtr<IUnknown> device;
+            if (FAILED(result = operation->GetActivateResult(&activated, &device)) || FAILED(result = activated) || FAILED(result = device.As(&client)))
+                return result;
+
+            WAVEFORMATEX format = {};
+            format.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
+            format.nChannels = channels;
+            format.nSamplesPerSec = sample_rate;
+            format.wBitsPerSample = 32;
+            format.nBlockAlign = channels * sizeof(float);
+            format.nAvgBytesPerSec = sample_rate * format.nBlockAlign;
+            constexpr REFERENCE_TIME buffer_duration = 200000; // 20 ms
+            if (FAILED(result = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK, buffer_duration, 0, &format, nullptr)) ||
+                FAILED(result = client->SetEventHandle(packet_ready)) || FAILED(result = client->GetService(IID_PPV_ARGS(&capture))))
+                return result;
+            return client->Start();
+        }
+
+        HRESULT Drain(IAudioCaptureClient* capture, SDL_AudioStream* stream, vector<float>& silence)
+        {
+            while (true)
+            {
+                BYTE* samples = nullptr;
+                UINT32 frames = 0;
+                DWORD flags = 0;
+                const HRESULT result = capture->GetBuffer(&samples, &frames, &flags, nullptr, nullptr);
+                if (result != S_OK)
+                    return result == AUDCLNT_S_BUFFER_EMPTY ? S_OK : result;
+
+                // Keep reading while paused so old audio cannot surface after a resume.
+                if (!m_paused)
+                {
+                    const bool silent = flags & AUDCLNT_BUFFERFLAGS_SILENT;
+                    if (silent)
+                        silence.resize(max<size_t>(silence.size(), frames * channels));
+                    SDL_PutAudioStreamData(stream, silent ? static_cast<const void*>(silence.data()) : samples, static_cast<int>(frames * channels * sizeof(float)));
+                }
+                capture->ReleaseBuffer(frames);
+            }
+        }
+
+        void Run(stop_token stop, SDL_AudioStream* stream, promise<HRESULT>& opened)
+        {
+            const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            const HANDLE packet_ready = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+            {
+                ComPtr<IAudioClient> client;
+                ComPtr<IAudioCaptureClient> capture;
+                vector<float> silence;
+                HRESULT result = Open(packet_ready, client, capture);
+                const bool started = SUCCEEDED(result);
+                if (!started)
+                    SP_LOG_WARNING("Desktop audio capture failed to start (Windows error 0x%08lX).", static_cast<unsigned long>(result));
+                opened.set_value(result);
+                while (SUCCEEDED(result) && !stop.stop_requested())
+                {
+                    WaitForSingleObject(packet_ready, 20);
+                    result = Drain(capture.Get(), stream, silence);
+                }
+                if (started && FAILED(result))
+                    SP_LOG_WARNING("Desktop audio stopped during the recording (Windows error 0x%08lX).", static_cast<unsigned long>(result));
+                if (started)
+                    client->Stop();
+            }
+            CloseHandle(packet_ready);
+            if (SUCCEEDED(com))
+                CoUninitialize();
+        }
+
+        atomic<bool> m_paused = true;
+        jthread m_worker;
+    };
+
+    AudioCapture::AudioCapture() = default;
+
     AudioCapture::~AudioCapture()
     {
         Stop();
     }
 
-    bool AudioCapture::Start(bool game_audio, bool microphone, string& error)
+    bool AudioCapture::Start(bool game_audio, bool microphone, bool desktop_audio, string& error)
     {
         Stop();
         m_mic_peak = 0.0f;
@@ -57,6 +197,18 @@ namespace spartan
             if (!m_game || !SDL_SetAudioStreamPutCallback(m_game, limit_queue, nullptr))
             {
                 error = string("Could not capture game audio. ") + SDL_GetError();
+                Stop();
+                return false;
+            }
+        }
+
+        if (desktop_audio)
+        {
+            m_desktop = SDL_CreateAudioStream(&capture_format, &capture_format);
+            m_desktop_source = make_unique<DesktopSource>();
+            if (!m_desktop || !SDL_SetAudioStreamPutCallback(m_desktop, limit_queue, nullptr) || !m_desktop_source->Start(m_desktop))
+            {
+                error = "Could not capture desktop audio. It needs Windows 10 version 2004 or newer. Uncheck Desktop audio to record without it.";
                 Stop();
                 return false;
             }
@@ -78,6 +230,8 @@ namespace spartan
             lock_guard<mutex> lock(tap_mutex);
             game_tap = m_game;
         }
+        if (m_desktop_source)
+            m_desktop_source->Pause(false);
         return true;
     }
 
@@ -92,6 +246,8 @@ namespace spartan
             lock_guard lock(tap_mutex);
             game_tap = paused ? nullptr : m_game;
         }
+        if (m_desktop_source)
+            m_desktop_source->Pause(paused);
         return true;
     }
 
@@ -129,7 +285,7 @@ namespace spartan
         }
     }
 
-    bool AudioCapture::AutoMix::Update(const float* game, float* voice, uint32_t frames, uint32_t mic_frames, const Mix& mix)
+    bool AudioCapture::AutoMix::Update(const float* background, float* voice, uint32_t frames, uint32_t mic_frames, const Mix& mix)
     {
         // Listen before the mic fader. Keep the two channels separate so a
         // single connected input or opposite polarities cannot hide speech.
@@ -204,17 +360,17 @@ namespace spartan
 
         float power = 0.0f;
         for (uint32_t i = 0; i < frames * channels; ++i)
-            power += game[i] * game[i];
-        power *= mix.game_volume * mix.game_volume / (frames * channels);
-        game_power = follow(game_power, power, seconds, power > game_power ? 0.030f : 0.35f);
+            power += background[i] * background[i];
+        power /= frames * channels;
+        background_power = follow(background_power, power, seconds, power > background_power ? 0.030f : 0.35f);
 
         // Compare the actual recorded levels, including both manual trims.
         float target = 0.0f;
-        if (active && mix.duck_game_audio && mix.game_volume > 0 && game_power > 0.0f)
+        if (active && mix.duck_game_audio && background_power > 0.0f)
         {
-            const float game_db = 10.0f * log10f(max(game_power, 1e-10f));
+            const float background_db = 10.0f * log10f(max(background_power, 1e-10f));
             const float recorded_db = voice_db + mic_db + 20.0f * log10f(mix.microphone_volume);
-            target = min(mix.max_reduction_db, max(3.0f, game_db - recorded_db + 12.0f));
+            target = min(mix.max_reduction_db, max(3.0f, background_db - recorded_db + 12.0f));
         }
         const float ramp = target > reduction_db ? 0.015f : 0.24f;
         reduction_db = starting ? target : follow(reduction_db, target, seconds, mix.duck_game_audio ? ramp : 0.010f);
@@ -223,21 +379,28 @@ namespace spartan
 
     AudioCapture::Levels AudioCapture::Read(int16_t* samples, uint32_t frames, const Mix& mix)
     {
-        const bool automatic = m_microphone && mix.microphone_volume > 0 &&
-            (mix.level_microphone || (m_game && mix.duck_game_audio && mix.game_volume > 0));
+        const bool has_background = (m_game && mix.game_volume > 0) || (m_desktop && mix.desktop_volume > 0);
+        const bool automatic = m_microphone && mix.microphone_volume > 0 && (mix.level_microphone || (has_background && mix.duck_game_audio));
+        // Two full-scale sources can exceed the range even without a voice.
+        const bool limited = automatic || m_desktop;
         while (frames)
         {
             const uint32_t count = min(frames, packet_frames);
             const int bytes = static_cast<int>(count * channels * sizeof(float));
-            float game[packet_frames * channels] = {}, voice[packet_frames * channels] = {};
+            float game[packet_frames * channels] = {}, desktop[packet_frames * channels] = {}, voice[packet_frames * channels] = {};
             if (m_game)
                 SDL_GetAudioStreamData(m_game, game, bytes);
+            if (m_desktop)
+                SDL_GetAudioStreamData(m_desktop, desktop, bytes);
             const int received = m_microphone ? SDL_GetAudioStreamData(m_microphone, voice, bytes) : 0;
             const uint32_t mic_frames = max(received, 0) / (channels * sizeof(float));
             for (uint32_t i = 0; i < count * channels; ++i)
             {
                 if (!isfinite(game[i])) game[i] = 0.0f;
+                if (!isfinite(desktop[i])) desktop[i] = 0.0f;
                 if (!isfinite(voice[i])) voice[i] = 0.0f;
+                // Everything that is not the voice shares one level, so music in another app also makes room for speech.
+                game[i] = game[i] * mix.game_volume + desktop[i] * mix.desktop_volume;
             }
 
             // Analyse the full 20 ms encoder packet before mixing its first sample.
@@ -257,7 +420,7 @@ namespace spartan
             {
                 const float t = min(1.0f, static_cast<float>(i + 1) / ramp);
                 const float mic_gain = mix.microphone_volume * lerp(mic_start, mic_end, t);
-                const float game_gain = mix.game_volume * lerp(game_start, game_end, t);
+                const float game_gain = lerp(game_start, game_end, t);
                 for (uint32_t c = 0; c < channels; ++c)
                 {
                     const uint32_t j = i * channels + c;
@@ -276,7 +439,7 @@ namespace spartan
             for (uint32_t i = count; i-- > 0;)
             {
                 const float level = max(abs(game[i * channels]), abs(game[i * channels + 1]));
-                const float ceiling = automatic && level > headroom ? headroom / level : 1.0f;
+                const float ceiling = limited && level > headroom ? headroom / level : 1.0f;
                 gain = min(ceiling, gain + 1.0f / (sample_rate * 0.004f));
                 limit[i] = gain;
             }
@@ -311,6 +474,13 @@ namespace spartan
         {
             SDL_DestroyAudioStream(m_microphone);
             m_microphone = nullptr;
+        }
+        // Join the capture thread before its stream goes away.
+        m_desktop_source.reset();
+        if (m_desktop)
+        {
+            SDL_DestroyAudioStream(m_desktop);
+            m_desktop = nullptr;
         }
     }
 }

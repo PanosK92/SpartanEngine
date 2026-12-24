@@ -313,9 +313,10 @@ namespace spartan
                     Video::Stop();
                 else
                 {
-                    // Injected input follows the same microphone rule as video_recording.
+                    // Injected input follows the same privacy rule as video_recording.
                     float remaining;
-                    Video::Start(Video::game_audio, Video::microphone && !Input::GetInjectedKey(KeyCode::F9, remaining));
+                    const bool injected = Input::GetInjectedKey(KeyCode::F9, remaining);
+                    Video::Start(Video::game_audio, Video::microphone && !injected, Video::desktop_audio && !injected);
                 }
             }
             else if (Video::IsRecording())

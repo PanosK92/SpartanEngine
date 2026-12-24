@@ -225,7 +225,7 @@ namespace spartan::Video
 
         AudioCapture::Mix recording_mix()
         {
-            return { game_volume, microphone_volume, duck_game_audio, max_reduction_db, level_microphone };
+            return { game_volume, desktop_volume, microphone_volume, duck_game_audio, max_reduction_db, level_microphone };
         }
 
         struct Encoder
@@ -293,13 +293,14 @@ namespace spartan::Video
             }
         };
 
-        void encode(const filesystem::path& path, bool game, bool mic)
+        void encode(const filesystem::path& path, bool game, bool mic, bool desktop)
         {
+            const bool sound = game || mic || desktop;
             Encoder encoder;
-            encoder.open(path, game || mic);
+            encoder.open(path, sound);
             AudioCapture& capture = recorder.capture;
             string error;
-            if (!capture.Start(game, mic, error))
+            if (!capture.Start(game, mic, desktop, error))
                 throw runtime_error(error);
 
             {
@@ -327,7 +328,7 @@ namespace spartan::Video
                     paused = recorder.paused_at != 0;
                     mix = recorder.mix;
                 }
-                if (game || mic)
+                if (sound)
                 {
                     // Keep audio running through slow or missed renders.
                     constexpr int64_t block = AudioCapture::packet_frames;
@@ -383,9 +384,9 @@ namespace spartan::Video
             check(encoder.writer->Finalize());
         }
 
-        void record(filesystem::path path, bool game, bool mic)
+        void record(filesystem::path path, bool game, bool mic, bool desktop)
         {
-            const bool saved_video = with_media("record", [&] { encode(path, game, mic); });
+            const bool saved_video = with_media("record", [&] { encode(path, game, mic, desktop); });
             // An encoder failure can bypass Stop. Exclude further pause requests
             // before destroying the worker's streams in that case too.
             {
@@ -734,7 +735,7 @@ namespace spartan::Video
         return IsRecording() && now() < recorder.marker_until;
     }
 
-    bool Start(bool game, bool mic)
+    bool Start(bool game, bool mic, bool desktop)
     {
         if (recorder.state != Recorder::State::idle)
             return false;
@@ -806,7 +807,7 @@ namespace spartan::Video
         recorder.levels.store({});
         recorder.mix = recording_mix();
         recorder.state = Recorder::State::recording;
-        recorder.worker = thread(record, path, game, mic);
+        recorder.worker = thread(record, path, game, mic, desktop);
         return true;
     }
 

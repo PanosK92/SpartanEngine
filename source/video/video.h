@@ -23,15 +23,17 @@ namespace spartan
         // Session preferences. Never open an input device until the user starts recording.
         inline bool game_audio = true;
         inline bool microphone = true;
+        inline bool desktop_audio = false; // other apps can carry private calls, so this is opt-in
         inline bool capture_cursor = true;
         inline bool duck_game_audio = true;
         inline bool level_microphone = true;
         inline float max_reduction_db = 24.0f;
         inline float game_volume = 1.0f;
         inline float microphone_volume = 1.0f;
+        inline float desktop_volume = 1.0f;
         inline std::atomic<bool> auto_transcribe = true;
 
-        bool Start(bool game_audio, bool microphone);
+        bool Start(bool game_audio, bool microphone, bool desktop_audio = false);
         void Stop();
         bool IsRecording();
         bool IsSaving();

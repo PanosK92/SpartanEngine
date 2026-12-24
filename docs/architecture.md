@@ -18,7 +18,7 @@ Engine directories and files use lowercase snake_case. Keep the original spellin
 | [`resource`](../source/resource) | `ResourceCache`, project paths and model, image and font importers |
 | [`geometry`](../source/geometry) | `Mesh`, procedural geometry, tree generator, generated cache |
 | [`animation`](../source/animation) | Skeletons, clips, pose evaluation, IK and [animation file formats](../source/animation/io) |
-| [`audio`](../source/audio) | Audio mixer groups and capture of game audio and microphone input |
+| [`audio`](../source/audio) | Audio mixer groups and capture of game audio, desktop audio and microphone input |
 | [`video`](../source/video) | Video capture, playback, editing, clip management and offline transcription on Windows |
 | [`navigation`](../source/navigation) | Recast/Detour streamed navigation mesh |
 | [`network`](../source/network) | UDP client/server sessions, messages and transform replication |
