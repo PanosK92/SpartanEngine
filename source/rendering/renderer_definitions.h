@@ -517,7 +517,6 @@ namespace spartan
         split_rc_secondary_c,
         split_rc_trace_secondary_c,
         split_rc_trace_c,
-        split_rc_reduce_c,
         split_rc_merge_c,
         split_rc_atlas_c,
         split_rc_contact_c,

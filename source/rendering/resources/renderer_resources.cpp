@@ -1831,7 +1831,6 @@ namespace spartan
             { Renderer_Shader::split_rc_secondary_c,                     RHI_Shader_Type::Compute,       "split_rc_trace.hlsl",                RHI_Vertex_Type::Max, "RC_SECONDARY",            true,  true },
             { Renderer_Shader::split_rc_trace_secondary_c,               RHI_Shader_Type::Compute,       "split_rc_trace.hlsl",                RHI_Vertex_Type::Max, "RC_TRACE_SECONDARY",      true,  true },
             { Renderer_Shader::split_rc_trace_c,                         RHI_Shader_Type::Compute,       "split_rc_trace.hlsl",                RHI_Vertex_Type::Max, "RC_TRACE",                true,  true },
-            { Renderer_Shader::split_rc_reduce_c,                        RHI_Shader_Type::Compute,       "split_rc_deposit.hlsl",              RHI_Vertex_Type::Max, "RC_REDUCE",               true,  true },
             { Renderer_Shader::split_rc_merge_c,                         RHI_Shader_Type::Compute,       "split_rc_merge.hlsl",                RHI_Vertex_Type::Max, "RC_MERGE",                true,  true, "SP_WAVE32" },
             { Renderer_Shader::split_rc_atlas_c,                         RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_ATLAS",                true,  true, "SP_WAVE32" },
             { Renderer_Shader::split_rc_contact_c,                       RHI_Shader_Type::Compute,       "split_rc_gather.hlsl",               RHI_Vertex_Type::Max, "RC_CONTACT",              true,  true, "SP_WAVE32" },

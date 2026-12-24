@@ -684,10 +684,8 @@ namespace pass_split_rc
     static const SHARED_UINT spread        = 12;
     static const SHARED_UINT instances     = 13;
     static const SHARED_UINT lights        = 14;
-    static const SHARED_UINT batch_start   = 15;
-    static const SHARED_UINT batch_size    = 16;
-    static const SHARED_UINT mode          = 17;
-    static const SHARED_UINT depth_jitter  = 18; // float2, projection used by rc_depths
+    static const SHARED_UINT mode          = 15;
+    static const SHARED_UINT depth_jitter  = 16; // float2, projection used by rc_depths
 }
 
 namespace pass_light_image_based

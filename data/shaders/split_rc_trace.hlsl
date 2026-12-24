@@ -263,7 +263,63 @@ float3 hit_radiance(RaySurface surface, float3 view_dir)
     return surface.emission + reflected + diffuse * (direct * INV_PI + feedback);
 }
 
-void deposit(uint ray_id, uint level, uint key, float2 uv, float distance)
+// Accumulate directly into the FP32 history using 32-bit compare-exchange.
+// Channels 0..3 hold RGB and transmission. Channel 4 updates the sample count.
+void add_to_bin(uint bin, uint channel, float value)
+{
+    if (value == 0.0f)
+    {
+        return;
+    }
+
+    // Try zero first for empty bins. A failed exchange returns the current
+    // bits, so retries need no separate load and never drop a contribution.
+    uint observed = 0;
+    uint expected;
+#ifndef __spirv__
+    [allow_uav_condition]
+#endif
+    do
+    {
+        expected  = observed;
+        uint next = asuint(asfloat(expected) + value);
+        if (channel == 4)
+        {
+            InterlockedCompareExchange(rc_counts[bin], expected, next, observed);
+        }
+        else
+        {
+            InterlockedCompareExchange(rc_fluence[bin][channel], expected, next, observed);
+        }
+    } while (observed != expected);
+}
+
+// Combine votes for each distinct probe in the wave. Matching lanes
+// leave the loop so the next active lane can lead the next vote.
+void vote_for_probe(uint cascade, uint probe, bool sky_miss)
+{
+    uint node = cascade * SPLIT_RC_MAX_PROBES + probe;
+    while (true)
+    {
+        bool match = node == WaveReadLaneFirst(node);
+        uint votes = WaveActiveCountBits(match);
+        uint sky   = WaveActiveCountBits(match && sky_miss);
+        if (WaveIsFirstLane())
+        {
+            InterlockedAdd(rc_votes[node], votes);
+            if (sky)
+            {
+                InterlockedAdd(rc_votes[sky_vote_index(probe)], sky);
+            }
+        }
+        if (match)
+        {
+            break;
+        }
+    }
+}
+
+void deposit(uint key, float2 uv, float distance, float3 radiance)
 {
     uint3 cell;
     uint lod;
@@ -279,41 +335,31 @@ void deposit(uint ray_id, uint level, uint key, float2 uv, float distance)
         }
         uint2 grid = cascade_bin_grid(c);
         uint bin   = c * SPLIT_RC_BINS_PER_CASCADE + probe * grid.x * grid.y + dir_to_bin(uv, grid);
-        uint link  = ray_id * 8 + level * 4 + c;
-        uint head  = (link + 1) | (c == last ? 0x80000000u : 0u);
-        uint previous;
-        InterlockedExchange(rc_heads[bin], head, previous);
-        rc_links[link] = uint2(previous, previous == 0 ? bin + 1 : 0);
-        InterlockedAdd(rc_votes[c * SPLIT_RC_MAX_PROBES + probe], 1u);
-        if (c == 0 && distance < 0.0f)
+        if (c == last)
         {
-            InterlockedAdd(rc_votes[sky_vote_index(probe)], 1u);
+            add_to_bin(bin, 0, radiance.r);
+            add_to_bin(bin, 1, radiance.g);
+            add_to_bin(bin, 2, radiance.b);
         }
+        else
+        {
+            add_to_bin(bin, 3, 1.0f);
+        }
+        add_to_bin(bin, 4, 1.0f);
+        vote_for_probe(c, probe, c == 0 && distance < 0.0f);
     }
 }
 
-[numthreads(64, 1, 1)]
-void main_cs(uint id : SV_DispatchThreadID)
+[numthreads(8, 8, 1)]
+void main_cs(uint2 tile : SV_DispatchThreadID)
 {
-    if (id >= pass_uint(pass_split_rc::batch_size))
-    {
-        return;
-    }
-    uint flat_id = id + pass_uint(pass_split_rc::batch_start);
 #if defined(RC_TRACE_SECONDARY)
     uint samples = 1;
-    uint columns = secondary_size().x;
-    uint2 gid    = secondary_pixel(uint2(flat_id % columns, flat_id / columns), buffer_frame.frame);
+    uint2 gid    = secondary_pixel(tile, buffer_frame.frame);
 #else
     uint samples = primary_ray_count();
-    uint columns = primary_size().x;
-    uint2 gid    = primary_pixel(uint2(flat_id % columns, flat_id / columns), pass_uint(pass_split_rc::phase));
+    uint2 gid    = primary_pixel(tile, pass_uint(pass_split_rc::phase));
 #endif
-    // Even an out-of-bounds tile or a sky ray must retire its old owner flags.
-    for (uint entry = 0; entry < samples * 8; ++entry)
-    {
-        rc_links[id * samples * 8 + entry] = 0;
-    }
     if (any(gid >= uint2(rc_width, rc_height)))
     {
         return;
@@ -330,7 +376,6 @@ void main_cs(uint id : SV_DispatchThreadID)
     float3 pos        = receiver.position;
     uint key          = nearest_probe(pos, secondary_lod(pos, eye));
     uint upper        = 0;
-    InterlockedAdd(rc_totals[16], 1u);
 #else
     Receiver receiver = rc_receivers[pixel];
     if (pass_uint(pass_split_rc::multibounce))
@@ -394,13 +439,11 @@ void main_cs(uint id : SV_DispatchThreadID)
             rc_hits[pixel] = next;
         }
 #endif
-        uint ray_id       = id * samples + i;
-        rc_colors[ray_id] = float4(radiance, 0);
-        float2 uv         = direction_uv(ray.Direction);
-        deposit(ray_id, 0, key, uv, distance);
+        float2 uv = direction_uv(ray.Direction);
+        deposit(key, uv, distance, radiance);
         if (upper)
         {
-            deposit(ray_id, 1, upper, uv, distance);
+            deposit(upper, uv, distance, radiance);
         }
     }
 }

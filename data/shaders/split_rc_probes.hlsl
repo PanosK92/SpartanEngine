@@ -141,7 +141,6 @@ void main_cs(uint2 gid : SV_DispatchThreadID)
         }
         rc_fluence[id] = 0;
         rc_counts[id]  = 0;
-        rc_heads[id]   = 0;
     }
 #elif defined(RC_CLEAR)
     rc_keys[id] = 0;

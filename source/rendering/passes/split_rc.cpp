@@ -25,7 +25,6 @@ namespace spartan
         constexpr uint32_t nodes       = 4 * probe_limit;
         constexpr uint32_t stride      = 32 * probe_limit;
         constexpr uint32_t bins        = 4 * stride;
-        constexpr uint32_t batch_limit = 262144;
         constexpr uint32_t hit_stride  = 32; // SavedHit in split_rc_common.hlsl
 
         struct SplitField
@@ -67,9 +66,6 @@ namespace spartan
             unique_ptr<RHI_Buffer> receivers;
             unique_ptr<RHI_Buffer> depths;
             unique_ptr<RHI_Buffer> hits;
-            unique_ptr<RHI_Buffer> heads;
-            unique_ptr<RHI_Buffer> links;
-            unique_ptr<RHI_Buffer> colors;
             unique_ptr<RHI_Buffer> edges;
             unique_ptr<RHI_Buffer> grid;
             unique_ptr<RHI_Buffer> args;
@@ -112,9 +108,6 @@ namespace spartan
             field.quality              = make_unique<RHI_Buffer>(RHI_Buffer_Type::Storage, 4, nodes, nullptr, false, "rc_quality");
             field.votes                = make_unique<RHI_Buffer>(RHI_Buffer_Type::Storage, 4, nodes, nullptr, false, "rc_votes");
             field.merged               = make_unique<RHI_Buffer>(RHI_Buffer_Type::Storage, 8, 7 * stride / 4, nullptr, false, "rc_merged");
-            field.heads                = make_unique<RHI_Buffer>(RHI_Buffer_Type::Storage, 4, bins, nullptr, false, "rc_heads");
-            field.links                = make_unique<RHI_Buffer>(RHI_Buffer_Type::Storage, 8, 8 * batch_limit, nullptr, false, "rc_links");
-            field.colors               = make_unique<RHI_Buffer>(RHI_Buffer_Type::Storage, 16, batch_limit, nullptr, false, "rc_colors");
             field.args                 = make_unique<RHI_Buffer>(RHI_Buffer_Type::Storage, 4, 8, nullptr, false, "rc_args");
         }
 
@@ -141,7 +134,7 @@ namespace spartan
     bool Renderer::SupportsSplitRc()
     {
         const RHI_DeviceCaps& caps = RHI_Device::Caps();
-        // The trace pass binds 14 storage buffers. Fluence is the largest fixed allocation.
+        // Fluence is the largest fixed allocation.
         return caps.inline_ray_tracing && caps.wave32 && caps.max_dynamic_storage_buffers >= 14 &&
                caps.max_storage_buffer_range >= bins * sizeof(Vector4);
     }
@@ -288,11 +281,9 @@ namespace spartan
 
         // Bind by reflected name so only resources used by this specialization enter
         // the RHI hazard tracker. Each dispatch is a distinct producer/consumer pass.
-        const auto run = [&](Renderer_Shader shader, const char* name, uint32_t x, uint32_t y = 1, uint32_t cascade = 0,
-                             uint32_t start = 0, uint32_t size = 0)
+        const auto run = [&](Renderer_Shader shader, const char* name, uint32_t x, uint32_t y = 1, uint32_t cascade = 0)
         {
-            // A missing producer PSO invalidates the entire chain. In particular,
-            // never read bin heads until both reset and trace have executed.
+            // A missing producer PSO invalidates the entire chain.
             if (!complete)
             {
                 return;
@@ -312,8 +303,6 @@ namespace spartan
             pass.Set(pass_split_rc::spread, mips ? 0.25f * sqrtf(4.0f * 3.14159265f / 2048.0f) : 0.0f);
             pass.Set(pass_split_rc::instances, instances);
             pass.Set(pass_split_rc::lights, m_count_shading_lights);
-            pass.Set(pass_split_rc::batch_start, start);
-            pass.Set(pass_split_rc::batch_size, size);
             pass.Set(pass_split_rc::mode, mode);
             pass.Set(pass_split_rc::depth_jitter, field.depth_jitter);
             pass.Bind("rc_keys", field.keys.get());
@@ -331,9 +320,6 @@ namespace spartan
             pass.Bind("rc_receivers", field.receivers.get());
             pass.Bind("rc_depths", field.depths.get());
             pass.Bind("rc_hits", field.hits.get());
-            pass.Bind("rc_heads", field.heads.get());
-            pass.Bind("rc_links", field.links.get());
-            pass.Bind("rc_colors", field.colors.get());
             pass.Bind("rc_edges", field.edges.get());
             pass.Bind("rc_grid", field.grid.get());
             pass.Bind("rc_args", field.args.get());
@@ -394,20 +380,6 @@ namespace spartan
             }
         };
 
-        // A ray has at most two spatial levels and four intervals per level.
-        // Consume an entire batch before reusing its eight links per ray.
-        const auto trace = [&](bool secondary, uint32_t pixels)
-        {
-            const uint32_t samples = !secondary && active_rate == 3 ? 2 : 1;
-            for (uint32_t start = 0; start < pixels; start += batch_limit / samples)
-            {
-                const uint32_t size = min(pixels - start, batch_limit / samples);
-                run(secondary ? Renderer_Shader::split_rc_trace_secondary_c : Renderer_Shader::split_rc_trace_c,
-                    secondary ? "split_rc_trace_secondary" : "split_rc_trace", (size + 63) / 64, 1, 0, start, size);
-                run(Renderer_Shader::split_rc_reduce_c, "split_rc_reduce", (size * samples * 8 + 63) / 64, 1, 0, 0, size * samples);
-            }
-        };
-
         if (update)
         {
             field.depth_jitter = frame.taa_jitter_current;
@@ -445,9 +417,9 @@ namespace spartan
             }
             if (previous)
             {
-                trace(true, secondary_x * secondary_y);
+                run(Renderer_Shader::split_rc_trace_secondary_c, "split_rc_trace_secondary", (secondary_x + 7) / 8, (secondary_y + 7) / 8);
             }
-            trace(false, ray_width * ray_height);
+            run(Renderer_Shader::split_rc_trace_c, "split_rc_trace", (ray_width + 7) / 8, (ray_height + 7) / 8);
             for (int c = 3; c >= 0; --c)
             {
                 run(Renderer_Shader::split_rc_merge_c, "split_rc_merge", probe_limit / 32, stride / probe_limit, c);

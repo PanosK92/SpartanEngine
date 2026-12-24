@@ -81,17 +81,19 @@ RWStructuredBuffer<uint>         rc_life           : register(u98);
 RWStructuredBuffer<uint>         rc_free_list      : register(u71);
 RWStructuredBuffer<uint>         rc_rays           : register(u72);
 RWStructuredBuffer<uint>         rc_totals         : register(u73);
+#if defined(RC_TRACE) || defined(RC_TRACE_SECONDARY)
+RWStructuredBuffer<uint4>        rc_fluence        : register(u74);
+RWStructuredBuffer<uint>         rc_counts         : register(u75);
+#else
 RWStructuredBuffer<float4>       rc_fluence        : register(u74);
 RWStructuredBuffer<float>        rc_counts         : register(u75);
+#endif
 RWStructuredBuffer<float>        rc_quality        : register(u76);
 RWStructuredBuffer<uint>         rc_votes          : register(u77);
 RWStructuredBuffer<uint2>        rc_merged         : register(u78);
 RWStructuredBuffer<Receiver>     rc_receivers      : register(u79);
 RWStructuredBuffer<float>        rc_depths         : register(u99);
 RWStructuredBuffer<SavedHit>     rc_hits           : register(u81);
-RWStructuredBuffer<uint>         rc_heads          : register(u82);
-RWStructuredBuffer<uint2>        rc_links          : register(u83);
-RWStructuredBuffer<float4>       rc_colors         : register(u84);
 RWStructuredBuffer<uint>         rc_edges          : register(u85);
 RWStructuredBuffer<uint2>        rc_grid           : register(u86);
 RWStructuredBuffer<uint>         rc_args           : register(u87);
