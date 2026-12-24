@@ -51,7 +51,7 @@ The engine repository tracks the world XML files. The example archive supplies t
 | `ocean_example.world` | Pure open ocean with FFT waves, live marine life (whales, sharks, fish, jellyfish), underwater sun caustics, buoyancy cargo drops, swimming, and a drivable buoyant motorboat with live wakes. F boards/exits the boat (W/S/A/D/Shift, V camera), 1–4 switch sea states, C cycles clarity, M cycles marine life, G drops cargo, R resets |
 | `audio_example.world` | A listening courtyard with a stereo panning fountain, a flyby pitch meter and matching bell strikes outdoors and in Resonance Hall |
 | `particles_example.world` | Walk-through particle studies with a layered hearth, sparks, steam, snow and a spillway. Keys 1–9 toggle individual effects, 0 restores them all, and Space fires the burst chamber |
-| `roads_example.world` | Spline roads, a junction, layered asphalt and markings, scripted traffic and a `SplineFollower` bus |
+| `roads_example.world` | A small town on spline roads with lane markings, a junction, crossings, scripted traffic and a `SplineFollower` bus |
 | `cinematic_example.world` | Meridian Flight, a five-shot sequence with a glider chase, a hilltop armillary and timed title and fade tracks |
 | `ui_example.world` | A training court with a vitals display, recovery and damage pads, live scores and a keyboard menu |
 

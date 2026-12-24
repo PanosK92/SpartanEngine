@@ -1,4 +1,4 @@
-<?xml version="1.0"?>
+<?xml version='1.0' encoding='utf-8'?>
 <World name="ocean_example" description="Pure open ocean showcase with FFT waves, marine life, buoyancy tests, and a drivable boat">
  <OwnedResources>
   <Resource file="materials/ocean_beacon_amber.xml" />
@@ -55,6 +55,22 @@
   <Resource file="textures/ocean_piling_wood_packed_slot0.tex_packed.texture" />
   <Resource file="textures/ocean_reef_sand_packed_slot0.tex_packed.texture" />
   <Resource file="textures/ocean_steel_dark_packed_slot0.tex_packed.texture" />
+  <Resource file="materials/kit_paving.xml" />
+  <Resource file="materials/kit_stone.xml" />
+  <Resource file="materials/kit_plaster.xml" />
+  <Resource file="materials/kit_concrete.xml" />
+  <Resource file="materials/kit_oak.xml" />
+  <Resource file="materials/kit_walnut.xml" />
+  <Resource file="materials/kit_deck.xml" />
+  <Resource file="materials/kit_brass.xml" />
+  <Resource file="materials/kit_bronze.xml" />
+  <Resource file="materials/kit_steel.xml" />
+  <Resource file="materials/kit_graphite.xml" />
+  <Resource file="materials/kit_soil.xml" />
+  <Resource file="materials/kit_glow_warm.xml" />
+  <Resource file="materials/kit_glow_flood.xml" />
+  <Resource file="materials/kit_pier_board.xml" />
+  <Resource file="meshes/kit_b564ca4b.mesh" />
  </OwnedResources>
  <Environment utc_days="9665.0699999928474" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.5" wind_y="0" wind_z="3.79999995" puddliness="0" rain="0" cloud_coverage="0.25" />
  <ConsoleVariables>
@@ -83,153 +99,152 @@
   <Entity name="offshore_pier" id="9977188872145566803" active="true" position="0 0 -12" rotation="0 0 0 1" scale="1 1 1">
    <Entity name="pier_deck" id="18428253641739159611" active="true" position="0 1.5 0" rotation="0 0 0 1" scale="10 0.3 7.6">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_teak" material_path="resources/ocean_example/materials/ocean_teak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="pier_beam_front" id="18363077853189426044" active="true" position="0 1.42 3.84" rotation="0 0 0 1" scale="10.16 0.44 0.14">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_steel_dark" material_path="resources/ocean_example/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="1" material_name="ocean_steel_dark" material_path="resources/ocean_example/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="pier_beam_back" id="18141078385548264736" active="true" position="0 1.42 -3.84" rotation="0 0 0 1" scale="10.16 0.44 0.14">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_steel_dark" material_path="resources/ocean_example/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="1" material_name="ocean_steel_dark" material_path="resources/ocean_example/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="pier_beam_port" id="18146391643477857491" active="true" position="-5.04 1.42 0" rotation="0 0 0 1" scale="0.14 0.44 7.68">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_steel_dark" material_path="resources/ocean_example/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="2" material_name="ocean_steel_dark" material_path="resources/ocean_example/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="pier_beam_stbd" id="18145914668420610258" active="true" position="5.04 1.42 0" rotation="0 0 0 1" scale="0.14 0.44 7.68">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_steel_dark" material_path="resources/ocean_example/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="2" material_name="ocean_steel_dark" material_path="resources/ocean_example/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="piling_fl" id="18146012179454478859" active="true" position="-4.75 -5.8 3.55" rotation="0 0 0 1" scale="0.48 16.5 0.48">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_piling_wood" material_path="resources/ocean_example/materials/ocean_piling_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="3" material_name="ocean_piling_wood" material_path="resources/ocean_example/materials/ocean_piling_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="piling_fr" id="1082435255065204745" active="true" position="4.75 -5.8 3.55" rotation="0 0 0 1" scale="0.48 16.5 0.48">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_piling_wood" material_path="resources/ocean_example/materials/ocean_piling_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="3" material_name="ocean_piling_wood" material_path="resources/ocean_example/materials/ocean_piling_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="piling_bl" id="1082933063558855774" active="true" position="-4.75 -5.8 -3.55" rotation="0 0 0 1" scale="0.48 16.5 0.48">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_piling_wood" material_path="resources/ocean_example/materials/ocean_piling_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="3" material_name="ocean_piling_wood" material_path="resources/ocean_example/materials/ocean_piling_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="piling_br" id="1082919294821370281" active="true" position="4.75 -5.8 -3.55" rotation="0 0 0 1" scale="0.48 16.5 0.48">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_piling_wood" material_path="resources/ocean_example/materials/ocean_piling_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="3" material_name="ocean_piling_wood" material_path="resources/ocean_example/materials/ocean_piling_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="piling_ml" id="1082016960347714920" active="true" position="-4.75 -5.8 0" rotation="0 0 0 1" scale="0.44 16.5 0.44">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_piling_wood" material_path="resources/ocean_example/materials/ocean_piling_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="4" material_name="ocean_piling_wood" material_path="resources/ocean_example/materials/ocean_piling_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="piling_mr" id="1081900568576654071" active="true" position="4.75 -5.8 0" rotation="0 0 0 1" scale="0.44 16.5 0.44">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_piling_wood" material_path="resources/ocean_example/materials/ocean_piling_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="4" material_name="ocean_piling_wood" material_path="resources/ocean_example/materials/ocean_piling_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="piling_fm" id="1081852325155098238" active="true" position="0 -6.5 3.55" rotation="0 0 0 1" scale="0.44 15.5 0.44">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_piling_wood" material_path="resources/ocean_example/materials/ocean_piling_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="5" material_name="ocean_piling_wood" material_path="resources/ocean_example/materials/ocean_piling_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="piling_bm" id="1081744108309472094" active="true" position="0 -6.5 -3.55" rotation="0 0 0 1" scale="0.44 15.5 0.44">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_piling_wood" material_path="resources/ocean_example/materials/ocean_piling_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="5" material_name="ocean_piling_wood" material_path="resources/ocean_example/materials/ocean_piling_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="piling_cap_fl" id="1082407980345214385" active="true" position="-4.75 2.48 3.55" rotation="0 0 0 1" scale="0.5 0.1 0.5">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_hull_white" material_path="resources/ocean_example/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="6" material_name="ocean_hull_white" material_path="resources/ocean_example/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="piling_cap_fr" id="972160982742146929" active="true" position="4.75 2.48 3.55" rotation="0 0 0 1" scale="0.5 0.1 0.5">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_hull_white" material_path="resources/ocean_example/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="6" material_name="ocean_hull_white" material_path="resources/ocean_example/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="piling_cap_bl" id="976954512654996770" active="true" position="-4.75 2.48 -3.55" rotation="0 0 0 1" scale="0.5 0.1 0.5">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_hull_white" material_path="resources/ocean_example/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="6" material_name="ocean_hull_white" material_path="resources/ocean_example/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="piling_cap_br" id="976752959224907299" active="true" position="4.75 2.48 -3.55" rotation="0 0 0 1" scale="0.5 0.1 0.5">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_hull_white" material_path="resources/ocean_example/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="6" material_name="ocean_hull_white" material_path="resources/ocean_example/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="fender_f1" id="976634220367218217" active="true" position="-3.1 1.05 4" rotation="0 0 0 1" scale="0.3 1.1 0.3">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_rubber" material_path="resources/ocean_example/materials/ocean_rubber.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="7" material_name="ocean_rubber" material_path="resources/ocean_example/materials/ocean_rubber.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="fender_f2" id="975017880005059636" active="true" position="-1.3 1.05 4" rotation="0 0 0 1" scale="0.3 1.1 0.3">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_rubber" material_path="resources/ocean_example/materials/ocean_rubber.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="7" material_name="ocean_rubber" material_path="resources/ocean_example/materials/ocean_rubber.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="fender_f3" id="974925750753679544" active="true" position="1.3 1.05 4" rotation="0 0 0 1" scale="0.3 1.1 0.3">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_rubber" material_path="resources/ocean_example/materials/ocean_rubber.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="7" material_name="ocean_rubber" material_path="resources/ocean_example/materials/ocean_rubber.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="fender_f4" id="979716896909793546" active="true" position="3.1 1.05 4" rotation="0 0 0 1" scale="0.3 1.1 0.3">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_rubber" material_path="resources/ocean_example/materials/ocean_rubber.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="7" material_name="ocean_rubber" material_path="resources/ocean_example/materials/ocean_rubber.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="rail_back_top" id="979610111857516945" active="true" position="0 2.62 -3.65" rotation="0 0 0.707107 0.707107" scale="0.055 9.3 0.055">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_chrome" material_path="resources/ocean_example/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="8" material_name="ocean_chrome" material_path="resources/ocean_example/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="rail_back_mid" id="977484768114765770" active="true" position="0 2.15 -3.65" rotation="0 0 0.707107 0.707107" scale="0.04 9.3 0.04">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_chrome" material_path="resources/ocean_example/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="9" material_name="ocean_chrome" material_path="resources/ocean_example/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="rail_post_b1" id="977401358458676778" active="true" position="-2.35 2.14 -3.65" rotation="0 0 0 1" scale="0.05 0.98 0.05">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_chrome" material_path="resources/ocean_example/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="10" material_name="ocean_chrome" material_path="resources/ocean_example/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="rail_post_b2" id="977956634143375084" active="true" position="0 2.14 -3.65" rotation="0 0 0 1" scale="0.05 0.98 0.05">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_chrome" material_path="resources/ocean_example/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="10" material_name="ocean_chrome" material_path="resources/ocean_example/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="rail_post_b3" id="978016935538587153" active="true" position="2.35 2.14 -3.65" rotation="0 0 0 1" scale="0.05 0.98 0.05">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_chrome" material_path="resources/ocean_example/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="10" material_name="ocean_chrome" material_path="resources/ocean_example/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="rail_stbd_top" id="977921007918159673" active="true" position="4.85 2.62 -1.65" rotation="0.707107 0 0 0.707107" scale="0.055 3.8 0.055">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_chrome" material_path="resources/ocean_example/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="11" material_name="ocean_chrome" material_path="resources/ocean_example/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="rail_port_top" id="977794014707330662" active="true" position="-4.85 2.62 -1.65" rotation="0.707107 0 0 0.707107" scale="0.055 3.8 0.055">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_chrome" material_path="resources/ocean_example/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="11" material_name="ocean_chrome" material_path="resources/ocean_example/materials/ocean_chrome.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="swim_step_1" id="977861501791734487" active="true" position="-5.45 1.25 1.2" rotation="0 0 0 1" scale="0.8 0.12 1.5">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_teak" material_path="resources/ocean_example/materials/ocean_teak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="12" material_name="ocean_teak" material_path="resources/ocean_example/materials/ocean_teak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="swim_step_2" id="977740304362885584" active="true" position="-5.95 0.85 1.2" rotation="0 0 0 1" scale="0.8 0.12 1.5">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_teak" material_path="resources/ocean_example/materials/ocean_teak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="12" material_name="ocean_teak" material_path="resources/ocean_example/materials/ocean_teak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="swim_step_3" id="982473884598973070" active="true" position="-6.45 0.45 1.2" rotation="0 0 0 1" scale="0.8 0.12 1.5">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_teak" material_path="resources/ocean_example/materials/ocean_teak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="12" material_name="ocean_teak" material_path="resources/ocean_example/materials/ocean_teak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="swim_step_4" id="982433459701462614" active="true" position="-6.95 0.05 1.2" rotation="0 0 0 1" scale="0.8 0.12 1.5">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_teak" material_path="resources/ocean_example/materials/ocean_teak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="12" material_name="ocean_teak" material_path="resources/ocean_example/materials/ocean_teak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="swim_step_5" id="982430278144574529" active="true" position="-7.45 -0.35 1.2" rotation="0 0 0 1" scale="0.8 0.12 1.5">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_teak" material_path="resources/ocean_example/materials/ocean_teak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="12" material_name="ocean_teak" material_path="resources/ocean_example/materials/ocean_teak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="beacon_mast_pole" id="982349056117193351" active="true" position="-4.75 4.15 3.55" rotation="0 0 0 1" scale="0.14 3.4 0.14">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_hull_white" material_path="resources/ocean_example/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="13" material_name="ocean_hull_white" material_path="resources/ocean_example/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="beacon_mast_band" id="982209741051497130" active="true" position="-4.75 4.9 3.55" rotation="0 0 0 1" scale="0.16 0.55 0.16">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_buoy_red" material_path="resources/ocean_example/materials/ocean_buoy_red.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="14" material_name="ocean_buoy_red" material_path="resources/ocean_example/materials/ocean_buoy_red.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="beacon_lamp_base" id="889147736910923926" active="true" position="-4.75 5.88 3.55" rotation="0 0 0 1" scale="0.32 0.14 0.32">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_steel_dark" material_path="resources/ocean_example/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="15" material_name="ocean_steel_dark" material_path="resources/ocean_example/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="beacon_lamp_globe" id="888953977644061697" active="true" position="-4.75 6.12 3.55" rotation="0 0 0 1" scale="0.3 0.34 0.3">
     <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_amber" material_path="resources/ocean_example/materials/ocean_beacon_amber.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="beacon_lamp_cap" id="891906342619476363" active="true" position="-4.75 6.32 3.55" rotation="0 0 0 1" scale="0.36 0.08 0.36">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_steel_dark" material_path="resources/ocean_example/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="16" material_name="ocean_steel_dark" material_path="resources/ocean_example/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="crane_mast" id="891811540954961857" active="true" position="4.35 3.55 3.1" rotation="0 0 0 1" scale="0.24 3.8 0.24">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_steel_dark" material_path="resources/ocean_example/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="17" material_name="ocean_steel_dark" material_path="resources/ocean_example/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="crane_boom" id="892311891271091727" active="true" position="5.65 5.75 4.35" rotation="-0.192085 0.374321 0.0795644 0.903691" scale="0.22 0.24 4.2">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_drum_yellow" material_path="resources/ocean_example/materials/ocean_drum_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="18" material_name="ocean_drum_yellow" material_path="resources/ocean_example/materials/ocean_drum_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="crane_cable" id="803422788397300697" active="true" position="6.95 5.42 5.65" rotation="0 0 0 1" scale="0.035 2.2 0.035">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_steel_dark" material_path="resources/ocean_example/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="19" material_name="ocean_steel_dark" material_path="resources/ocean_example/materials/ocean_steel_dark.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="crane_hook_ball" id="803932389443156615" active="true" position="6.95 4.32 5.65" rotation="0 0 0 1" scale="0.24 0.24 0.24">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="ocean_iron_ballast" material_path="resources/ocean_example/materials/ocean_iron_ballast.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="20" material_name="ocean_iron_ballast" material_path="resources/ocean_example/materials/ocean_iron_ballast.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="pier_beacon_light" id="11228462884163251990" active="true" position="-4.75 6.12 3.55" rotation="0 0 0 1" scale="1 1 1">
     <light flags="0" light_type="1" color_r="2.02062225" color_g="0.777932227" color_b="0.194440722" temperature="2700" intensity="8" intensity_photometric="4500.76318" range="37.8501968" angle="0.52359879" preset="5" area_width="1" area_height="1" draw_distance="60" distance_shadows="45" distance_volumetric="32" />
@@ -242,7 +257,7 @@
     <render mesh_name="podium_console" mesh_path="resources/ocean_example/meshes/podium_console.mesh" sub_mesh_index="0" material_name="ocean_podium_body" material_path="resources/ocean_example/materials/ocean_podium_body.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <Entity name="button" id="11553968428724423695" active="true" position="0 0.94 -0.02" rotation="-0.156434 0 0 0.987688" scale="0.22 0.08 0.22">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_cyan" material_path="resources/ocean_example/materials/ocean_beacon_cyan.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="21" material_name="ocean_beacon_cyan" material_path="resources/ocean_example/materials/ocean_beacon_cyan.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="podium_sea_state_label" id="7018316451879677423" active="true" position="0 0.52 -0.45" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="ocean_hull_white" material_path="resources/ocean_example/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
@@ -254,7 +269,7 @@
     <render mesh_name="podium_console" mesh_path="resources/ocean_example/meshes/podium_console.mesh" sub_mesh_index="0" material_name="ocean_podium_body" material_path="resources/ocean_example/materials/ocean_podium_body.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <Entity name="button" id="11554176766010048124" active="true" position="0 0.94 -0.02" rotation="-0.156434 0 0 0.987688" scale="0.22 0.08 0.22">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_amber" material_path="resources/ocean_example/materials/ocean_beacon_amber.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="21" material_name="ocean_beacon_amber" material_path="resources/ocean_example/materials/ocean_beacon_amber.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="podium_clarity_label" id="7018378562234556313" active="true" position="0 0.52 -0.45" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="ocean_hull_white" material_path="resources/ocean_example/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
@@ -266,7 +281,7 @@
     <render mesh_name="podium_console" mesh_path="resources/ocean_example/meshes/podium_console.mesh" sub_mesh_index="0" material_name="ocean_podium_body" material_path="resources/ocean_example/materials/ocean_podium_body.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <Entity name="button" id="11558622512756188941" active="true" position="0 0.94 -0.02" rotation="-0.156434 0 0 0.987688" scale="0.22 0.08 0.22">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_green" material_path="resources/ocean_example/materials/ocean_beacon_green.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="21" material_name="ocean_beacon_green" material_path="resources/ocean_example/materials/ocean_beacon_green.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="podium_marine_label" id="7018342644790476483" active="true" position="0 0.52 -0.45" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="ocean_hull_white" material_path="resources/ocean_example/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
@@ -278,12 +293,273 @@
     <render mesh_name="podium_console" mesh_path="resources/ocean_example/meshes/podium_console.mesh" sub_mesh_index="0" material_name="ocean_podium_body" material_path="resources/ocean_example/materials/ocean_podium_body.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     <Entity name="button" id="11558636678215018663" active="true" position="0 0.94 -0.02" rotation="-0.156434 0 0 0.987688" scale="0.22 0.08 0.22">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_red" material_path="resources/ocean_example/materials/ocean_beacon_red.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="21" material_name="ocean_beacon_red" material_path="resources/ocean_example/materials/ocean_beacon_red.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="podium_drop_label" id="7018336567292701183" active="true" position="0 0.52 -0.45" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="ocean_hull_white" material_path="resources/ocean_example/materials/ocean_hull_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
      <text_3d text="DROP CARGO" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.165000007" depth="0.0199999996" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
     </Entity>
+   </Entity>
+   <Entity name="pier_joists" id="7300000000000000001" active="true" position="0 1.46 0" rotation="0 0 0 1" scale="9.9 0.18 7.5">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="30" material_name="ocean_steel_dark" material_path="resources/ocean_example/materials/ocean_steel_dark.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_0" id="7300000000000000002" active="true" position="-3.3 1.61682 -3.705" rotation="0 0 0 1" scale="3.392 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="31" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_0" id="7300000000000000003" active="true" position="1.7 1.61679 -3.705" rotation="0 0 0 1" scale="6.592 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="32" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_1" id="7300000000000000004" active="true" position="-2.05 1.61323 -3.515" rotation="0 0 0 1" scale="5.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="33" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_1" id="7300000000000000005" active="true" position="2.95 1.61334 -3.515" rotation="0 0 0 1" scale="4.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="34" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_2" id="7300000000000000006" active="true" position="-2.6 1.61634 -3.325" rotation="0 0 0 1" scale="4.792 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="35" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_2" id="7300000000000000007" active="true" position="2.4 1.61594 -3.325" rotation="0 0 0 1" scale="5.192 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="36" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_3" id="7300000000000000008" active="true" position="-1.45 1.61568 -3.135" rotation="0 0 0 1" scale="7.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="37" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_3" id="7300000000000000009" active="true" position="3.55 1.61423 -3.135" rotation="0 0 0 1" scale="2.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="38" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_4" id="7300000000000000010" active="true" position="-3.3 1.61542 -2.945" rotation="0 0 0 1" scale="3.392 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="31" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_4" id="7300000000000000011" active="true" position="1.7 1.61543 -2.945" rotation="0 0 0 1" scale="6.592 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="32" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_5" id="7300000000000000012" active="true" position="-2.05 1.61532 -2.755" rotation="0 0 0 1" scale="5.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="33" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_5" id="7300000000000000013" active="true" position="2.95 1.61363 -2.755" rotation="0 0 0 1" scale="4.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="34" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_6" id="7300000000000000014" active="true" position="-2.6 1.61472 -2.565" rotation="0 0 0 1" scale="4.792 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="35" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_6" id="7300000000000000015" active="true" position="2.4 1.61457 -2.565" rotation="0 0 0 1" scale="5.192 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="36" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_7" id="7300000000000000016" active="true" position="-1.45 1.61589 -2.375" rotation="0 0 0 1" scale="7.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="37" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_7" id="7300000000000000017" active="true" position="3.55 1.61698 -2.375" rotation="0 0 0 1" scale="2.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="38" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_8" id="7300000000000000018" active="true" position="-3.3 1.6168 -2.185" rotation="0 0 0 1" scale="3.392 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="31" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_8" id="7300000000000000019" active="true" position="1.7 1.61518 -2.185" rotation="0 0 0 1" scale="6.592 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="32" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_9" id="7300000000000000020" active="true" position="-2.05 1.61478 -1.995" rotation="0 0 0 1" scale="5.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="33" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_9" id="7300000000000000021" active="true" position="2.95 1.61407 -1.995" rotation="0 0 0 1" scale="4.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="34" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_10" id="7300000000000000022" active="true" position="-2.6 1.61314 -1.805" rotation="0 0 0 1" scale="4.792 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="35" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_10" id="7300000000000000023" active="true" position="2.4 1.61311 -1.805" rotation="0 0 0 1" scale="5.192 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="36" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_11" id="7300000000000000024" active="true" position="-1.45 1.61486 -1.615" rotation="0 0 0 1" scale="7.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="37" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_11" id="7300000000000000025" active="true" position="3.55 1.61427 -1.615" rotation="0 0 0 1" scale="2.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="38" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_12" id="7300000000000000026" active="true" position="-3.3 1.61452 -1.425" rotation="0 0 0 1" scale="3.392 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="31" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_12" id="7300000000000000027" active="true" position="1.7 1.61657 -1.425" rotation="0 0 0 1" scale="6.592 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="32" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_13" id="7300000000000000028" active="true" position="-2.05 1.6151 -1.235" rotation="0 0 0 1" scale="5.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="33" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_13" id="7300000000000000029" active="true" position="2.95 1.61524 -1.235" rotation="0 0 0 1" scale="4.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="34" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_14" id="7300000000000000030" active="true" position="-2.6 1.61394 -1.045" rotation="0 0 0 1" scale="4.792 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="35" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_14" id="7300000000000000031" active="true" position="2.4 1.6131 -1.045" rotation="0 0 0 1" scale="5.192 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="36" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_15" id="7300000000000000032" active="true" position="-1.45 1.6143 -0.855" rotation="0 0 0 1" scale="7.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="37" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_15" id="7300000000000000033" active="true" position="3.55 1.61355 -0.855" rotation="0 0 0 1" scale="2.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="38" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_16" id="7300000000000000034" active="true" position="-3.3 1.61504 -0.665" rotation="0 0 0 1" scale="3.392 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="31" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_16" id="7300000000000000035" active="true" position="1.7 1.61699 -0.665" rotation="0 0 0 1" scale="6.592 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="32" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_17" id="7300000000000000036" active="true" position="-2.05 1.6157 -0.475" rotation="0 0 0 1" scale="5.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="33" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_17" id="7300000000000000037" active="true" position="2.95 1.61373 -0.475" rotation="0 0 0 1" scale="4.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="34" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_18" id="7300000000000000038" active="true" position="-2.6 1.61657 -0.285" rotation="0 0 0 1" scale="4.792 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="35" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_18" id="7300000000000000039" active="true" position="2.4 1.61619 -0.285" rotation="0 0 0 1" scale="5.192 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="36" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_19" id="7300000000000000040" active="true" position="-1.45 1.61594 -0.095" rotation="0 0 0 1" scale="7.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="37" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_19" id="7300000000000000041" active="true" position="3.55 1.61663 -0.095" rotation="0 0 0 1" scale="2.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="38" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_20" id="7300000000000000042" active="true" position="-3.3 1.61605 0.095" rotation="0 0 0 1" scale="3.392 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="31" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_20" id="7300000000000000043" active="true" position="1.7 1.61616 0.095" rotation="0 0 0 1" scale="6.592 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="32" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_21" id="7300000000000000044" active="true" position="-2.05 1.61442 0.285" rotation="0 0 0 1" scale="5.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="33" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_21" id="7300000000000000045" active="true" position="2.95 1.61692 0.285" rotation="0 0 0 1" scale="4.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="34" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_22" id="7300000000000000046" active="true" position="-2.6 1.61685 0.475" rotation="0 0 0 1" scale="4.792 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="35" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_22" id="7300000000000000047" active="true" position="2.4 1.61364 0.475" rotation="0 0 0 1" scale="5.192 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="36" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_23" id="7300000000000000048" active="true" position="-1.45 1.61602 0.665" rotation="0 0 0 1" scale="7.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="37" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_23" id="7300000000000000049" active="true" position="3.55 1.61586 0.665" rotation="0 0 0 1" scale="2.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="38" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_24" id="7300000000000000050" active="true" position="-3.3 1.61485 0.855" rotation="0 0 0 1" scale="3.392 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="31" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_24" id="7300000000000000051" active="true" position="1.7 1.61512 0.855" rotation="0 0 0 1" scale="6.592 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="32" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_25" id="7300000000000000052" active="true" position="-2.05 1.61496 1.045" rotation="0 0 0 1" scale="5.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="33" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_25" id="7300000000000000053" active="true" position="2.95 1.6167 1.045" rotation="0 0 0 1" scale="4.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="34" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_26" id="7300000000000000054" active="true" position="-2.6 1.615 1.235" rotation="0 0 0 1" scale="4.792 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="35" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_26" id="7300000000000000055" active="true" position="2.4 1.61633 1.235" rotation="0 0 0 1" scale="5.192 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="36" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_27" id="7300000000000000056" active="true" position="-1.45 1.61442 1.425" rotation="0 0 0 1" scale="7.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="37" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_27" id="7300000000000000057" active="true" position="3.55 1.61653 1.425" rotation="0 0 0 1" scale="2.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="38" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_28" id="7300000000000000058" active="true" position="-3.3 1.6166 1.615" rotation="0 0 0 1" scale="3.392 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="31" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_28" id="7300000000000000059" active="true" position="1.7 1.61484 1.615" rotation="0 0 0 1" scale="6.592 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="32" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_29" id="7300000000000000060" active="true" position="-2.05 1.61527 1.805" rotation="0 0 0 1" scale="5.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="33" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_29" id="7300000000000000061" active="true" position="2.95 1.61668 1.805" rotation="0 0 0 1" scale="4.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="34" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_30" id="7300000000000000062" active="true" position="-2.6 1.6159 1.995" rotation="0 0 0 1" scale="4.792 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="35" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_30" id="7300000000000000063" active="true" position="2.4 1.61495 1.995" rotation="0 0 0 1" scale="5.192 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="36" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_31" id="7300000000000000064" active="true" position="-1.45 1.61389 2.185" rotation="0 0 0 1" scale="7.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="37" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_31" id="7300000000000000065" active="true" position="3.55 1.6143 2.185" rotation="0 0 0 1" scale="2.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="38" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_32" id="7300000000000000066" active="true" position="-3.3 1.6158 2.375" rotation="0 0 0 1" scale="3.392 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="31" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_32" id="7300000000000000067" active="true" position="1.7 1.61366 2.375" rotation="0 0 0 1" scale="6.592 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="32" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_33" id="7300000000000000068" active="true" position="-2.05 1.61663 2.565" rotation="0 0 0 1" scale="5.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="33" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_33" id="7300000000000000069" active="true" position="2.95 1.61407 2.565" rotation="0 0 0 1" scale="4.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="34" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_34" id="7300000000000000070" active="true" position="-2.6 1.61665 2.755" rotation="0 0 0 1" scale="4.792 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="35" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_34" id="7300000000000000071" active="true" position="2.4 1.61424 2.755" rotation="0 0 0 1" scale="5.192 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="36" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_35" id="7300000000000000072" active="true" position="-1.45 1.61683 2.945" rotation="0 0 0 1" scale="7.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="37" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_35" id="7300000000000000073" active="true" position="3.55 1.61582 2.945" rotation="0 0 0 1" scale="2.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="38" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_36" id="7300000000000000074" active="true" position="-3.3 1.61502 3.135" rotation="0 0 0 1" scale="3.392 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="31" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_36" id="7300000000000000075" active="true" position="1.7 1.61507 3.135" rotation="0 0 0 1" scale="6.592 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="32" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_37" id="7300000000000000076" active="true" position="-2.05 1.61561 3.325" rotation="0 0 0 1" scale="5.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="33" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_37" id="7300000000000000077" active="true" position="2.95 1.61535 3.325" rotation="0 0 0 1" scale="4.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="34" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_38" id="7300000000000000078" active="true" position="-2.6 1.61425 3.515" rotation="0 0 0 1" scale="4.792 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="35" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_38" id="7300000000000000079" active="true" position="2.4 1.61383 3.515" rotation="0 0 0 1" scale="5.192 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="36" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_39" id="7300000000000000080" active="true" position="-1.45 1.61505 3.705" rotation="0 0 0 1" scale="7.092 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="37" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="pier_board_39" id="7300000000000000081" active="true" position="3.55 1.61674 3.705" rotation="0 0 0 1" scale="2.892 0.07 0.178">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="38" material_name="kit_pier_board" material_path="resources/ocean_example/materials/kit_pier_board.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="crane_foot" id="7300000000000000082" active="true" position="4.35 1.65 3.1" rotation="0 0 0 1" scale="1 1 1">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="39" material_name="ocean_drum_yellow" material_path="resources/ocean_example/materials/ocean_drum_yellow.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="crane_collar" id="7300000000000000083" active="true" position="4.35 5.3 3.1" rotation="0 0 0 1" scale="1 1 1">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="40" material_name="ocean_drum_yellow" material_path="resources/ocean_example/materials/ocean_drum_yellow.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="cleat_0" id="7300000000000000084" active="true" position="-3.4 1.65 -3.45" rotation="0 0 0 1" scale="1 1 1">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="41" material_name="ocean_chrome" material_path="resources/ocean_example/materials/ocean_chrome.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="cleat_1" id="7300000000000000085" active="true" position="-1.1 1.65 -3.45" rotation="0 0 0 1" scale="1 1 1">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="41" material_name="ocean_chrome" material_path="resources/ocean_example/materials/ocean_chrome.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="cleat_2" id="7300000000000000086" active="true" position="1.1 1.65 -3.45" rotation="0 0 0 1" scale="1 1 1">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="41" material_name="ocean_chrome" material_path="resources/ocean_example/materials/ocean_chrome.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="cleat_3" id="7300000000000000087" active="true" position="3.4 1.65 -3.45" rotation="0 0 0 1" scale="1 1 1">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="41" material_name="ocean_chrome" material_path="resources/ocean_example/materials/ocean_chrome.xml" material_default="false" flags="1" />
    </Entity>
   </Entity>
   <Entity name="ocean_boat" id="11440345467355038840" active="true" position="-1.8 0.28 -3.5" rotation="0 0 0 1" scale="1 1 1">
@@ -323,31 +599,31 @@
   <Entity name="buoyancy_flotilla" id="11346212313471194247" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
    <Entity name="float_crate_1" id="16880116074230956581" active="true" position="6.4 0.35 -5.8" rotation="0 0.156434 0 0.987688" scale="0.95 0.95 0.95">
     <physics mass="390" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_crate_wood" material_path="resources/ocean_example/materials/ocean_crate_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="22" material_name="ocean_crate_wood" material_path="resources/ocean_example/materials/ocean_crate_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="float_crate_2" id="16726085323661528885" active="true" position="8.2 0.35 -4.4" rotation="0 -0.241922 0 0.970296" scale="0.95 0.95 0.95">
     <physics mass="420" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_crate_wood" material_path="resources/ocean_example/materials/ocean_crate_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="22" material_name="ocean_crate_wood" material_path="resources/ocean_example/materials/ocean_crate_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="float_crate_3" id="16724763844747964167" active="true" position="7.4 0.4 -2.1" rotation="0 0.358368 0 0.93358" scale="0.85 0.85 0.85">
     <physics mass="260" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_crate_wood" material_path="resources/ocean_example/materials/ocean_crate_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="23" material_name="ocean_crate_wood" material_path="resources/ocean_example/materials/ocean_crate_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="float_drum_1" id="16724790877849229302" active="true" position="5.6 0.3 -2.8" rotation="0 0 0 1" scale="0.68 0.96 0.68">
     <physics mass="210" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_drum_yellow" material_path="resources/ocean_example/materials/ocean_drum_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="24" material_name="ocean_drum_yellow" material_path="resources/ocean_example/materials/ocean_drum_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="float_drum_2" id="16725511777169948127" active="true" position="6.8 0.3 -0.6" rotation="0.681896 0.137257 -0.132547 0.706123" scale="0.68 0.96 0.68">
     <physics mass="235" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_drum_blue" material_path="resources/ocean_example/materials/ocean_drum_blue.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="24" material_name="ocean_drum_blue" material_path="resources/ocean_example/materials/ocean_drum_blue.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="float_drum_3" id="16622721301039639129" active="true" position="9.2 0.3 -1.8" rotation="0.67438 -0.212631 0.212631 0.67438" scale="0.68 0.96 0.68">
     <physics mass="255" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="ocean_drum_yellow" material_path="resources/ocean_example/materials/ocean_drum_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="24" material_name="ocean_drum_yellow" material_path="resources/ocean_example/materials/ocean_drum_yellow.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="float_raft" id="16623012294307193806" active="true" position="-10.2 0.28 -7.2" rotation="0 0.104528 0 0.994522" scale="2.8 0.32 3.8">
     <physics mass="1120" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_teak" material_path="resources/ocean_example/materials/ocean_teak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="25" material_name="ocean_teak" material_path="resources/ocean_example/materials/ocean_teak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="nav_buoy_port_1" id="3156613453379226963" active="true" position="-9.5 0.2 10" rotation="0 0 0 1" scale="1 1 1">
     <physics mass="420" friction="0.349999994" friction_rolling="0.400000006" restitution="0.150000006" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="-0.720000029" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="5" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
@@ -419,11 +695,11 @@
    </Entity>
    <Entity name="sunken_ballast_1" id="5478722956881363957" active="true" position="3.4 -3.55 -3.4" rotation="0.043915 0.209287 -0.0449647 0.975832" scale="0.75 0.55 0.75">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_iron_ballast" material_path="resources/ocean_example/materials/ocean_iron_ballast.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="26" material_name="ocean_iron_ballast" material_path="resources/ocean_example/materials/ocean_iron_ballast.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="sunken_ballast_2" id="5478489081594804408" active="true" position="4.2 -3.55 -2.9" rotation="-0.0538793 -0.1529 0.0620251 0.984821" scale="0.62 0.48 0.62">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_iron_ballast" material_path="resources/ocean_example/materials/ocean_iron_ballast.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="27" material_name="ocean_iron_ballast" material_path="resources/ocean_example/materials/ocean_iron_ballast.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="sunken_anchor" id="10160638282479677393" active="true" position="-0.8 -3.55 -2.2" rotation="0.624019 0.149803 -0.0944269 0.76108" scale="1.15 1.15 1.15">
     <render mesh_name="ship_anchor" mesh_path="resources/ocean_example/meshes/ship_anchor.mesh" sub_mesh_index="0" material_name="ocean_iron_ballast" material_path="resources/ocean_example/materials/ocean_iron_ballast.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
@@ -431,28 +707,28 @@
   </Entity>
   <Entity name="Marine instrument panels" id="6829112000000120000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
    <Entity name="Legend" id="6829112000000120001" active="true" position="-2.4 2.17 -9.78" rotation="0 0 -0 1" scale="1.45 0.44 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_navy" material_path="resources/ocean_example/materials/ocean_navy.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="28" material_name="ocean_navy" material_path="resources/ocean_example/materials/ocean_navy.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Indicator" id="6829112000000120002" active="true" position="-2.4 1.987 -9.84" rotation="0 0 -0 1" scale="0.59 0.022 0.025">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_cyan" material_path="resources/ocean_example/materials/ocean_beacon_cyan.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="29" material_name="ocean_beacon_cyan" material_path="resources/ocean_example/materials/ocean_beacon_cyan.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Legend" id="6829112000000120003" active="true" position="-0.8 2.17 -9.78" rotation="0 0 -0 1" scale="1.45 0.44 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_navy" material_path="resources/ocean_example/materials/ocean_navy.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="28" material_name="ocean_navy" material_path="resources/ocean_example/materials/ocean_navy.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Indicator" id="6829112000000120004" active="true" position="-0.8 1.987 -9.84" rotation="0 0 -0 1" scale="0.59 0.022 0.025">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_white" material_path="resources/ocean_example/materials/ocean_beacon_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="29" material_name="ocean_beacon_white" material_path="resources/ocean_example/materials/ocean_beacon_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Legend" id="6829112000000120005" active="true" position="0.8 2.17 -9.78" rotation="0 0 -0 1" scale="1.45 0.44 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_navy" material_path="resources/ocean_example/materials/ocean_navy.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="28" material_name="ocean_navy" material_path="resources/ocean_example/materials/ocean_navy.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Indicator" id="6829112000000120006" active="true" position="0.8 1.987 -9.84" rotation="0 0 -0 1" scale="0.59 0.022 0.025">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_green" material_path="resources/ocean_example/materials/ocean_beacon_green.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="29" material_name="ocean_beacon_green" material_path="resources/ocean_example/materials/ocean_beacon_green.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Legend" id="6829112000000120007" active="true" position="2.4 2.17 -9.78" rotation="0 0 -0 1" scale="1.45 0.44 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_navy" material_path="resources/ocean_example/materials/ocean_navy.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="28" material_name="ocean_navy" material_path="resources/ocean_example/materials/ocean_navy.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Indicator" id="6829112000000120008" active="true" position="2.4 1.987 -9.84" rotation="0 0 -0 1" scale="0.59 0.022 0.025">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="ocean_beacon_amber" material_path="resources/ocean_example/materials/ocean_beacon_amber.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_b564ca4b" mesh_path="resources/ocean_example/meshes/kit_b564ca4b.mesh" sub_mesh_index="29" material_name="ocean_beacon_amber" material_path="resources/ocean_example/materials/ocean_beacon_amber.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
  </Entities>

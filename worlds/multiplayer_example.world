@@ -1,4 +1,4 @@
-<?xml version="1.0"?>
+<?xml version='1.0' encoding='utf-8'?>
 <World name="multiplayer_example" description="A small arena for two engine instances: H hosts in one, J joins from the other">
  <OwnedResources>
   <Resource file="materials/arena_floor.xml" />
@@ -11,10 +11,27 @@
   <Resource file="textures/albedo.texture" />
   <Resource file="textures/material_ground_packed_slot0.tex_packed.texture" />
   <Resource file="textures/normal.texture" />
+  <Resource file="materials/kit_paving.xml" />
+  <Resource file="materials/kit_stone.xml" />
+  <Resource file="materials/kit_plaster.xml" />
+  <Resource file="materials/kit_concrete.xml" />
+  <Resource file="materials/kit_oak.xml" />
+  <Resource file="materials/kit_walnut.xml" />
+  <Resource file="materials/kit_deck.xml" />
+  <Resource file="materials/kit_brass.xml" />
+  <Resource file="materials/kit_bronze.xml" />
+  <Resource file="materials/kit_steel.xml" />
+  <Resource file="materials/kit_graphite.xml" />
+  <Resource file="materials/kit_soil.xml" />
+  <Resource file="materials/kit_glow_warm.xml" />
+  <Resource file="materials/kit_glow_flood.xml" />
+  <Resource file="materials/kit_court_edge.xml" />
+  <Resource file="terrain/terrain_sculpt.bin" />
+  <Resource file="meshes/kit_0fa532d8.mesh" />
  </OwnedResources>
  <Environment utc_days="9665.11" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.92820311" wind_y="0" wind_z="-4" puddliness="0" rain="0" cloud_coverage="0.35" />
  <ConsoleVariables>
-  <Variable name="r.atmosphere.mist_density" value="1.000000" />
+  <Variable name="r.atmosphere.mist_density" value="0.500000" />
   <Variable name="r.atmosphere.mist_height" value="300.000000" />
   <Variable name="r.atmosphere.ground_mist" value="1.000000" />
   <Variable name="r.atmosphere.mist_variation" value="0.650000" />
@@ -24,242 +41,943 @@
   <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="0 2 -10" rotation="0 0 0 1" scale="1 1 1">
    <physics mass="1" friction="1" friction_rolling="0.800000012" restitution="0.100000001" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
    <Entity name="component_camera" id="1001000000000000002" active="true" position="0 17.4998 -9" rotation="0.381572 0 0 0.924339" scale="1 1 1">
-    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.4486233" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
+    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0.8" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.4486233" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
    </Entity>
   </Entity>
-  <Entity name="light_directional" id="1001000000000000003" active="true" position="0 2 0" rotation="-0.00090951 0.870061 0.00160532 0.492941" scale="1 1 1">
-   <light flags="3" light_type="0" color_r="0.760870039" color_g="1.00591183" color_b="1.64558065" temperature="15000" intensity="8" intensity_photometric="120000" range="3.40282347e+38" angle="0.52359879" preset="2" area_width="1" area_height="1" draw_distance="512" distance_shadows="64" distance_volumetric="32" />
+  <Entity name="light_directional" id="1001000000000000003" active="true" position="0 2 0" rotation="-0.226368 -0.46829 0.125478 -0.844818" scale="1 1 1">
+   <light flags="3" light_type="0" color_r="1" color_g="0.97" color_b="1.04" temperature="15000" intensity="8" intensity_photometric="120000" range="3.40282347e+38" angle="0.52359879" preset="2" area_width="1" area_height="1" draw_distance="512" distance_shadows="64" distance_volumetric="32" />
    <script file_path="scripts/sun.lua" override_rotation="false" Initialize="" rot_yaw="0" rot_roll="0" volumetric="false" preset="day" rot_pitch="0" />
   </Entity>
   <Entity name="floor" id="1001000000000000004" active="true" position="0 -0.15 0" rotation="0 0 0 1" scale="1000 1 1000">
    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="2" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-   <render mesh_name="standard_quad" mesh_path="" sub_mesh_index="0" material_name="material_ground" material_path="resources/multiplayer_example/materials/material_ground.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
   </Entity>
   <Entity name="arena" id="6759654791836220277" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
    <Entity name="arena_floor" id="14942680317823273100" active="true" position="0 0.02 0" rotation="0 0 0 1" scale="28.6 0.04 18.6">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_floor" material_path="resources/multiplayer_example/materials/arena_floor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="0" material_name="arena_floor" material_path="resources/multiplayer_example/materials/arena_floor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="wall_north" id="14942483685330659004" active="true" position="0 0.3 9.15" rotation="0 0 0 1" scale="28.6 0.6 0.3">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="1" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="wall_south" id="14942537046688366517" active="true" position="0 0.3 -9.15" rotation="0 0 0 1" scale="28.6 0.6 0.3">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="1" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="wall_east" id="14943712482784232957" active="true" position="14.15 0.3 0" rotation="0 0 0 1" scale="0.3 0.6 18">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="2" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="wall_west" id="14943611709783103647" active="true" position="-14.15 0.3 0" rotation="0 0 0 1" scale="0.3 0.6 18">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="2" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="line_center" id="14943779753888342488" active="true" position="0 0.042 0" rotation="0 0 0 1" scale="0.1 0.005 18">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="3" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="spot_center" id="14943268904786096718" active="true" position="0 0.042 0" rotation="0 0 0 1" scale="0.6 0.006 0.6">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="4" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="post_ne" id="14943333757080702467" active="true" position="14.15 0.6 9.15" rotation="0 0 0 1" scale="0.3 1.2 0.3">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="5" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="post_nw" id="14943482676589335780" active="true" position="-14.15 0.6 9.15" rotation="0 0 0 1" scale="0.3 1.2 0.3">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="5" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="post_se" id="14942975489500398471" active="true" position="14.15 0.6 -9.15" rotation="0 0 0 1" scale="0.3 1.2 0.3">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="5" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="post_sw" id="14943033840187847410" active="true" position="-14.15 0.6 -9.15" rotation="0 0 0 1" scale="0.3 1.2 0.3">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="5" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
   <Entity name="player_template" id="6716327544782817479" active="false" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
    <Entity name="player_body" id="14943074552842045314" active="true" position="0 0.8 0" rotation="0 0 0 1" scale="0.55 1.6 0.55">
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="player_body" material_path="resources/multiplayer_example/materials/player_body.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="17" material_name="player_body" material_path="resources/multiplayer_example/materials/player_body.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="player_visor" id="14944522068997959986" active="true" position="0 1.25 0.5" rotation="0 0 0 1" scale="0.7 0.26 0.3">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="player_visor" material_path="resources/multiplayer_example/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="6" material_name="player_visor" material_path="resources/multiplayer_example/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
   <Entity name="orb" id="14944614726714748955" active="true" position="6 1.2 0" rotation="0 0 0 1" scale="0.7 0.7 0.7">
-   <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="orb" material_path="resources/multiplayer_example/materials/orb.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="18" material_name="orb" material_path="resources/multiplayer_example/materials/orb.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    <network_sync network_id="0" owner="0" interpolate="true" />
    <Entity name="orb_light" id="10118887716413966058" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
     <light flags="0" light_type="1" color_r="1" color_g="0.550000012" color_b="0.200000003" temperature="3200" intensity="8" intensity_photometric="9000" range="9" angle="0.52359879" preset="5" area_width="1" area_height="1" draw_distance="60" distance_shadows="45" distance_volumetric="32" />
    </Entity>
   </Entity>
   <Entity name="arena_camera" id="14878202194976903125" active="true" position="0 19.5 -19" rotation="0.390731 0 0 0.920505" scale="1 1 1">
-   <camera flags="16" preset="0" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="200" fov_horizontal="1.2566371" aspect_ratio_override="0" near_plane="0.100000001" far_plane="100000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
+   <camera flags="16" preset="0" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0.8" aperture="5.5999999" shutter_speed="0.00800000038" iso="200" fov_horizontal="1.2566371" aspect_ratio_override="0" near_plane="0.100000001" far_plane="100000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
   </Entity>
   <Entity name="Match markings" id="6829112000000100000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
    <Entity name="Kick off" id="6829112000000100001" active="true" position="0 0.052 2.5" rotation="0 0 -0 1" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100002" active="true" position="0.6470476 0.052 2.414815" rotation="0 0.1305262 -0 0.9914449" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100003" active="true" position="1.25 0.052 2.165064" rotation="0 0.258819 -0 0.9659258" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100004" active="true" position="1.767767 0.052 1.767767" rotation="0 0.3826834 -0 0.9238795" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100005" active="true" position="2.165064 0.052 1.25" rotation="0 0.5 -0 0.8660254" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100006" active="true" position="2.414815 0.052 0.6470476" rotation="0 0.6087614 -0 0.7933533" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100007" active="true" position="2.5 0.052 1.530808e-16" rotation="0 0.7071068 -0 0.7071068" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100008" active="true" position="2.414815 0.052 -0.6470476" rotation="0 0.7933533 -0 0.6087614" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100009" active="true" position="2.165064 0.052 -1.25" rotation="0 0.8660254 -0 0.5" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100010" active="true" position="1.767767 0.052 -1.767767" rotation="0 0.9238795 -0 0.3826834" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100011" active="true" position="1.25 0.052 -2.165064" rotation="0 0.9659258 -0 0.258819" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100012" active="true" position="0.6470476 0.052 -2.414815" rotation="0 0.9914449 -0 0.1305262" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100013" active="true" position="3.061617e-16 0.052 -2.5" rotation="0 1 -0 6.123234e-17" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100014" active="true" position="-0.6470476 0.052 -2.414815" rotation="-0 0.9914449 -0 -0.1305262" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100015" active="true" position="-1.25 0.052 -2.165064" rotation="-0 0.9659258 -0 -0.258819" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100016" active="true" position="-1.767767 0.052 -1.767767" rotation="-0 0.9238795 -0 -0.3826834" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100017" active="true" position="-2.165064 0.052 -1.25" rotation="-0 0.8660254 -0 -0.5" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100018" active="true" position="-2.414815 0.052 -0.6470476" rotation="-0 0.7933533 -0 -0.6087614" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100019" active="true" position="-2.5 0.052 -4.592425e-16" rotation="-0 0.7071068 -0 -0.7071068" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100020" active="true" position="-2.414815 0.052 0.6470476" rotation="-0 0.6087614 -0 -0.7933533" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100021" active="true" position="-2.165064 0.052 1.25" rotation="-0 0.5 -0 -0.8660254" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100022" active="true" position="-1.767767 0.052 1.767767" rotation="-0 0.3826834 -0 -0.9238795" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100023" active="true" position="-1.25 0.052 2.165064" rotation="-0 0.258819 -0 -0.9659258" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kick off" id="6829112000000100024" active="true" position="-0.6470476 0.052 2.414815" rotation="-0 0.1305262 -0 -0.9914449" scale="0.6582625 0.009 0.095">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="7" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Sideline" id="6829112000000100025" active="true" position="0 0.05 -8.52" rotation="0 0 -0 1" scale="27 0.009 0.09">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="8" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="End line" id="6829112000000100026" active="true" position="-13.48 0.05 0" rotation="0 0 -0 1" scale="0.09 0.009 17.1">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="9" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Box" id="6829112000000100027" active="true" position="-10 0.05 0" rotation="0 0 -0 1" scale="0.09 0.009 8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="10" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Box return" id="6829112000000100028" active="true" position="-11.75 0.05 -4" rotation="0 0 -0 1" scale="3.5 0.009 0.09">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="11" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Team stripe" id="6829112000000100029" active="true" position="-11 0.612 -9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="player_visor" material_path="resources/multiplayer_example/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="12" material_name="player_visor" material_path="resources/multiplayer_example/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Team stripe" id="6829112000000100030" active="true" position="-11.53 0.612 -9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="player_visor" material_path="resources/multiplayer_example/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="12" material_name="player_visor" material_path="resources/multiplayer_example/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Team stripe" id="6829112000000100031" active="true" position="-12.06 0.612 -9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="player_visor" material_path="resources/multiplayer_example/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="12" material_name="player_visor" material_path="resources/multiplayer_example/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Box return" id="6829112000000100032" active="true" position="-11.75 0.05 4" rotation="0 0 -0 1" scale="3.5 0.009 0.09">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="11" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Team stripe" id="6829112000000100033" active="true" position="-11 0.612 9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="player_visor" material_path="resources/multiplayer_example/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="12" material_name="player_visor" material_path="resources/multiplayer_example/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Team stripe" id="6829112000000100034" active="true" position="-11.53 0.612 9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="player_visor" material_path="resources/multiplayer_example/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="12" material_name="player_visor" material_path="resources/multiplayer_example/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Team stripe" id="6829112000000100035" active="true" position="-12.06 0.612 9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="player_visor" material_path="resources/multiplayer_example/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="12" material_name="player_visor" material_path="resources/multiplayer_example/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Goal fascia" id="6829112000000100036" active="true" position="-14.15 0.64 0" rotation="0 0 -0 1" scale="0.33 0.09 6">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="player_visor" material_path="resources/multiplayer_example/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="13" material_name="player_visor" material_path="resources/multiplayer_example/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Terrace" id="6829112000000100037" active="true" position="0 0.12 -10" rotation="0 0 -0 1" scale="29 0.49 0.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="14" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Terrace" id="6829112000000100038" active="true" position="0 0.35 -10.8" rotation="0 0 -0 1" scale="30.55 0.95 0.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="15" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Terrace" id="6829112000000100039" active="true" position="0 0.58 -11.6" rotation="0 0 -0 1" scale="32.1 1.41 0.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="16" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Sideline" id="6829112000000100040" active="true" position="0 0.05 8.52" rotation="0 0 -0 1" scale="27 0.009 0.09">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="8" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="End line" id="6829112000000100041" active="true" position="13.48 0.05 0" rotation="0 0 -0 1" scale="0.09 0.009 17.1">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="9" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Box" id="6829112000000100042" active="true" position="10 0.05 0" rotation="0 0 -0 1" scale="0.09 0.009 8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="10" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Box return" id="6829112000000100043" active="true" position="11.75 0.05 -4" rotation="0 0 -0 1" scale="3.5 0.009 0.09">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="11" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Team stripe" id="6829112000000100044" active="true" position="11 0.612 -9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="12" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Team stripe" id="6829112000000100045" active="true" position="11.53 0.612 -9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="12" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Team stripe" id="6829112000000100046" active="true" position="12.06 0.612 -9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="12" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Box return" id="6829112000000100047" active="true" position="11.75 0.05 4" rotation="0 0 -0 1" scale="3.5 0.009 0.09">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="11" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Team stripe" id="6829112000000100048" active="true" position="11 0.612 9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="12" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Team stripe" id="6829112000000100049" active="true" position="11.53 0.612 9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="12" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Team stripe" id="6829112000000100050" active="true" position="12.06 0.612 9.15" rotation="0 0 -0 1" scale="0.32 0.02 0.31">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="12" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Goal fascia" id="6829112000000100051" active="true" position="14.15 0.64 0" rotation="0 0 -0 1" scale="0.33 0.09 6">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="player_visor" material_path="resources/multiplayer_example/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="13" material_name="player_visor" material_path="resources/multiplayer_example/materials/player_visor.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Terrace" id="6829112000000100052" active="true" position="0 0.12 10" rotation="0 0 -0 1" scale="29 0.49 0.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="14" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Terrace" id="6829112000000100053" active="true" position="0 0.35 10.8" rotation="0 0 -0 1" scale="30.55 0.95 0.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="15" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Terrace" id="6829112000000100054" active="true" position="0 0.58 11.6" rotation="0 0 -0 1" scale="32.1 1.41 0.8">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="16" material_name="arena_wall" material_path="resources/multiplayer_example/materials/arena_wall.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
+  </Entity>
+  <Entity name="court_runoff" id="7300000000000000001" active="true" position="0 0 0" rotation="0 0 0 1" scale="28.6 0.074 18.6">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="19" material_name="kit_court_edge" material_path="resources/multiplayer_example/materials/kit_court_edge.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="court_inner" id="7300000000000000002" active="true" position="0 0.012 0" rotation="0 0 0 1" scale="27 0.058 17.1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="20" material_name="arena_floor" material_path="resources/multiplayer_example/materials/arena_floor.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="seat_-1_0_0" id="7300000000000000003" active="true" position="0 0.395 -9.78" rotation="0 0 0 1" scale="28.4 0.045 0.17">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="21" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="seat_-1_0_1" id="7300000000000000004" active="true" position="0 0.395 -9.98" rotation="0 0 0 1" scale="28.4 0.045 0.17">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="21" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="seat_-1_0_2" id="7300000000000000005" active="true" position="0 0.395 -10.18" rotation="0 0 0 1" scale="28.4 0.045 0.17">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="21" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="seat_-1_1_0" id="7300000000000000006" active="true" position="0 0.855 -10.58" rotation="0 0 0 1" scale="29.9 0.045 0.17">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="22" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="seat_-1_1_1" id="7300000000000000007" active="true" position="0 0.855 -10.78" rotation="0 0 0 1" scale="29.9 0.045 0.17">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="22" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="seat_-1_1_2" id="7300000000000000008" active="true" position="0 0.855 -10.98" rotation="0 0 0 1" scale="29.9 0.045 0.17">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="22" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="seat_-1_2_0" id="7300000000000000009" active="true" position="0 1.315 -11.38" rotation="0 0 0 1" scale="31.4 0.045 0.17">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="23" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="seat_-1_2_1" id="7300000000000000010" active="true" position="0 1.315 -11.58" rotation="0 0 0 1" scale="31.4 0.045 0.17">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="23" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="seat_-1_2_2" id="7300000000000000011" active="true" position="0 1.315 -11.78" rotation="0 0 0 1" scale="31.4 0.045 0.17">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="23" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="wall_cap_-1" id="7300000000000000012" active="true" position="0 0.62 -9.15" rotation="0 0 0 1" scale="28.7 0.05 0.36">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="24" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="goal_post_-1_-3" id="7300000000000000013" active="true" position="-13.9 1.15 -3" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="25" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="goal_post_-1_3" id="7300000000000000014" active="true" position="-13.9 1.15 3" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="25" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="goal_bar_-1" id="7300000000000000015" active="true" position="-13.9 2.3 0" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="26" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="floodlight_-1_-15.6" id="7300000000000000016" active="true" position="-15.6 0.1 -13.2" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="pole" id="7300000000000000017" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="27" material_name="kit_graphite" material_path="resources/multiplayer_example/materials/kit_graphite.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="head" id="7300000000000000018" active="true" position="0 9.5 0" rotation="0.246049 0.388348 -0.108408 0.881416" scale="1 1 1">
+    <Entity name="housing" id="7300000000000000019" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 0.42 0.16">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="28" material_name="kit_graphite" material_path="resources/multiplayer_example/materials/kit_graphite.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="lens" id="7300000000000000020" active="true" position="0 0 0.082" rotation="0 0 0 1" scale="0.9 0.33 0.02">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="29" material_name="kit_glow_flood" material_path="resources/multiplayer_example/materials/kit_glow_flood.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="beam" id="7300000000000000021" active="true" position="0 0 0.25" rotation="0 0 0 1" scale="1 1 1">
+     <light flags="3" light_type="2" color_r="1" color_g="0.93" color_b="0.82" temperature="0" intensity="8" intensity_photometric="90000" range="45" angle="0.75" preset="5" area_width="1" area_height="1" draw_distance="120" distance_shadows="60" distance_volumetric="32" />
+    </Entity>
+   </Entity>
+  </Entity>
+  <Entity name="floodlight_-1_15.6" id="7300000000000000022" active="true" position="15.6 0.1 -13.2" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="pole" id="7300000000000000023" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="27" material_name="kit_graphite" material_path="resources/multiplayer_example/materials/kit_graphite.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="head" id="7300000000000000024" active="true" position="0 9.5 0" rotation="0.246049 -0.388348 0.108408 0.881416" scale="1 1 1">
+    <Entity name="housing" id="7300000000000000025" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 0.42 0.16">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="28" material_name="kit_graphite" material_path="resources/multiplayer_example/materials/kit_graphite.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="lens" id="7300000000000000026" active="true" position="0 0 0.082" rotation="0 0 0 1" scale="0.9 0.33 0.02">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="29" material_name="kit_glow_flood" material_path="resources/multiplayer_example/materials/kit_glow_flood.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="beam" id="7300000000000000027" active="true" position="0 0 0.25" rotation="0 0 0 1" scale="1 1 1">
+     <light flags="3" light_type="2" color_r="1" color_g="0.93" color_b="0.82" temperature="0" intensity="8" intensity_photometric="90000" range="45" angle="0.75" preset="5" area_width="1" area_height="1" draw_distance="120" distance_shadows="60" distance_volumetric="32" />
+    </Entity>
+   </Entity>
+  </Entity>
+  <Entity name="seat_1_0_0" id="7300000000000000028" active="true" position="0 0.395 9.78" rotation="0 0 0 1" scale="28.4 0.045 0.17">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="21" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="seat_1_0_1" id="7300000000000000029" active="true" position="0 0.395 9.98" rotation="0 0 0 1" scale="28.4 0.045 0.17">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="21" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="seat_1_0_2" id="7300000000000000030" active="true" position="0 0.395 10.18" rotation="0 0 0 1" scale="28.4 0.045 0.17">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="21" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="seat_1_1_0" id="7300000000000000031" active="true" position="0 0.855 10.58" rotation="0 0 0 1" scale="29.9 0.045 0.17">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="22" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="seat_1_1_1" id="7300000000000000032" active="true" position="0 0.855 10.78" rotation="0 0 0 1" scale="29.9 0.045 0.17">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="22" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="seat_1_1_2" id="7300000000000000033" active="true" position="0 0.855 10.98" rotation="0 0 0 1" scale="29.9 0.045 0.17">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="22" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="seat_1_2_0" id="7300000000000000034" active="true" position="0 1.315 11.38" rotation="0 0 0 1" scale="31.4 0.045 0.17">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="23" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="seat_1_2_1" id="7300000000000000035" active="true" position="0 1.315 11.58" rotation="0 0 0 1" scale="31.4 0.045 0.17">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="23" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="seat_1_2_2" id="7300000000000000036" active="true" position="0 1.315 11.78" rotation="0 0 0 1" scale="31.4 0.045 0.17">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="23" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="wall_cap_1" id="7300000000000000037" active="true" position="0 0.62 9.15" rotation="0 0 0 1" scale="28.7 0.05 0.36">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="24" material_name="kit_oak" material_path="resources/multiplayer_example/materials/kit_oak.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="goal_post_1_-3" id="7300000000000000038" active="true" position="13.9 1.15 -3" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="25" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="goal_post_1_3" id="7300000000000000039" active="true" position="13.9 1.15 3" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="25" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="goal_bar_1" id="7300000000000000040" active="true" position="13.9 2.3 0" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="26" material_name="arena_line" material_path="resources/multiplayer_example/materials/arena_line.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="floodlight_1_-15.6" id="7300000000000000041" active="true" position="-15.6 0.1 13.2" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="pole" id="7300000000000000042" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="27" material_name="kit_graphite" material_path="resources/multiplayer_example/materials/kit_graphite.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="head" id="7300000000000000043" active="true" position="0 9.5 0" rotation="0.108408 0.881416 -0.246049 0.388348" scale="1 1 1">
+    <Entity name="housing" id="7300000000000000044" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 0.42 0.16">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="28" material_name="kit_graphite" material_path="resources/multiplayer_example/materials/kit_graphite.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="lens" id="7300000000000000045" active="true" position="0 0 0.082" rotation="0 0 0 1" scale="0.9 0.33 0.02">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="29" material_name="kit_glow_flood" material_path="resources/multiplayer_example/materials/kit_glow_flood.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="beam" id="7300000000000000046" active="true" position="0 0 0.25" rotation="0 0 0 1" scale="1 1 1">
+     <light flags="3" light_type="2" color_r="1" color_g="0.93" color_b="0.82" temperature="0" intensity="8" intensity_photometric="90000" range="45" angle="0.75" preset="5" area_width="1" area_height="1" draw_distance="120" distance_shadows="60" distance_volumetric="32" />
+    </Entity>
+   </Entity>
+  </Entity>
+  <Entity name="floodlight_1_15.6" id="7300000000000000047" active="true" position="15.6 0.1 13.2" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="pole" id="7300000000000000048" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="27" material_name="kit_graphite" material_path="resources/multiplayer_example/materials/kit_graphite.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="head" id="7300000000000000049" active="true" position="0 9.5 0" rotation="0.108408 -0.881416 0.246049 0.388348" scale="1 1 1">
+    <Entity name="housing" id="7300000000000000050" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 0.42 0.16">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="28" material_name="kit_graphite" material_path="resources/multiplayer_example/materials/kit_graphite.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="lens" id="7300000000000000051" active="true" position="0 0 0.082" rotation="0 0 0 1" scale="0.9 0.33 0.02">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="29" material_name="kit_glow_flood" material_path="resources/multiplayer_example/materials/kit_glow_flood.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="beam" id="7300000000000000052" active="true" position="0 0 0.25" rotation="0 0 0 1" scale="1 1 1">
+     <light flags="3" light_type="2" color_r="1" color_g="0.93" color_b="0.82" temperature="0" intensity="8" intensity_photometric="90000" range="45" angle="0.75" preset="5" area_width="1" area_height="1" draw_distance="120" distance_shadows="60" distance_volumetric="32" />
+    </Entity>
+   </Entity>
+  </Entity>
+  <Entity name="concourse" id="7300000000000000053" active="true" position="0 -0.26 0" rotation="0 0 0 1" scale="42 0.4 32">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="30" material_name="kit_paving" material_path="resources/multiplayer_example/materials/kit_paving.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="concourse_edge_0" id="7300000000000000054" active="true" position="0 -0.23 -16.15" rotation="0 0 0 1" scale="42.6 0.4 0.3">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="31" material_name="kit_stone" material_path="resources/multiplayer_example/materials/kit_stone.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="concourse_edge_1" id="7300000000000000055" active="true" position="0 -0.23 16.15" rotation="0 0 0 1" scale="42.6 0.4 0.3">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="31" material_name="kit_stone" material_path="resources/multiplayer_example/materials/kit_stone.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="concourse_edge_2" id="7300000000000000056" active="true" position="-21.15 -0.23 0" rotation="0 0 0 1" scale="0.3 0.4 32">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="32" material_name="kit_stone" material_path="resources/multiplayer_example/materials/kit_stone.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="concourse_edge_3" id="7300000000000000057" active="true" position="21.15 -0.23 0" rotation="0 0 0 1" scale="0.3 0.4 32">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="32" material_name="kit_stone" material_path="resources/multiplayer_example/materials/kit_stone.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="planter_-1_0" id="7300000000000000058" active="true" position="-18.6 -0.06 -9" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="planter_body" id="7300000000000000059" active="true" position="0 0.25 0" rotation="0 0 0 1" scale="1.6 0.5 5.5">
+    <physics is_static="true" body_type="0" mass="1.0" />
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="33" material_name="kit_stone" material_path="resources/multiplayer_example/materials/kit_stone.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="planter_soil" id="7300000000000000060" active="true" position="0 0.495 0" rotation="0 0 0 1" scale="1.4 0.05 5.3">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="34" material_name="kit_soil" material_path="resources/multiplayer_example/materials/kit_soil.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="plant_0" id="7300000000000000061" active="true" position="-0.00147806 0.5 -2.18571" rotation="0 0.910233 0 0.414097" scale="0.528163 0.528163 0.528163">
+    <Entity name="plant_0_0" id="7300000000000000062" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_a" mesh_path="models/forest/myrtle/myrtle_a.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_0_1" id="7300000000000000063" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_a" mesh_path="models/forest/myrtle/myrtle_a.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_1" id="7300000000000000064" active="true" position="0.115526 0.5 -1.45714" rotation="0 0.264443 0 0.964401" scale="0.413476 0.413476 0.413476">
+    <Entity name="plant_1_0" id="7300000000000000065" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_b" mesh_path="models/forest/myrtle/myrtle_b.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_1_1" id="7300000000000000066" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_b" mesh_path="models/forest/myrtle/myrtle_b.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_2" id="7300000000000000067" active="true" position="0.105866 0.5 -0.728571" rotation="0 0.217269 0 -0.976112" scale="0.419436 0.419436 0.419436">
+    <Entity name="plant_2_0" id="7300000000000000068" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_b" mesh_path="models/forest/lentisk/lentisk_b.gltf" sub_mesh_index="0" material_name="othonna_cerarioides" material_path="models/forest/lentisk/othonna_cerarioides.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_2_1" id="7300000000000000069" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_b" mesh_path="models/forest/lentisk/lentisk_b.gltf" sub_mesh_index="1" material_name="lentisk_card_foliage" material_path="models/forest/lentisk/lentisk_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_3" id="7300000000000000070" active="true" position="-0.240894 0.5 0" rotation="0 0.843213 0 0.53758" scale="0.387794 0.387794 0.387794">
+    <Entity name="plant_3_0" id="7300000000000000071" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_b" mesh_path="models/forest/myrtle/myrtle_b.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_3_1" id="7300000000000000072" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_b" mesh_path="models/forest/myrtle/myrtle_b.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_4" id="7300000000000000073" active="true" position="0.283425 0.5 0.728571" rotation="0 0.0372891 0 -0.999305" scale="0.528636 0.528636 0.528636">
+    <Entity name="plant_4_0" id="7300000000000000074" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_b" mesh_path="models/forest/myrtle/myrtle_b.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_4_1" id="7300000000000000075" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_b" mesh_path="models/forest/myrtle/myrtle_b.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_5" id="7300000000000000076" active="true" position="-0.0426797 0.5 1.45714" rotation="0 0.262685 0 -0.964882" scale="0.542491 0.542491 0.542491">
+    <Entity name="plant_5_0" id="7300000000000000077" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_b" mesh_path="models/forest/lentisk/lentisk_b.gltf" sub_mesh_index="0" material_name="othonna_cerarioides" material_path="models/forest/lentisk/othonna_cerarioides.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_5_1" id="7300000000000000078" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_b" mesh_path="models/forest/lentisk/lentisk_b.gltf" sub_mesh_index="1" material_name="lentisk_card_foliage" material_path="models/forest/lentisk/lentisk_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_6" id="7300000000000000079" active="true" position="0.115889 0.5 2.18571" rotation="0 0.603359 0 -0.79747" scale="0.478625 0.478625 0.478625">
+    <Entity name="plant_6_0" id="7300000000000000080" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_b" mesh_path="models/forest/myrtle/myrtle_b.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_6_1" id="7300000000000000081" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_b" mesh_path="models/forest/myrtle/myrtle_b.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+  </Entity>
+  <Entity name="court_olive_-1_0" id="7300000000000000082" active="true" position="-18.6 0.4 -9" rotation="0 -0.34202 0 0.939693" scale="0.5 0.5 0.5">
+   <prefab file="models/trees/ac_olive_old/ac_olive_old.prefab" />
+  </Entity>
+  <Entity name="planter_-1_1" id="7300000000000000083" active="true" position="-18.6 -0.06 0" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="planter_body" id="7300000000000000084" active="true" position="0 0.25 0" rotation="0 0 0 1" scale="1.6 0.5 5.5">
+    <physics is_static="true" body_type="0" mass="1.0" />
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="33" material_name="kit_stone" material_path="resources/multiplayer_example/materials/kit_stone.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="planter_soil" id="7300000000000000085" active="true" position="0 0.495 0" rotation="0 0 0 1" scale="1.4 0.05 5.3">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="34" material_name="kit_soil" material_path="resources/multiplayer_example/materials/kit_soil.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="plant_0" id="7300000000000000086" active="true" position="-0.153889 0.5 -2.18571" rotation="0 0.698344 0 0.715762" scale="0.548722 0.548722 0.548722">
+    <Entity name="plant_0_0" id="7300000000000000087" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_c" mesh_path="models/forest/lentisk/lentisk_c.gltf" sub_mesh_index="0" material_name="othonna_cerarioides" material_path="models/forest/lentisk/othonna_cerarioides.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_0_1" id="7300000000000000088" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_c" mesh_path="models/forest/lentisk/lentisk_c.gltf" sub_mesh_index="1" material_name="lentisk_card_foliage" material_path="models/forest/lentisk/lentisk_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_1" id="7300000000000000089" active="true" position="0.199559 0.5 -1.45714" rotation="0 0.229297 0 -0.973357" scale="0.429476 0.429476 0.429476">
+    <Entity name="plant_1_0" id="7300000000000000090" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_a" mesh_path="models/forest/myrtle/myrtle_a.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_1_1" id="7300000000000000091" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_a" mesh_path="models/forest/myrtle/myrtle_a.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_2" id="7300000000000000092" active="true" position="0.280721 0.5 -0.728571" rotation="0 0.96367 0 -0.267097" scale="0.422044 0.422044 0.422044">
+    <Entity name="plant_2_0" id="7300000000000000093" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_b" mesh_path="models/forest/myrtle/myrtle_b.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_2_1" id="7300000000000000094" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_b" mesh_path="models/forest/myrtle/myrtle_b.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_3" id="7300000000000000095" active="true" position="0.298031 0.5 0" rotation="0 0.8141 0 -0.580724" scale="0.351521 0.351521 0.351521">
+    <Entity name="plant_3_0" id="7300000000000000096" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_c" mesh_path="models/forest/myrtle/myrtle_c.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_3_1" id="7300000000000000097" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_c" mesh_path="models/forest/myrtle/myrtle_c.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_4" id="7300000000000000098" active="true" position="-0.231664 0.5 0.728571" rotation="0 0.102212 0 0.994763" scale="0.485194 0.485194 0.485194">
+    <Entity name="plant_4_0" id="7300000000000000099" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_a" mesh_path="models/forest/myrtle/myrtle_a.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_4_1" id="7300000000000000100" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_a" mesh_path="models/forest/myrtle/myrtle_a.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_5" id="7300000000000000101" active="true" position="0.266073 0.5 1.45714" rotation="0 0.934507 0 -0.355944" scale="0.423442 0.423442 0.423442">
+    <Entity name="plant_5_0" id="7300000000000000102" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_b" mesh_path="models/forest/myrtle/myrtle_b.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_5_1" id="7300000000000000103" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_b" mesh_path="models/forest/myrtle/myrtle_b.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_6" id="7300000000000000104" active="true" position="0.171407 0.5 2.18571" rotation="0 0.674685 0 -0.738106" scale="0.355895 0.355895 0.355895">
+    <Entity name="plant_6_0" id="7300000000000000105" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_d" mesh_path="models/forest/lentisk/lentisk_d.gltf" sub_mesh_index="0" material_name="othonna_cerarioides" material_path="models/forest/lentisk/othonna_cerarioides.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_6_1" id="7300000000000000106" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_d" mesh_path="models/forest/lentisk/lentisk_d.gltf" sub_mesh_index="1" material_name="lentisk_card_foliage" material_path="models/forest/lentisk/lentisk_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+  </Entity>
+  <Entity name="court_olive_-1_1" id="7300000000000000107" active="true" position="-18.6 0.4 0" rotation="0 0.317305 0 0.948324" scale="0.5 0.5 0.5">
+   <prefab file="models/trees/olive_v3/olive_v3.prefab" />
+  </Entity>
+  <Entity name="planter_-1_2" id="7300000000000000108" active="true" position="-18.6 -0.06 9" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="planter_body" id="7300000000000000109" active="true" position="0 0.25 0" rotation="0 0 0 1" scale="1.6 0.5 5.5">
+    <physics is_static="true" body_type="0" mass="1.0" />
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="33" material_name="kit_stone" material_path="resources/multiplayer_example/materials/kit_stone.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="planter_soil" id="7300000000000000110" active="true" position="0 0.495 0" rotation="0 0 0 1" scale="1.4 0.05 5.3">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="34" material_name="kit_soil" material_path="resources/multiplayer_example/materials/kit_soil.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="plant_0" id="7300000000000000111" active="true" position="0.287013 0.5 -2.18571" rotation="0 0.368033 0 -0.929813" scale="0.452517 0.452517 0.452517">
+    <Entity name="plant_0_0" id="7300000000000000112" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_a" mesh_path="models/forest/lentisk/lentisk_a.gltf" sub_mesh_index="0" material_name="othonna_cerarioides" material_path="models/forest/lentisk/othonna_cerarioides.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_0_1" id="7300000000000000113" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_a" mesh_path="models/forest/lentisk/lentisk_a.gltf" sub_mesh_index="1" material_name="lentisk_card_foliage" material_path="models/forest/lentisk/lentisk_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_1" id="7300000000000000114" active="true" position="0.213076 0.5 -1.45714" rotation="0 0.95749 0 0.288467" scale="0.533849 0.533849 0.533849">
+    <Entity name="plant_1_0" id="7300000000000000115" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_b" mesh_path="models/forest/myrtle/myrtle_b.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_1_1" id="7300000000000000116" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_b" mesh_path="models/forest/myrtle/myrtle_b.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_2" id="7300000000000000117" active="true" position="-0.204511 0.5 -0.728571" rotation="0 0.507526 0 -0.861636" scale="0.543051 0.543051 0.543051">
+    <Entity name="plant_2_0" id="7300000000000000118" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_c" mesh_path="models/forest/myrtle/myrtle_c.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_2_1" id="7300000000000000119" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_c" mesh_path="models/forest/myrtle/myrtle_c.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_3" id="7300000000000000120" active="true" position="-0.0362593 0.5 0" rotation="0 0.107218 0 0.994236" scale="0.427437 0.427437 0.427437">
+    <Entity name="plant_3_0" id="7300000000000000121" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_a" mesh_path="models/forest/lentisk/lentisk_a.gltf" sub_mesh_index="0" material_name="othonna_cerarioides" material_path="models/forest/lentisk/othonna_cerarioides.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_3_1" id="7300000000000000122" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_a" mesh_path="models/forest/lentisk/lentisk_a.gltf" sub_mesh_index="1" material_name="lentisk_card_foliage" material_path="models/forest/lentisk/lentisk_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_4" id="7300000000000000123" active="true" position="-0.293338 0.5 0.728571" rotation="0 0.479007 0 0.877811" scale="0.446371 0.446371 0.446371">
+    <Entity name="plant_4_0" id="7300000000000000124" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_b" mesh_path="models/forest/lentisk/lentisk_b.gltf" sub_mesh_index="0" material_name="othonna_cerarioides" material_path="models/forest/lentisk/othonna_cerarioides.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_4_1" id="7300000000000000125" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_b" mesh_path="models/forest/lentisk/lentisk_b.gltf" sub_mesh_index="1" material_name="lentisk_card_foliage" material_path="models/forest/lentisk/lentisk_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_5" id="7300000000000000126" active="true" position="0.075048 0.5 1.45714" rotation="0 0.641915 0 -0.766776" scale="0.4332 0.4332 0.4332">
+    <Entity name="plant_5_0" id="7300000000000000127" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_d" mesh_path="models/forest/myrtle/myrtle_d.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_5_1" id="7300000000000000128" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_d" mesh_path="models/forest/myrtle/myrtle_d.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_6" id="7300000000000000129" active="true" position="0.214463 0.5 2.18571" rotation="0 0.163641 0 -0.98652" scale="0.465173 0.465173 0.465173">
+    <Entity name="plant_6_0" id="7300000000000000130" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_c" mesh_path="models/forest/myrtle/myrtle_c.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_6_1" id="7300000000000000131" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_c" mesh_path="models/forest/myrtle/myrtle_c.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+  </Entity>
+  <Entity name="court_olive_-1_2" id="7300000000000000132" active="true" position="-18.6 0.4 9" rotation="0 0.838671 0 0.544639" scale="0.5 0.5 0.5">
+   <prefab file="models/trees/ac_olive_old/ac_olive_old.prefab" />
+  </Entity>
+  <Entity name="planter_1_0" id="7300000000000000133" active="true" position="18.6 -0.06 -9" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="planter_body" id="7300000000000000134" active="true" position="0 0.25 0" rotation="0 0 0 1" scale="1.6 0.5 5.5">
+    <physics is_static="true" body_type="0" mass="1.0" />
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="33" material_name="kit_stone" material_path="resources/multiplayer_example/materials/kit_stone.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="planter_soil" id="7300000000000000135" active="true" position="0 0.495 0" rotation="0 0 0 1" scale="1.4 0.05 5.3">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="34" material_name="kit_soil" material_path="resources/multiplayer_example/materials/kit_soil.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="plant_0" id="7300000000000000136" active="true" position="-0.245796 0.5 -2.18571" rotation="0 0.453909 0 0.891048" scale="0.497874 0.497874 0.497874">
+    <Entity name="plant_0_0" id="7300000000000000137" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_d" mesh_path="models/forest/lentisk/lentisk_d.gltf" sub_mesh_index="0" material_name="othonna_cerarioides" material_path="models/forest/lentisk/othonna_cerarioides.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_0_1" id="7300000000000000138" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_d" mesh_path="models/forest/lentisk/lentisk_d.gltf" sub_mesh_index="1" material_name="lentisk_card_foliage" material_path="models/forest/lentisk/lentisk_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_1" id="7300000000000000139" active="true" position="0.204745 0.5 -1.45714" rotation="0 0.81258 0 0.58285" scale="0.420325 0.420325 0.420325">
+    <Entity name="plant_1_0" id="7300000000000000140" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_c" mesh_path="models/forest/lentisk/lentisk_c.gltf" sub_mesh_index="0" material_name="othonna_cerarioides" material_path="models/forest/lentisk/othonna_cerarioides.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_1_1" id="7300000000000000141" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_c" mesh_path="models/forest/lentisk/lentisk_c.gltf" sub_mesh_index="1" material_name="lentisk_card_foliage" material_path="models/forest/lentisk/lentisk_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_2" id="7300000000000000142" active="true" position="0.133118 0.5 -0.728571" rotation="0 0.991884 0 -0.127145" scale="0.42758 0.42758 0.42758">
+    <Entity name="plant_2_0" id="7300000000000000143" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_d" mesh_path="models/forest/myrtle/myrtle_d.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_2_1" id="7300000000000000144" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_d" mesh_path="models/forest/myrtle/myrtle_d.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_3" id="7300000000000000145" active="true" position="-0.0565562 0.5 0" rotation="0 0.0329405 0 -0.999457" scale="0.504593 0.504593 0.504593">
+    <Entity name="plant_3_0" id="7300000000000000146" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_c" mesh_path="models/forest/myrtle/myrtle_c.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_3_1" id="7300000000000000147" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_c" mesh_path="models/forest/myrtle/myrtle_c.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_4" id="7300000000000000148" active="true" position="-0.27566 0.5 0.728571" rotation="0 0.12853 0 0.991706" scale="0.396122 0.396122 0.396122">
+    <Entity name="plant_4_0" id="7300000000000000149" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_a" mesh_path="models/forest/myrtle/myrtle_a.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_4_1" id="7300000000000000150" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_a" mesh_path="models/forest/myrtle/myrtle_a.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_5" id="7300000000000000151" active="true" position="0.123456 0.5 1.45714" rotation="0 0.487506 0 -0.873119" scale="0.360497 0.360497 0.360497">
+    <Entity name="plant_5_0" id="7300000000000000152" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_d" mesh_path="models/forest/myrtle/myrtle_d.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_5_1" id="7300000000000000153" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_d" mesh_path="models/forest/myrtle/myrtle_d.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_6" id="7300000000000000154" active="true" position="-0.160962 0.5 2.18571" rotation="0 0.575234 0 0.817989" scale="0.502924 0.502924 0.502924">
+    <Entity name="plant_6_0" id="7300000000000000155" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_c" mesh_path="models/forest/myrtle/myrtle_c.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_6_1" id="7300000000000000156" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_c" mesh_path="models/forest/myrtle/myrtle_c.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+  </Entity>
+  <Entity name="court_olive_1_0" id="7300000000000000157" active="true" position="18.6 0.4 -9" rotation="0 0.34202 0 0.939693" scale="0.5 0.5 0.5">
+   <prefab file="models/trees/ac_olive_old/ac_olive_old.prefab" />
+  </Entity>
+  <Entity name="planter_1_1" id="7300000000000000158" active="true" position="18.6 -0.06 0" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="planter_body" id="7300000000000000159" active="true" position="0 0.25 0" rotation="0 0 0 1" scale="1.6 0.5 5.5">
+    <physics is_static="true" body_type="0" mass="1.0" />
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="33" material_name="kit_stone" material_path="resources/multiplayer_example/materials/kit_stone.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="planter_soil" id="7300000000000000160" active="true" position="0 0.495 0" rotation="0 0 0 1" scale="1.4 0.05 5.3">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="34" material_name="kit_soil" material_path="resources/multiplayer_example/materials/kit_soil.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="plant_0" id="7300000000000000161" active="true" position="0.279552 0.5 -2.18571" rotation="0 0.996581 0 0.0826179" scale="0.454656 0.454656 0.454656">
+    <Entity name="plant_0_0" id="7300000000000000162" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_a" mesh_path="models/forest/lentisk/lentisk_a.gltf" sub_mesh_index="0" material_name="othonna_cerarioides" material_path="models/forest/lentisk/othonna_cerarioides.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_0_1" id="7300000000000000163" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_a" mesh_path="models/forest/lentisk/lentisk_a.gltf" sub_mesh_index="1" material_name="lentisk_card_foliage" material_path="models/forest/lentisk/lentisk_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_1" id="7300000000000000164" active="true" position="0.160596 0.5 -1.45714" rotation="0 0.795257 0 -0.606272" scale="0.368902 0.368902 0.368902">
+    <Entity name="plant_1_0" id="7300000000000000165" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_c" mesh_path="models/forest/myrtle/myrtle_c.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_1_1" id="7300000000000000166" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_c" mesh_path="models/forest/myrtle/myrtle_c.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_2" id="7300000000000000167" active="true" position="0.0709297 0.5 -0.728571" rotation="0 0.900474 0 -0.43491" scale="0.548519 0.548519 0.548519">
+    <Entity name="plant_2_0" id="7300000000000000168" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_b" mesh_path="models/forest/myrtle/myrtle_b.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_2_1" id="7300000000000000169" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_b" mesh_path="models/forest/myrtle/myrtle_b.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_3" id="7300000000000000170" active="true" position="-0.17567 0.5 0" rotation="0 0.170164 0 0.985416" scale="0.4664 0.4664 0.4664">
+    <Entity name="plant_3_0" id="7300000000000000171" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_d" mesh_path="models/forest/lentisk/lentisk_d.gltf" sub_mesh_index="0" material_name="othonna_cerarioides" material_path="models/forest/lentisk/othonna_cerarioides.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_3_1" id="7300000000000000172" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_d" mesh_path="models/forest/lentisk/lentisk_d.gltf" sub_mesh_index="1" material_name="lentisk_card_foliage" material_path="models/forest/lentisk/lentisk_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_4" id="7300000000000000173" active="true" position="-0.217906 0.5 0.728571" rotation="0 0.224548 0 -0.974463" scale="0.427086 0.427086 0.427086">
+    <Entity name="plant_4_0" id="7300000000000000174" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_a" mesh_path="models/forest/lentisk/lentisk_a.gltf" sub_mesh_index="0" material_name="othonna_cerarioides" material_path="models/forest/lentisk/othonna_cerarioides.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_4_1" id="7300000000000000175" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_a" mesh_path="models/forest/lentisk/lentisk_a.gltf" sub_mesh_index="1" material_name="lentisk_card_foliage" material_path="models/forest/lentisk/lentisk_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_5" id="7300000000000000176" active="true" position="-0.151999 0.5 1.45714" rotation="0 0.935541 0 -0.353218" scale="0.461733 0.461733 0.461733">
+    <Entity name="plant_5_0" id="7300000000000000177" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_b" mesh_path="models/forest/lentisk/lentisk_b.gltf" sub_mesh_index="0" material_name="othonna_cerarioides" material_path="models/forest/lentisk/othonna_cerarioides.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_5_1" id="7300000000000000178" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_b" mesh_path="models/forest/lentisk/lentisk_b.gltf" sub_mesh_index="1" material_name="lentisk_card_foliage" material_path="models/forest/lentisk/lentisk_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_6" id="7300000000000000179" active="true" position="-0.0335224 0.5 2.18571" rotation="0 0.384632 0 0.92307" scale="0.484143 0.484143 0.484143">
+    <Entity name="plant_6_0" id="7300000000000000180" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_c" mesh_path="models/forest/myrtle/myrtle_c.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_6_1" id="7300000000000000181" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_c" mesh_path="models/forest/myrtle/myrtle_c.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+  </Entity>
+  <Entity name="court_olive_1_1" id="7300000000000000182" active="true" position="18.6 0.4 0" rotation="0 0.85264 0 0.522499" scale="0.5 0.5 0.5">
+   <prefab file="models/trees/olive_v3/olive_v3.prefab" />
+  </Entity>
+  <Entity name="planter_1_2" id="7300000000000000183" active="true" position="18.6 -0.06 9" rotation="0 0 0 1" scale="1 1 1">
+   <Entity name="planter_body" id="7300000000000000184" active="true" position="0 0.25 0" rotation="0 0 0 1" scale="1.6 0.5 5.5">
+    <physics is_static="true" body_type="0" mass="1.0" />
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="33" material_name="kit_stone" material_path="resources/multiplayer_example/materials/kit_stone.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="planter_soil" id="7300000000000000185" active="true" position="0 0.495 0" rotation="0 0 0 1" scale="1.4 0.05 5.3">
+    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_0fa532d8" mesh_path="resources/multiplayer_example/meshes/kit_0fa532d8.mesh" sub_mesh_index="34" material_name="kit_soil" material_path="resources/multiplayer_example/materials/kit_soil.xml" material_default="false" flags="1" />
+   </Entity>
+   <Entity name="plant_0" id="7300000000000000186" active="true" position="-0.274461 0.5 -2.18571" rotation="0 0.649104 0 0.7607" scale="0.414244 0.414244 0.414244">
+    <Entity name="plant_0_0" id="7300000000000000187" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_a" mesh_path="models/forest/lentisk/lentisk_a.gltf" sub_mesh_index="0" material_name="othonna_cerarioides" material_path="models/forest/lentisk/othonna_cerarioides.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_0_1" id="7300000000000000188" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_a" mesh_path="models/forest/lentisk/lentisk_a.gltf" sub_mesh_index="1" material_name="lentisk_card_foliage" material_path="models/forest/lentisk/lentisk_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_1" id="7300000000000000189" active="true" position="-0.0135842 0.5 -1.45714" rotation="0 0.910065 0 -0.414465" scale="0.526797 0.526797 0.526797">
+    <Entity name="plant_1_0" id="7300000000000000190" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_c" mesh_path="models/forest/myrtle/myrtle_c.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_1_1" id="7300000000000000191" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_c" mesh_path="models/forest/myrtle/myrtle_c.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_2" id="7300000000000000192" active="true" position="-0.288198 0.5 -0.728571" rotation="0 0.998623 0 -0.0524537" scale="0.470869 0.470869 0.470869">
+    <Entity name="plant_2_0" id="7300000000000000193" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_c" mesh_path="models/forest/lentisk/lentisk_c.gltf" sub_mesh_index="0" material_name="othonna_cerarioides" material_path="models/forest/lentisk/othonna_cerarioides.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_2_1" id="7300000000000000194" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_c" mesh_path="models/forest/lentisk/lentisk_c.gltf" sub_mesh_index="1" material_name="lentisk_card_foliage" material_path="models/forest/lentisk/lentisk_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_3" id="7300000000000000195" active="true" position="-0.0732122 0.5 0" rotation="0 0.883359 0 -0.468698" scale="0.495116 0.495116 0.495116">
+    <Entity name="plant_3_0" id="7300000000000000196" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_b" mesh_path="models/forest/lentisk/lentisk_b.gltf" sub_mesh_index="0" material_name="othonna_cerarioides" material_path="models/forest/lentisk/othonna_cerarioides.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_3_1" id="7300000000000000197" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_b" mesh_path="models/forest/lentisk/lentisk_b.gltf" sub_mesh_index="1" material_name="lentisk_card_foliage" material_path="models/forest/lentisk/lentisk_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_4" id="7300000000000000198" active="true" position="0.109942 0.5 0.728571" rotation="0 0.553172 0 -0.833067" scale="0.473254 0.473254 0.473254">
+    <Entity name="plant_4_0" id="7300000000000000199" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_a" mesh_path="models/forest/myrtle/myrtle_a.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_4_1" id="7300000000000000200" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_a" mesh_path="models/forest/myrtle/myrtle_a.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_5" id="7300000000000000201" active="true" position="0.0391624 0.5 1.45714" rotation="0 0.930158 0 0.36716" scale="0.548659 0.548659 0.548659">
+    <Entity name="plant_5_0" id="7300000000000000202" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_c" mesh_path="models/forest/lentisk/lentisk_c.gltf" sub_mesh_index="0" material_name="othonna_cerarioides" material_path="models/forest/lentisk/othonna_cerarioides.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_5_1" id="7300000000000000203" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="lentisk_c" mesh_path="models/forest/lentisk/lentisk_c.gltf" sub_mesh_index="1" material_name="lentisk_card_foliage" material_path="models/forest/lentisk/lentisk_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+   <Entity name="plant_6" id="7300000000000000204" active="true" position="0.1878 0.5 2.18571" rotation="0 0.999409 0 -0.0343836" scale="0.38536 0.38536 0.38536">
+    <Entity name="plant_6_0" id="7300000000000000205" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_c" mesh_path="models/forest/myrtle/myrtle_c.gltf" sub_mesh_index="0" material_name="searsia_lucida" material_path="models/forest/myrtle/searsia_lucida.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="plant_6_1" id="7300000000000000206" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render mesh_name="myrtle_c" mesh_path="models/forest/myrtle/myrtle_c.gltf" sub_mesh_index="1" material_name="myrtle_card_foliage" material_path="models/forest/myrtle/myrtle_card_foliage.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+   </Entity>
+  </Entity>
+  <Entity name="court_olive_1_2" id="7300000000000000207" active="true" position="18.6 0.4 9" rotation="0 0.992546 0 -0.121869" scale="0.5 0.5 0.5">
+   <prefab file="models/trees/ac_olive_old/ac_olive_old.prefab" />
+  </Entity>
+  <Entity name="Terrain" id="7300000000000000208" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+   <terrain min_y="0" max_y="755" level_sea="-12" level_snow="400" shore_width="2000" smoothing="0" density="1" scale="2" tile_count="16" create_border="false" spawn_biome_props="true" layer_quality="3" snow_amount="0" wetness="0" blend_height="0.349999994" flat_width="256" flat_height="256">
+    <layers>
+     <layer name="whispy_grass_meadow" slope_min="0" slope_max="38" height_min="-100000" height_max="100000" curvature="-0.100000001" flow="0" occlusion="-0.150000006" insolation="0.25" wear="0" deposition="0.200000003" talus="0" tiling_scale="1" blend_contrast="0.449999988" porosity="0.699999988" macro_strength="1" weight_bias="1.8" flags="136" surface_cover="true" sand="false" clearing="false" parallax="0.14" normal_strength="1.29999995" />
+     <layer name="rock" slope_min="28" slope_max="90" height_min="-100000" height_max="100000" curvature="-0.349999994" flow="0" occlusion="0" insolation="0" wear="0.349999994" deposition="-0.300000012" talus="0" tiling_scale="0.600000024" blend_contrast="0.400000006" porosity="0.25" macro_strength="0.600000024" weight_bias="1.29999995" flags="1" surface_cover="false" sand="false" clearing="false" parallax="0.30" normal_strength="1.39999998" />
+     <layer name="sand" slope_min="0" slope_max="30" height_min="-100000" height_max="-500" curvature="0" flow="0.150000006" occlusion="0" insolation="0" wear="0" deposition="0.349999994" talus="0" tiling_scale="1.39999998" blend_contrast="0.300000012" porosity="0.899999976" macro_strength="0.5" weight_bias="1.10000002" flags="8" surface_cover="true" sand="true" clearing="false" parallax="0.12" normal_strength="1.20000005" />
+     <layer name="dirt" slope_min="22" slope_max="55" height_min="-100000" height_max="100000" curvature="0.200000003" flow="0" occlusion="0.200000003" insolation="0.150000006" wear="0.349999994" deposition="0" talus="0" tiling_scale="1.10000002" blend_contrast="0.219999999" porosity="0.800000012" macro_strength="0.899999976" weight_bias="0.7" flags="8" surface_cover="true" sand="false" clearing="true" parallax="0.16" normal_strength="1.29999995" />
+     <layer name="gravel" slope_min="26" slope_max="42" height_min="-100000" height_max="100000" curvature="0.100000001" flow="0" occlusion="0" insolation="0" wear="0" deposition="0.300000012" talus="0.550000012" tiling_scale="1.20000005" blend_contrast="0.150000006" porosity="0.550000012" macro_strength="0.699999988" weight_bias="0.850000024" flags="0" surface_cover="false" sand="false" clearing="false" parallax="0.25" normal_strength="1.39999998" />
+     <layer name="snow" slope_min="0" slope_max="55" height_min="90000" height_max="100000" curvature="0.300000012" flow="0" occlusion="0.25" insolation="0" wear="0" deposition="0" talus="0" tiling_scale="0.899999976" blend_contrast="0.0799999982" porosity="0.150000006" macro_strength="0.349999994" weight_bias="1" flags="4" surface_cover="true" sand="false" clearing="false" parallax="0.12" normal_strength="1" />
+     <layer name="forest_floor" slope_min="0" slope_max="35" height_min="-100000" height_max="100000" curvature="0.200000003" flow="0" occlusion="0.300000012" insolation="-0.5" wear="0" deposition="0.25" talus="0" tiling_scale="1" blend_contrast="0.280000001" porosity="0.850000024" macro_strength="1" weight_bias="0.3" flags="72" surface_cover="true" sand="false" clearing="false" parallax="0.19" normal_strength="1.29999995" />
+     <layer name="moss" slope_min="0" slope_max="50" height_min="-100000" height_max="100000" curvature="0.150000006" flow="0" occlusion="0.400000006" insolation="-0.600000024" wear="0" deposition="0.200000003" talus="0" tiling_scale="0.850000024" blend_contrast="0.200000003" porosity="0.899999976" macro_strength="0.800000012" weight_bias="0.25" flags="8" surface_cover="true" sand="false" clearing="false" parallax="0.11" normal_strength="1.29999995" />
+    </layers>
+    <scatter>
+     <layer name="pine_woodland" mesh_path="models/forest/pine/pine_a.gltf" mesh_variants="models/forest/pine/pine_b.gltf;models/forest/pine/pine_c.gltf;models/forest/fir/fir_a.gltf;models/forest/fir/fir_b.gltf;models/forest/fir/fir_c.gltf;models/forest/broadleaf/broadleaf_a.gltf;models/forest/broadleaf/broadleaf_b.gltf;models/forest/broadleaf/broadleaf_c.gltf" habitat="1" material_folder="" enabled="false" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="0" max_per_tile="14000" seed="1147" slope_min="0" slope_max="42" slope_bias="0" height_min="-1000" height_max="700" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="1" mask_min="0.00999999978" clump_radius="30" clump_count="32" clump_raggedness="0.699999988" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.720000029" size_max="1.17999995" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="0" surface_offset="-0.0799999982" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="2400" shadow_distance="220" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.75" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="109" />
+     <layer name="limestone_outcrops" mesh_path="models/island_biomes/limestone_slab/limestone_slab.gltf" mesh_variants="models/island_biomes/limestone_boulder/limestone_boulder.gltf" habitat="0" material_folder="" enabled="false" kind="0" mountain_rocks="true" formation_spacing="130" formation_length="60" formation_width="30" formation_height="16" formation_jitter="12" embed_fraction="0.479999989" coating="0.400000006" coating_scale="3" density="12" max_per_tile="700" seed="631" slope_min="14" slope_max="75" slope_bias="0" height_min="12" height_max="100000" height_fade="10" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="2" mask_min="0.00999999978" clump_radius="0" clump_count="10" clump_raggedness="1" clump_coverage="0" clump_invert="false" mesh_scale="8" size_min="0.300000012" size_max="0.899999976" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="0.5" surface_offset="0" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="0" shadow_distance="260" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="12" />
+     <layer name="loose_stones" mesh_path="models/island_biomes/weathered_stone/weathered_stone.gltf" mesh_variants="models/island_biomes/angular_stone/angular_stone.gltf;models/island_biomes/limestone_boulder/limestone_boulder.gltf" habitat="0" material_folder="" enabled="true" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="40" max_per_tile="2400" seed="2591" slope_min="0" slope_max="70" slope_bias="0" height_min="-1000" height_max="800" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0.200000003" talus="0.349999994" ground_mask="0" mask_channel="2" mask_min="0.00999999978" clump_radius="14" clump_count="4" clump_raggedness="1" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.300000012" size_max="2.0999999" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="0.75" surface_offset="-0.0399999991" sink="0.0599999987" blend_height="1" blend_sharpness="0.5" render_distance="1500" shadow_distance="110" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="40" />
+     <layer name="flowers" mesh_path="builtin/flower" mesh_variants="" habitat="0" material_folder="" enabled="true" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="5.76" max_per_tile="0" seed="0" slope_min="0" slope_max="18" slope_bias="0" height_min="-1000" height_max="400" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="0" mask_min="0.449999988" clump_radius="30" clump_count="1000" clump_raggedness="1" clump_coverage="0" clump_invert="false" mesh_scale="0.639999986" size_min="0.200000003" size_max="1.20000005" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="1" surface_offset="0.0500000007" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="500" shadow_distance="150" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="32" />
+     <layer name="grass" mesh_path="builtin/grass_blade" mesh_variants="" habitat="0" material_folder="" enabled="true" kind="1" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="0.9" max_per_tile="0" seed="0" slope_min="0" slope_max="40" slope_bias="0" height_min="-1000" height_max="400" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="-1" mask_min="0.219999999" clump_radius="0" clump_count="1" clump_raggedness="0.850000024" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.800000012" size_max="1.20000005" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="1" surface_offset="0" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="500" shadow_distance="150" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="0" />
+     <layer name="pebbles" mesh_path="builtin/pebble" mesh_variants="" habitat="0" material_folder="surfaces/gravel" enabled="false" kind="2" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="1" max_per_tile="0" seed="0" slope_min="0" slope_max="45" slope_bias="0" height_min="0.5" height_max="100000" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="-1" mask_min="0" clump_radius="26" clump_count="1" clump_raggedness="0.699999988" clump_coverage="0.550000012" clump_invert="true" mesh_scale="0.109999999" size_min="0.449999988" size_max="1.79999995" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="1" surface_offset="-0.00999999978" sink="0" blend_height="1" blend_sharpness="0.699999988" render_distance="0" shadow_distance="150" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="18" grass_ring_1="45" grass_ring_2="90" grass_cell_0="0.449999988" grass_cell_1="0.620000005" grass_cell_2="0.949999988" flags="0" />
+     <layer name="olive_groves" mesh_path="models/forest/olive/olive_a.gltf" mesh_variants="models/forest/olive/olive_b.gltf;models/forest/olive/olive_c.gltf" habitat="2" material_folder="" enabled="true" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="45" max_per_tile="3500" seed="3511" slope_min="0" slope_max="25" slope_bias="0" height_min="-1000" height_max="280" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="1" mask_min="0.00999999978" clump_radius="30" clump_count="10" clump_raggedness="0.649999976" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.800000012" size_max="1.35000002" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="0" surface_offset="-0.119999997" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="2600" shadow_distance="200" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.699999988" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="109" />
+     <layer name="maquis_scrub" mesh_path="models/forest/lentisk/lentisk_a.gltf" mesh_variants="models/forest/lentisk/lentisk_b.gltf;models/forest/lentisk/lentisk_c.gltf;models/forest/lentisk/lentisk_d.gltf;models/forest/myrtle/myrtle_a.gltf;models/forest/myrtle/myrtle_b.gltf;models/forest/myrtle/myrtle_c.gltf;models/forest/myrtle/myrtle_d.gltf;models/forest/mastic/mastic_b.gltf;models/forest/mastic/mastic_c.gltf" habitat="3" material_folder="" enabled="true" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="80" max_per_tile="12000" seed="6173" slope_min="0" slope_max="45" slope_bias="0" height_min="-1000" height_max="800" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0.200000003" wear="0" deposition="0.150000006" talus="0" ground_mask="89" mask_channel="-1" mask_min="0.00999999978" clump_radius="12" clump_count="14" clump_raggedness="0.949999988" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.550000012" size_max="1.20000005" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="0.100000001" surface_offset="-0.0500000007" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="1100" shadow_distance="90" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.699999988" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="137" />
+     <layer name="" mesh_path="" mesh_variants="" habitat="0" material_folder="" enabled="false" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="8" max_per_tile="0" seed="0" slope_min="0" slope_max="35" slope_bias="0" height_min="1" height_max="100000" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="-1" mask_min="0" clump_radius="0" clump_count="1" clump_raggedness="1" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.800000012" size_max="1.20000005" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="1" surface_offset="0.0500000007" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="0" shadow_distance="150" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="8" />
+     <layer name="" mesh_path="" mesh_variants="" habitat="0" material_folder="" enabled="false" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="8" max_per_tile="0" seed="0" slope_min="0" slope_max="35" slope_bias="0" height_min="1" height_max="100000" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="-1" mask_min="0" clump_radius="0" clump_count="1" clump_raggedness="1" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.800000012" size_max="1.20000005" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="1" surface_offset="0.0500000007" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="0" shadow_distance="150" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="8" />
+     <layer name="" mesh_path="" mesh_variants="" habitat="0" material_folder="" enabled="false" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="8" max_per_tile="0" seed="0" slope_min="0" slope_max="35" slope_bias="0" height_min="1" height_max="100000" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="-1" mask_min="0" clump_radius="0" clump_count="1" clump_raggedness="1" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.800000012" size_max="1.20000005" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="1" surface_offset="0.0500000007" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="0" shadow_distance="150" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="8" />
+     <layer name="" mesh_path="" mesh_variants="" habitat="0" material_folder="" enabled="false" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="8" max_per_tile="0" seed="0" slope_min="0" slope_max="35" slope_bias="0" height_min="1" height_max="100000" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="-1" mask_min="0" clump_radius="0" clump_count="1" clump_raggedness="1" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.800000012" size_max="1.20000005" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="1" surface_offset="0.0500000007" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="0" shadow_distance="150" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="8" />
+    </scatter>
+    <platforms />
+   </terrain>
+  </Entity>
+  <Entity name="grove_12_1" id="7300000000000000209" active="true" position="-15.7809 -0.0988019 -26.2104" rotation="0 0.983337 0 -0.181793" scale="1.03146 1.03146 1.03146">
+   <prefab file="models/trees/ac_cypress_mature_22/ac_cypress_mature_22.prefab" />
+  </Entity>
+  <Entity name="grove_12_2" id="7300000000000000210" active="true" position="40.1713 2.83987 -49.3453" rotation="0 0.841902 0 -0.539631" scale="1.07926 1.07926 1.07926">
+   <prefab file="models/trees/ac_cypress_young/ac_cypress_young.prefab" />
+  </Entity>
+  <Entity name="grove_12_3" id="7300000000000000211" active="true" position="40.2764 0.0982862 18.7972" rotation="0 0.166625 0 -0.98602" scale="0.839385 0.839385 0.839385">
+   <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+  </Entity>
+  <Entity name="grove_12_4" id="7300000000000000212" active="true" position="-9.67597 0.713551 -42.3319" rotation="0 0.0748439 0 -0.997195" scale="1.10995 1.10995 1.10995">
+   <prefab file="models/trees/ac_cypress_mature_22/ac_cypress_mature_22.prefab" />
+  </Entity>
+  <Entity name="grove_12_5" id="7300000000000000213" active="true" position="-52.466 1.18358 12.4629" rotation="0 0.997338 0 0.0729199" scale="0.934603 0.934603 0.934603">
+   <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+  </Entity>
+  <Entity name="grove_12_6" id="7300000000000000214" active="true" position="-59.1577 2.34151 26.254" rotation="0 0.899879 0 0.43614" scale="0.927095 0.927095 0.927095">
+   <prefab file="models/trees/ac_cypress_young/ac_cypress_young.prefab" />
+  </Entity>
+  <Entity name="grove_12_7" id="7300000000000000215" active="true" position="23.9544 -0.144202 20.1576" rotation="0 0.868993 0 0.494824" scale="0.929943 0.929943 0.929943">
+   <prefab file="models/trees/ac_cypress_mature_22/ac_cypress_mature_22.prefab" />
+  </Entity>
+  <Entity name="grove_12_8" id="7300000000000000216" active="true" position="9.22695 -0.0174667 30.7495" rotation="0 0.528999 0 -0.848623" scale="0.950554 0.950554 0.950554">
+   <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+  </Entity>
+  <Entity name="grove_12_9" id="7300000000000000217" active="true" position="2.39366 0.0840698 -32.2285" rotation="0 0.598925 0 0.800805" scale="1.01255 1.01255 1.01255">
+   <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+  </Entity>
+  <Entity name="grove_12_10" id="7300000000000000218" active="true" position="-28.5028 -0.136775 -7.71604" rotation="0 0.99903 0 -0.0440245" scale="0.928907 0.928907 0.928907">
+   <prefab file="models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+  </Entity>
+  <Entity name="grove_12_11" id="7300000000000000219" active="true" position="61.5546 3.40812 -4.09162" rotation="0 0.560087 0 0.828434" scale="1.06198 1.06198 1.06198">
+   <prefab file="models/trees/ac_cypress_mature_22/ac_cypress_mature_22.prefab" />
+  </Entity>
+  <Entity name="grove_12_12" id="7300000000000000220" active="true" position="-29.2 0.101108 31.398" rotation="0 0.600556 0 -0.799583" scale="0.975492 0.975492 0.975492">
+   <prefab file="models/trees/ac_cypress_mature_22/ac_cypress_mature_22.prefab" />
+  </Entity>
+  <Entity name="grove_12_13" id="7300000000000000221" active="true" position="-31.808 1.15562 -44.5372" rotation="0 0.0750435 0 0.99718" scale="0.91286 0.91286 0.91286">
+   <prefab file="models/trees/ac_cypress_mature_22/ac_cypress_mature_22.prefab" />
+  </Entity>
+  <Entity name="grove_12_14" id="7300000000000000222" active="true" position="36.2127 0.551306 38.5067" rotation="0 0.627263 0 -0.778807" scale="0.975771 0.975771 0.975771">
+   <prefab file="models/trees/ac_cypress_mature_22/ac_cypress_mature_22.prefab" />
+  </Entity>
+  <Entity name="grove_12_15" id="7300000000000000223" active="true" position="30.0907 -0.0582763 -5.93954" rotation="0 0.767108 0 0.641518" scale="1.13037 1.13037 1.13037">
+   <prefab file="models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+  </Entity>
+  <Entity name="grove_12_16" id="7300000000000000224" active="true" position="1.91167 -0.112037 22.7327" rotation="0 0.741726 0 -0.670703" scale="0.982343 0.982343 0.982343">
+   <prefab file="models/trees/ac_cypress_mature_22/ac_cypress_mature_22.prefab" />
+  </Entity>
+  <Entity name="grove_12_17" id="7300000000000000225" active="true" position="-45.5643 1.30513 -34.7689" rotation="0 0.982327 0 -0.187171" scale="1.01866 1.01866 1.01866">
+   <prefab file="models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+  </Entity>
+  <Entity name="grove_12_18" id="7300000000000000226" active="true" position="50.5212 1.603 33.551" rotation="0 0.0627518 0 -0.998029" scale="1.02332 1.02332 1.02332">
+   <prefab file="models/trees/ac_cypress_young/ac_cypress_young.prefab" />
+  </Entity>
+  <Entity name="grove_12_19" id="7300000000000000227" active="true" position="-14.485 0.326076 -39.3328" rotation="0 0.297622 0 -0.954684" scale="1.07921 1.07921 1.07921">
+   <prefab file="models/trees/ac_cypress_mature_22/ac_cypress_mature_22.prefab" />
+  </Entity>
+  <Entity name="grove_12_20" id="7300000000000000228" active="true" position="4.40166 -0.00648007 33.5375" rotation="0 0.789608 0 -0.613611" scale="0.866128 0.866128 0.866128">
+   <prefab file="models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+  </Entity>
+  <Entity name="grove_12_21" id="7300000000000000229" active="true" position="-36.2988 0.10354 11.4843" rotation="0 0.223451 0 0.974715" scale="0.924516 0.924516 0.924516">
+   <prefab file="models/trees/ac_cypress_mature_22/ac_cypress_mature_22.prefab" />
+  </Entity>
+  <Entity name="grove_12_22" id="7300000000000000230" active="true" position="-52.6232 1.24597 -19.4337" rotation="0 0.828131 0 0.560535" scale="0.8629 0.8629 0.8629">
+   <prefab file="models/trees/ac_cypress_young/ac_cypress_young.prefab" />
+  </Entity>
+  <Entity name="grove_12_23" id="7300000000000000231" active="true" position="58.4487 2.83575 -15.4878" rotation="0 0.801668 0 0.597769" scale="0.98074 0.98074 0.98074">
+   <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+  </Entity>
+  <Entity name="grove_12_24" id="7300000000000000232" active="true" position="35.9654 2.93636 -52.2883" rotation="0 0.992886 0 -0.119067" scale="1.06645 1.06645 1.06645">
+   <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+  </Entity>
+  <Entity name="grove_12_25" id="7300000000000000233" active="true" position="20.5725 2.06178 54.8025" rotation="0 0.891333 0 0.453349" scale="1.05629 1.05629 1.05629">
+   <prefab file="models/trees/ac_cypress_young/ac_cypress_young.prefab" />
+  </Entity>
+  <Entity name="grove_12_26" id="7300000000000000234" active="true" position="-34.565 0.0312525 5.13885" rotation="0 0.975289 0 0.220933" scale="0.927675 0.927675 0.927675">
+   <prefab file="models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+  </Entity>
+  <Entity name="grove_12_27" id="7300000000000000235" active="true" position="-27.3672 0.312253 36.2994" rotation="0 0.448929 0 0.893567" scale="0.890755 0.890755 0.890755">
+   <prefab file="models/trees/ac_cypress_young/ac_cypress_young.prefab" />
+  </Entity>
+  <Entity name="grove_12_28" id="7300000000000000236" active="true" position="-58.8954 1.98377 18.3526" rotation="0 0.96239 0 0.271672" scale="1.01623 1.01623 1.01623">
+   <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+  </Entity>
+  <Entity name="grove_12_29" id="7300000000000000237" active="true" position="-30.9112 2.33605 54.6407" rotation="0 0.401777 0 -0.915738" scale="1.02855 1.02855 1.02855">
+   <prefab file="models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+  </Entity>
+  <Entity name="grove_12_30" id="7300000000000000238" active="true" position="30.4858 -0.0657897 24.9891" rotation="0 0.659407 0 -0.751786" scale="1.10063 1.10063 1.10063">
+   <prefab file="models/trees/ac_cypress_young/ac_cypress_young.prefab" />
+  </Entity>
+  <Entity name="grove_12_31" id="7300000000000000239" active="true" position="-23.809 0.898309 43.2297" rotation="0 0.984778 0 -0.173816" scale="0.814899 0.814899 0.814899">
+   <prefab file="models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+  </Entity>
+  <Entity name="grove_12_32" id="7300000000000000240" active="true" position="38.8894 2.0971 49.5301" rotation="0 0.989501 0 -0.144523" scale="0.807603 0.807603 0.807603">
+   <prefab file="models/trees/ac_cypress_young/ac_cypress_young.prefab" />
+  </Entity>
+  <Entity name="grove_12_33" id="7300000000000000241" active="true" position="51.7612 1.56055 -15.7035" rotation="0 0.986916 0 0.161235" scale="0.98465 0.98465 0.98465">
+   <prefab file="models/trees/ac_cypress_mature_22/ac_cypress_mature_22.prefab" />
+  </Entity>
+  <Entity name="grove_12_34" id="7300000000000000242" active="true" position="19.0885 -0.00431044 34.8821" rotation="0 0.994725 0 0.102578" scale="1.02192 1.02192 1.02192">
+   <prefab file="models/trees/ac_cypress_young/ac_cypress_young.prefab" />
   </Entity>
  </Entities>
 </World>

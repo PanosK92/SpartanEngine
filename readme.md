@@ -89,26 +89,34 @@ Both screenshots come straight from the game running in Spartan. Follow my work 
 
 <table>
   <tr>
-    <td colspan="2"><a href="https://panoskarabelas.com/engine/live/"><img src=".github/images/showcase_metahuman_close.jpg" width="100%" alt="Front-facing portrait of a dark-haired man with short stubble, one side of his face lit and the other in shadow. Run the real-time character demo in your browser."/></a></td>
+    <td colspan="2"><a href="https://panoskarabelas.com/engine/live/"><img src=".github/images/showcase_metahuman_close.jpg" width="100%" alt="Studio portrait of a dark-haired man with short stubble and brown eyes, softly lit against a dark blue backdrop. Run the real-time character demo in your browser."/></a></td>
   </tr>
   <tr>
     <td colspan="2" align="center"><sub><b>SKIN</b> &nbsp;·&nbsp; Christensen-Burley subsurface scattering, dual-lobe skin specular, 4K micro-pores, 3D stubble, Marschner hair and refractive eyes</sub><br/><b><a href="https://panoskarabelas.com/engine/live/">▶ Click to run it live in your browser</a></b> <sub>(WebGPU, recent Chrome or Edge)</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src=".github/images/showcase_farmhouse.png" alt="A farmhouse at blue hour with warm light spilling onto the porch and a border collie beside the gate"/></td>
-    <td width="50%"><img src=".github/images/showcase_ferrari.jpg" alt="Ferrari LaFerrari on a mirror-black turntable inside the Maranello Atelier showroom, with ray-traced reflections and custom architectural lighting"/></td>
+    <td width="50%"><img src=".github/images/showcase_ferrari.jpg" alt="Red LaFerrari on a mirror-black turntable ringed with red light, with the glowing Ferrari sign reflected in the floor"/></td>
   </tr>
   <tr>
     <td align="center"><sub><b>FARMHOUSE</b> &nbsp;·&nbsp; Blue hour on a corn farm in my second game, currently in development. This scene isn't one of Spartan's default worlds.</sub></td>
     <td align="center"><sub><b>SHOWROOM</b> &nbsp;·&nbsp; LaFerrari on a mirror-black turntable inside a dark architectural atelier</sub></td>
   </tr>
   <tr>
-    <td><img src=".github/images/showcase_sponza.jpg" alt="Sponza: ReSTIR path tracing, no light probes, no bake"/></td>
-    <td><img src=".github/images/showcase_liminal.jpg" alt="Liminal space: procedural and streamed, lit by path-traced global illumination"/></td>
+    <td><img src=".github/images/showcase_sponza.jpg" alt="Sponza atrium with red, teal and green drapes hanging between stone arches and sunlight across the floor"/></td>
+    <td><img src=".github/images/showcase_liminal.jpg" alt="Empty carpeted office with patterned yellow wallpaper and fluorescent ceiling panels, opening onto more rooms"/></td>
   </tr>
   <tr>
     <td align="center"><sub><b>SPONZA</b> &nbsp;·&nbsp; ReSTIR path tracing, no light probes, no bake</sub></td>
     <td align="center"><sub><b>LIMINAL OFFICE</b> &nbsp;·&nbsp; procedural and streamed, path traced, no bake</sub></td>
+  </tr>
+  <tr>
+    <td><img src=".github/images/showcase_particles.jpg" alt="Brick foundry courtyard at sunset with a roaring fire, arc sparks and steam reflected in the polished concrete floor"/></td>
+    <td><img src=".github/images/showcase_ocean.jpg" alt="Motorboat moored beside a wooden pier with a crane, floating over clear green water with sunlight rippling on the seabed"/></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>FOUNDRY</b> &nbsp;·&nbsp; fire, sparks, steam and snow, each effect on its own switch</sub></td>
+    <td align="center"><sub><b>OPEN OCEAN</b> &nbsp;·&nbsp; FFT waves, underwater caustics, buoyant cargo and a boat you can drive</sub></td>
   </tr>
 </table>
 

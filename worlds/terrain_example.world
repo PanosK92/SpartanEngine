@@ -1,9 +1,24 @@
-<?xml version="1.0"?>
+<?xml version='1.0' encoding='utf-8'?>
 <World name="terrain_example" description="Six hands-on brush stations, a sculpted island and a painted meadow trail">
  <OwnedResources>
   <Resource file="materials/sign_heading.xml" />
   <Resource file="materials/sign_panel.xml" />
   <Resource file="materials/sign_text.xml" />
+  <Resource file="materials/kit_paving.xml" />
+  <Resource file="materials/kit_stone.xml" />
+  <Resource file="materials/kit_plaster.xml" />
+  <Resource file="materials/kit_concrete.xml" />
+  <Resource file="materials/kit_oak.xml" />
+  <Resource file="materials/kit_walnut.xml" />
+  <Resource file="materials/kit_deck.xml" />
+  <Resource file="materials/kit_brass.xml" />
+  <Resource file="materials/kit_bronze.xml" />
+  <Resource file="materials/kit_steel.xml" />
+  <Resource file="materials/kit_graphite.xml" />
+  <Resource file="materials/kit_soil.xml" />
+  <Resource file="materials/kit_glow_warm.xml" />
+  <Resource file="materials/kit_glow_flood.xml" />
+  <Resource file="meshes/kit_f1dc09da.mesh" />
  </OwnedResources>
  <Environment utc_days="9664.919999986887" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="200" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.92820311" wind_y="0" wind_z="-4" puddliness="0" rain="0" cloud_coverage="0.5" />
  <ConsoleVariables>
@@ -63,7 +78,19 @@
      <text_3d text="Shape &gt; Sculpt. Pick Raise or Lower.&#10;Round builds a hill. Ring raises a rim.&#10;Rotate Ridge to line up a crest.&#10;Set Radius and Falloff. Shift reverses." font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.55" depth="0.05" weight="0" letter_spacing="0" line_spacing="1.30" resolution="128" alignment="0" />
     </Entity>
     <Entity name="panel" id="17490350000000000003" active="true" position="0 3.1 0.23" rotation="0 0 0 1" scale="13.1 6.2 0.35">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="10" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000001" active="true" position="-6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="0" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000002" active="true" position="6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="0" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_sill" id="7300000000000000003" active="true" position="0 -0.13 0.23" rotation="0 0 0 1" scale="13.1 0.3 0.57">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="1" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_cap" id="7300000000000000004" active="true" position="0 6.31 0.23" rotation="0 0 0 1" scale="14 0.22 0.82">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="2" material_name="kit_walnut" material_path="resources/terrain_example/materials/kit_walnut.xml" material_default="false" flags="1" />
     </Entity>
    </Entity>
    <Entity name="workshop_layer_paint" id="17490350000000000010" active="true" position="8 6 -127" rotation="0 0.104528 0 0.994522" scale="1 1 1">
@@ -76,7 +103,19 @@
      <text_3d text="Ground &gt; Layers. Select dirt.&#10;Click Paint and set Radius to 4 m.&#10;Drag to extend the trail ahead.&#10;Lower Opacity for softer shoulders." font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.55" depth="0.05" weight="0" letter_spacing="0" line_spacing="1.30" resolution="128" alignment="0" />
     </Entity>
     <Entity name="panel" id="17490350000000000013" active="true" position="0 3.1 0.23" rotation="0 0 0 1" scale="13.1 6.2 0.35">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="10" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000005" active="true" position="-6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="0" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000006" active="true" position="6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="0" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_sill" id="7300000000000000007" active="true" position="0 -0.13 0.23" rotation="0 0 0 1" scale="13.1 0.3 0.57">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="1" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_cap" id="7300000000000000008" active="true" position="0 6.31 0.23" rotation="0 0 0 1" scale="14 0.22 0.82">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="2" material_name="kit_walnut" material_path="resources/terrain_example/materials/kit_walnut.xml" material_default="false" flags="1" />
     </Entity>
    </Entity>
    <Entity name="workshop_stamp_import" id="17490350000000000020" active="true" position="-12 6 -109" rotation="0 -0.139173 0 0.990268" scale="1 1 1">
@@ -89,7 +128,19 @@
      <text_3d text="Shape or Ground &gt; Import brush image.&#10;Open striated_rock.png in the brushes&#10;folder of terrain_example_resources.&#10;White acts, black protects. Rotate&#10;the tip and try it on the left bank." font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.55" depth="0.05" weight="0" letter_spacing="0" line_spacing="1.30" resolution="128" alignment="0" />
     </Entity>
     <Entity name="panel" id="17490350000000000023" active="true" position="0 3.1 0.23" rotation="0 0 0 1" scale="13.1 6.2 0.35">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="10" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000009" active="true" position="-6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="0" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000010" active="true" position="6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="0" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_sill" id="7300000000000000011" active="true" position="0 -0.13 0.23" rotation="0 0 0 1" scale="13.1 0.3 0.57">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="1" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_cap" id="7300000000000000012" active="true" position="0 6.31 0.23" rotation="0 0 0 1" scale="14 0.22 0.82">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="2" material_name="kit_walnut" material_path="resources/terrain_example/materials/kit_walnut.xml" material_default="false" flags="1" />
     </Entity>
    </Entity>
    <Entity name="workshop_layer_erase" id="17490350000000000030" active="true" position="12 6 -109" rotation="0 0.139173 0 0.990268" scale="1 1 1">
@@ -102,7 +153,19 @@
      <text_3d text="Ctrl-click the trail to pick its layer.&#10;Hold Shift while painting to erase.&#10;Release to refit grass and props.&#10;Undo a stroke with Ctrl+Z. Save&#10;the painted world with Ctrl+S." font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.55" depth="0.05" weight="0" letter_spacing="0" line_spacing="1.30" resolution="128" alignment="0" />
     </Entity>
     <Entity name="panel" id="17490350000000000033" active="true" position="0 3.1 0.23" rotation="0 0 0 1" scale="13.1 6.2 0.35">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="10" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000013" active="true" position="-6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="0" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000014" active="true" position="6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="0" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_sill" id="7300000000000000015" active="true" position="0 -0.13 0.23" rotation="0 0 0 1" scale="13.1 0.3 0.57">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="1" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_cap" id="7300000000000000016" active="true" position="0 6.31 0.23" rotation="0 0 0 1" scale="14 0.22 0.82">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="2" material_name="kit_walnut" material_path="resources/terrain_example/materials/kit_walnut.xml" material_default="false" flags="1" />
     </Entity>
    </Entity>
    <Entity name="workshop_terrace_noise" id="17490350000000000040" active="true" position="-16 6 -89" rotation="0 -0.173648 0 0.984808" scale="1 1 1">
@@ -115,7 +178,19 @@
      <text_3d text="Shape &gt; Sculpt &gt; Terrace. Set Step&#10;height and brush across a hillside.&#10;Switch to Noise to roughen a patch.&#10;Feature size sets the spacing of&#10;the larger bumps and hollows." font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.55" depth="0.05" weight="0" letter_spacing="0" line_spacing="1.30" resolution="128" alignment="0" />
     </Entity>
     <Entity name="panel" id="17490350000000000043" active="true" position="0 3.1 0.23" rotation="0 0 0 1" scale="13.1 6.2 0.35">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="10" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000017" active="true" position="-6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="0" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000018" active="true" position="6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="0" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_sill" id="7300000000000000019" active="true" position="0 -0.13 0.23" rotation="0 0 0 1" scale="13.1 0.3 0.57">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="1" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_cap" id="7300000000000000020" active="true" position="0 6.31 0.23" rotation="0 0 0 1" scale="14 0.22 0.82">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="2" material_name="kit_walnut" material_path="resources/terrain_example/materials/kit_walnut.xml" material_default="false" flags="1" />
     </Entity>
    </Entity>
    <Entity name="workshop_sculpt_restore" id="17490350000000000050" active="true" position="16 6 -89" rotation="0 0.173648 0 0.984808" scale="1 1 1">
@@ -128,7 +203,19 @@
      <text_3d text="Ctrl-click ground to sample its height&#10;and switch to Flatten. Drag a shelf.&#10;Smooth softens the edge. Restore&#10;brushes back to the generated base.&#10;Use Ctrl+Z to bring the stroke back." font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.55" depth="0.05" weight="0" letter_spacing="0" line_spacing="1.30" resolution="128" alignment="0" />
     </Entity>
     <Entity name="panel" id="17490350000000000053" active="true" position="0 3.1 0.23" rotation="0 0 0 1" scale="13.1 6.2 0.35">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="10" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000021" active="true" position="-6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="0" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000022" active="true" position="6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="0" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_sill" id="7300000000000000023" active="true" position="0 -0.13 0.23" rotation="0 0 0 1" scale="13.1 0.3 0.57">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="1" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_cap" id="7300000000000000024" active="true" position="0 6.31 0.23" rotation="0 0 0 1" scale="14 0.22 0.82">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="2" material_name="kit_walnut" material_path="resources/terrain_example/materials/kit_walnut.xml" material_default="false" flags="1" />
     </Entity>
    </Entity>
    <Entity name="sign_title" id="13036033808696920911" active="true" position="0 46 -20" rotation="0 0 0 1" scale="1 1 1">
@@ -146,10 +233,22 @@
     </Entity>
     <Entity name="body" id="1076209848064470512" active="true" position="-9.5 17.6 0" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="sign_text" material_path="resources/terrain_example/materials/sign_text.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-     <text_3d text="1. Stop the game first, sculpting works in the editor&#10;2. Open the Terrain window: the Terrain button in&#10;    the top toolbar, or View > Widgets > Terrain&#10;3. Click Sculpt, near the top of that window&#10;4. Try Terrace on a hillside, then adjust Step height&#10;5. Point at the ground, a circle shows your brush&#10;6. Hold the LEFT mouse button and drag to paint&#10;7. Hold the RIGHT mouse button + W A S D to fly&#10;8. Try Ring for a rim or rotate Ridge for a crest&#10;9. Ctrl+Z undoes a stroke, Ctrl+S saves the world" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.850000024" depth="0.0900000036" weight="0" letter_spacing="0" line_spacing="1.35000002" resolution="128" alignment="0" />
+     <text_3d text="1. Stop the game first, sculpting works in the editor&#10;2. Open the Terrain window: the Terrain button in&#10;    the top toolbar, or View &gt; Widgets &gt; Terrain&#10;3. Click Sculpt, near the top of that window&#10;4. Try Terrace on a hillside, then adjust Step height&#10;5. Point at the ground, a circle shows your brush&#10;6. Hold the LEFT mouse button and drag to paint&#10;7. Hold the RIGHT mouse button + W A S D to fly&#10;8. Try Ring for a rim or rotate Ridge for a crest&#10;9. Ctrl+Z undoes a stroke, Ctrl+S saves the world" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.850000024" depth="0.0900000036" weight="0" letter_spacing="0" line_spacing="1.35000002" resolution="128" alignment="0" />
     </Entity>
     <Entity name="panel" id="11654791540081230384" active="true" position="0.5 12.8 0.4" rotation="0 0 0 1" scale="23.5 17.6 0.2">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="11" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000025" active="true" position="-11.5 12.6 0.4" rotation="0 0 0 1" scale="0.5 18.2 0.42">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="3" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000026" active="true" position="12.5 12.6 0.4" rotation="0 0 0 1" scale="0.5 18.2 0.42">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="3" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_sill" id="7300000000000000027" active="true" position="0.5 3.77 0.4" rotation="0 0 0 1" scale="23.5 0.5 0.42">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="4" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_cap" id="7300000000000000028" active="true" position="0.5 21.71 0.4" rotation="0 0 0 1" scale="24.8 0.22 0.67">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="5" material_name="kit_walnut" material_path="resources/terrain_example/materials/kit_walnut.xml" material_default="false" flags="1" />
     </Entity>
    </Entity>
    <Entity name="sign_make_your_own" id="980407628313962404" active="true" position="-26 0 -58" rotation="0 -0.25038 0 0.968148" scale="1 1 1">
@@ -162,11 +261,23 @@
      <text_3d text="1. Open Terrain and choose Ground&#10;2. Select dirt in Layers, then click Paint&#10;3. Set Radius to 4 m and follow the trail edge&#10;4. Drag left to extend it into the meadow&#10;5. Lower Opacity for a softer shoulder&#10;6. Turn on Erase to bring the meadow back&#10;&#10;The streaks of rock left of the trail use a stamp.&#10;Import striated_rock.png from the brushes&#10;folder of terrain_example_resources." font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.850000024" depth="0.0900000036" weight="0" letter_spacing="0" line_spacing="1.35000002" resolution="128" alignment="0" />
     </Entity>
     <Entity name="panel" id="11681081064777525250" active="true" position="0.5 12.8 0.4" rotation="0 0 0 1" scale="23.5 17.6 0.2">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="11" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000029" active="true" position="-11.5 12.6 0.4" rotation="0 0 0 1" scale="0.5 18.2 0.42">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="3" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000030" active="true" position="12.5 12.6 0.4" rotation="0 0 0 1" scale="0.5 18.2 0.42">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="3" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_sill" id="7300000000000000031" active="true" position="0.5 3.77 0.4" rotation="0 0 0 1" scale="23.5 0.5 0.42">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="4" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_cap" id="7300000000000000032" active="true" position="0.5 21.71 0.4" rotation="0 0 0 1" scale="24.8 0.22 0.67">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="5" material_name="kit_walnut" material_path="resources/terrain_example/materials/kit_walnut.xml" material_default="false" flags="1" />
     </Entity>
    </Entity>
    <Entity name="sign_title_panel" id="11731513372032657763" active="true" position="0 45.1 -19.5" rotation="0 0 0 1" scale="76 11 0.2">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="12" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="sign_raise" id="11405786646497583930" active="true" position="-75 5 5" rotation="0 -0.368125 0 0.929776" scale="1 1 1">
     <Entity name="heading" id="11435351226126173756" active="true" position="0 36 0" rotation="0 0 0 1" scale="1 1 1">
@@ -178,7 +289,19 @@
      <text_3d text="Pushes the ground up.&#10;This hill is one brush held still." font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="1.29999995" depth="0.119999997" weight="0" letter_spacing="0" line_spacing="1.25" resolution="128" alignment="1" />
     </Entity>
     <Entity name="panel" id="11830768004197787334" active="true" position="0 35.4 0.4" rotation="0 0 0 1" scale="24 8.2 0.2">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="13" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000033" active="true" position="-12.25 35.2 0.4" rotation="0 0 0 1" scale="0.5 8.8 0.42">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="6" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000034" active="true" position="12.25 35.2 0.4" rotation="0 0 0 1" scale="0.5 8.8 0.42">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="6" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_sill" id="7300000000000000035" active="true" position="0 31.07 0.4" rotation="0 0 0 1" scale="24 0.5 0.42">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="7" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_cap" id="7300000000000000036" active="true" position="0 39.61 0.4" rotation="0 0 0 1" scale="25.3 0.22 0.67">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="8" material_name="kit_walnut" material_path="resources/terrain_example/materials/kit_walnut.xml" material_default="false" flags="1" />
     </Entity>
    </Entity>
    <Entity name="sign_lower" id="11860891379580670954" active="true" position="-28 0 50" rotation="0 -0.109734 0 0.993961" scale="1 1 1">
@@ -191,7 +314,19 @@
      <text_3d text="Digs the ground down. Dig below&#10;the sea and water fills the hole." font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="1.29999995" depth="0.119999997" weight="0" letter_spacing="0" line_spacing="1.25" resolution="128" alignment="1" />
     </Entity>
     <Entity name="panel" id="12199311640326484107" active="true" position="0 15.4 0.4" rotation="0 0 0 1" scale="24 8.2 0.2">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="13" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000037" active="true" position="-12.25 15.2 0.4" rotation="0 0 0 1" scale="0.5 8.8 0.42">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="6" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000038" active="true" position="12.25 15.2 0.4" rotation="0 0 0 1" scale="0.5 8.8 0.42">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="6" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_sill" id="7300000000000000039" active="true" position="0 11.07 0.4" rotation="0 0 0 1" scale="24 0.5 0.42">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="7" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_cap" id="7300000000000000040" active="true" position="0 19.61 0.4" rotation="0 0 0 1" scale="25.3 0.22 0.67">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="8" material_name="kit_walnut" material_path="resources/terrain_example/materials/kit_walnut.xml" material_default="false" flags="1" />
     </Entity>
    </Entity>
    <Entity name="sign_flatten" id="12676882371562188471" active="true" position="32 0 55" rotation="0 0.120137 0 0.992757" scale="1 1 1">
@@ -204,7 +339,19 @@
      <text_3d text="Presses the ground to one height.&#10;Set Target Height first.&#10;Great for places to build on." font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="1.29999995" depth="0.119999997" weight="0" letter_spacing="0" line_spacing="1.25" resolution="128" alignment="1" />
     </Entity>
     <Entity name="panel" id="15846676819303210461" active="true" position="0 25.6 0.4" rotation="0 0 0 1" scale="24 9.9 0.2">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="14" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000041" active="true" position="-12.25 25.4 0.4" rotation="0 0 0 1" scale="0.5 10.5 0.42">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="9" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000042" active="true" position="12.25 25.4 0.4" rotation="0 0 0 1" scale="0.5 10.5 0.42">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="9" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_sill" id="7300000000000000043" active="true" position="0 20.42 0.4" rotation="0 0 0 1" scale="24 0.5 0.42">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="7" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_cap" id="7300000000000000044" active="true" position="0 30.66 0.4" rotation="0 0 0 1" scale="25.3 0.22 0.67">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="8" material_name="kit_walnut" material_path="resources/terrain_example/materials/kit_walnut.xml" material_default="false" flags="1" />
     </Entity>
    </Entity>
    <Entity name="sign_smooth" id="15966584423926166063" active="true" position="82 0 0" rotation="0 0.397148 0 0.917755" scale="1 1 1">
@@ -217,7 +364,19 @@
      <text_3d text="Softens rough ground.&#10;Near bumps: before Smooth.&#10;Far bumps: after Smooth." font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="1.29999995" depth="0.119999997" weight="0" letter_spacing="0" line_spacing="1.25" resolution="128" alignment="1" />
     </Entity>
     <Entity name="panel" id="16351823619492672140" active="true" position="0 18.6 0.4" rotation="0 0 0 1" scale="24 9.9 0.2">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="14" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000045" active="true" position="-12.25 18.4 0.4" rotation="0 0 0 1" scale="0.5 10.5 0.42">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="9" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_post" id="7300000000000000046" active="true" position="12.25 18.4 0.4" rotation="0 0 0 1" scale="0.5 10.5 0.42">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="9" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_sill" id="7300000000000000047" active="true" position="0 13.42 0.4" rotation="0 0 0 1" scale="24 0.5 0.42">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="7" material_name="kit_oak" material_path="resources/terrain_example/materials/kit_oak.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="frame_cap" id="7300000000000000048" active="true" position="0 23.66 0.4" rotation="0 0 0 1" scale="25.3 0.22 0.67">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="8" material_name="kit_walnut" material_path="resources/terrain_example/materials/kit_walnut.xml" material_default="false" flags="1" />
     </Entity>
    </Entity>
   </Entity>
@@ -229,13 +388,13 @@
   </Entity>
   <Entity name="Field instruction stands" id="6829112000000180000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
    <Entity name="Foot" id="6829112000000180001" active="true" position="-13.64282 5.75 -127.9643" rotation="0 -0.104528 0 0.9945219" scale="0.45 3 0.43">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="15" material_name="kit_stone" material_path="resources/terrain_example/materials/kit_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Binding" id="6829112000000180002" active="true" position="-14.19168 11.22 -128.3161" rotation="0 -0.104528 0 0.9945219" scale="0.095 1.33 0.07">
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_heading" material_path="resources/terrain_example/materials/sign_heading.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Foot" id="6829112000000180003" active="true" position="-2.452814 5.75 -125.5858" rotation="0 -0.104528 0 0.9945219" scale="0.45 3 0.43">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="15" material_name="kit_stone" material_path="resources/terrain_example/materials/kit_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Binding" id="6829112000000180004" active="true" position="-1.808324 11.22 -125.6839" rotation="0 -0.104528 0 0.9945219" scale="0.095 1.33 0.07">
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_heading" material_path="resources/terrain_example/materials/sign_heading.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
@@ -244,16 +403,16 @@
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_heading" material_path="resources/terrain_example/materials/sign_heading.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Top rail" id="6829112000000180006" active="true" position="-8.043661 12.26 -126.7946" rotation="0 -0.104528 0 0.9945219" scale="13.4 0.15 0.66">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="16" material_name="kit_walnut" material_path="resources/terrain_example/materials/kit_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Foot" id="6829112000000180007" active="true" position="2.452814 5.75 -125.5858" rotation="0 0.104528 -0 0.9945219" scale="0.45 3 0.43">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="15" material_name="kit_stone" material_path="resources/terrain_example/materials/kit_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Binding" id="6829112000000180008" active="true" position="1.808324 11.22 -125.6839" rotation="0 0.104528 -0 0.9945219" scale="0.095 1.33 0.07">
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_heading" material_path="resources/terrain_example/materials/sign_heading.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Foot" id="6829112000000180009" active="true" position="13.64282 5.75 -127.9643" rotation="0 0.104528 -0 0.9945219" scale="0.45 3 0.43">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="15" material_name="kit_stone" material_path="resources/terrain_example/materials/kit_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Binding" id="6829112000000180010" active="true" position="14.19168 11.22 -128.3161" rotation="0 0.104528 -0 0.9945219" scale="0.095 1.33 0.07">
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_heading" material_path="resources/terrain_example/materials/sign_heading.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
@@ -262,16 +421,16 @@
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_heading" material_path="resources/terrain_example/materials/sign_heading.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Top rail" id="6829112000000180012" active="true" position="8.043661 12.26 -126.7946" rotation="0 0.104528 -0 0.9945219" scale="13.4 0.15 0.66">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="16" material_name="kit_walnut" material_path="resources/terrain_example/materials/kit_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Foot" id="6829112000000180013" active="true" position="-17.56181 5.75 -110.3556" rotation="0 -0.139173 0 0.9902681" scale="0.45 3 0.43">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="15" material_name="kit_stone" material_path="resources/terrain_example/materials/kit_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Binding" id="6829112000000180014" active="true" position="-18.08479 11.22 -110.7448" rotation="0 -0.139173 0 0.9902681" scale="0.095 1.33 0.07">
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_heading" material_path="resources/terrain_example/materials/sign_heading.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Foot" id="6829112000000180015" active="true" position="-6.564979 5.75 -107.2023" rotation="0 -0.139173 0 0.9902681" scale="0.45 3 0.43">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="15" material_name="kit_stone" material_path="resources/terrain_example/materials/kit_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Binding" id="6829112000000180016" active="true" position="-5.915213 11.22 -107.2552" rotation="0 -0.139173 0 0.9902681" scale="0.095 1.33 0.07">
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_heading" material_path="resources/terrain_example/materials/sign_heading.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
@@ -280,16 +439,16 @@
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_heading" material_path="resources/terrain_example/materials/sign_heading.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Top rail" id="6829112000000180018" active="true" position="-12.05788 12.26 -108.7981" rotation="0 -0.139173 0 0.9902681" scale="13.4 0.15 0.66">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="16" material_name="kit_walnut" material_path="resources/terrain_example/materials/kit_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Foot" id="6829112000000180019" active="true" position="6.564979 5.75 -107.2023" rotation="0 0.139173 -0 0.9902681" scale="0.45 3 0.43">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="15" material_name="kit_stone" material_path="resources/terrain_example/materials/kit_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Binding" id="6829112000000180020" active="true" position="5.915213 11.22 -107.2552" rotation="0 0.139173 -0 0.9902681" scale="0.095 1.33 0.07">
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_heading" material_path="resources/terrain_example/materials/sign_heading.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Foot" id="6829112000000180021" active="true" position="17.56181 5.75 -110.3556" rotation="0 0.139173 -0 0.9902681" scale="0.45 3 0.43">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="15" material_name="kit_stone" material_path="resources/terrain_example/materials/kit_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Binding" id="6829112000000180022" active="true" position="18.08479 11.22 -110.7448" rotation="0 0.139173 -0 0.9902681" scale="0.095 1.33 0.07">
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_heading" material_path="resources/terrain_example/materials/sign_heading.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
@@ -298,16 +457,16 @@
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_heading" material_path="resources/terrain_example/materials/sign_heading.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Top rail" id="6829112000000180024" active="true" position="12.05788 12.26 -108.7981" rotation="0 0.139173 -0 0.9902681" scale="13.4 0.15 0.66">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="16" material_name="kit_walnut" material_path="resources/terrain_example/materials/kit_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Foot" id="6829112000000180025" active="true" position="-21.45371 5.75 -90.74022" rotation="0 -0.173648 0 0.9848078" scale="0.45 3 0.43">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="15" material_name="kit_stone" material_path="resources/terrain_example/materials/kit_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Binding" id="6829112000000180026" active="true" position="-21.94826 11.22 -91.16499" rotation="0 -0.173648 0 0.9848078" scale="0.095 1.33 0.07">
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_heading" material_path="resources/terrain_example/materials/sign_heading.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Foot" id="6829112000000180027" active="true" position="-10.70362 5.75 -86.82752" rotation="0 -0.173648 0 0.9848078" scale="0.45 3 0.43">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="15" material_name="kit_stone" material_path="resources/terrain_example/materials/kit_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Binding" id="6829112000000180028" active="true" position="-10.05174 11.22 -86.83501" rotation="0 -0.173648 0 0.9848078" scale="0.095 1.33 0.07">
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_heading" material_path="resources/terrain_example/materials/sign_heading.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
@@ -316,16 +475,16 @@
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_heading" material_path="resources/terrain_example/materials/sign_heading.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Top rail" id="6829112000000180030" active="true" position="-16.07182 12.26 -88.80266" rotation="0 -0.173648 0 0.9848078" scale="13.4 0.15 0.66">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="16" material_name="kit_walnut" material_path="resources/terrain_example/materials/kit_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Foot" id="6829112000000180031" active="true" position="10.70362 5.75 -86.82752" rotation="0 0.173648 -0 0.9848078" scale="0.45 3 0.43">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="15" material_name="kit_stone" material_path="resources/terrain_example/materials/kit_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Binding" id="6829112000000180032" active="true" position="10.05174 11.22 -86.83501" rotation="0 0.173648 -0 0.9848078" scale="0.095 1.33 0.07">
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_heading" material_path="resources/terrain_example/materials/sign_heading.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Foot" id="6829112000000180033" active="true" position="21.45371 5.75 -90.74022" rotation="0 0.173648 -0 0.9848078" scale="0.45 3 0.43">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="15" material_name="kit_stone" material_path="resources/terrain_example/materials/kit_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Binding" id="6829112000000180034" active="true" position="21.94826 11.22 -91.16499" rotation="0 0.173648 -0 0.9848078" scale="0.095 1.33 0.07">
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_heading" material_path="resources/terrain_example/materials/sign_heading.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
@@ -334,7 +493,7 @@
     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_heading" material_path="resources/terrain_example/materials/sign_heading.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Top rail" id="6829112000000180036" active="true" position="16.07182 12.26 -88.80266" rotation="0 0.173648 -0 0.9848078" scale="13.4 0.15 0.66">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="sign_panel" material_path="resources/terrain_example/materials/sign_panel.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_f1dc09da" mesh_path="resources/terrain_example/meshes/kit_f1dc09da.mesh" sub_mesh_index="16" material_name="kit_walnut" material_path="resources/terrain_example/materials/kit_walnut.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
  </Entities>

@@ -1,4 +1,4 @@
-<?xml version="1.0"?>
+<?xml version='1.0' encoding='utf-8'?>
 <World name="weather_example" description="A coastal observation station with a working anemometer, a sheltered rain deck and a harbour light">
  <OwnedResources>
   <Resource file="materials/weather_crate.xml" />
@@ -8,6 +8,23 @@
   <Resource file="materials/weather_sand.xml" />
   <Resource file="materials/weather_stone.xml" />
   <Resource file="materials/weather_wood.xml" />
+  <Resource file="materials/kit_paving.xml" />
+  <Resource file="materials/kit_stone.xml" />
+  <Resource file="materials/kit_plaster.xml" />
+  <Resource file="materials/kit_concrete.xml" />
+  <Resource file="materials/kit_oak.xml" />
+  <Resource file="materials/kit_walnut.xml" />
+  <Resource file="materials/kit_deck.xml" />
+  <Resource file="materials/kit_brass.xml" />
+  <Resource file="materials/kit_bronze.xml" />
+  <Resource file="materials/kit_steel.xml" />
+  <Resource file="materials/kit_graphite.xml" />
+  <Resource file="materials/kit_soil.xml" />
+  <Resource file="materials/kit_glow_warm.xml" />
+  <Resource file="materials/kit_glow_flood.xml" />
+  <Resource file="materials/kit_white.xml" />
+  <Resource file="materials/kit_red.xml" />
+  <Resource file="meshes/kit_5f7fae80.mesh" />
  </OwnedResources>
  <Environment utc_days="9665.17" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="1" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="6.92820311" wind_y="0" wind_z="-4" puddliness="0" rain="0" cloud_coverage="0.52" />
  <ConsoleVariables>
@@ -21,7 +38,7 @@
   <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="0 4.1 -33" rotation="0 0 0 1" scale="1 1 1">
    <physics mass="1" friction="1" friction_rolling="0.800000012" restitution="0.100000001" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
    <Entity name="component_camera" id="1001000000000000002" active="true" position="0 0.77 0" rotation="-0.01396218 0 0 0.9999025" scale="1 1 1">
-    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.2566371" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
+    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0.7" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.2566371" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
    </Entity>
   </Entity>
   <Entity name="light_directional" id="1001000000000000003" active="true" position="0 2 0" rotation="0.609797 0.0661207 -0.0511589 0.788136" scale="1 1 1">
@@ -44,82 +61,82 @@
    </Entity>
    <Entity name="plaza" id="7814841782078140588" active="true" position="0 2.83 -4" rotation="0 0 0 1" scale="16 0.06 12">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_stone" material_path="resources/weather_example/materials/weather_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="8" material_name="weather_stone" material_path="resources/weather_example/materials/weather_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="path" id="7814179337600573452" active="true" position="0 2.83 -14" rotation="0 0 0 1" scale="3 0.06 8">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_stone" material_path="resources/weather_example/materials/weather_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="9" material_name="weather_stone" material_path="resources/weather_example/materials/weather_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="pier_deck" id="7814245926230360188" active="true" position="0 2.7 -32" rotation="0 0 0 1" scale="3.2 0.2 28">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="10" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="pier_post_0" id="7814214449974594460" active="true" position="-1.4 1.1 -27" rotation="0 0 0 1" scale="0.15 3 0.15">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="11" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="pier_post_1" id="7814497332074936441" active="true" position="1.4 1.1 -27" rotation="0 0 0 1" scale="0.15 3 0.15">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="11" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="pier_post_2" id="7804263376720396269" active="true" position="-1.4 1.1 -34" rotation="0 0 0 1" scale="0.15 3 0.15">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="11" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="pier_post_3" id="7804035358588517159" active="true" position="1.4 1.1 -34" rotation="0 0 0 1" scale="0.15 3 0.15">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="11" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="pier_post_4" id="7804317121871481350" active="true" position="-1.4 1.1 -41" rotation="0 0 0 1" scale="0.15 3 0.15">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="11" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="pier_post_5" id="7804190858906213246" active="true" position="1.4 1.1 -41" rotation="0 0 0 1" scale="0.15 3 0.15">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="11" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="pier_post_6" id="7803815633788747458" active="true" position="-1.4 1.1 -45.8" rotation="0 0 0 1" scale="0.15 3 0.15">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="11" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="pier_post_7" id="7803863048284512523" active="true" position="1.4 1.1 -45.8" rotation="0 0 0 1" scale="0.15 3 0.15">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="11" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="shelter_floor" id="7803897533551739506" active="true" position="10 2.86 2" rotation="0 0 0 1" scale="6.6 0.06 4.8">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_stone" material_path="resources/weather_example/materials/weather_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="12" material_name="weather_stone" material_path="resources/weather_example/materials/weather_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="shelter_post_0" id="7803972488986314519" active="true" position="7 4.3 0" rotation="0 0 0 1" scale="0.2 2.8 0.2">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="13" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="shelter_post_1" id="7805008019822597721" active="true" position="13 4.3 0" rotation="0 0 0 1" scale="0.2 2.8 0.2">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="13" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="shelter_post_2" id="7804921495118867529" active="true" position="7 4.3 4" rotation="0 0 0 1" scale="0.2 2.8 0.2">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="13" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="shelter_post_3" id="7804829736298855388" active="true" position="13 4.3 4" rotation="0 0 0 1" scale="0.2 2.8 0.2">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="13" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="shelter_roof" id="7805119341257442031" active="true" position="10 5.8 2" rotation="0 0 0 1" scale="7.4 0.2 5.4">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="14" material_name="kit_oak" material_path="resources/weather_example/materials/kit_oak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="shelter_bench" id="7805055318586997642" active="true" position="10 3.35 3.4" rotation="0 0 0 1" scale="3.2 0.12 0.6">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="15" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_pole" id="7804527086830867769" active="true" position="2.6 4.65 -12" rotation="0 0 0 1" scale="0.08 3.6 0.08">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="16" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="lamp_head" id="7804864556541914981" active="true" position="2.6 6.6 -12" rotation="0 0 0 1" scale="0.25 0.25 0.25">
-    <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="17" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="rock_0" id="7804695223119965935" active="true" position="-25 1 -18" rotation="0 0 0 1" scale="2.4 1.4 2">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="4" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
@@ -147,154 +164,169 @@
    </Entity>
    <Entity name="pier_post_8" id="1587715754069659933" active="true" position="-1.4 1.6 -21.5" rotation="0 0 0 1" scale="0.15 2 0.15">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="18" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="pier_post_9" id="1587810502934309328" active="true" position="1.4 1.6 -21.5" rotation="0 0 0 1" scale="0.15 2 0.15">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="3" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="18" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="harbour_light" id="6201400000000000001" active="true" position="-8 2.8 3" rotation="0 0 0 1" scale="1 1 1">
     <Entity name="plinth" id="6201400000000000002" active="true" position="0 0.2 0" rotation="0 0 0 1" scale="2.55 0.4 2.55">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="4" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_stone" material_path="resources/weather_example/materials/weather_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="19" material_name="weather_stone" material_path="resources/weather_example/materials/weather_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="footing" id="6201400000000000003" active="true" position="0 0.57 0" rotation="0 0 0 1" scale="1.86 0.34 1.86">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_sand" material_path="resources/weather_example/materials/weather_sand.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-    </Entity>
+     </Entity>
     <Entity name="lower_tower" id="6201400000000000004" active="true" position="0 2.12 0" rotation="0 0 0 1" scale="1.62 2.76 1.62">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="4" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_sand" material_path="resources/weather_example/materials/weather_sand.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="signal_band" id="6201400000000000005" active="true" position="0 4.42 0" rotation="0 0 0 1" scale="1.62 1.84 1.62">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-    </Entity>
+     </Entity>
     <Entity name="upper_tower" id="6201400000000000006" active="true" position="0 6.96 0" rotation="0 0 0 1" scale="1.62 3.24 1.62">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_sand" material_path="resources/weather_example/materials/weather_sand.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-    </Entity>
+     </Entity>
     <Entity name="gallery_cornice" id="6201400000000000007" active="true" position="0 8.7 0" rotation="0 0 0 1" scale="1.87 0.24 1.87">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_stone" material_path="resources/weather_example/materials/weather_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-    </Entity>
+     </Entity>
     <Entity name="gallery_deck" id="6201400000000000008" active="true" position="0 8.94 0" rotation="0 0 0 1" scale="2.16 0.24 2.16">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-    </Entity>
+     </Entity>
     <Entity name="lantern_sill" id="6201400000000000009" active="true" position="0 9.2 0" rotation="0 0 0 1" scale="1.37 0.28 1.37">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-    </Entity>
+     </Entity>
     <Entity name="lantern_lens" id="6201400000000000010" active="true" position="0 10.08 0" rotation="0 0 0 1" scale="0.59 1.48 0.59">
      <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="lantern_eaves" id="6201400000000000011" active="true" position="0 10.98 0" rotation="0 0 0 1" scale="1.62 0.18 1.62">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-    </Entity>
+     </Entity>
     <Entity name="lantern_cap" id="6201400000000000012" active="true" position="0 11.57 0" rotation="0 0 0 1" scale="1.63 0.5 1.63">
-     <render mesh_name="standard_cone" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
-    </Entity>
+     </Entity>
     <Entity name="lantern_mullion_0" id="6201400000000000013" active="true" position="0 10.1 1.2" rotation="0 0 0 1" scale="0.065 1.62 0.065">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="20" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="gallery_stanchion_0" id="6201400000000000014" active="true" position="0 9.51 2" rotation="0 0 0 1" scale="0.044 0.92 0.044">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="21" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="gallery_rail_0" id="6201400000000000015" active="true" position="0.707199 9.97 1.707329" rotation="0 0.19509 0 0.980785" scale="1.55 0.075 0.075">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="22" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="lantern_mullion_1" id="6201400000000000016" active="true" position="0.848528 10.1 0.848528" rotation="0 0 0 1" scale="0.065 1.62 0.065">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="20" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="gallery_stanchion_1" id="6201400000000000017" active="true" position="1.414214 9.51 1.414214" rotation="0 0 0 1" scale="0.044 0.92 0.044">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="21" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="gallery_rail_1" id="6201400000000000018" active="true" position="1.707329 9.97 0.707199" rotation="0 0.55557 0 0.83147" scale="1.55 0.075 0.075">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="22" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="lantern_mullion_2" id="6201400000000000019" active="true" position="1.2 10.1 0" rotation="0 0 0 1" scale="0.065 1.62 0.065">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="20" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="gallery_stanchion_2" id="6201400000000000020" active="true" position="2 9.51 0" rotation="0 0 0 1" scale="0.044 0.92 0.044">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="21" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="gallery_rail_2" id="6201400000000000021" active="true" position="1.707329 9.97 -0.707199" rotation="0 0.83147 0 0.55557" scale="1.55 0.075 0.075">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="22" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="lantern_mullion_3" id="6201400000000000022" active="true" position="0.848528 10.1 -0.848528" rotation="0 0 0 1" scale="0.065 1.62 0.065">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="20" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="gallery_stanchion_3" id="6201400000000000023" active="true" position="1.414214 9.51 -1.414214" rotation="0 0 0 1" scale="0.044 0.92 0.044">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="21" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="gallery_rail_3" id="6201400000000000024" active="true" position="0.707199 9.97 -1.707329" rotation="0 0.980785 0 0.19509" scale="1.55 0.075 0.075">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="22" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="lantern_mullion_4" id="6201400000000000025" active="true" position="0 10.1 -1.2" rotation="0 0 0 1" scale="0.065 1.62 0.065">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="20" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="gallery_stanchion_4" id="6201400000000000026" active="true" position="0 9.51 -2" rotation="0 0 0 1" scale="0.044 0.92 0.044">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="21" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="gallery_rail_4" id="6201400000000000027" active="true" position="-0.707199 9.97 -1.707329" rotation="0 0.980785 0 -0.19509" scale="1.55 0.075 0.075">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="22" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="lantern_mullion_5" id="6201400000000000028" active="true" position="-0.848528 10.1 -0.848528" rotation="0 0 0 1" scale="0.065 1.62 0.065">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="20" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="gallery_stanchion_5" id="6201400000000000029" active="true" position="-1.414214 9.51 -1.414214" rotation="0 0 0 1" scale="0.044 0.92 0.044">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="21" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="gallery_rail_5" id="6201400000000000030" active="true" position="-1.707329 9.97 -0.707199" rotation="0 0.83147 0 -0.55557" scale="1.55 0.075 0.075">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="22" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="lantern_mullion_6" id="6201400000000000031" active="true" position="-1.2 10.1 -0" rotation="0 0 0 1" scale="0.065 1.62 0.065">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="20" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="gallery_stanchion_6" id="6201400000000000032" active="true" position="-2 9.51 -0" rotation="0 0 0 1" scale="0.044 0.92 0.044">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="21" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="gallery_rail_6" id="6201400000000000033" active="true" position="-1.707329 9.97 0.707199" rotation="0 0.55557 0 -0.83147" scale="1.55 0.075 0.075">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="22" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="lantern_mullion_7" id="6201400000000000034" active="true" position="-0.848528 10.1 0.848528" rotation="0 0 0 1" scale="0.065 1.62 0.065">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="20" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="gallery_stanchion_7" id="6201400000000000035" active="true" position="-1.414214 9.51 1.414214" rotation="0 0 0 1" scale="0.044 0.92 0.044">
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="21" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="gallery_rail_7" id="6201400000000000036" active="true" position="-0.707199 9.97 1.707329" rotation="0 0.19509 0 -0.980785" scale="1.55 0.075 0.075">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="22" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
-    <Entity name="door_frame" id="6201400000000000037" active="true" position="0 1.48 -1.54" rotation="0 0 0 1" scale="1.28 2.13 0.15">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <Entity name="door_frame" id="6201400000000000037" active="true" position="0 1.48 -1.76" rotation="0 0 0 1" scale="1.28 2.13 0.15">
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="23" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
-    <Entity name="door" id="6201400000000000038" active="true" position="0 1.46 -1.64" rotation="0 0 0 1" scale="1.05 1.94 0.15">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <Entity name="door" id="6201400000000000038" active="true" position="0 1.46 -1.83" rotation="0 0 0 1" scale="1.05 1.94 0.15">
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="24" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="tower_window" id="6201400000000000039" active="true" position="0 6.9 -1.6" rotation="0 0 0 1" scale="0.66 1 0.15">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="25" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    </Entity>
+    <Entity name="tower_band_0" id="7300000000000000001" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="0" material_name="kit_white" material_path="resources/weather_example/materials/kit_white.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="tower_band_1" id="7300000000000000002" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="1" material_name="kit_red" material_path="resources/weather_example/materials/kit_red.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="tower_band_2" id="7300000000000000003" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="2" material_name="kit_white" material_path="resources/weather_example/materials/kit_white.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="tower_band_3" id="7300000000000000004" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="3" material_name="kit_red" material_path="resources/weather_example/materials/kit_red.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="tower_band_4" id="7300000000000000005" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="4" material_name="kit_white" material_path="resources/weather_example/materials/kit_white.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="tower_gallery" id="7300000000000000006" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="5" material_name="weather_stone" material_path="resources/weather_example/materials/weather_stone.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="tower_sill" id="7300000000000000007" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="6" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" />
+    </Entity>
+    <Entity name="tower_dome" id="7300000000000000008" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="7" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" />
     </Entity>
    </Entity>
    <Entity name="wind_station" id="6201400000000000040" active="true" position="4.8 2.8 -3" rotation="0 0 0 1" scale="1 1 1">
     <Entity name="anchor" id="6201400000000000041" active="true" position="0 0.16 0" rotation="0 0 0 1" scale="0.65 0.32 0.65">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="4" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_stone" material_path="resources/weather_example/materials/weather_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="26" material_name="weather_stone" material_path="resources/weather_example/materials/weather_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="instrument_mast" id="6201400000000000042" active="true" position="0 2.55 0" rotation="0 0 0 1" scale="0.095 4.8 0.095">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="4" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="27" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="anemometer_rotor" id="6201400000000000043" active="true" position="0 4.97 0" rotation="0 0 0 1" scale="1 1 1">
      <Entity name="spoke_0" id="6201400000000000044" active="true" position="0 0 0.47" rotation="0 0 0 1" scale="0.055 0.065 0.94">
-      <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+      <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="28" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
      </Entity>
      <Entity name="wind_cup_0" id="6201400000000000045" active="true" position="0 0 0.94" rotation="0 0 0 1" scale="0.19 0.16 0.23">
       <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
      </Entity>
      <Entity name="spoke_1" id="6201400000000000046" active="true" position="0.407032 0 -0.235" rotation="0 0.866025 0 0.5" scale="0.055 0.065 0.94">
-      <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+      <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="28" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
      </Entity>
      <Entity name="wind_cup_1" id="6201400000000000047" active="true" position="0.814064 0 -0.47" rotation="0 0.866025 0 0.5" scale="0.19 0.16 0.23">
       <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
      </Entity>
      <Entity name="spoke_2" id="6201400000000000048" active="true" position="-0.407032 0 -0.235" rotation="0 0.866025 0 -0.5" scale="0.055 0.065 0.94">
-      <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+      <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="28" material_name="weather_crate" material_path="resources/weather_example/materials/weather_crate.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
      </Entity>
      <Entity name="wind_cup_2" id="6201400000000000049" active="true" position="-0.814064 0 -0.47" rotation="0 0.866025 0 -0.5" scale="0.19 0.16 0.23">
       <render mesh_name="standard_sphere" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
@@ -303,287 +335,287 @@
    </Entity>
    <Entity name="shelter_joinery" id="6201400000000000050" active="true" position="10 2.8 2" rotation="0 0 0 1" scale="1 1 1">
     <Entity name="bench_leg_left" id="6201400000000000051" active="true" position="-1.24 0.28 1.4" rotation="0 0 0 1" scale="0.17 0.44 0.46">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="29" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="bench_leg_right" id="6201400000000000052" active="true" position="1.24 0.28 1.4" rotation="0 0 0 1" scale="0.17 0.44 0.46">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="29" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="back_screen_slat_0" id="6201400000000000053" active="true" position="0 1.12 2" rotation="0 0 0 1" scale="6 0.14 0.1">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="30" material_name="kit_oak" material_path="resources/weather_example/materials/kit_oak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="back_screen_slat_1" id="6201400000000000054" active="true" position="0 1.39 2" rotation="0 0 0 1" scale="6 0.14 0.1">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="30" material_name="kit_oak" material_path="resources/weather_example/materials/kit_oak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="back_screen_slat_2" id="6201400000000000055" active="true" position="0 1.66 2" rotation="0 0 0 1" scale="6 0.14 0.1">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="30" material_name="kit_oak" material_path="resources/weather_example/materials/kit_oak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="back_screen_slat_3" id="6201400000000000056" active="true" position="0 1.93 2" rotation="0 0 0 1" scale="6 0.14 0.1">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="30" material_name="kit_oak" material_path="resources/weather_example/materials/kit_oak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="back_screen_slat_4" id="6201400000000000057" active="true" position="0 2.2 2" rotation="0 0 0 1" scale="6 0.14 0.1">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="30" material_name="kit_oak" material_path="resources/weather_example/materials/kit_oak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="roof_beam_left" id="6201400000000000058" active="true" position="-3 2.84 0" rotation="0 0 0 1" scale="0.24 0.18 5.28">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="31" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="roof_beam_right" id="6201400000000000059" active="true" position="3 2.84 0" rotation="0 0 0 1" scale="0.24 0.18 5.28">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="31" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
    </Entity>
    <Entity name="pier_fittings" id="6201400000000000060" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
     <Entity name="rail_post_-1_0" id="6201400000000000061" active="true" position="-1.46 3.32 -21.5" rotation="0 0 0 1" scale="0.14 1.18 0.14">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="32" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="rail_post_-1_1" id="6201400000000000062" active="true" position="-1.46 3.32 -27" rotation="0 0 0 1" scale="0.14 1.18 0.14">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="32" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="rail_post_-1_2" id="6201400000000000063" active="true" position="-1.46 3.32 -34" rotation="0 0 0 1" scale="0.14 1.18 0.14">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="32" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="rail_post_-1_3" id="6201400000000000064" active="true" position="-1.46 3.32 -41" rotation="0 0 0 1" scale="0.14 1.18 0.14">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="32" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="rail_post_-1_4" id="6201400000000000065" active="true" position="-1.46 3.32 -45.8" rotation="0 0 0 1" scale="0.14 1.18 0.14">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="32" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="handrail_-1" id="6201400000000000066" active="true" position="-1.46 3.94 -33.65" rotation="0 0 0 1" scale="0.14 0.12 24.6">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="33" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="knee_rail_-1" id="6201400000000000067" active="true" position="-1.46 3.3 -33.65" rotation="0 0 0 1" scale="0.08 0.1 24.4">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="34" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="rail_post_1_0" id="6201400000000000068" active="true" position="1.46 3.32 -21.5" rotation="0 0 0 1" scale="0.14 1.18 0.14">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="32" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="rail_post_1_1" id="6201400000000000069" active="true" position="1.46 3.32 -27" rotation="0 0 0 1" scale="0.14 1.18 0.14">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="32" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="rail_post_1_2" id="6201400000000000070" active="true" position="1.46 3.32 -34" rotation="0 0 0 1" scale="0.14 1.18 0.14">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="32" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="rail_post_1_3" id="6201400000000000071" active="true" position="1.46 3.32 -41" rotation="0 0 0 1" scale="0.14 1.18 0.14">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="32" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="rail_post_1_4" id="6201400000000000072" active="true" position="1.46 3.32 -45.8" rotation="0 0 0 1" scale="0.14 1.18 0.14">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="32" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="handrail_1" id="6201400000000000073" active="true" position="1.46 3.94 -33.65" rotation="0 0 0 1" scale="0.14 0.12 24.6">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="33" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="knee_rail_1" id="6201400000000000074" active="true" position="1.46 3.3 -33.65" rotation="0 0 0 1" scale="0.08 0.1 24.4">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="34" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_00" id="6201500000000000000" active="true" position="0 2.81 -45.80" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_01" id="6201500000000000001" active="true" position="0 2.81 -45.40" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_02" id="6201500000000000002" active="true" position="0 2.81 -45.00" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_03" id="6201500000000000003" active="true" position="0 2.81 -44.60" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_04" id="6201500000000000004" active="true" position="0 2.81 -44.20" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_05" id="6201500000000000005" active="true" position="0 2.81 -43.80" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_06" id="6201500000000000006" active="true" position="0 2.81 -43.40" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_07" id="6201500000000000007" active="true" position="0 2.81 -43.00" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_08" id="6201500000000000008" active="true" position="0 2.81 -42.60" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_09" id="6201500000000000009" active="true" position="0 2.81 -42.20" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_10" id="6201500000000000010" active="true" position="0 2.81 -41.80" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_11" id="6201500000000000011" active="true" position="0 2.81 -41.40" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_12" id="6201500000000000012" active="true" position="0 2.81 -41.00" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_13" id="6201500000000000013" active="true" position="0 2.81 -40.60" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_14" id="6201500000000000014" active="true" position="0 2.81 -40.20" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_15" id="6201500000000000015" active="true" position="0 2.81 -39.80" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_16" id="6201500000000000016" active="true" position="0 2.81 -39.40" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_17" id="6201500000000000017" active="true" position="0 2.81 -39.00" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_18" id="6201500000000000018" active="true" position="0 2.81 -38.60" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_19" id="6201500000000000019" active="true" position="0 2.81 -38.20" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_20" id="6201500000000000020" active="true" position="0 2.81 -37.80" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_21" id="6201500000000000021" active="true" position="0 2.81 -37.40" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_22" id="6201500000000000022" active="true" position="0 2.81 -37.00" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_23" id="6201500000000000023" active="true" position="0 2.81 -36.60" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_24" id="6201500000000000024" active="true" position="0 2.81 -36.20" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_25" id="6201500000000000025" active="true" position="0 2.81 -35.80" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_26" id="6201500000000000026" active="true" position="0 2.81 -35.40" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_27" id="6201500000000000027" active="true" position="0 2.81 -35.00" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_28" id="6201500000000000028" active="true" position="0 2.81 -34.60" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_29" id="6201500000000000029" active="true" position="0 2.81 -34.20" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_30" id="6201500000000000030" active="true" position="0 2.81 -33.80" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_31" id="6201500000000000031" active="true" position="0 2.81 -33.40" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_32" id="6201500000000000032" active="true" position="0 2.81 -33.00" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_33" id="6201500000000000033" active="true" position="0 2.81 -32.60" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_34" id="6201500000000000034" active="true" position="0 2.81 -32.20" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_35" id="6201500000000000035" active="true" position="0 2.81 -31.80" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_36" id="6201500000000000036" active="true" position="0 2.81 -31.40" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_37" id="6201500000000000037" active="true" position="0 2.81 -31.00" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_38" id="6201500000000000038" active="true" position="0 2.81 -30.60" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_39" id="6201500000000000039" active="true" position="0 2.81 -30.20" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_40" id="6201500000000000040" active="true" position="0 2.81 -29.80" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_41" id="6201500000000000041" active="true" position="0 2.81 -29.40" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_42" id="6201500000000000042" active="true" position="0 2.81 -29.00" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_43" id="6201500000000000043" active="true" position="0 2.81 -28.60" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_44" id="6201500000000000044" active="true" position="0 2.81 -28.20" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_45" id="6201500000000000045" active="true" position="0 2.81 -27.80" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_46" id="6201500000000000046" active="true" position="0 2.81 -27.40" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_47" id="6201500000000000047" active="true" position="0 2.81 -27.00" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_48" id="6201500000000000048" active="true" position="0 2.81 -26.60" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_49" id="6201500000000000049" active="true" position="0 2.81 -26.20" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_50" id="6201500000000000050" active="true" position="0 2.81 -25.80" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_51" id="6201500000000000051" active="true" position="0 2.81 -25.40" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_52" id="6201500000000000052" active="true" position="0 2.81 -25.00" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_53" id="6201500000000000053" active="true" position="0 2.81 -24.60" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_54" id="6201500000000000054" active="true" position="0 2.81 -24.20" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_55" id="6201500000000000055" active="true" position="0 2.81 -23.80" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_56" id="6201500000000000056" active="true" position="0 2.81 -23.40" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_57" id="6201500000000000057" active="true" position="0 2.81 -23.00" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_58" id="6201500000000000058" active="true" position="0 2.81 -22.60" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_59" id="6201500000000000059" active="true" position="0 2.81 -22.20" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_60" id="6201500000000000060" active="true" position="0 2.81 -21.80" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_61" id="6201500000000000061" active="true" position="0 2.81 -21.40" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_62" id="6201500000000000062" active="true" position="0 2.81 -21.00" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_63" id="6201500000000000063" active="true" position="0 2.81 -20.60" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_64" id="6201500000000000064" active="true" position="0 2.81 -20.20" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_65" id="6201500000000000065" active="true" position="0 2.81 -19.80" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_66" id="6201500000000000066" active="true" position="0 2.81 -19.40" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_67" id="6201500000000000067" active="true" position="0 2.81 -19.00" rotation="0 0 0 1" scale="3.206 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="36" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_68" id="6201500000000000068" active="true" position="0 2.81 -18.60" rotation="0 0 0 1" scale="3.222 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="37" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="deck_board_69" id="6201500000000000069" active="true" position="0 2.81 -18.20" rotation="0 0 0 1" scale="3.190 0.04 0.39">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="35" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
    </Entity>
    <Entity name="coastal_outcrop_0" id="6201400000000000075" active="true" position="-28 -0.48 -10" rotation="0 0.156434 0 0.987688" scale="6 2.1 3">
@@ -621,106 +653,106 @@
   </Entity>
   <Entity name="Pier lighting" id="6829112000000210000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
    <Entity name="Lantern foot" id="6829112000000210001" active="true" position="-1.46 4.03 -41" rotation="0 0 -0 1" scale="0.27 0.15 0.27">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="38" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Diffuser" id="6829112000000210002" active="true" position="-1.46 4.22 -41" rotation="0 0 -0 1" scale="0.17 0.26 0.17">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="39" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Rain cap" id="6829112000000210003" active="true" position="-1.46 4.39 -41" rotation="0 0 -0 1" scale="0.29 0.08 0.29">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="40" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Lantern foot" id="6829112000000210004" active="true" position="-1.46 4.03 -34" rotation="0 0 -0 1" scale="0.27 0.15 0.27">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="38" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Diffuser" id="6829112000000210005" active="true" position="-1.46 4.22 -34" rotation="0 0 -0 1" scale="0.17 0.26 0.17">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="39" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Rain cap" id="6829112000000210006" active="true" position="-1.46 4.39 -34" rotation="0 0 -0 1" scale="0.29 0.08 0.29">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="40" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Lantern foot" id="6829112000000210007" active="true" position="-1.46 4.03 -27" rotation="0 0 -0 1" scale="0.27 0.15 0.27">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="38" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Diffuser" id="6829112000000210008" active="true" position="-1.46 4.22 -27" rotation="0 0 -0 1" scale="0.17 0.26 0.17">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="39" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Rain cap" id="6829112000000210009" active="true" position="-1.46 4.39 -27" rotation="0 0 -0 1" scale="0.29 0.08 0.29">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="40" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Lantern foot" id="6829112000000210010" active="true" position="-1.46 4.03 -21.5" rotation="0 0 -0 1" scale="0.27 0.15 0.27">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="38" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Diffuser" id="6829112000000210011" active="true" position="-1.46 4.22 -21.5" rotation="0 0 -0 1" scale="0.17 0.26 0.17">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="39" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Rain cap" id="6829112000000210012" active="true" position="-1.46 4.39 -21.5" rotation="0 0 -0 1" scale="0.29 0.08 0.29">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="40" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Path sleeper" id="6829112000000210013" active="true" position="-1.6 2.9 -19" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="41" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Path sleeper" id="6829112000000210014" active="true" position="-1.6 2.9 -17.2" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="41" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Path sleeper" id="6829112000000210015" active="true" position="-1.6 2.9 -15.4" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="41" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Path sleeper" id="6829112000000210016" active="true" position="-1.6 2.9 -13.6" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="41" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Path sleeper" id="6829112000000210017" active="true" position="-1.6 2.9 -11.8" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="41" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Lantern foot" id="6829112000000210018" active="true" position="1.46 4.03 -41" rotation="0 0 -0 1" scale="0.27 0.15 0.27">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="38" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Diffuser" id="6829112000000210019" active="true" position="1.46 4.22 -41" rotation="0 0 -0 1" scale="0.17 0.26 0.17">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="39" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Rain cap" id="6829112000000210020" active="true" position="1.46 4.39 -41" rotation="0 0 -0 1" scale="0.29 0.08 0.29">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="40" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Lantern foot" id="6829112000000210021" active="true" position="1.46 4.03 -34" rotation="0 0 -0 1" scale="0.27 0.15 0.27">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="38" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Diffuser" id="6829112000000210022" active="true" position="1.46 4.22 -34" rotation="0 0 -0 1" scale="0.17 0.26 0.17">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="39" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Rain cap" id="6829112000000210023" active="true" position="1.46 4.39 -34" rotation="0 0 -0 1" scale="0.29 0.08 0.29">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="40" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Lantern foot" id="6829112000000210024" active="true" position="1.46 4.03 -27" rotation="0 0 -0 1" scale="0.27 0.15 0.27">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="38" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Diffuser" id="6829112000000210025" active="true" position="1.46 4.22 -27" rotation="0 0 -0 1" scale="0.17 0.26 0.17">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="39" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Rain cap" id="6829112000000210026" active="true" position="1.46 4.39 -27" rotation="0 0 -0 1" scale="0.29 0.08 0.29">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="40" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Lantern foot" id="6829112000000210027" active="true" position="1.46 4.03 -21.5" rotation="0 0 -0 1" scale="0.27 0.15 0.27">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="38" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Diffuser" id="6829112000000210028" active="true" position="1.46 4.22 -21.5" rotation="0 0 -0 1" scale="0.17 0.26 0.17">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="39" material_name="weather_lamp" material_path="resources/weather_example/materials/weather_lamp.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Rain cap" id="6829112000000210029" active="true" position="1.46 4.39 -21.5" rotation="0 0 -0 1" scale="0.29 0.08 0.29">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="40" material_name="weather_roof" material_path="resources/weather_example/materials/weather_roof.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Path sleeper" id="6829112000000210030" active="true" position="1.6 2.9 -19" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="41" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Path sleeper" id="6829112000000210031" active="true" position="1.6 2.9 -17.2" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="41" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Path sleeper" id="6829112000000210032" active="true" position="1.6 2.9 -15.4" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="41" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Path sleeper" id="6829112000000210033" active="true" position="1.6 2.9 -13.6" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="41" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Path sleeper" id="6829112000000210034" active="true" position="1.6 2.9 -11.8" rotation="0 0 -0 1" scale="0.14 0.19 1.72">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_5f7fae80" mesh_path="resources/weather_example/meshes/kit_5f7fae80.mesh" sub_mesh_index="41" material_name="weather_wood" material_path="resources/weather_example/materials/weather_wood.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
  </Entities>

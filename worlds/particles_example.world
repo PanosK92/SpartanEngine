@@ -1,4 +1,4 @@
-<?xml version="1.0"?>
+<?xml version='1.0' encoding='utf-8'?>
 <World name="particles_example" description="A dusk courtyard of fire, water, weather and light. Use 1-9 to isolate layers and Space to launch the burst.">
  <OwnedResources>
   <Resource file="materials/material_floor_grey.xml" />
@@ -7,8 +7,24 @@
   <Resource file="materials/particles_pedestal.xml" />
   <Resource file="materials/particles_plaster.xml" />
   <Resource file="materials/particles_rim.xml" />
+  <Resource file="materials/kit_paving.xml" />
+  <Resource file="materials/kit_stone.xml" />
+  <Resource file="materials/kit_plaster.xml" />
+  <Resource file="materials/kit_concrete.xml" />
+  <Resource file="materials/kit_oak.xml" />
+  <Resource file="materials/kit_walnut.xml" />
+  <Resource file="materials/kit_deck.xml" />
+  <Resource file="materials/kit_brass.xml" />
+  <Resource file="materials/kit_bronze.xml" />
+  <Resource file="materials/kit_steel.xml" />
+  <Resource file="materials/kit_graphite.xml" />
+  <Resource file="materials/kit_soil.xml" />
+  <Resource file="materials/kit_glow_warm.xml" />
+  <Resource file="materials/kit_glow_flood.xml" />
+  <Resource file="terrain/terrain_sculpt.bin" />
+  <Resource file="meshes/kit_01363094.mesh" />
  </OwnedResources>
- <Environment utc_days="9665.2506397366524" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="0" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="0.400000006" wind_y="0" wind_z="1" puddliness="0" rain="0" cloud_coverage="0.800000012" />
+ <Environment utc_days="9665.2657" latitude="37.780000000000001" longitude="20.899999999999999" elevation="0" time_scale="0" north_degrees="0" annual_temperature="18" seasonal_amplitude="9" daily_amplitude="4" sea_level_pressure="101325" wind_x="0.400000006" wind_y="0" wind_z="1" puddliness="0" rain="0" cloud_coverage="0.42" />
  <ConsoleVariables>
   <Variable name="r.atmosphere.mist_density" value="1.000000" />
   <Variable name="r.atmosphere.mist_height" value="300.000000" />
@@ -21,7 +37,7 @@
   <Entity name="physics_body_camera" id="1001000000000000001" active="true" position="0 1.77 -7.4" rotation="0 0 0 1" scale="1 1 1">
    <physics mass="1" friction="1" friction_rolling="0.800000012" restitution="0.100000001" is_static="false" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="6" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
    <Entity name="component_camera" id="1001000000000000002" active="true" position="0 0.000874553 0" rotation="0 0 -0 1" scale="1 1 1">
-    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="0" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.5358897" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
+    <camera flags="17" preset="3" exposure_mode="1" auto_exposure_adaptation_speed="1" auto_exposure_compensation="-0.4" aperture="5.5999999" shutter_speed="0.00800000038" iso="400" fov_horizontal="1.5358897" aspect_ratio_override="0" near_plane="0.100000001" far_plane="10000" projection="0" mouse_sensitivity="0.200000003" mouse_smoothing="0.5" />
    </Entity>
   </Entity>
   <Entity name="light_directional" id="1001000000000000003" active="true" position="0 2 0" rotation="-0.00090951 0.870061 0.00160532 0.492941" scale="1 1 1">
@@ -30,19 +46,18 @@
   </Entity>
   <Entity name="floor" id="1001000000000000004" active="true" position="0 0.1 0" rotation="0 0 0 1" scale="1000 1 1000">
    <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="2" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-   <render mesh_name="standard_quad" mesh_path="" sub_mesh_index="0" material_name="material_floor_grey" material_path="resources/particles_example/materials/material_floor_grey.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
   </Entity>
   <Entity name="Particle court" id="16217821339608186916" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
    <Entity name="Combustion" id="6573200000000000010" active="true" position="0 0.1 0" rotation="0 0 0 1" scale="1 1 1">
     <Entity name="Shadow base" id="6573200000000000011" active="true" position="0 0.09 0" rotation="0 0 0 1" scale="3.23 0.18 2.07">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Cast iron bench" id="6573200000000000012" active="true" position="0 0.47 0" rotation="0 0 0 1" scale="3.45 0.6 2.25">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="1" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Brushed rim" id="6573200000000000013" active="true" position="0 0.79 0" rotation="0 0 0 1" scale="3.49 0.04 2.29">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="2" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Combustion" id="6573200000000000014" active="true" position="0 0.39 -1.139" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
@@ -52,13 +67,13 @@
      <render mesh_name="standard_cylinder" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Charred billet" id="6573200000000000016" active="true" position="-0.23 0.975 -0.12" rotation="0 -0.224951 0 0.97437" scale="0.18 0.15 0.91">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="3" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Charred billet" id="6573200000000000017" active="true" position="0.18 1.04 0.03" rotation="0 0.325568 0 0.945519" scale="0.18 0.15 0.91">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="3" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Charred billet" id="6573200000000000018" active="true" position="0 1.105 0.15" rotation="0 -0.414693 0 0.909961" scale="0.18 0.15 0.91">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="3" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="fx_fire" id="12477746532627958763" active="true" position="0 1.02 0" rotation="0 0 0 1" scale="1 1 1">
      <particle_system preset="0" max_particles="6000" emission_rate="68" lifetime="0.779999971" start_speed="1.14999998" start_size="0.720000029" end_size="1.14999998" start_color_r="1" start_color_g="0.860000014" start_color_b="0.479999989" start_color_a="0.850000024" end_color_r="1" end_color_g="0.180000007" end_color_b="0.0199999996" end_color_a="0" gravity_modifier="0.280000001" emission_radius="0.319999993" emission_direction_x="0" emission_direction_y="1" emission_direction_z="0" emission_cone_angle="0.280000001" directional_blend="0.920000017" blend_mode="2" lighting_mode="2" render_mode="0" emissive_strength="12" soft_depth_scale="8" volume_density="1" volume_anisotropy="0.349999994" volume_shadowing="0.5" drag="1.10000002" turbulence_strength="0.850000024" wind_influence="0.180000007" velocity_inheritance="0" velocity_stretch="0.150000006" vortex_strength="0" vortex_radius="0" thermal_strength="2.4000001" thermal_decay="2.20000005" rollup_strength="0" wake_strength="0" churn_strength="0.0240000002" collision_clearance="0" spawn_burst="0" flipbook_rows="8" flipbook_columns="8" flipbook_fps="26" effect_path="" texture_path="resources/particles_example/textures/fire_flipbook.png" />
@@ -78,24 +93,24 @@
    </Entity>
    <Entity name="Arc sparks" id="6573200000000000019" active="true" position="-5 0.1 1" rotation="0 0 0 1" scale="1 1 1">
     <Entity name="Shadow base" id="6573200000000000020" active="true" position="0 0.09 0" rotation="0 0 0 1" scale="3.08 0.18 2.07">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="4" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Cast iron bench" id="6573200000000000021" active="true" position="0 0.47 0" rotation="0 0 0 1" scale="3.3 0.6 2.25">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="5" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Brushed rim" id="6573200000000000022" active="true" position="0 0.79 0" rotation="0 0 0 1" scale="3.34 0.04 2.29">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="6" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Arc sparks" id="6573200000000000023" active="true" position="0 0.39 -1.139" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
      <text_3d text="Arc sparks" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.209999993" depth="0.00899999961" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
     </Entity>
     <Entity name="Arc electrode" id="6573200000000000024" active="true" position="-0.31 1.04 0" rotation="0 0 0 1" scale="0.11 0.46 0.12">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="7" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Work plate" id="6573200000000000025" active="true" position="0 0.85 0" rotation="0 0 0 1" scale="1.3 0.08 0.7">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="8" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="fx_sparks" id="10330688926696815006" active="true" position="-0.27 1.2 0" rotation="0 0 0 1" scale="1 1 1">
      <particle_system preset="0" max_particles="8000" emission_rate="520" lifetime="0.949999988" start_speed="5.80000019" start_size="0.0280000009" end_size="0.00200000009" start_color_r="1" start_color_g="0.939999998" start_color_b="0.699999988" start_color_a="1" end_color_r="1" end_color_g="0.300000012" end_color_b="0.0299999993" end_color_a="0" gravity_modifier="-1.14999998" emission_radius="0.0500000007" emission_direction_x="0.520182073" emission_direction_y="0.850297749" emission_direction_z="0.0800280124" emission_cone_angle="0.620000005" directional_blend="0.860000014" blend_mode="2" lighting_mode="2" render_mode="0" emissive_strength="40" soft_depth_scale="20" volume_density="1" volume_anisotropy="0.349999994" volume_shadowing="0.5" drag="0.319999993" turbulence_strength="0.449999988" wind_influence="0" velocity_inheritance="0" velocity_stretch="2.79999995" vortex_strength="0" vortex_radius="0" thermal_strength="0" thermal_decay="2.5" rollup_strength="0" wake_strength="0" churn_strength="0" collision_clearance="0" spawn_burst="0" flipbook_rows="1" flipbook_columns="1" flipbook_fps="0" effect_path="" texture_path="" />
@@ -112,33 +127,33 @@
    </Entity>
    <Entity name="Steam vent" id="6573200000000000026" active="true" position="5 0.1 1" rotation="0 0 0 1" scale="1 1 1">
     <Entity name="Shadow base" id="6573200000000000027" active="true" position="0 0.09 0" rotation="0 0 0 1" scale="3.08 0.18 2.07">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="4" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Cast iron bench" id="6573200000000000028" active="true" position="0 0.47 0" rotation="0 0 0 1" scale="3.3 0.6 2.25">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="5" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Brushed rim" id="6573200000000000029" active="true" position="0 0.79 0" rotation="0 0 0 1" scale="3.34 0.04 2.29">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="6" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Steam vent" id="6573200000000000030" active="true" position="0 0.39 -1.139" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
      <text_3d text="Steam vent" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.209999993" depth="0.00899999961" weight="0" letter_spacing="0" line_spacing="1.20000005" resolution="128" alignment="1" />
     </Entity>
     <Entity name="Vent slot" id="6573200000000000031" active="true" position="-0.34 0.82 0" rotation="0 0 0 1" scale="0.09 0.02 0.7">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="9" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Vent slot" id="6573200000000000032" active="true" position="-0.17 0.82 0" rotation="0 0 0 1" scale="0.09 0.02 0.7">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="9" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Vent slot" id="6573200000000000033" active="true" position="0 0.82 0" rotation="0 0 0 1" scale="0.09 0.02 0.7">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="9" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Vent slot" id="6573200000000000034" active="true" position="0.17 0.82 0" rotation="0 0 0 1" scale="0.09 0.02 0.7">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="9" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Vent slot" id="6573200000000000035" active="true" position="0.34 0.82 0" rotation="0 0 0 1" scale="0.09 0.02 0.7">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="9" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="fx_steam" id="10461763945579822176" active="true" position="0 0.85 0" rotation="0 0 0 1" scale="1 1 1">
      <particle_system preset="0" max_particles="6000" emission_rate="260" lifetime="3.4000001" start_speed="2.4000001" start_size="0.159999996" end_size="1.45000005" start_color_r="0.970000029" start_color_g="0.980000019" start_color_b="1" start_color_a="0.340000004" end_color_r="0.899999976" end_color_g="0.930000007" end_color_b="0.980000019" end_color_a="0" gravity_modifier="0" emission_radius="0.239999995" emission_direction_x="0" emission_direction_y="1" emission_direction_z="0" emission_cone_angle="0.349999994" directional_blend="0.920000017" blend_mode="1" lighting_mode="0" render_mode="1" emissive_strength="0" soft_depth_scale="14" volume_density="2.04999995" volume_anisotropy="0.620000005" volume_shadowing="0.119999997" drag="0.850000024" turbulence_strength="0.899999976" wind_influence="0.449999988" velocity_inheritance="0" velocity_stretch="0" vortex_strength="0" vortex_radius="0" thermal_strength="3" thermal_decay="1.60000002" rollup_strength="0" wake_strength="0" churn_strength="0.0299999993" collision_clearance="0" spawn_burst="0" flipbook_rows="1" flipbook_columns="1" flipbook_fps="0" effect_path="" texture_path="surfaces/smoke/tire_smoke.png" />
@@ -149,14 +164,14 @@
    </Entity>
    <Entity name="Fireflies" id="6573200000000000036" active="true" position="-5 0.1 6" rotation="0 0 0 1" scale="1 1 1">
     <Entity name="Shadow base" id="6573200000000000037" active="true" position="0 0.09 0" rotation="0 0 0 1" scale="3.08 0.18 2.07">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="4" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Cast iron bench" id="6573200000000000038" active="true" position="0 0.47 0" rotation="0 0 0 1" scale="3.3 0.6 2.25">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="5" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Brushed rim" id="6573200000000000039" active="true" position="0 0.79 0" rotation="0 0 0 1" scale="3.34 0.04 2.29">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="6" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Fireflies" id="6573200000000000040" active="true" position="0 0.39 -1.139" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
@@ -174,14 +189,14 @@
    </Entity>
    <Entity name="Snow crystals" id="6573200000000000041" active="true" position="5 0.1 6" rotation="0 0 0 1" scale="1 1 1">
     <Entity name="Shadow base" id="6573200000000000042" active="true" position="0 0.09 0" rotation="0 0 0 1" scale="3.08 0.18 2.07">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="4" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Cast iron bench" id="6573200000000000043" active="true" position="0 0.47 0" rotation="0 0 0 1" scale="3.3 0.6 2.25">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="5" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Brushed rim" id="6573200000000000044" active="true" position="0 0.79 0" rotation="0 0 0 1" scale="3.34 0.04 2.29">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="6" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Snow crystals" id="6573200000000000045" active="true" position="0 0.39 -1.139" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
@@ -199,14 +214,14 @@
    </Entity>
    <Entity name="Light motes" id="6573200000000000046" active="true" position="-5 0.1 11" rotation="0 0 0 1" scale="1 1 1">
     <Entity name="Shadow base" id="6573200000000000047" active="true" position="0 0.09 0" rotation="0 0 0 1" scale="3.08 0.18 2.07">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="4" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Cast iron bench" id="6573200000000000048" active="true" position="0 0.47 0" rotation="0 0 0 1" scale="3.3 0.6 2.25">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="5" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Brushed rim" id="6573200000000000049" active="true" position="0 0.79 0" rotation="0 0 0 1" scale="3.34 0.04 2.29">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="6" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Light motes" id="6573200000000000050" active="true" position="0 0.39 -1.139" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
@@ -224,14 +239,14 @@
    </Entity>
    <Entity name="Spillway" id="6573200000000000051" active="true" position="5 0.1 11" rotation="0 0 0 1" scale="1 1 1">
     <Entity name="Shadow base" id="6573200000000000052" active="true" position="0 0.09 0" rotation="0 0 0 1" scale="3.08 0.18 2.07">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="4" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Cast iron bench" id="6573200000000000053" active="true" position="0 0.47 0" rotation="0 0 0 1" scale="3.3 0.6 2.25">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="5" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Brushed rim" id="6573200000000000054" active="true" position="0 0.79 0" rotation="0 0 0 1" scale="3.34 0.04 2.29">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="6" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Spillway" id="6573200000000000055" active="true" position="0 0.39 -1.139" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
@@ -239,10 +254,10 @@
     </Entity>
     <Entity name="Weir" id="6573200000000000056" active="true" position="0 1.76 0.76" rotation="0 0 0 1" scale="2.5 1.9 0.52">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="10" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Spill lip" id="6573200000000000057" active="true" position="0 2.75 0.38" rotation="0 0 0 1" scale="2.56 0.09 0.62">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="11" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="fx_waterfall" id="11352030881015685714" active="true" position="0 2.48 -0.36" rotation="0 0 0 1" scale="1 1 1">
      <particle_system preset="0" max_particles="15000" emission_rate="1450" lifetime="0.819999993" start_speed="1.54999995" start_size="0.150000006" end_size="0.360000014" start_color_r="0.860000014" start_color_g="0.959999979" start_color_b="1" start_color_a="0.779999971" end_color_r="0.949999988" end_color_g="0.99000001" end_color_b="1" end_color_a="0" gravity_modifier="1" emission_radius="0.600000024" emission_direction_x="0" emission_direction_y="-0.419058144" emission_direction_z="-0.907959342" emission_cone_angle="0.140000001" directional_blend="0.959999979" blend_mode="1" lighting_mode="0" render_mode="0" emissive_strength="0.280000001" soft_depth_scale="14" volume_density="1" volume_anisotropy="0.349999994" volume_shadowing="0.5" drag="0.150000006" turbulence_strength="0.319999993" wind_influence="0.0500000007" velocity_inheritance="0" velocity_stretch="1.45000005" vortex_strength="0" vortex_radius="0" thermal_strength="0" thermal_decay="2.5" rollup_strength="0" wake_strength="0" churn_strength="0.0250000004" collision_clearance="0" spawn_burst="0" flipbook_rows="4" flipbook_columns="4" flipbook_fps="0.00999999978" effect_path="" texture_path="resources/particles_example/textures/water_spray_atlas.png" />
@@ -256,14 +271,14 @@
    </Entity>
    <Entity name="Burst chamber" id="6573200000000000058" active="true" position="0 0.1 13" rotation="0 0 0 1" scale="1 1 1">
     <Entity name="Shadow base" id="6573200000000000059" active="true" position="0 0.09 0" rotation="0 0 0 1" scale="3.88 0.18 2.82">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="12" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Cast iron bench" id="6573200000000000060" active="true" position="0 0.47 0" rotation="0 0 0 1" scale="4.1 0.6 3">
      <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="13" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Brushed rim" id="6573200000000000061" active="true" position="0 0.79 0" rotation="0 0 0 1" scale="4.14 0.04 3.04">
-     <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+     <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="14" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
     </Entity>
     <Entity name="Burst chamber" id="6573200000000000062" active="true" position="0 0.39 -1.514" rotation="0 0 0 1" scale="1 1 1">
      <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
@@ -287,10 +302,10 @@
    </Entity>
    <Entity name="Back wall" id="6573200000000000063" active="true" position="0 2.45 16" rotation="0 0 0 1" scale="15 4.7 0.4">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_plaster" material_path="resources/particles_example/materials/particles_plaster.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="15" material_name="particles_plaster" material_path="resources/particles_example/materials/particles_plaster.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Header" id="6573200000000000064" active="true" position="0 4.32 15.78" rotation="0 0 0 1" scale="5.6 0.64 0.1">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="16" material_name="particles_pedestal" material_path="resources/particles_example/materials/particles_pedestal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="PARTICLE STUDIES" id="6573200000000000065" active="true" position="0 4.19 15.71" rotation="0 0 0 1" scale="1 1 1">
     <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
@@ -298,153 +313,398 @@
    </Entity>
    <Entity name="Court wall" id="6573200000000000066" active="true" position="-7.6 1.5 7" rotation="0 0 0 1" scale="0.28 2.8 18.4">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_plaster" material_path="resources/particles_example/materials/particles_plaster.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="17" material_name="particles_plaster" material_path="resources/particles_example/materials/particles_plaster.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Court wall" id="6573200000000000067" active="true" position="7.6 1.5 7" rotation="0 0 0 1" scale="0.28 2.8 18.4">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_plaster" material_path="resources/particles_example/materials/particles_plaster.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="17" material_name="particles_plaster" material_path="resources/particles_example/materials/particles_plaster.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
   <Entity name="Foundry" id="6829112000000130000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
    <Entity name="Coping" id="6829112000000130001" active="true" position="-7.6 3 7" rotation="0 0 -0 1" scale="0.48 0.22 18.4">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="18" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Stanchion" id="6829112000000130002" active="true" position="-7.34 2.57 -1.8" rotation="0 0 -0 1" scale="0.32 4.93 0.38">
     <physics is_static="true" body_type="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="19" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light slot" id="6829112000000130003" active="true" position="-7.16 3.65 -1.8" rotation="0 0 -0 1" scale="0.04 1.9 0.06">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="20" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Stanchion" id="6829112000000130004" active="true" position="-7.34 2.57 2.63" rotation="0 0 -0 1" scale="0.32 4.93 0.38">
     <physics is_static="true" body_type="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="19" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light slot" id="6829112000000130005" active="true" position="-7.16 3.65 2.63" rotation="0 0 -0 1" scale="0.04 1.9 0.06">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="20" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Stanchion" id="6829112000000130006" active="true" position="-7.34 2.57 7.06" rotation="0 0 -0 1" scale="0.32 4.93 0.38">
     <physics is_static="true" body_type="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="19" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light slot" id="6829112000000130007" active="true" position="-7.16 3.65 7.06" rotation="0 0 -0 1" scale="0.04 1.9 0.06">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="20" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Stanchion" id="6829112000000130008" active="true" position="-7.34 2.57 11.49" rotation="0 0 -0 1" scale="0.32 4.93 0.38">
     <physics is_static="true" body_type="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="19" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light slot" id="6829112000000130009" active="true" position="-7.16 3.65 11.49" rotation="0 0 -0 1" scale="0.04 1.9 0.06">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="20" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Stanchion" id="6829112000000130010" active="true" position="-7.34 2.57 15.92" rotation="0 0 -0 1" scale="0.32 4.93 0.38">
     <physics is_static="true" body_type="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="19" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light slot" id="6829112000000130011" active="true" position="-7.16 3.65 15.92" rotation="0 0 -0 1" scale="0.04 1.9 0.06">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="20" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Truss" id="6829112000000130012" active="true" position="-7.34 5.03 7" rotation="0 0 -0 1" scale="0.36 0.31 18.4">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="21" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Station edge" id="6829112000000130013" active="true" position="-5 0.115 -0.5" rotation="0 0 -0 1" scale="3.42 0.02 0.046">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="22" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Station edge" id="6829112000000130014" active="true" position="-5 0.115 4.5" rotation="0 0 -0 1" scale="3.42 0.02 0.046">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="22" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Station edge" id="6829112000000130015" active="true" position="-5 0.115 9.5" rotation="0 0 -0 1" scale="3.42 0.02 0.046">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="22" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Coping" id="6829112000000130016" active="true" position="7.6 3 7" rotation="0 0 -0 1" scale="0.48 0.22 18.4">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="18" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Stanchion" id="6829112000000130017" active="true" position="7.34 2.57 -1.8" rotation="0 0 -0 1" scale="0.32 4.93 0.38">
     <physics is_static="true" body_type="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="19" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light slot" id="6829112000000130018" active="true" position="7.16 3.65 -1.8" rotation="0 0 -0 1" scale="0.04 1.9 0.06">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="20" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Stanchion" id="6829112000000130019" active="true" position="7.34 2.57 2.63" rotation="0 0 -0 1" scale="0.32 4.93 0.38">
     <physics is_static="true" body_type="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="19" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light slot" id="6829112000000130020" active="true" position="7.16 3.65 2.63" rotation="0 0 -0 1" scale="0.04 1.9 0.06">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="20" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Stanchion" id="6829112000000130021" active="true" position="7.34 2.57 7.06" rotation="0 0 -0 1" scale="0.32 4.93 0.38">
     <physics is_static="true" body_type="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="19" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light slot" id="6829112000000130022" active="true" position="7.16 3.65 7.06" rotation="0 0 -0 1" scale="0.04 1.9 0.06">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="20" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Stanchion" id="6829112000000130023" active="true" position="7.34 2.57 11.49" rotation="0 0 -0 1" scale="0.32 4.93 0.38">
     <physics is_static="true" body_type="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="19" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light slot" id="6829112000000130024" active="true" position="7.16 3.65 11.49" rotation="0 0 -0 1" scale="0.04 1.9 0.06">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="20" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Stanchion" id="6829112000000130025" active="true" position="7.34 2.57 15.92" rotation="0 0 -0 1" scale="0.32 4.93 0.38">
     <physics is_static="true" body_type="0" />
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="19" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Light slot" id="6829112000000130026" active="true" position="7.16 3.65 15.92" rotation="0 0 -0 1" scale="0.04 1.9 0.06">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="20" material_name="particles_label" material_path="resources/particles_example/materials/particles_label.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Truss" id="6829112000000130027" active="true" position="7.34 5.03 7" rotation="0 0 -0 1" scale="0.36 0.31 18.4">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="21" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Station edge" id="6829112000000130028" active="true" position="5 0.115 -0.5" rotation="0 0 -0 1" scale="3.42 0.02 0.046">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="22" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Station edge" id="6829112000000130029" active="true" position="5 0.115 4.5" rotation="0 0 -0 1" scale="3.42 0.02 0.046">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="22" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Station edge" id="6829112000000130030" active="true" position="5 0.115 9.5" rotation="0 0 -0 1" scale="3.42 0.02 0.046">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="22" material_name="particles_rim" material_path="resources/particles_example/materials/particles_rim.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Baffle" id="6829112000000130031" active="true" position="-6.6 3.2 15.55" rotation="0 0.258819 -0 0.9659258" scale="0.48 6.2 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="23" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Baffle" id="6829112000000130032" active="true" position="-5.5 3.2 15.55" rotation="0 0.258819 -0 0.9659258" scale="0.48 6.2 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="23" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Baffle" id="6829112000000130033" active="true" position="-4.4 3.2 15.55" rotation="0 0.258819 -0 0.9659258" scale="0.48 6.2 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="23" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Baffle" id="6829112000000130034" active="true" position="-3.3 3.2 15.55" rotation="0 0.258819 -0 0.9659258" scale="0.48 6.2 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="23" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Baffle" id="6829112000000130035" active="true" position="-2.2 3.2 15.55" rotation="0 0.258819 -0 0.9659258" scale="0.48 6.2 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="23" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Baffle" id="6829112000000130036" active="true" position="-1.1 3.2 15.55" rotation="0 0.258819 -0 0.9659258" scale="0.48 6.2 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="23" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Baffle" id="6829112000000130037" active="true" position="0 3.2 15.55" rotation="0 0.258819 -0 0.9659258" scale="0.48 6.2 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="23" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Baffle" id="6829112000000130038" active="true" position="1.1 3.2 15.55" rotation="0 0.258819 -0 0.9659258" scale="0.48 6.2 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="23" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Baffle" id="6829112000000130039" active="true" position="2.2 3.2 15.55" rotation="0 0.258819 -0 0.9659258" scale="0.48 6.2 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="23" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Baffle" id="6829112000000130040" active="true" position="3.3 3.2 15.55" rotation="0 0.258819 -0 0.9659258" scale="0.48 6.2 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="23" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Baffle" id="6829112000000130041" active="true" position="4.4 3.2 15.55" rotation="0 0.258819 -0 0.9659258" scale="0.48 6.2 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="23" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Baffle" id="6829112000000130042" active="true" position="5.5 3.2 15.55" rotation="0 0.258819 -0 0.9659258" scale="0.48 6.2 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="23" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Baffle" id="6829112000000130043" active="true" position="6.6 3.2 15.55" rotation="0 0.258819 -0 0.9659258" scale="0.48 6.2 0.42">
-    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <render mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="23" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
+  </Entity>
+  <Entity name="foundry_floor" id="7300000000000000001" active="true" position="0 0 7" rotation="0 0 0 1" scale="16.4 0.2 24">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="24" material_name="material_floor_grey" material_path="resources/particles_example/materials/material_floor_grey.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_-1_0" id="7300000000000000002" active="true" position="-7.32 2.3 0.4" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="25" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_bulb_-1_0" id="7300000000000000003" active="true" position="-7.32 2.29 0.4" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="26" material_name="kit_glow_warm" material_path="resources/particles_example/materials/kit_glow_warm.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_light_-1_0" id="7300000000000000004" active="true" position="-7.2 2.2 0.4" rotation="0 0 0 1" scale="1 1 1">
+   <light flags="3" light_type="1" color_r="1" color_g="0.66" color_b="0.36" temperature="0" intensity="8" intensity_photometric="1500" range="6.5" angle="0.6" preset="5" area_width="1" area_height="1" draw_distance="120" distance_shadows="60" distance_volumetric="32" />
+  </Entity>
+  <Entity name="lantern_-1_1" id="7300000000000000005" active="true" position="-7.32 2.3 3.7" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="25" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_bulb_-1_1" id="7300000000000000006" active="true" position="-7.32 2.29 3.7" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="26" material_name="kit_glow_warm" material_path="resources/particles_example/materials/kit_glow_warm.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_light_-1_1" id="7300000000000000007" active="true" position="-7.2 2.2 3.7" rotation="0 0 0 1" scale="1 1 1">
+   <light flags="3" light_type="1" color_r="1" color_g="0.66" color_b="0.36" temperature="0" intensity="8" intensity_photometric="1500" range="6.5" angle="0.6" preset="5" area_width="1" area_height="1" draw_distance="120" distance_shadows="60" distance_volumetric="32" />
+  </Entity>
+  <Entity name="lantern_-1_2" id="7300000000000000008" active="true" position="-7.32 2.3 7" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="25" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_bulb_-1_2" id="7300000000000000009" active="true" position="-7.32 2.29 7" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="26" material_name="kit_glow_warm" material_path="resources/particles_example/materials/kit_glow_warm.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_light_-1_2" id="7300000000000000010" active="true" position="-7.2 2.2 7" rotation="0 0 0 1" scale="1 1 1">
+   <light flags="3" light_type="1" color_r="1" color_g="0.66" color_b="0.36" temperature="0" intensity="8" intensity_photometric="1500" range="6.5" angle="0.6" preset="5" area_width="1" area_height="1" draw_distance="120" distance_shadows="60" distance_volumetric="32" />
+  </Entity>
+  <Entity name="lantern_-1_3" id="7300000000000000011" active="true" position="-7.32 2.3 10.3" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="25" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_bulb_-1_3" id="7300000000000000012" active="true" position="-7.32 2.29 10.3" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="26" material_name="kit_glow_warm" material_path="resources/particles_example/materials/kit_glow_warm.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_light_-1_3" id="7300000000000000013" active="true" position="-7.2 2.2 10.3" rotation="0 0 0 1" scale="1 1 1">
+   <light flags="3" light_type="1" color_r="1" color_g="0.66" color_b="0.36" temperature="0" intensity="8" intensity_photometric="1500" range="6.5" angle="0.6" preset="5" area_width="1" area_height="1" draw_distance="120" distance_shadows="60" distance_volumetric="32" />
+  </Entity>
+  <Entity name="lantern_-1_4" id="7300000000000000014" active="true" position="-7.32 2.3 13.6" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="25" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_bulb_-1_4" id="7300000000000000015" active="true" position="-7.32 2.29 13.6" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="26" material_name="kit_glow_warm" material_path="resources/particles_example/materials/kit_glow_warm.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_light_-1_4" id="7300000000000000016" active="true" position="-7.2 2.2 13.6" rotation="0 0 0 1" scale="1 1 1">
+   <light flags="3" light_type="1" color_r="1" color_g="0.66" color_b="0.36" temperature="0" intensity="8" intensity_photometric="1500" range="6.5" angle="0.6" preset="5" area_width="1" area_height="1" draw_distance="120" distance_shadows="60" distance_volumetric="32" />
+  </Entity>
+  <Entity name="duct_-1" id="7300000000000000017" active="true" position="-6.7 5.35 7" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="27" material_name="kit_steel" material_path="resources/particles_example/materials/kit_steel.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="duct_band_-1_0" id="7300000000000000018" active="true" position="-6.7 5.35 -1.5" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="28" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="duct_band_-1_1" id="7300000000000000019" active="true" position="-6.7 5.35 1.3" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="28" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="duct_band_-1_2" id="7300000000000000020" active="true" position="-6.7 5.35 4.1" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="28" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="duct_band_-1_3" id="7300000000000000021" active="true" position="-6.7 5.35 6.9" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="28" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="duct_band_-1_4" id="7300000000000000022" active="true" position="-6.7 5.35 9.7" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="28" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="duct_band_-1_5" id="7300000000000000023" active="true" position="-6.7 5.35 12.5" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="28" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="duct_band_-1_6" id="7300000000000000024" active="true" position="-6.7 5.35 15.3" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="28" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_1_0" id="7300000000000000025" active="true" position="7.32 2.3 0.4" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="25" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_bulb_1_0" id="7300000000000000026" active="true" position="7.32 2.29 0.4" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="26" material_name="kit_glow_warm" material_path="resources/particles_example/materials/kit_glow_warm.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_light_1_0" id="7300000000000000027" active="true" position="7.2 2.2 0.4" rotation="0 0 0 1" scale="1 1 1">
+   <light flags="3" light_type="1" color_r="1" color_g="0.66" color_b="0.36" temperature="0" intensity="8" intensity_photometric="1500" range="6.5" angle="0.6" preset="5" area_width="1" area_height="1" draw_distance="120" distance_shadows="60" distance_volumetric="32" />
+  </Entity>
+  <Entity name="lantern_1_1" id="7300000000000000028" active="true" position="7.32 2.3 3.7" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="25" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_bulb_1_1" id="7300000000000000029" active="true" position="7.32 2.29 3.7" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="26" material_name="kit_glow_warm" material_path="resources/particles_example/materials/kit_glow_warm.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_light_1_1" id="7300000000000000030" active="true" position="7.2 2.2 3.7" rotation="0 0 0 1" scale="1 1 1">
+   <light flags="3" light_type="1" color_r="1" color_g="0.66" color_b="0.36" temperature="0" intensity="8" intensity_photometric="1500" range="6.5" angle="0.6" preset="5" area_width="1" area_height="1" draw_distance="120" distance_shadows="60" distance_volumetric="32" />
+  </Entity>
+  <Entity name="lantern_1_2" id="7300000000000000031" active="true" position="7.32 2.3 7" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="25" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_bulb_1_2" id="7300000000000000032" active="true" position="7.32 2.29 7" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="26" material_name="kit_glow_warm" material_path="resources/particles_example/materials/kit_glow_warm.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_light_1_2" id="7300000000000000033" active="true" position="7.2 2.2 7" rotation="0 0 0 1" scale="1 1 1">
+   <light flags="3" light_type="1" color_r="1" color_g="0.66" color_b="0.36" temperature="0" intensity="8" intensity_photometric="1500" range="6.5" angle="0.6" preset="5" area_width="1" area_height="1" draw_distance="120" distance_shadows="60" distance_volumetric="32" />
+  </Entity>
+  <Entity name="lantern_1_3" id="7300000000000000034" active="true" position="7.32 2.3 10.3" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="25" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_bulb_1_3" id="7300000000000000035" active="true" position="7.32 2.29 10.3" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="26" material_name="kit_glow_warm" material_path="resources/particles_example/materials/kit_glow_warm.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_light_1_3" id="7300000000000000036" active="true" position="7.2 2.2 10.3" rotation="0 0 0 1" scale="1 1 1">
+   <light flags="3" light_type="1" color_r="1" color_g="0.66" color_b="0.36" temperature="0" intensity="8" intensity_photometric="1500" range="6.5" angle="0.6" preset="5" area_width="1" area_height="1" draw_distance="120" distance_shadows="60" distance_volumetric="32" />
+  </Entity>
+  <Entity name="lantern_1_4" id="7300000000000000037" active="true" position="7.32 2.3 13.6" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="25" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_bulb_1_4" id="7300000000000000038" active="true" position="7.32 2.29 13.6" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="26" material_name="kit_glow_warm" material_path="resources/particles_example/materials/kit_glow_warm.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="lantern_light_1_4" id="7300000000000000039" active="true" position="7.2 2.2 13.6" rotation="0 0 0 1" scale="1 1 1">
+   <light flags="3" light_type="1" color_r="1" color_g="0.66" color_b="0.36" temperature="0" intensity="8" intensity_photometric="1500" range="6.5" angle="0.6" preset="5" area_width="1" area_height="1" draw_distance="120" distance_shadows="60" distance_volumetric="32" />
+  </Entity>
+  <Entity name="duct_1" id="7300000000000000040" active="true" position="6.7 5.35 7" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="27" material_name="kit_steel" material_path="resources/particles_example/materials/kit_steel.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="duct_band_1_0" id="7300000000000000041" active="true" position="6.7 5.35 -1.5" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="28" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="duct_band_1_1" id="7300000000000000042" active="true" position="6.7 5.35 1.3" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="28" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="duct_band_1_2" id="7300000000000000043" active="true" position="6.7 5.35 4.1" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="28" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="duct_band_1_3" id="7300000000000000044" active="true" position="6.7 5.35 6.9" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="28" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="duct_band_1_4" id="7300000000000000045" active="true" position="6.7 5.35 9.7" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="28" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="duct_band_1_5" id="7300000000000000046" active="true" position="6.7 5.35 12.5" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="28" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="duct_band_1_6" id="7300000000000000047" active="true" position="6.7 5.35 15.3" rotation="0 0 0 1" scale="1 1 1">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="28" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="roof_truss_0" id="7300000000000000048" active="true" position="0 5.05 -1.4" rotation="0 0 0 1" scale="14.8 0.24 0.18">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="29" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="roof_truss_1" id="7300000000000000049" active="true" position="0 5.05 2.8" rotation="0 0 0 1" scale="14.8 0.24 0.18">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="29" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="roof_truss_2" id="7300000000000000050" active="true" position="0 5.05 7" rotation="0 0 0 1" scale="14.8 0.24 0.18">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="29" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="roof_truss_3" id="7300000000000000051" active="true" position="0 5.05 11.2" rotation="0 0 0 1" scale="14.8 0.24 0.18">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="29" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="roof_truss_4" id="7300000000000000052" active="true" position="0 5.05 15.4" rotation="0 0 0 1" scale="14.8 0.24 0.18">
+   <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_01363094" mesh_path="resources/particles_example/meshes/kit_01363094.mesh" sub_mesh_index="29" material_name="particles_charcoal" material_path="resources/particles_example/materials/particles_charcoal.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="Terrain" id="7300000000000000053" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
+   <terrain min_y="0" max_y="755" level_sea="-12" level_snow="400" shore_width="2000" smoothing="0" density="1" scale="2" tile_count="16" create_border="false" spawn_biome_props="true" layer_quality="3" snow_amount="0" wetness="0" blend_height="0.349999994" flat_width="256" flat_height="256">
+    <layers>
+     <layer name="whispy_grass_meadow" slope_min="0" slope_max="38" height_min="-100000" height_max="100000" curvature="-0.100000001" flow="0" occlusion="-0.150000006" insolation="0.25" wear="0" deposition="0.200000003" talus="0" tiling_scale="1" blend_contrast="0.449999988" porosity="0.699999988" macro_strength="1" weight_bias="1.8" flags="136" surface_cover="true" sand="false" clearing="false" parallax="0.14" normal_strength="1.29999995" />
+     <layer name="rock" slope_min="28" slope_max="90" height_min="-100000" height_max="100000" curvature="-0.349999994" flow="0" occlusion="0" insolation="0" wear="0.349999994" deposition="-0.300000012" talus="0" tiling_scale="0.600000024" blend_contrast="0.400000006" porosity="0.25" macro_strength="0.600000024" weight_bias="1.29999995" flags="1" surface_cover="false" sand="false" clearing="false" parallax="0.30" normal_strength="1.39999998" />
+     <layer name="sand" slope_min="0" slope_max="30" height_min="-100000" height_max="-500" curvature="0" flow="0.150000006" occlusion="0" insolation="0" wear="0" deposition="0.349999994" talus="0" tiling_scale="1.39999998" blend_contrast="0.300000012" porosity="0.899999976" macro_strength="0.5" weight_bias="1.10000002" flags="8" surface_cover="true" sand="true" clearing="false" parallax="0.12" normal_strength="1.20000005" />
+     <layer name="dirt" slope_min="22" slope_max="55" height_min="-100000" height_max="100000" curvature="0.200000003" flow="0" occlusion="0.200000003" insolation="0.150000006" wear="0.349999994" deposition="0" talus="0" tiling_scale="1.10000002" blend_contrast="0.219999999" porosity="0.800000012" macro_strength="0.899999976" weight_bias="0.7" flags="8" surface_cover="true" sand="false" clearing="true" parallax="0.16" normal_strength="1.29999995" />
+     <layer name="gravel" slope_min="26" slope_max="42" height_min="-100000" height_max="100000" curvature="0.100000001" flow="0" occlusion="0" insolation="0" wear="0" deposition="0.300000012" talus="0.550000012" tiling_scale="1.20000005" blend_contrast="0.150000006" porosity="0.550000012" macro_strength="0.699999988" weight_bias="0.850000024" flags="0" surface_cover="false" sand="false" clearing="false" parallax="0.25" normal_strength="1.39999998" />
+     <layer name="snow" slope_min="0" slope_max="55" height_min="90000" height_max="100000" curvature="0.300000012" flow="0" occlusion="0.25" insolation="0" wear="0" deposition="0" talus="0" tiling_scale="0.899999976" blend_contrast="0.0799999982" porosity="0.150000006" macro_strength="0.349999994" weight_bias="1" flags="4" surface_cover="true" sand="false" clearing="false" parallax="0.12" normal_strength="1" />
+     <layer name="forest_floor" slope_min="0" slope_max="35" height_min="-100000" height_max="100000" curvature="0.200000003" flow="0" occlusion="0.300000012" insolation="-0.5" wear="0" deposition="0.25" talus="0" tiling_scale="1" blend_contrast="0.280000001" porosity="0.850000024" macro_strength="1" weight_bias="0.3" flags="72" surface_cover="true" sand="false" clearing="false" parallax="0.19" normal_strength="1.29999995" />
+     <layer name="moss" slope_min="0" slope_max="50" height_min="-100000" height_max="100000" curvature="0.150000006" flow="0" occlusion="0.400000006" insolation="-0.600000024" wear="0" deposition="0.200000003" talus="0" tiling_scale="0.850000024" blend_contrast="0.200000003" porosity="0.899999976" macro_strength="0.800000012" weight_bias="0.25" flags="8" surface_cover="true" sand="false" clearing="false" parallax="0.11" normal_strength="1.29999995" />
+    </layers>
+    <scatter>
+     <layer name="pine_woodland" mesh_path="models/forest/pine/pine_a.gltf" mesh_variants="models/forest/pine/pine_b.gltf;models/forest/pine/pine_c.gltf;models/forest/fir/fir_a.gltf;models/forest/fir/fir_b.gltf;models/forest/fir/fir_c.gltf;models/forest/broadleaf/broadleaf_a.gltf;models/forest/broadleaf/broadleaf_b.gltf;models/forest/broadleaf/broadleaf_c.gltf" habitat="1" material_folder="" enabled="false" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="0" max_per_tile="14000" seed="1147" slope_min="0" slope_max="42" slope_bias="0" height_min="-1000" height_max="700" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="1" mask_min="0.00999999978" clump_radius="30" clump_count="32" clump_raggedness="0.699999988" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.720000029" size_max="1.17999995" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="0" surface_offset="-0.0799999982" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="2400" shadow_distance="220" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.75" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="109" />
+     <layer name="limestone_outcrops" mesh_path="models/island_biomes/limestone_slab/limestone_slab.gltf" mesh_variants="models/island_biomes/limestone_boulder/limestone_boulder.gltf" habitat="0" material_folder="" enabled="false" kind="0" mountain_rocks="true" formation_spacing="130" formation_length="60" formation_width="30" formation_height="16" formation_jitter="12" embed_fraction="0.479999989" coating="0.400000006" coating_scale="3" density="12" max_per_tile="700" seed="631" slope_min="14" slope_max="75" slope_bias="0" height_min="12" height_max="100000" height_fade="10" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="2" mask_min="0.00999999978" clump_radius="0" clump_count="10" clump_raggedness="1" clump_coverage="0" clump_invert="false" mesh_scale="8" size_min="0.300000012" size_max="0.899999976" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="0.5" surface_offset="0" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="0" shadow_distance="260" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="12" />
+     <layer name="loose_stones" mesh_path="models/island_biomes/weathered_stone/weathered_stone.gltf" mesh_variants="models/island_biomes/angular_stone/angular_stone.gltf;models/island_biomes/limestone_boulder/limestone_boulder.gltf" habitat="0" material_folder="" enabled="true" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="40" max_per_tile="2400" seed="2591" slope_min="0" slope_max="70" slope_bias="0" height_min="-1000" height_max="800" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0.200000003" talus="0.349999994" ground_mask="0" mask_channel="2" mask_min="0.00999999978" clump_radius="14" clump_count="4" clump_raggedness="1" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.300000012" size_max="2.0999999" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="0.75" surface_offset="-0.0399999991" sink="0.0599999987" blend_height="1" blend_sharpness="0.5" render_distance="1500" shadow_distance="110" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="40" />
+     <layer name="flowers" mesh_path="builtin/flower" mesh_variants="" habitat="0" material_folder="" enabled="true" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="5.76" max_per_tile="0" seed="0" slope_min="0" slope_max="18" slope_bias="0" height_min="-1000" height_max="400" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="0" mask_min="0.449999988" clump_radius="30" clump_count="1000" clump_raggedness="1" clump_coverage="0" clump_invert="false" mesh_scale="0.639999986" size_min="0.200000003" size_max="1.20000005" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="1" surface_offset="0.0500000007" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="500" shadow_distance="150" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="32" />
+     <layer name="grass" mesh_path="builtin/grass_blade" mesh_variants="" habitat="0" material_folder="" enabled="true" kind="1" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="0.9" max_per_tile="0" seed="0" slope_min="0" slope_max="40" slope_bias="0" height_min="-1000" height_max="400" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="-1" mask_min="0.219999999" clump_radius="0" clump_count="1" clump_raggedness="0.850000024" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.800000012" size_max="1.20000005" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="1" surface_offset="0" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="500" shadow_distance="150" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="0" />
+     <layer name="pebbles" mesh_path="builtin/pebble" mesh_variants="" habitat="0" material_folder="surfaces/gravel" enabled="false" kind="2" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="1" max_per_tile="0" seed="0" slope_min="0" slope_max="45" slope_bias="0" height_min="0.5" height_max="100000" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="-1" mask_min="0" clump_radius="26" clump_count="1" clump_raggedness="0.699999988" clump_coverage="0.550000012" clump_invert="true" mesh_scale="0.109999999" size_min="0.449999988" size_max="1.79999995" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="1" surface_offset="-0.00999999978" sink="0" blend_height="1" blend_sharpness="0.699999988" render_distance="0" shadow_distance="150" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="18" grass_ring_1="45" grass_ring_2="90" grass_cell_0="0.449999988" grass_cell_1="0.620000005" grass_cell_2="0.949999988" flags="0" />
+     <layer name="olive_groves" mesh_path="models/forest/olive/olive_a.gltf" mesh_variants="models/forest/olive/olive_b.gltf;models/forest/olive/olive_c.gltf" habitat="2" material_folder="" enabled="true" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="30" max_per_tile="3500" seed="3511" slope_min="0" slope_max="25" slope_bias="0" height_min="-1000" height_max="280" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="1" mask_min="0.00999999978" clump_radius="30" clump_count="10" clump_raggedness="0.649999976" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.800000012" size_max="1.35000002" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="0" surface_offset="-0.119999997" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="2600" shadow_distance="200" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.699999988" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="109" />
+     <layer name="maquis_scrub" mesh_path="models/forest/lentisk/lentisk_a.gltf" mesh_variants="models/forest/lentisk/lentisk_b.gltf;models/forest/lentisk/lentisk_c.gltf;models/forest/lentisk/lentisk_d.gltf;models/forest/myrtle/myrtle_a.gltf;models/forest/myrtle/myrtle_b.gltf;models/forest/myrtle/myrtle_c.gltf;models/forest/myrtle/myrtle_d.gltf;models/forest/mastic/mastic_b.gltf;models/forest/mastic/mastic_c.gltf" habitat="3" material_folder="" enabled="true" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="60" max_per_tile="12000" seed="6173" slope_min="0" slope_max="45" slope_bias="0" height_min="-1000" height_max="800" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0.200000003" wear="0" deposition="0.150000006" talus="0" ground_mask="89" mask_channel="-1" mask_min="0.00999999978" clump_radius="12" clump_count="14" clump_raggedness="0.949999988" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.550000012" size_max="1.20000005" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="0.100000001" surface_offset="-0.0500000007" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="1100" shadow_distance="90" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.699999988" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="137" />
+     <layer name="" mesh_path="" mesh_variants="" habitat="0" material_folder="" enabled="false" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="8" max_per_tile="0" seed="0" slope_min="0" slope_max="35" slope_bias="0" height_min="1" height_max="100000" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="-1" mask_min="0" clump_radius="0" clump_count="1" clump_raggedness="1" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.800000012" size_max="1.20000005" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="1" surface_offset="0.0500000007" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="0" shadow_distance="150" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="8" />
+     <layer name="" mesh_path="" mesh_variants="" habitat="0" material_folder="" enabled="false" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="8" max_per_tile="0" seed="0" slope_min="0" slope_max="35" slope_bias="0" height_min="1" height_max="100000" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="-1" mask_min="0" clump_radius="0" clump_count="1" clump_raggedness="1" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.800000012" size_max="1.20000005" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="1" surface_offset="0.0500000007" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="0" shadow_distance="150" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="8" />
+     <layer name="" mesh_path="" mesh_variants="" habitat="0" material_folder="" enabled="false" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="8" max_per_tile="0" seed="0" slope_min="0" slope_max="35" slope_bias="0" height_min="1" height_max="100000" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="-1" mask_min="0" clump_radius="0" clump_count="1" clump_raggedness="1" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.800000012" size_max="1.20000005" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="1" surface_offset="0.0500000007" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="0" shadow_distance="150" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="8" />
+     <layer name="" mesh_path="" mesh_variants="" habitat="0" material_folder="" enabled="false" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="8" max_per_tile="0" seed="0" slope_min="0" slope_max="35" slope_bias="0" height_min="1" height_max="100000" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="-1" mask_min="0" clump_radius="0" clump_count="1" clump_raggedness="1" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.800000012" size_max="1.20000005" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="1" surface_offset="0.0500000007" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="0" shadow_distance="150" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="8" />
+    </scatter>
+    <platforms />
+   </terrain>
+  </Entity>
+  <Entity name="grove_72_1" id="7300000000000000054" active="true" position="-34.979 0.732151 15.4926" rotation="0 0.811006 0 -0.585038" scale="1.01693 1.01693 1.01693">
+   <prefab file="models/trees/ac_cypress_young/ac_cypress_young.prefab" />
+  </Entity>
+  <Entity name="grove_72_2" id="7300000000000000055" active="true" position="-15.8316 0.0426368 26.5986" rotation="0 0.0750719 0 -0.997178" scale="1.04602 1.04602 1.04602">
+   <prefab file="models/trees/ac_cypress_mature_22/ac_cypress_mature_22.prefab" />
+  </Entity>
+  <Entity name="grove_72_3" id="7300000000000000056" active="true" position="-22.7963 0.402468 34.8122" rotation="0 0.282225 0 0.959348" scale="0.91116 0.91116 0.91116">
+   <prefab file="models/trees/ac_cypress_young/ac_cypress_young.prefab" />
+  </Entity>
+  <Entity name="grove_72_4" id="7300000000000000057" active="true" position="-12.5531 0.211368 -18.1431" rotation="0 0.890712 0 0.454569" scale="0.974108 0.974108 0.974108">
+   <prefab file="models/trees/ac_cypress_mature_22/ac_cypress_mature_22.prefab" />
+  </Entity>
+  <Entity name="grove_72_5" id="7300000000000000058" active="true" position="-25.8498 1.59074 46.8064" rotation="0 0.463464 0 0.886116" scale="1.13359 1.13359 1.13359">
+   <prefab file="models/trees/ac_cypress_young/ac_cypress_young.prefab" />
+  </Entity>
+  <Entity name="grove_72_6" id="7300000000000000059" active="true" position="-16.0331 0.126676 -10.1304" rotation="0 0.63033 0 -0.776327" scale="0.975657 0.975657 0.975657">
+   <prefab file="models/trees/ac_cypress_mature_22/ac_cypress_mature_22.prefab" />
+  </Entity>
+  <Entity name="grove_72_7" id="7300000000000000060" active="true" position="22.9938 0.12366 -0.205669" rotation="0 0.90199 0 -0.431758" scale="0.871314 0.871314 0.871314">
+   <prefab file="models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+  </Entity>
+  <Entity name="grove_72_8" id="7300000000000000061" active="true" position="20.4805 0.89232 -27.0434" rotation="0 0.896251 0 0.443548" scale="1.02856 1.02856 1.02856">
+   <prefab file="models/trees/ac_cypress_mature_22/ac_cypress_mature_22.prefab" />
+  </Entity>
+  <Entity name="grove_72_9" id="7300000000000000062" active="true" position="9.88526 0.359504 42.3704" rotation="0 0.95604 0 -0.293237" scale="1.07005 1.07005 1.07005">
+   <prefab file="models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+  </Entity>
+  <Entity name="grove_72_10" id="7300000000000000063" active="true" position="-1.59744 0.326814 -22.462" rotation="0 0.500783 0 0.865573" scale="0.982566 0.982566 0.982566">
+   <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+  </Entity>
+  <Entity name="grove_72_11" id="7300000000000000064" active="true" position="-7.47207 0.0547811 35.4538" rotation="0 0.512282 0 -0.858817" scale="1.13915 1.13915 1.13915">
+   <prefab file="models/trees/ac_cypress_young/ac_cypress_young.prefab" />
+  </Entity>
+  <Entity name="grove_72_12" id="7300000000000000065" active="true" position="18.1307 0.0606311 26.4831" rotation="0 0.399183 0 0.916871" scale="0.944902 0.944902 0.944902">
+   <prefab file="models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+  </Entity>
+  <Entity name="grove_72_13" id="7300000000000000066" active="true" position="-31.2588 0.535253 -7.62278" rotation="0 0.42056 0 -0.907265" scale="1.05163 1.05163 1.05163">
+   <prefab file="models/trees/ac_cypress_young/ac_cypress_young.prefab" />
+  </Entity>
+  <Entity name="grove_72_14" id="7300000000000000067" active="true" position="5.71128 1.07306 -34.1183" rotation="0 0.609682 0 0.792646" scale="1.10365 1.10365 1.10365">
+   <prefab file="models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+  </Entity>
+  <Entity name="grove_72_15" id="7300000000000000068" active="true" position="27.9365 0.34459 -10.8683" rotation="0 0.924698 0 -0.380701" scale="0.851819 0.851819 0.851819">
+   <prefab file="models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
+  </Entity>
+  <Entity name="grove_72_16" id="7300000000000000069" active="true" position="39.932 1.43891 23.0037" rotation="0 0.373326 0 -0.9277" scale="1.09867 1.09867 1.09867">
+   <prefab file="models/trees/ac_cypress_young/ac_cypress_young.prefab" />
+  </Entity>
+  <Entity name="grove_72_17" id="7300000000000000070" active="true" position="4.1066 0.478196 -25.1925" rotation="0 0.919559 0 -0.392952" scale="0.957508 0.957508 0.957508">
+   <prefab file="models/trees/ac_cypress_mature_22/ac_cypress_mature_22.prefab" />
+  </Entity>
+  <Entity name="grove_72_18" id="7300000000000000071" active="true" position="-6.44957 0.641028 -28.7608" rotation="0 0.934342 0 -0.356377" scale="0.902357 0.902357 0.902357">
+   <prefab file="models/trees/ac_cypress_young/ac_cypress_young.prefab" />
+  </Entity>
+  <Entity name="grove_72_19" id="7300000000000000072" active="true" position="30.2737 1.41805 -26.6877" rotation="0 0.381021 0 0.924566" scale="1.00389 1.00389 1.00389">
+   <prefab file="models/trees/stone_pine_v3/stone_pine_v3.prefab" />
+  </Entity>
+  <Entity name="grove_72_20" id="7300000000000000073" active="true" position="1.45391 0.0985449 -13.8049" rotation="0 0.151584 0 -0.988444" scale="1.05153 1.05153 1.05153">
+   <prefab file="models/trees/ac_cypress_young/ac_cypress_young.prefab" />
   </Entity>
  </Entities>
 </World>
