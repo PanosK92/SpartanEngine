@@ -625,7 +625,14 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
             float cell_openness;
             float3 cell_direct;
             float direct_confidence;
-            float3 cached = radiance_cache_lookup_filtered(hit.position, hit.normal, 0.0f, confidence, cell_openness, cell_direct, direct_confidence);
+            float3 cached;
+            // Hands, the wheel and the dashboard are smaller than a cell and no denoiser follows this
+            // pass, so a hit in the cabin blends the faces and cells that a distant one can snap to.
+            [branch]
+            if (hit.hit_distance < 2.5f)
+                cached = radiance_cache_lookup_volume(hit.position, hit.normal, confidence, cell_openness, cell_direct, direct_confidence);
+            else
+                cached = radiance_cache_lookup_filtered(hit.position, hit.normal, 0.0f, confidence, cell_openness, cell_direct, direct_confidence);
 
             if (any(diffuse > 0.0f))
             {

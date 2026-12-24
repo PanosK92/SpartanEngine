@@ -372,6 +372,71 @@ float3 radiance_cache_lookup_filtered(float3 position, float3 normal, float3 jit
     return radiance_cache_lookup_filtered(position, normal, jitter, confidence, sky_openness, direct, direct_confidence);
 }
 
+// continuous in both position and normal, for curved surfaces smaller than a cell. The faces blend by the squared
+// normal like an ambient cube, picking one draws a hard edge wherever a finger turns past 45 degrees, and the
+// cells blend along all three axes
+float3 radiance_cache_lookup_volume(float3 position, float3 normal, out float confidence, out float sky_openness, out float3 direct, out float direct_confidence)
+{
+    uint   level  = radiance_cache_level(length(position - get_camera_position()));
+    float  size   = radiance_cache_cell_near * exp2((float)level);
+    float3 coord  = position / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f) - 0.5f;
+    int3   origin = int3(floor(coord));
+    float3 f      = coord - float3(origin);
+    float3 faces  = normal * normal;
+
+    float3 bounced_sum = 0.0f;
+    float3 direct_sum  = 0.0f;
+    float  open_sum    = 0.0f;
+    float  conf_sum    = 0.0f;
+    float  direct_conf = 0.0f;
+    float  w_sum       = 0.0f;
+    float  direct_w    = 0.0f;
+
+    [loop]
+    for (uint axis = 0u; axis < 3u; axis++)
+    {
+        // flat trim leans on one axis and pays for one face
+        if (faces[axis] < 0.02f)
+            continue;
+
+        uint tag = level | ((axis * 2u + (normal[axis] < 0.0f ? 1u : 0u)) << 4u);
+        [loop]
+        for (uint i = 0u; i < 8u; i++)
+        {
+            uint3  corner = uint3(i & 1u, (i >> 1u) & 1u, i >> 2u);
+            float3 t      = lerp(1.0f - f, f, float3(corner));
+            float  w_tri  = t.x * t.y * t.z * faces[axis];
+            if (w_tri < 1e-3f)
+                continue;
+
+            float3 b_tap, d_tap;
+            float  c_tap, o_tap;
+            bool   direct_valid;
+            if (radiance_cache_read(radiance_cache_cell_key(origin + int3(corner), tag), b_tap, c_tap, o_tap, d_tap, direct_valid) && c_tap > 0.0f)
+            {
+                float w      = w_tri * max(c_tap, 0.1f);
+                bounced_sum += b_tap * w;
+                open_sum    += o_tap * w;
+                conf_sum    += c_tap * w_tri;
+                w_sum       += w;
+                if (direct_valid)
+                {
+                    direct_sum  += d_tap * w;
+                    direct_w    += w;
+                    direct_conf += c_tap * w_tri;
+                }
+            }
+        }
+    }
+
+    // a surface only passes through about half of the cells around it, the empty ones say nothing about the rest
+    confidence        = saturate(conf_sum * 2.0f);
+    direct_confidence = saturate(direct_conf * 2.0f);
+    sky_openness      = w_sum > 1e-5f ? open_sum / w_sum : 1.0f;
+    direct            = direct_w > 1e-5f ? direct_sum / direct_w : 0.0f;
+    return w_sum > 1e-5f ? bounced_sum / w_sum : 0.0f;
+}
+
 // c1-continuous 3x3 quadratic b-spline tangent-plane filter for primary screen rough-specular fallbacks so 0.25m cache cells
 // blend without any visible diamond/square pillow boundaries even on matte floors or walls
 float3 radiance_cache_lookup_smooth(float3 position, float3 normal, float3 jitter, out float confidence, out float sky_openness, out float3 direct)
