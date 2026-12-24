@@ -75,6 +75,12 @@ namespace spartan
             RHI_Texture* tex_bias = nullptr
         );
 
+#if defined(API_GRAPHICS_METAL)
+        static bool MetalFx_CanDenoise();
+        static bool MetalFx_Denoise(const Cb_Frame& frame, RHI_Texture* color, RHI_Texture* depth, RHI_Texture* motion,
+                                    RHI_Texture* output, RHI_Texture* diffuse, RHI_Texture* specular, RHI_Texture* normal,
+                                    RHI_Texture* roughness, RHI_Texture* hit_distance);
+#endif
         // metalfx, false when it could not run, the caller falls back to taau
         static float MetalFx_GetResolutionScaleMin(const math::Vector2& resolution_render, const math::Vector2& resolution_output);
         static bool MetalFx_Dispatch(

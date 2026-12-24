@@ -169,7 +169,9 @@ namespace spartan
         lock_guard<mutex> lock(metal_queue::GetMutex());
 
         MTL4::CommandQueue* queue           = metal_queue::Get();
-        MTL4::CommandBuffer* command_buffer = static_cast<MTL4::CommandBuffer*>(cmd_buffer);
+        RHI_CommandList* list              = static_cast<RHI_CommandList*>(cmd_buffer);
+        auto& state                        = *static_cast<metal_encoder::State*>(list->GetRhiState());
+        auto* command_buffer               = static_cast<MTL4::CommandBuffer*>(list->GetRhiResource());
 
         // allocations created since the last commit become resident
         metal_residency::Commit();
@@ -199,6 +201,19 @@ namespace spartan
                 SP_LOG_ERROR("GPU error: %s", error->localizedDescription()->utf8String());
             }
         });
+        // Submit all three pieces together after the original waits and before
+        // the list signals completion. The queues synchronize entirely on GPU.
+        if (state.external)
+        {
+            const MTL4::CommandBuffer* first[] = { state.before_external };
+            queue->commit(first, 1, options);
+            queue->signalEvent(state.external_event, state.external_value - 1);
+            state.external->commit();
+            state.external->release();
+            state.external = nullptr;
+            queue->wait(state.external_event, state.external_value);
+        }
+
         const MTL4::CommandBuffer* command_buffers[] = { command_buffer };
         queue->commit(command_buffers, 1, options);
         options->release();

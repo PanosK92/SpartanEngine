@@ -187,6 +187,14 @@ namespace spartan::metal_encoder
 
     struct State
     {
+        // A standard Metal pass can split this list in two. Both Metal 4 buffers
+        // use the list's allocator and retire under its original completion signal.
+        MTL4::CommandBuffer* before_external = nullptr;
+        MTL::CommandBuffer* external        = nullptr;
+        MTL::SharedEvent* external_event    = nullptr;
+        uint64_t external_value             = 0;
+        std::vector<std::string> debug_groups;
+
         Type type                           = Type::None;
         MTL4::CommandEncoder* encoder       = nullptr;
         MTL4::ArgumentTable* argument_table = nullptr;

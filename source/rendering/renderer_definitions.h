@@ -394,6 +394,11 @@ namespace spartan
         fxaa_c,
         taau_c,
         dlss_reactivity_c,
+#if defined(API_GRAPHICS_METAL)
+        metalfx_guides_c,
+        metalfx_reflections_c,
+        metalfx_prefilter_c,
+#endif
         upscaler_exposure_c,
         film_grain_c,
         cinematic_c,
@@ -673,6 +678,13 @@ namespace spartan
         frame_output_2,
         screenshot_sdr,
         screenshot_sdr_2,
+#if defined(API_GRAPHICS_METAL)
+        metalfx_diffuse,
+        metalfx_specular,
+        metalfx_normal,
+        metalfx_roughness,
+        metalfx_hit_distance,
+#endif
         taau_history,
         dlss_reactivity,
         dlss_reactivity_previous,

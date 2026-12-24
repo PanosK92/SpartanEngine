@@ -1084,6 +1084,13 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::gbuffer_emissive)            = nullptr;
             at(view_targets(), Renderer_RenderTarget::gbuffer_velocity)            = nullptr;
             at(view_targets(), Renderer_RenderTarget::gbuffer_velocity_previous)   = nullptr;
+#if defined(API_GRAPHICS_METAL)
+            at(view_targets(), Renderer_RenderTarget::metalfx_diffuse)              = nullptr;
+            at(view_targets(), Renderer_RenderTarget::metalfx_specular)             = nullptr;
+            at(view_targets(), Renderer_RenderTarget::metalfx_normal)               = nullptr;
+            at(view_targets(), Renderer_RenderTarget::metalfx_roughness)            = nullptr;
+            at(view_targets(), Renderer_RenderTarget::metalfx_hit_distance)         = nullptr;
+#endif
             at(view_targets(), Renderer_RenderTarget::dlss_reactivity)              = nullptr;
             at(view_targets(), Renderer_RenderTarget::dlss_reactivity_previous)     = nullptr;
             at(view_targets(), Renderer_RenderTarget::gbuffer_depth)               = nullptr;
@@ -1718,6 +1725,11 @@ namespace spartan
             { Renderer_Shader::fxaa_c,                                RHI_Shader_Type::Compute, "fxaa/fxaa.hlsl"                                                             },
             { Renderer_Shader::taau_c,                                RHI_Shader_Type::Compute, "taau.hlsl"                                                                  },
             { Renderer_Shader::dlss_reactivity_c,                      RHI_Shader_Type::Compute, "dlss_reactivity.hlsl"                                                     },
+#if defined(API_GRAPHICS_METAL)
+            { Renderer_Shader::metalfx_guides_c,                      RHI_Shader_Type::Compute, "metalfx_guides.hlsl" },
+            { Renderer_Shader::metalfx_prefilter_c,                   RHI_Shader_Type::Compute, "nrd_pack_reflections.hlsl", RHI_Vertex_Type::Max, "METALFX_PREFILTER", true, true },
+            { Renderer_Shader::metalfx_reflections_c,                 RHI_Shader_Type::Compute, "metalfx_reflections.hlsl" },
+#endif
             { Renderer_Shader::upscaler_exposure_c,                   RHI_Shader_Type::Compute, "upscaler_exposure.hlsl"                                                     },
             // synchronous so the shader compilation progress can be drawn while everything else compiles
             { Renderer_Shader::font_v,                                RHI_Shader_Type::Vertex,  "font.hlsl",                                  RHI_Vertex_Type::Pos2dUvCol8, nullptr, false },

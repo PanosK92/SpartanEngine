@@ -187,6 +187,7 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
                 float new_luma = luma_cap + excess / (1.0f + excess / max(luma_cap * lerp(0.25f, 0.12f, rough_t), 1e-6f));
                 radiance      *= new_luma / cur_luma;
             }
+#if !defined(METALFX_PREFILTER)
             if (rough_t > 0.0f)
             {
                 // Only redistribute marked energy. Unrelated sky and BRDF
@@ -195,19 +196,29 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
                 radiance = lerp(radiance, (emitter ? 0.0f : radiance) + emitter_sum / weight, blend);
                 norm_hit_dist = lerp(norm_hit_dist, hit_sum / valid_count, rough_t * 0.85f);
             }
+#endif
         }
         // prevent ultra-close self-reflection hits on brushed/curved metals from collapsing NRD's blur radius to 1 px
         norm_hit_dist = max(norm_hit_dist, rough_t * 0.12f);
     }
 
+#if defined(METALFX_PREFILTER)
+    // Keep scene-linear radiance and the actual ray length for the composed-frame denoiser.
+    return float4(radiance, hit_dist);
+#else
     return REBLUR_FrontEnd_PackRadianceAndNormHitDist(radiance, norm_hit_dist, true);
+#endif
 }
 
 [numthreads(8, 8, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID)
 {
     uint2 resolution;
+#if defined(METALFX_PREFILTER)
+    tex.GetDimensions(resolution.x, resolution.y);
+#else
     tex_uav.GetDimensions(resolution.x, resolution.y);
+#endif
     uint2 active_resolution = max(uint2(floor(float2(resolution) * buffer_frame.resolution_scale)), uint2(1u, 1u));
     if (any(thread_id.xy >= active_resolution))
     {
@@ -224,6 +235,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         tex_uav4[thread_id.xy] = pack_radiance(thread_id.xy, pixel, resolution, active_resolution, checkerboard, denoising_range);
     }
 
+#if !defined(METALFX_PREFILTER)
     const float2 uv = (thread_id.xy + 0.5f) / float2(resolution);
     float depth     = is_valid_render_uv(uv) ? tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0).r : 0.0f;
     float view_z    = linearize_depth(depth);
@@ -322,4 +334,5 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     tex_uav[thread_id.xy]  = float4(mv, depth_motion, 0.0f);
     tex_uav2[thread_id.xy] = NRD_FrontEnd_PackNormalAndRoughness(normal_ws, nrd_roughness, material_id);
     tex_uav3[thread_id.xy] = float4(view_z, 0.0f, 0.0f, 0.0f);
+#endif
 }

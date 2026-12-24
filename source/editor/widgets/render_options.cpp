@@ -654,6 +654,14 @@ namespace
                 "NVIDIA DLSS 4.5", "AMD FSR 4 (3.1 fallback)", "Apple MetalFX" };
             cvar_combo("Upscaler", "r.antialiasing_upsampling", upscalers, "Anti-aliasing and upscaling from render to output resolution. TAAU, XeSS, DLSS, FSR and MetalFX reconstruct detail over time, the others stretch the image.");
 
+#if defined(API_GRAPHICS_METAL)
+            if (upscaler() == Renderer_AntiAliasing_Upsampling::AA_MetalFx_Upscale_MetalFx)
+            {
+                const vector<string> modes = { "Off", "Auto", "Always" };
+                cvar_combo("MetalFX denoising", "r.metalfx_denoise", modes, "Auto denoises ray-traced reflections and ReSTIR. Always includes Split RC. Dynamic resolution uses standard MetalFX.");
+            }
+#endif
+
             if (!filter.IsActive() && !upscaler_is_temporal() && percent < 99.5f)
             {
                 row_note("Stretched without reconstruction, expect a soft image. TAAU, XeSS, DLSS or FSR rebuild the missing detail.", style::color_warning);

@@ -228,7 +228,7 @@ namespace spartan
         m_caps.shader_base_instance = false;
         m_caps.xess                 = false;
         m_caps.dlss                 = false;
-        m_caps.metalfx              = MTLFX::TemporalScalerDescriptor::supportsMetal4FX(RHI_Context::device);
+        m_caps.metalfx              = MTLFX::TemporalScalerDescriptor::supportsDevice(RHI_Context::device);
 
         MTL4::CommandQueueDescriptor* descriptor = MTL4::CommandQueueDescriptor::alloc()->init();
         metal_utility::set_label(descriptor, "queue");
@@ -563,6 +563,7 @@ namespace spartan
         if (!cvar_debug_gpu_marking.GetValue() || !cmd_list || !name)
             return;
 
+        static_cast<metal_encoder::State*>(cmd_list->GetRhiState())->debug_groups.emplace_back(name);
         NS::String* label = metal_utility::ns_string(name);
         static_cast<MTL4::CommandBuffer*>(cmd_list->GetRhiResource())->pushDebugGroup(label);
         label->release();
@@ -573,6 +574,10 @@ namespace spartan
         if (!cvar_debug_gpu_marking.GetValue() || !cmd_list)
             return;
 
+        auto& groups = static_cast<metal_encoder::State*>(cmd_list->GetRhiState())->debug_groups;
+        if (groups.empty())
+            return;
+        groups.pop_back();
         static_cast<MTL4::CommandBuffer*>(cmd_list->GetRhiResource())->popDebugGroup();
     }
 

@@ -562,7 +562,7 @@ static void mi_show_error_message(const char* fmt, va_list args) {
 void _mi_warning_message(const char* fmt, ...) {
   if (!mi_option_is_enabled(mi_option_verbose)) {
     if (!mi_option_is_enabled(mi_option_show_errors)) return;
-    if (mi_max_warning_count >= 0 && (long)mi_atomic_increment_acq_rel(&warning_count) > mi_max_warning_count) return;
+    if (mi_max_warning_count >= 0 && (long)(&warning_count) > mi_max_warning_count) return;
   }
   va_list args;
   va_start(args,fmt);

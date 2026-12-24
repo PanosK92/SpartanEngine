@@ -382,6 +382,9 @@ namespace spartan
         bool update_buffer_regions(RHI_Buffer* buffer, const BufferUpdate* regions, uint32_t count);
         void copy_buffer_regions(RHI_Buffer* buffer, const BufferUpdate* regions, uint32_t count, void* source, uint64_t src_offset);
 #endif
+#if defined(API_GRAPHICS_METAL)
+        bool begin_metal_pass(void* queue);
+#endif
         friend class RHI_Texture;
         friend class RHI_VendorTechnology;
         friend class RHI_FrameGeneration;

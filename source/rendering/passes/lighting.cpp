@@ -42,7 +42,7 @@ namespace spartan
             "Interleave ray-traced shadow samples over four frames and reconstruct with depth and normals");
 
         TConsoleVar<bool> cvar_ray_traced_reflections_checkerboard("r.ray_traced_reflections_checkerboard", true,
-            "Trace and shade half the reflection pixels in a checkerboard, nrd reconstructs the rest");
+            "Trace and shade half the reflection pixels in a checkerboard and reconstruct the rest");
 
         TConsoleVar<bool> cvar_rt_half_res_checkerboard("r.rt_half_res_checkerboard", false,
             "Allow the shadow and reflection checkerboard settings to apply at half resolution too");
@@ -192,6 +192,9 @@ namespace spartan
         {
             return;
         }
+#if defined(API_GRAPHICS_METAL)
+        m_pass_state.reflections_metalfx = false;
+#endif
         // rt reflections owns primary specular across the full roughness range
         // a secondary view is excluded, it is not in the tlas and its denoiser history belongs to the primary
         const bool rt_reflections_active =
@@ -240,7 +243,7 @@ namespace spartan
         pass.Bind(Renderer_BindingsUav::tex3, tex_reflections_albedo);
         pass.Bind(Renderer_BindingsUav::tex4, Renderer_RenderTarget::gbuffer_reflections_emissive);
 
-        // nrd fills in the untraced pixels, so checkerboard is only safe when the denoiser shaders are ready.
+        // Checkerboard needs a resolve for the untraced pixels. Keep full rate until the shaders are ready.
         // Keep half-resolution targets at full rate unless the project opts in.
         RHI_Shader* shader_pack   = GetShader(Renderer_Shader::nrd_pack_reflections_c);
         RHI_Shader* shader_unpack = GetShader(Renderer_Shader::nrd_unpack_reflections_c);
@@ -256,6 +259,15 @@ namespace spartan
             GetRenderTarget(Renderer_RenderTarget::nrd_screen_viewz) &&
             GetRenderTarget(Renderer_RenderTarget::nrd_in_spec_radiance) &&
             GetRenderTarget(Renderer_RenderTarget::nrd_out_spec_radiance);
+
+#if defined(API_GRAPHICS_METAL)
+        // Keep the choice fixed from trace to resolve, including during shader reloads.
+        RHI_Shader* filter = GetShader(Renderer_Shader::metalfx_prefilter_c);
+        RHI_Shader* resolve = GetShader(Renderer_Shader::metalfx_reflections_c);
+        m_pass_state.reflections_metalfx = IsMetalFxDenoisingEnabled() && filter && filter->IsCompiled() &&
+            GetRenderTarget(Renderer_RenderTarget::nrd_in_spec_radiance) &&
+            (!m_pass_state.reflections_checkerboard || (resolve && resolve->IsCompiled()));
+#endif
 
         // the ray generation shader detects checkerboard from a launch narrower than its active rect
         uint32_t width  = GetScaledDimension(tex_reflections_position->GetWidth());
@@ -294,6 +306,11 @@ namespace spartan
         pass.Bind(Renderer_BindingsSrv::tex3, tex_reflections_albedo);
         pass.Bind(Renderer_BindingsSrv::tex4, tex_skysphere);
         pass.Bind(Renderer_BindingsSrv::tex5, Renderer_RenderTarget::gbuffer_reflections_emissive);
+#if defined(API_GRAPHICS_METAL)
+        // Reuse the idle NRD input as scratch so the resolve never reads its own writes.
+        if (m_pass_state.reflections_metalfx && !m_pass_state.reflections_checkerboard)
+            tex_reflections = GetRenderTarget(Renderer_RenderTarget::nrd_in_spec_radiance);
+#endif
         pass.Bind(Renderer_BindingsUav::tex, tex_reflections);
         pass.Bind("tex_fog_extinction", Renderer_RenderTarget::fog_extinction);
         pass.Bind("tex_fog_air_source", m_pass_state.fog_source);
@@ -345,6 +362,34 @@ namespace spartan
         }
 
         RHI_Texture* tex_reflections = GetRenderTarget(Renderer_RenderTarget::reflections);
+#if defined(API_GRAPHICS_METAL)
+        if (m_pass_state.reflections_metalfx)
+        {
+            // Suppress isolated bright samples before composition. Full-rate shading
+            // starts in scratch, checkerboard shading ends with a spatial resolve.
+            const bool packed = m_pass_state.reflections_checkerboard;
+            RHI_Texture* scratch = GetRenderTarget(Renderer_RenderTarget::nrd_in_spec_radiance);
+            {
+                RenderPass pass("metalfx_prefilter", Renderer_Shader::metalfx_prefilter_c);
+                pass.CommonTextures(eye_layer, false);
+                pass.Bind(Renderer_BindingsSrv::tex, packed ? tex_reflections : scratch);
+                pass.Bind(Renderer_BindingsUav::tex4, packed ? scratch : tex_reflections);
+                pass.Set(pass_nrd_reflections::checkerboard, packed);
+                const uint32_t width = GetScaledDimension(tex_reflections->GetWidth());
+                const uint32_t height = GetScaledDimension(tex_reflections->GetHeight());
+                pass.Dispatch(((packed ? (width + 1) / 2 : width) + 7) / 8, (height + 7) / 8);
+            }
+            if (packed)
+            {
+                RenderPass pass("metalfx_reflections", Renderer_Shader::metalfx_reflections_c);
+                pass.CommonTextures(eye_layer, false);
+                pass.Bind(Renderer_BindingsSrv::tex, Renderer_RenderTarget::nrd_in_spec_radiance);
+                pass.Bind(Renderer_BindingsUav::tex, tex_reflections);
+                pass.Dispatch(tex_reflections, GetResolutionScale());
+            }
+            return;
+        }
+#endif
         RHI_Texture* tex_mv          = GetRenderTarget(Renderer_RenderTarget::nrd_screen_mv);
         RHI_Texture* tex_normal      = GetRenderTarget(Renderer_RenderTarget::nrd_screen_normal_roughness);
         RHI_Texture* tex_view_z      = GetRenderTarget(Renderer_RenderTarget::nrd_screen_viewz);

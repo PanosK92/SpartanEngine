@@ -246,6 +246,9 @@ namespace spartan
             bool cleared_reactivity      = false;
             bool skip_rt_trace           = false;
             // set by the reflections trace, shade and denoise must agree with the layout it wrote
+#if defined(API_GRAPHICS_METAL)
+            bool reflections_metalfx = false;
+#endif
             bool reflections_checkerboard = false;
             bool reflections_denoised = false;
             bool depth_history_cleared = false;

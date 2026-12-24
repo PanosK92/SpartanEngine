@@ -26,10 +26,13 @@ namespace spartan
 {
     namespace metalfx
     {
-        MTL4::Compiler* compiler       = nullptr;
-        MTL4FX::TemporalScaler* scaler = nullptr;
-        MTL::Fence* fence              = nullptr;
-        MTL::Buffer* fence_work        = nullptr; // a command for the encoder that signals the fence, an empty encoder drops the update
+        // The Metal 4 denoiser can abort in MPSGraph at common input sizes.
+        // Keep the ordinary scaler on Metal 4 wherever the API is usable.
+        MTL::CommandQueue* fx_queue         = nullptr;
+        MTLFX::TemporalScalerBase* scaler   = nullptr;
+        MTL4::Compiler* compiler            = nullptr;
+        MTL::Fence* fence                   = nullptr;
+        MTL::Buffer* fence_work             = nullptr;
         Cb_Frame* cb_frame             = nullptr;
         uint32_t render_width          = 0;       // scaled, what was rendered this frame
         uint32_t render_height         = 0;
@@ -38,7 +41,60 @@ namespace spartan
         uint32_t output_width          = 0;
         uint32_t output_height         = 0;
         bool reset_history             = true;
-        bool create_failed             = false;   // not retried until the resolution changes
+        atomic<bool> create_failed     = false;   // not retried until the resolution changes
+
+        MTLFX::TemporalDenoisedScaler* denoiser = nullptr;
+        array<MTL::Texture*, 3> cropped = {};
+        atomic<bool> denoise_failed = false;
+        bool denoise_reset = true;
+        uint32_t last_frame = 0;
+
+        void denoiser_destroy()
+        {
+            if (denoiser)
+            {
+                denoiser->release();
+                denoiser = nullptr;
+            }
+            for (auto& texture : cropped)
+            {
+                if (texture)
+                {
+                    metal_residency::Remove(texture);
+                    texture->release();
+                    texture = nullptr;
+                }
+            }
+            denoise_reset = true;
+        }
+
+        simd_float4x4 to_metal(const Matrix& matrix)
+        {
+            // Spartan multiplies row vectors, MetalFX multiplies column vectors.
+            simd_float4x4 result;
+            memcpy(&result, matrix.Data(), sizeof(result));
+            return simd_transpose(result);
+        }
+
+        void finish_pass(metal_encoder::State& state, atomic<bool>* failed)
+        {
+            state.external->encodeSignalEvent(state.external_event, state.external_value);
+            // A failed command buffer can skip its signal. Unblock the waiting queue
+            // and use the next available scaler on the next frame.
+            auto* event = state.external_event->retain();
+            const uint64_t value = state.external_value;
+            state.external->addCompletedHandler([event, value, failed](MTL::CommandBuffer* buffer)
+            {
+                if (NS::Error* error = buffer->error())
+                {
+                    failed->store(true);
+                    if (event->signaledValue() < value)
+                        event->setSignaledValue(value);
+                    SP_LOG_ERROR("MetalFX command buffer failed: %s", error->localizedDescription()->utf8String());
+                }
+                event->release();
+            });
+        }
 
         void scaler_destroy()
         {
@@ -78,7 +134,10 @@ namespace spartan
             descriptor->setInputContentPropertiesEnabled(true);
             descriptor->setInputContentMinScale(MTLFX::TemporalScalerDescriptor::supportedInputContentMinScale(RHI_Context::device));
             descriptor->setInputContentMaxScale(MTLFX::TemporalScalerDescriptor::supportedInputContentMaxScale(RHI_Context::device));
-            scaler = descriptor->newTemporalScaler(RHI_Context::device, compiler);
+            if (compiler)
+                scaler = descriptor->newTemporalScaler(RHI_Context::device, compiler);
+            else
+                scaler = descriptor->newTemporalScaler(RHI_Context::device);
             descriptor->release();
 
             if (!scaler)
@@ -109,13 +168,25 @@ namespace spartan
             return;
         }
 
+        metalfx::fx_queue = RHI_Context::device->newCommandQueue();
+        if (metalfx::fx_queue)
+            metal_utility::set_label(metalfx::fx_queue, "MetalFX");
+        else
+            SP_LOG_WARNING("MetalFX denoising queue unavailable");
+
+        // The Metal 4 temporal scaler sends an unsupported signpost to the
+        // validation encoder. In that case use the same queue as the denoiser.
+        const char* validation = std::getenv("MTL_DEBUG_LAYER");
+        if ((validation && std::strcmp(validation, "0") != 0) || !MTLFX::TemporalScalerDescriptor::supportsMetal4FX(RHI_Context::device))
+            return;
+
         MTL4::CompilerDescriptor* descriptor = MTL4::CompilerDescriptor::alloc()->init();
         NS::Error* error                     = nullptr;
         metalfx::compiler                    = RHI_Context::device->newCompiler(descriptor, &error);
         descriptor->release();
         if (!metalfx::compiler)
         {
-            SP_LOG_ERROR("MetalFX: failed to create a compiler");
+            SP_LOG_WARNING("MetalFX: using the standard Metal scaler because compiler creation failed");
             return;
         }
 
@@ -129,6 +200,12 @@ namespace spartan
     void RHI_VendorTechnology::Shutdown()
     {
         metalfx::scaler_destroy();
+        metalfx::denoiser_destroy();
+        if (metalfx::fx_queue)
+        {
+            metalfx::fx_queue->release();
+            metalfx::fx_queue = nullptr;
+        }
 
         if (metalfx::fence_work)
         {
@@ -166,6 +243,14 @@ namespace spartan
             output_width      != metalfx::output_width      ||
             output_height     != metalfx::output_height;
 
+        // Only the denoiser depends on the active size inside the allocation.
+        if (!resolution_changed && metalfx::denoiser &&
+            (metalfx::denoiser->inputWidth() != metalfx::render_width || metalfx::denoiser->inputHeight() != metalfx::render_height))
+        {
+            RHI_Device::QueueWaitAll();
+            metalfx::denoiser_destroy();
+            metalfx::denoise_failed = false;
+        }
         if (!resolution_changed)
         {
             return;
@@ -178,16 +263,19 @@ namespace spartan
         metalfx::create_failed     = false;
 
         // metal 4 command buffers don't retain what they use, the scaler can only go once the gpu is done with it
-        if (metalfx::scaler)
+        metalfx::denoise_failed = false;
+        if (metalfx::scaler || metalfx::denoiser)
         {
             RHI_Device::QueueWaitAll();
             metalfx::scaler_destroy();
+            metalfx::denoiser_destroy();
         }
     }
 
     void RHI_VendorTechnology::ResetHistory()
     {
         metalfx::reset_history = true;
+        metalfx::denoise_reset = true;
     }
 
     bool RHI_VendorTechnology::FSR_IsAvailable()
@@ -270,9 +358,147 @@ namespace spartan
         return max(scale_x, scale_y);
     }
 
+    bool RHI_VendorTechnology::MetalFx_CanDenoise()
+    {
+        using namespace metalfx;
+        using Descriptor = MTLFX::TemporalDenoisedScalerDescriptor;
+        if (!fx_queue || denoise_failed || !Descriptor::supportsDevice(RHI_Context::device))
+            return false;
+
+        if (render_width < 64 || render_height < 64)
+            return false;
+
+        const float max_scale = Descriptor::supportedInputContentMaxScale(RHI_Context::device);
+        return render_width <= output_width && render_height <= output_height &&
+            output_width <= render_width * max_scale && output_height <= render_height * max_scale;
+    }
+
+    bool RHI_VendorTechnology::MetalFx_Denoise(const Cb_Frame& frame, RHI_Texture* color, RHI_Texture* depth, RHI_Texture* motion,
+                                              RHI_Texture* output, RHI_Texture* diffuse, RHI_Texture* specular, RHI_Texture* normal,
+                                              RHI_Texture* roughness, RHI_Texture* hit_distance)
+    {
+        using namespace metalfx;
+        auto native = [](RHI_Texture* texture) { return static_cast<MTL::Texture*>(texture->GetRhiResource()); };
+        RHI_CommandList* list = RHI_Device::Cmd();
+        auto& state = *static_cast<metal_encoder::State*>(list->GetRhiState());
+
+        if (!denoiser)
+        {
+            auto* desc = MTLFX::TemporalDenoisedScalerDescriptor::alloc()->init();
+            desc->setInputWidth(render_width);
+            desc->setInputHeight(render_height);
+            desc->setOutputWidth(output_width);
+            desc->setOutputHeight(output_height);
+            desc->setColorTextureFormat(native(color)->pixelFormat());
+            desc->setDepthTextureFormat(native(depth)->pixelFormat());
+            desc->setMotionTextureFormat(native(motion)->pixelFormat());
+            desc->setDiffuseAlbedoTextureFormat(native(diffuse)->pixelFormat());
+            desc->setSpecularAlbedoTextureFormat(native(specular)->pixelFormat());
+            desc->setNormalTextureFormat(native(normal)->pixelFormat());
+            desc->setRoughnessTextureFormat(native(roughness)->pixelFormat());
+            desc->setSpecularHitDistanceTextureEnabled(true);
+            desc->setSpecularHitDistanceTextureFormat(native(hit_distance)->pixelFormat());
+            desc->setOutputTextureFormat(native(output)->pixelFormat());
+            // The renderer already exposes the input before AA and reverses it after AA.
+            desc->setAutoExposureEnabled(false);
+            denoiser = desc->newTemporalDenoisedScaler(RHI_Context::device);
+            desc->release();
+            if (!denoiser ||
+                !has_usage("color", native(color), denoiser->colorTextureUsage()) ||
+                !has_usage("depth", native(depth), denoiser->depthTextureUsage()) ||
+                !has_usage("motion", native(motion), denoiser->motionTextureUsage()) ||
+                !has_usage("diffuse", native(diffuse), denoiser->diffuseAlbedoTextureUsage()) ||
+                !has_usage("specular", native(specular), denoiser->specularAlbedoTextureUsage()) ||
+                !has_usage("normal", native(normal), denoiser->normalTextureUsage()) ||
+                !has_usage("roughness", native(roughness), denoiser->roughnessTextureUsage()) ||
+                !has_usage("hit distance", native(hit_distance), denoiser->specularHitDistanceTextureUsage()) ||
+                !has_usage("output", native(output), denoiser->outputTextureUsage()))
+            {
+                SP_LOG_WARNING("MetalFX denoising unavailable at %ux%u to %ux%u, using temporal scaling", render_width, render_height, output_width, output_height);
+                denoiser_destroy();
+                denoise_failed = true;
+                return false;
+            }
+            denoiser->setDepthReversed(true);
+            denoiser->setPreExposure(1.0f);
+            SP_LOG_INFO("MetalFX denoising enabled (%ux%u to %ux%u)", render_width, render_height, output_width, output_height);
+        }
+
+        // Only a manually reduced render scale needs cropped inputs. Native and
+        // fixed render-to-output upscaling use the renderer's textures directly.
+        array<MTL::Texture*, 3> inputs = { native(color), native(depth), native(motion) };
+        const bool subrect = render_width != render_max_width || render_height != render_max_height;
+        if (subrect)
+        {
+            for (size_t i = 0; i < inputs.size(); ++i)
+            {
+                if (cropped[i])
+                    continue;
+
+                auto* desc = MTL::TextureDescriptor::texture2DDescriptor(inputs[i]->pixelFormat(), render_width, render_height, false);
+                desc->setStorageMode(MTL::StorageModePrivate);
+                desc->setUsage(MTL::TextureUsageShaderRead | MTL::TextureUsageRenderTarget);
+                cropped[i] = RHI_Context::device->newTexture(desc);
+                if (!cropped[i])
+                {
+                    denoise_failed = true;
+                    return false;
+                }
+                metal_residency::Add(metal_residency::Group::Screen, cropped[i]);
+            }
+        }
+
+        list->PrepareForExternalWrite(output);
+        RHI_CommandList::RenderPassEnd();
+        list->FlushBarriers();
+        if (subrect)
+        {
+            auto* encoder = metal_encoder::compute(list->GetRhiResource(), state, true);
+            const MTL::Origin origin(0, 0, 0);
+            for (size_t i = 0; i < inputs.size(); ++i)
+            {
+                encoder->copyFromTexture(inputs[i], 0, 0, origin, MTL::Size(render_width, render_height, 1), cropped[i], 0, 0, origin);
+            }
+            inputs = cropped;
+        }
+        if (!list->begin_metal_pass(fx_queue))
+            return false;
+
+        const float x =  0.5f * render_width;
+        const float y = -0.5f * render_height;
+        denoiser->setJitterOffsetX(frame.taa_jitter_current.x * x);
+        denoiser->setJitterOffsetY(frame.taa_jitter_current.y * y);
+        denoiser->setMotionVectorScaleX(-x);
+        denoiser->setMotionVectorScaleY(-y);
+        denoiser->setWorldToViewMatrix(to_metal(frame.view));
+        denoiser->setViewToClipMatrix(to_metal(frame.projection));
+        denoiser->setShouldResetHistory(denoise_reset || frame.frame != last_frame + 1);
+        denoiser->setColorTexture(inputs[0]);
+        denoiser->setDepthTexture(inputs[1]);
+        denoiser->setMotionTexture(inputs[2]);
+        denoiser->setDiffuseAlbedoTexture(native(diffuse));
+        denoiser->setSpecularAlbedoTexture(native(specular));
+        denoiser->setNormalTexture(native(normal));
+        denoiser->setRoughnessTexture(native(roughness));
+        denoiser->setSpecularHitDistanceTexture(native(hit_distance));
+        denoiser->setOutputTexture(native(output));
+        denoiser->encodeToCommandBuffer(state.external);
+        finish_pass(state, &denoise_failed);
+        last_frame = frame.frame;
+        denoise_reset = false;
+        reset_history = true;
+
+        for (RHI_Texture* texture : { color, depth, motion, diffuse, specular, normal, roughness, hit_distance })
+            list->AdoptComputeShaderResource(texture);
+        list->AdoptUnorderedAccess(output);
+        list->restore_after_external_pass();
+        return true;
+    }
+
     bool RHI_VendorTechnology::MetalFx_Dispatch(RHI_Texture* tex_color, RHI_Texture* tex_depth, RHI_Texture* tex_velocity, RHI_Texture* tex_output)
     {
-        if (!metalfx::compiler || !metalfx::cb_frame || metalfx::create_failed)
+        metalfx::denoise_reset = true;
+        if ((!metalfx::compiler && !metalfx::fx_queue) || !metalfx::cb_frame || metalfx::create_failed)
         {
             return false;
         }
@@ -292,18 +518,24 @@ namespace spartan
 
         RHI_CommandList* cmd_list   = RHI_Device::Cmd();
         metal_encoder::State& state = *static_cast<metal_encoder::State*>(cmd_list->GetRhiState());
-        void* cmd_buffer            = cmd_list->GetRhiResource();
 
         cmd_list->PrepareForExternalWrite(tex_output);
         RHI_CommandList::RenderPassEnd();
         cmd_list->FlushBarriers();
 
-        // metalfx records its own encoders and waits on one fence before it reads, this encoder waits for all earlier work
-        // and signals that fence
-        MTL4::ComputeCommandEncoder* encoder_before = metal_encoder::compute(cmd_buffer, state, true);
-        encoder_before->fillBuffer(metalfx::fence_work, NS::Range(0, 4), 0);
-        encoder_before->updateFence(metalfx::fence, MTL::StageDispatch | MTL::StageBlit);
-        metal_encoder::end(state);
+        void* cmd_buffer = cmd_list->GetRhiResource();
+        if (metalfx::compiler)
+        {
+            // An empty encoder drops its fence update, so issue a small fill.
+            MTL4::ComputeCommandEncoder* encoder = metal_encoder::compute(cmd_buffer, state, true);
+            encoder->fillBuffer(metalfx::fence_work, NS::Range(0, 4), 0);
+            encoder->updateFence(metalfx::fence, MTL::StageDispatch | MTL::StageBlit);
+            metal_encoder::end(state);
+        }
+        else if (!cmd_list->begin_metal_pass(metalfx::fx_queue))
+        {
+            return false;
+        }
 
         // the jitter is the ndc offset of the projection, metalfx wants pixels, y down
         const float width  = static_cast<float>(metalfx::render_width);
@@ -322,13 +554,19 @@ namespace spartan
         metalfx::scaler->setInputContentWidth(metalfx::render_width);
         metalfx::scaler->setInputContentHeight(metalfx::render_height);
         metalfx::scaler->setReset(metalfx::reset_history);
-        metalfx::scaler->setFence(metalfx::fence);
-        metalfx::scaler->encodeToCommandBuffer(static_cast<MTL4::CommandBuffer*>(cmd_buffer));
+        if (metalfx::compiler)
+        {
+            metalfx::scaler->setFence(metalfx::fence);
+            static_cast<MTL4FX::TemporalScaler*>(metalfx::scaler)->encodeToCommandBuffer(static_cast<MTL4::CommandBuffer*>(cmd_buffer));
+            MTL4::ComputeCommandEncoder* encoder = metal_encoder::compute(cmd_buffer, state, true);
+            encoder->waitForFence(metalfx::fence, MTL::StageDispatch | MTL::StageBlit);
+        }
+        else
+        {
+            static_cast<MTLFX::TemporalScaler*>(metalfx::scaler)->encodeToCommandBuffer(state.external);
+            metalfx::finish_pass(state, &metalfx::create_failed);
+        }
         metalfx::reset_history = false;
-
-        // metalfx signals the fence again after its last write, the work after it waits for that
-        MTL4::ComputeCommandEncoder* encoder_after = metal_encoder::compute(cmd_buffer, state, true);
-        encoder_after->waitForFence(metalfx::fence, MTL::StageDispatch | MTL::StageBlit);
 
         cmd_list->AdoptComputeShaderResource(tex_color);
         cmd_list->AdoptComputeShaderResource(tex_depth);

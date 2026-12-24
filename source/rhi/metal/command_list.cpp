@@ -458,7 +458,7 @@ namespace spartan
             descriptor->release();
         }
 
-        void blit_with_render_pass(RHI_CommandList* cmd_list, MTL::Texture* source, MTL::Texture* destination, MTL::PixelFormat destination_format)
+        void blit_with_render_pass(RHI_CommandList* cmd_list, MTL::Texture* source, MTL::Texture* destination, MTL::PixelFormat destination_format, float source_scale = 1.0f)
         {
             metal_encoder::State& state = get_state(cmd_list->GetRhiState());
 
@@ -472,6 +472,17 @@ namespace spartan
 
             MTL4::RenderCommandEncoder* encoder = metal_encoder::render(cmd_list->GetRhiResource(), state, descriptor);
             descriptor->release();
+
+            // The fullscreen triangle spans the entire source. Map only its
+            // active rectangle to the destination, including the opaque depth copy.
+            if (source_scale != 1.0f)
+            {
+                const uint32_t src_w = static_cast<uint32_t>(source->width());
+                const uint32_t src_h = static_cast<uint32_t>(source->height());
+                const double width   = static_cast<double>(destination->width())  * src_w / RHI_Device::ScaleDimension(src_w, source_scale);
+                const double height  = static_cast<double>(destination->height()) * src_h / RHI_Device::ScaleDimension(src_h, source_scale);
+                encoder->setViewport(MTL::Viewport{ 0.0, 0.0, width, height, 0.0, 1.0 });
+            }
 
             state.argument_table->setTexture(source->gpuResourceID(), 0);
             encoder->setRenderPipelineState(metal_blit::get_pipeline(destination_format));
@@ -531,6 +542,12 @@ namespace spartan
 
         metal_encoder::State* state = static_cast<metal_encoder::State*>(m_rhi_state);
         release_upload_buffers(*state);
+        if (state->before_external)
+            state->before_external->release();
+        if (state->external_event)
+            state->external_event->release();
+        if (state->external)
+            state->external->release();
         state->argument_table->release();
         delete state;
         m_rhi_state = nullptr;
@@ -606,7 +623,7 @@ namespace spartan
         Profiler::SubmissionEnd(this);
         static_cast<MTL4::CommandBuffer*>(m_rhi_resource)->endCommandBuffer();
 
-        m_last_timeline_signal_value = m_queue->Submit(m_rhi_resource, 0, semaphore_wait, semaphore_signal, m_rendering_complete_semaphore_timeline.get(), semaphore_timeline_wait, timeline_wait_value,
+        m_last_timeline_signal_value = m_queue->Submit(this, 0, semaphore_wait, semaphore_signal, m_rendering_complete_semaphore_timeline.get(), semaphore_timeline_wait, timeline_wait_value,
             &m_submission_order, m_timestamp_sample ? &m_timestamp_sample->sync : nullptr);
         CommitTrackedResources();
 
@@ -759,6 +776,14 @@ namespace spartan
         metal_encoder::State& state = get_state(m_rhi_state);
         metal_encoder::render(m_rhi_resource, state, descriptor, false);
         descriptor->release();
+
+        // Rasterize into the same active rectangle that lighting and upscaling read.
+        if (m_pso.resolution_scale && width && height)
+        {
+            width  = RHI_Device::ScaleDimension(width);
+            height = RHI_Device::ScaleDimension(height);
+        }
+
         state.render_pass_width  = width;
         state.render_pass_height = height;
 
@@ -1042,7 +1067,7 @@ namespace spartan
 
         const bool same_size   = source->GetResidentWidth() == destination->GetResidentWidth() && source->GetResidentHeight() == destination->GetResidentHeight();
         const bool same_format = texture_source->pixelFormat() == texture_destination->pixelFormat();
-        if (same_size && same_format)
+        if (same_size && same_format && resolution_scale == 1.0f)
         {
             const uint32_t mip_count   = blit_mips ? min(source->GetResidentMipCount(), destination->GetResidentMipCount()) : 1;
             const uint32_t layer_count = min(source->GetArrayLength(), destination->GetArrayLength());
@@ -1050,7 +1075,7 @@ namespace spartan
         }
         else
         {
-            blit_with_render_pass(this, texture_source, texture_destination, texture_destination->pixelFormat());
+            blit_with_render_pass(this, texture_source, texture_destination, texture_destination->pixelFormat(), resolution_scale);
         }
 
         SetTrackedTextureLayout(source, 0, source->GetResidentMipCount(), RHI_Image_Layout::General);
@@ -1450,6 +1475,45 @@ namespace spartan
 
         m_force_memory_sync = false;
         MarkTrackedResourcesSynced();
+    }
+
+    bool RHI_CommandList::begin_metal_pass(void* queue)
+    {
+        metal_encoder::State& state = get_state(m_rhi_state);
+        if (state.external)
+            return false;
+
+        if (!state.before_external)
+            state.before_external = RHI_Context::device->newCommandBuffer();
+        if (!state.external_event)
+            state.external_event = RHI_Context::device->newSharedEvent();
+        MTL::CommandBuffer* external = static_cast<MTL::CommandQueue*>(queue)->commandBuffer();
+        if (!state.before_external || !state.external_event || !external)
+            return false;
+
+        metal_encoder::end(state);
+
+        // Keep both command buffers pending until Submit sees the list's incoming waits.
+        // Reopening the allocator with Begin() would free the earlier commands and uploads.
+        auto* first = static_cast<MTL4::CommandBuffer*>(m_rhi_resource);
+        auto* last = state.before_external;
+        for (size_t i = 0; i < state.debug_groups.size(); ++i)
+            first->popDebugGroup();
+        first->endCommandBuffer();
+        last->beginCommandBuffer(static_cast<MTL4::CommandAllocator*>(m_rhi_cmd_pool_resource));
+        for (const string& group : state.debug_groups)
+        {
+            NS::String* label = metal_utility::ns_string(group.c_str());
+            last->pushDebugGroup(label);
+            label->release();
+        }
+        m_rhi_resource = last;
+        state.first_encoder = true;
+        state.before_external = first;
+        state.external = external->retain();
+        state.external_value += 2;
+        external->encodeWait(state.external_event, state.external_value - 1);
+        return true;
     }
 
     void RHI_CommandList::restore_after_external_pass()
