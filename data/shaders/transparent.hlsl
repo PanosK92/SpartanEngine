@@ -630,7 +630,30 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
             // pass, so a hit in the cabin blends the faces and cells that a distant one can snap to.
             [branch]
             if (hit.hit_distance < 2.5f)
+            {
+                // A pane that travels with the camera reflects a cabin that does too. World cells slide
+                // through that cabin at speed, so its light comes from the cells that travel along.
+                float previous_w = max(vertex.position_previous.w, 1e-4f);
+                bool  pane_rides = radiance_cache_surface_rides(position_world, vertex.position_previous.xy / previous_w, vertex.position_previous.w);
+                bool  hit_rides  = radiance_cache_hit_rides(pane_rides, hit.position, hit.hit_distance);
+                radiance_cache_ride(hit_rides);
                 cached = radiance_cache_lookup_volume(hit.position, hit.normal, confidence, cell_openness, cell_direct, direct_confidence);
+                radiance_cache_ride(false);
+
+                // Travelling cells start empty when the car pulls away, the world cells cover for them.
+                [branch]
+                if (hit_rides && min(confidence, direct_confidence) < 1.0f)
+                {
+                    float  world_confidence, world_openness, world_direct_confidence;
+                    float3 world_direct;
+                    float3 world_cached = radiance_cache_lookup_volume(hit.position, hit.normal, world_confidence, world_openness, world_direct, world_direct_confidence);
+                    cached              = lerp(world_cached, cached, confidence);
+                    cell_openness       = lerp(world_openness, cell_openness, confidence);
+                    cell_direct         = lerp(world_direct, cell_direct, direct_confidence);
+                    confidence          = max(confidence, world_confidence);
+                    direct_confidence   = max(direct_confidence, world_direct_confidence);
+                }
+            }
             else
                 cached = radiance_cache_lookup_filtered(hit.position, hit.normal, 0.0f, confidence, cell_openness, cell_direct, direct_confidence);
 

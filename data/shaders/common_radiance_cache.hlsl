@@ -54,22 +54,26 @@ void radiance_cache_ride(bool rides)
     radiance_cache_space  = rides ? (1u << 7u) : 0u;
 }
 
-// True when the surface at a g-buffer pixel kept its place relative to a travelling camera.
-bool radiance_cache_receiver_rides(uint2 pixel, float3 position, float2 screen_uv)
+// True when a surface kept its place relative to a travelling camera, given where it was in the previous view.
+bool radiance_cache_surface_rides(float3 position, float2 previous_ndc, float previous_z)
 {
     precise float3 camera_delta = buffer_frame.camera_position - buffer_frame.camera_position_previous;
     float travel = length(camera_delta);
-    float4 velocity   = tex_velocity[pixel];
-    float  previous_z = abs(velocity.w);
     if (travel < 0.004f || previous_z <= 0.0f || previous_z >= FLT_MAX_16U)
         return false;
 
-    float2 previous_uv   = screen_uv - buffer_frame.taa_jitter_current * float2(0.5f, -0.5f) + velocity.xy * float2(-0.5f, 0.5f);
-    float2 previous_ndc  = uv_to_ndc(previous_uv);
     float2 focal         = max(abs(float2(buffer_frame.projection_previous[0][0], buffer_frame.projection_previous[1][1])), 1e-4f);
     float3 previous_view = float3(previous_ndc * previous_z / focal, previous_z);
     float3 previous      = mul((float3x3)buffer_frame.view_previous, previous_view);
     return length((position - get_camera_position()) - previous) < travel * 0.35f;
+}
+
+// The same test for the surface at a g-buffer pixel.
+bool radiance_cache_receiver_rides(uint2 pixel, float3 position, float2 screen_uv)
+{
+    float4 velocity    = tex_velocity[pixel];
+    float2 previous_uv = screen_uv - buffer_frame.taa_jitter_current * float2(0.5f, -0.5f) + velocity.xy * float2(-0.5f, 0.5f);
+    return radiance_cache_surface_rides(position, uv_to_ndc(previous_uv), abs(velocity.w));
 }
 
 // A short ray from such a surface that stays near the camera has hit the same cabin.
@@ -415,7 +419,7 @@ float3 radiance_cache_lookup_volume(float3 position, float3 normal, out float co
 {
     uint   level  = radiance_cache_level(length(position - get_camera_position()));
     float  size   = radiance_cache_cell_near * exp2((float)level);
-    float3 coord  = position / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f) - 0.5f;
+    float3 coord  = (position - radiance_cache_origin) / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f) - 0.5f;
     int3   origin = int3(floor(coord));
     float3 f      = coord - float3(origin);
     float3 faces  = normal * normal;
@@ -435,7 +439,7 @@ float3 radiance_cache_lookup_volume(float3 position, float3 normal, out float co
         if (faces[axis] < 0.02f)
             continue;
 
-        uint tag = level | ((axis * 2u + (normal[axis] < 0.0f ? 1u : 0u)) << 4u);
+        uint tag = level | ((axis * 2u + (normal[axis] < 0.0f ? 1u : 0u)) << 4u) | radiance_cache_space;
         [loop]
         for (uint i = 0u; i < 8u; i++)
         {
