@@ -480,6 +480,61 @@ namespace car::chassis_collision
             return result;
         }
 
+        // The same fit on disk, under a key that holds across sessions. The first car of
+        // a kind then skips reading its body back just to find out that it is unchanged.
+        static uint64_t source_file_key(uint64_t key, const PxCookingParams& params)
+        {
+            spartan::generated_cache::Hash hash;
+            hash.Add(uint32_t(1)); hash.Add(uint32_t(PX_PHYSICS_VERSION)); hash.Add(key);
+            hash.Add(max_hulls); hash.Add(max_vertices); hash.Add(params.scale.length); hash.Add(params.scale.speed);
+            hash.Add(params.gaussMapLimit); hash.Add(params.convexMeshCookingType);
+            return hash.value;
+        }
+
+        std::vector<mesh_ptr> load_source(uint64_t key, const PxCookingParams& params, PxInsertionCallback& insertion, const std::string& resources)
+        {
+            key = source_file_key(key, params);
+            std::vector<uint32_t> counts;
+            std::vector<std::array<float, 3>> points;
+            if (!spartan::generated_cache::Load(spartan::generated_cache::Path(resources, "chassis_sources", key), key, counts, points) || counts.size() > max_hulls)
+                return {};
+            std::vector<mesh_ptr> result;
+            size_t cursor = 0;
+            for (uint32_t count : counts)
+            {
+                if (count < 4 || count > max_vertices || count > points.size() - cursor) return {};
+                std::vector<PxVec3> hull;
+                for (size_t i = cursor; i < cursor + count; ++i)
+                {
+                    hull.emplace_back(points[i][0], points[i][1], points[i][2]);
+                    if (!hull.back().isFinite()) return {};
+                }
+                cursor += count;
+                auto mesh = cook(hull, params, insertion);
+                if (!mesh) return {};
+                result.push_back(std::move(mesh));
+            }
+            if (cursor != points.size()) return {};
+            return result;
+        }
+
+        static void save_source(uint64_t key, const PxCookingParams& params, const std::vector<mesh_ptr>& hulls, const std::string& resources)
+        {
+            key = source_file_key(key, params);
+            std::vector<uint32_t> counts;
+            std::vector<std::array<float, 3>> points;
+            for (const auto& mesh : hulls)
+            {
+                counts.push_back(mesh->getNbVertices());
+                for (PxU32 i = 0; i < mesh->getNbVertices(); ++i)
+                {
+                    const PxVec3& point = mesh->getVertices()[i];
+                    points.push_back({point.x, point.y, point.z});
+                }
+            }
+            spartan::generated_cache::Save(spartan::generated_cache::Path(resources, "chassis_sources", key), key, counts, points);
+        }
+
         void remember_source(uint64_t key, const std::vector<mesh_ptr>& hulls)
         {
             source_entry e{key, {}};

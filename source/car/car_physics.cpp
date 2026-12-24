@@ -1567,6 +1567,7 @@ namespace spartan
             source_key.Add(car_cfg.wheel_width_for(i));
             source_key.Add(car_cfg.wheel_radius_for(i));
         }
+        generated_cache::Hash clearance_key = source_key;
         for (size_t i = 0; i < render_entities.size(); ++i)
         {
             const auto& [ent, render] = render_entities[i];
@@ -1641,6 +1642,43 @@ namespace spartan
 
         static car::chassis_collision::cache chassis_cache; // protected by physx_lock
         auto hulls = chassis_cache.get_by_source(source_key.value, params, *insertion);
+        // Object ids change with every load. Page checksums already identify the finest
+        // surface, only a cluster without pages has to be hashed from its vertices.
+        auto stable_source_key = [&]()
+        {
+            generated_cache::Hash key = clearance_key;
+            for (size_t i = 0; i < render_entities.size(); ++i)
+            {
+                if (!mesh_in_body[i]) continue;
+                Render* render = render_entities[i].second;
+                Mesh* mesh = render->GetMesh();
+                key.Bytes(&mesh_to_body_matrices[i], sizeof(Matrix));
+                key.Add(uint8_t(mesh != nullptr));
+                if (!mesh) continue;
+                const SubMesh& sub = mesh->GetSubMesh(render->GetSubMeshIndex());
+                key.Add(sub.root.vertex_count);
+                key.Add(sub.root.index_count);
+                bool paged = !sub.clusters.empty();
+                for (const auto& cluster : sub.clusters)
+                {
+                    key.Add(cluster.index_count);
+                    if (cluster.refinements.empty()) paged = false;
+                    else key.Add(cluster.refinements.front().page->checksum);
+                }
+                if (paged) continue;
+                key.Add(generated_cache::HashBytes(mesh->GetVertices().data() + sub.root.vertex_offset, size_t(sub.root.vertex_count) * sizeof(RHI_Vertex_PosTexNorTan)));
+                key.Add(generated_cache::HashBytes(mesh->GetIndices().data() + sub.root.index_offset, size_t(sub.root.index_count) * sizeof(uint32_t)));
+            }
+            return key.value;
+        };
+        uint64_t file_key = 0;
+        if (hulls.empty())
+        {
+            ScopedTimeBlock block("chassis_source_cache");
+            file_key = stable_source_key();
+            hulls = chassis_cache.load_source(file_key, params, *insertion, World::GetResourceDirectory());
+            if (!hulls.empty()) chassis_cache.remember_source(source_key.value, hulls);
+        }
         if (hulls.empty())
         {
             collect_surface();
@@ -1650,7 +1688,11 @@ namespace spartan
                 ScopedTimeBlock block("chassis_fit_or_cache");
                 return chassis_cache.get(surface, params, *insertion, World::GetResourceDirectory());
             }();
-            if (!hulls.empty()) chassis_cache.remember_source(source_key.value, hulls);
+            if (!hulls.empty())
+            {
+                chassis_cache.remember_source(source_key.value, hulls);
+                car::chassis_collision::cache::save_source(file_key, params, hulls, World::GetResourceDirectory());
+            }
         }
         if (hulls.empty())
         {
