@@ -479,7 +479,7 @@ namespace spartan::street_snap
 
         const uint32_t lot_count = static_cast<uint32_t>(all.lots.size());
         std::vector<View> views(lot_count);
-        if (!ready || roads_changed)
+        if (lot_count && (!ready || roads_changed))
         {
             ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
             {
