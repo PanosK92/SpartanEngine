@@ -17,6 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "wildlife/marine_life.h"
 #include "environment/ambient_atmosphere.h"
 #include "roads/road_details.h"
+#include "roads/street_fit.h"
 #include "../core/progress_tracker.h"
 #include "../input/input.h"
 #include "../profiling/profiler.h"
@@ -204,6 +205,7 @@ namespace spartan::world_systems
             }
             progress.SetDetail("Roadside details and guardrails");
             if (!road_details::PrepareWorld()) return false;
+            street_fit::UpdatePaving();
             progress.SetDetail("Preparing player animation");
             return player_body::FinishPreparation();
         };
@@ -215,6 +217,7 @@ namespace spartan::world_systems
             ambient_wildlife::Clear(false, true);
             ambient_atmosphere::Clear(false);
             road_details::Clear();
+            street_fit::Clear();
             breakable_trees::Clear();
             vegetation_interaction::Clear();
             config = {};
@@ -243,6 +246,7 @@ namespace spartan::world_systems
         {
             SP_PROFILE_CPU_START("road_details_tick");
             road_details::Tick(dt);
+            street_fit::Tick(dt);
             SP_PROFILE_CPU_END();
             if (!Engine::IsFlagSet(EngineMode::Paused))
             {

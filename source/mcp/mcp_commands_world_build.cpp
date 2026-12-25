@@ -34,6 +34,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/components/text3d.h"
 #include "../world/prefab.h"
 #include "../world/game_ready.h"
+#include "../world/roads/street_fit.h"
 #include "../car/car.h"
 #include "../car/car_simulation.h"
 #include "../car/car_state.h"
@@ -50,6 +51,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <initializer_list>
 #include <limits>
@@ -2433,6 +2435,128 @@ namespace spartan::mcp_world_build
         }
     }
 
+    // seats buildings against the sidewalk they face, audit reports how far off each one is and apply moves them
+    std::string command_street_fit(const McpRequest& request)
+    {
+        if (ProgressTracker::IsLoading())
+        {
+            return json_error("world is loading");
+        }
+
+        const std::string action = get_argument(request, "action").value_or("audit");
+        const bool apply         = action == "apply";
+        if (!apply && action != "audit")
+        {
+            return json_error("action must be audit or apply");
+        }
+        if (apply && !is_edit_mode())
+        {
+            return json_error("street_fit apply requires edit mode");
+        }
+
+        std::vector<std::string> tags = split_csv_tokens(get_argument(request, "tags").value_or(street_fit::lot_tag));
+        if (tags.empty())
+        {
+            return json_error("tags is empty");
+        }
+
+        math::Vector3 center = math::Vector3::Zero;
+        float radius         = 1e9f;
+        if (const std::optional<std::string> center_arg = get_argument(request, "center"))
+        {
+            if (!parse_vector3(*center_arg, center))
+            {
+                return json_error("invalid center");
+            }
+            radius = 200.0f;
+        }
+        if (const std::optional<std::string> radius_arg = get_argument(request, "radius"))
+        {
+            if (!parse_float(*radius_arg, radius) || radius <= 0.0f)
+            {
+                return json_error("invalid radius");
+            }
+        }
+
+        // the full table goes to a file, a town has hundreds of rows
+        std::string output = get_argument(request, "output").value_or("");
+        if (!output.empty() && (output.rfind("cache/mcp/", 0) != 0 || output.find("..") != std::string::npos))
+        {
+            return json_error("output must be inside cache/mcp");
+        }
+
+        const std::vector<street_fit::Result> results = street_fit::Fit(tags, center, radius, apply);
+        static constexpr const char* names[]          = { "fitted", "partial", "blocked", "behind", "no_street" };
+        std::array<uint32_t, 5> counts                = {};
+        uint32_t seen                                 = 0;
+        uint32_t meeting_before                       = 0;
+        uint32_t meeting_after                        = 0;
+        uint32_t moved_count                          = 0;
+        double gap = 0.0, level = 0.0, angle = 0.0, moved = 0.0, raised = 0.0, slope = 0.0;
+        std::ostringstream table;
+        table << "id,name,verdict,gap_before,level_before,angle_before,gap_after,gap_far_after,moved,raised,turned,street_rise,x,y,z,qx,qy,qz,qw,street_distance,street_height,street_facing\n";
+        for (const street_fit::Result& result : results)
+        {
+            counts[static_cast<size_t>(result.verdict)]++;
+            const float degrees     = atanf(result.before.slope) * math::rad_to_deg;
+            const float street_rise = result.before.height_max - result.before.height_min;
+            if (result.before.hits)
+            {
+                seen++;
+                gap   += result.before.gap;
+                level += fabsf(result.level_error);
+                angle += fabsf(degrees);
+                slope += street_rise;
+                meeting_before += result.before.gap < 0.3f && result.before.gap > -0.3f && fabsf(result.level_error) < 0.15f ? 1 : 0;
+                meeting_after  += result.verdict == street_fit::Verdict::Fitted ? 1 : 0;
+            }
+            if (result.verdict == street_fit::Verdict::Fitted || result.verdict == street_fit::Verdict::Partial)
+            {
+                moved_count++;
+                moved  += result.moved;
+                raised += fabsf(result.raised);
+            }
+            const math::Vector3& p    = result.pose.position;
+            const math::Quaternion& q = result.pose.rotation;
+            char row[512];
+            snprintf(row, sizeof(row), "%llu,%s,%s,%.3f,%.3f,%.2f,%.3f,%.3f,%.3f,%.3f,%.2f,%.3f,%.4f,%.4f,%.4f,%.7f,%.7f,%.7f,%.7f,%.2f,%.2f,%.2f\n",
+                static_cast<unsigned long long>(result.entity->GetObjectId()), result.entity->GetObjectName().substr(0, 80).c_str(), names[static_cast<size_t>(result.verdict)],
+                result.before.gap, result.level_error, degrees, result.after.gap, result.after.gap_far, result.moved, result.raised, result.turned * math::rad_to_deg, street_rise,
+                p.x, p.y, p.z, q.x, q.y, q.z, q.w, result.street_distance, result.street_height, result.street_facing);
+            table << row;
+        }
+        if (!output.empty())
+        {
+            std::error_code error;
+            std::filesystem::create_directories(std::filesystem::path(output).parent_path(), error);
+            std::ofstream file(output, std::ios::binary);
+            file << table.str();
+            if (!file)
+            {
+                return json_error("could not write " + output);
+            }
+        }
+
+        const double n = std::max(seen, 1u);
+        const double m = std::max(moved_count, 1u);
+        std::string json = "{\"ok\":true,\"action\":" + json_string(action);
+        json += ",\"buildings\":" + std::to_string(results.size());
+        for (size_t i = 0; i < counts.size(); i++)
+        {
+            json += ",\"" + std::string(names[i]) + "\":" + std::to_string(counts[i]);
+        }
+        json += ",\"facing_a_street\":" + std::to_string(seen);
+        json += ",\"meeting_sidewalk_before\":" + std::to_string(meeting_before);
+        json += ",\"meeting_sidewalk_after\":" + std::to_string(meeting_after);
+        json += ",\"average_before\":{\"gap\":" + json_number(gap / n) + ",\"level_error\":" + json_number(level / n);
+        json += ",\"angle\":" + json_number(angle / n) + ",\"street_rise_across_front\":" + json_number(slope / n) + "}";
+        json += ",\"average_change\":{\"moved\":" + json_number(moved / m) + ",\"raised\":" + json_number(raised / m) + "}";
+        if (!output.empty())
+        {
+            json += ",\"output\":" + json_string(output);
+        }
+        return json + "}";
+    }
     std::string command_spline_decorate(const McpRequest& request)
     {
         if (ProgressTracker::IsLoading())

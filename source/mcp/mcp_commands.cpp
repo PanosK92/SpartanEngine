@@ -8305,6 +8305,7 @@ namespace spartan
             { "spline_connect",                mcp_world_build::command_spline_connect },
             { "spline_junction",               mcp_world_build::command_spline_junction },
             { "spline_decorate",               mcp_world_build::command_spline_decorate },
+            { "street_fit",                    mcp_world_build::command_street_fit },
             { "district_blockout",             mcp_world_build::command_district_blockout },
             { "city_blockout",                 mcp_world_build::command_city_blockout },
             { "execute_lua",                   command_execute_lua },

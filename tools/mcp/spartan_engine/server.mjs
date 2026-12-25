@@ -3449,6 +3449,24 @@ register_tool(
 
 register_tool(
   server,
+  "street_fit",
+  [
+    "Seat buildings against the finished sidewalk they face: turns each one parallel to the street, slides its front to the sidewalk edge, sets its ground floor to sidewalk height, and paves what is left between the two (steps and walls included).",
+    "action audit only measures, apply moves them in edit mode. A building faces the street along its local -z. tags is a comma separated list of entity tags that mark buildings, default street_lot.",
+    "center and radius limit the area. output writes one csv row per building under cache/mcp/. Fitted buildings are tagged street_lot, their paving is generated and follows them.",
+  ].join(" "),
+  {
+    action: z.enum(["audit", "apply"]).optional(),
+    tags: z.string().optional().describe("comma separated building tags"),
+    center: z.string().optional().describe("world xyz, whole world when omitted"),
+    radius: z.number().positive().optional().describe("metres around center, default 200"),
+    output: z.string().optional().describe("csv path inside cache/mcp/"),
+  },
+  "street_fit",
+  { annotations: edit_tool },
+);
+register_tool(
+  server,
   "district_blockout",
   [
     "Block out one city district in a single call: root landmark parent, greybox massing, and calibrated lights.",

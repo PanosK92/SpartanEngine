@@ -3091,9 +3091,18 @@ namespace spartan
         for (const auto& [previous, moved] : moves)
         {
             retired.push_back(previous);
-            if (PadWithinReach(moved))
+            // a building seated at a street is where it belongs, so the ground comes up or down to it
+            Entity* owner         = World::GetEntityById(moved.entity_id);
+            const bool street_lot = owner && owner->HasTag("street_lot");
+            if (PadWithinReach(moved, street_lot ? pad_saved_slack : 0.0f))
             {
                 stamped.push_back(moved);
+                float ground_min = 0.0f;
+                float ground_max = 0.0f;
+                if (street_lot && SampleSeedRange(moved.center_x, moved.center_z, moved.half_x, moved.half_z, moved.yaw, ground_min, ground_max))
+                {
+                    stamped.back().margin = pad_bank_margin(moved.margin, moved.height, ground_min, ground_max);
+                }
             }
             else
             {

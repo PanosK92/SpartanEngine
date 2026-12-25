@@ -26,6 +26,7 @@ namespace spartan
         std::string command_spline_connect(const McpRequest& request);
         std::string command_spline_junction(const McpRequest& request);
         std::string command_spline_decorate(const McpRequest& request);
+        std::string command_street_fit(const McpRequest& request);
         std::string command_world_landmarks(const McpRequest& request);
         std::string command_district_blockout(const McpRequest& request);
         std::string command_city_blockout(const McpRequest& request);
