@@ -306,7 +306,7 @@ vehicle. Physics steps use the resulting native values without calling Luau.
 
 A photo mode pauses the world. These `WorldSystems` functions bring back what stops with it, until `SetPhotoMode(false)` ends them all:
 
-- `SetPhotoMode(open)` keeps rain, wet surfaces and lamps up to date during the pause.
+- `SetPhotoMode(open)` keeps rain, wet surfaces and lamps up to date during the pause, and silences vehicles, ambience and 3D sounds. Flat interface sounds stay.
 - `SetPhotoBlur(mode, shutter)` exposes the frame for `shutter` seconds from how fast everything was moving. `"wheels"` blurs only spinning wheels, `"tracking"` rides with the player's car, `"tripod"` stands still and `"off"` freezes everything.
 - `SetPhotoDriver(visible)` shows the driver with his head, or an empty seat. `HasPlayerBody()` tells whether there is a driver to show.
 

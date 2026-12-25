@@ -15,6 +15,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../terrain/terrain_acoustics.h"
 #include "../entity.h"
 #include "../world.h"
+#include "../world_systems.h"
 #include "../../core/engine.h"
 #ifdef _WIN32
 #include "../../audio/audio_capture.h"
@@ -245,6 +246,16 @@ namespace spartan
     namespace
     {
         TConsoleVar<float> ambience_volume("audio.ambience_volume", 1.0f, "soundscape master volume, 0 to 1; leaves vehicles and other audio unchanged");
+
+        // Synthesizers outlive the pause and would hold their last note, so photo mode silences the world.
+        // Flat sfx and music stay, they are the interface.
+        bool is_silenced(const AudioSource& source)
+        {
+            if (source.GetMute()) return true;
+            if (!world_systems::GetConfig().photo.open) return false;
+            const AudioGroup group = source.GetResolvedGroup();
+            return source.GetIs3d() || group == AudioGroup::Vehicle || group == AudioGroup::Ambience;
+        }
     }
     AudioSource::AudioSource(Entity* entity) : Component(entity)
     {
@@ -544,7 +555,7 @@ namespace spartan
 
     void AudioSource::PublishSynthesisMix()
     {
-        const float gain = m_volume * m_attenuation * (m_mute ? 0.0f : 1.0f);
+        const float gain = is_silenced(*this) ? 0.0f : m_volume * m_attenuation;
         float left_factor  = 0.0f;
         float right_factor = 0.0f;
         pan_gains(m_pan, left_factor, right_factor);
@@ -1081,7 +1092,7 @@ namespace spartan
         uint32_t num_samples = bytes_to_add / frame_bytes;
         float* mono_samples  = reinterpret_cast<float*>(m_clip->buffer + m_position);
         m_stereo_chunk.resize(num_samples * 2); // reuses capacity, no allocation if size fits
-        float gain           = m_volume * m_attenuation * (m_mute ? 0.0f : 1.0f);
+        float gain           = is_silenced(*this) ? 0.0f : m_volume * m_attenuation;
 
         float left_factor    = 0.0f;
         float right_factor   = 0.0f;
