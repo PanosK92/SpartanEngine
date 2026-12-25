@@ -30,8 +30,10 @@ namespace spartan::street_fit
     using namespace math;
 
     inline constexpr const char* lot_tag  = "street_lot";
-    inline constexpr float reach          = 14.0f;  // farthest sidewalk a front is pulled to
+    inline constexpr float reach          = 22.0f;  // farthest sidewalk a front is pulled to
     inline constexpr float reach_height   = 8.0f;   // a street farther above or below than this belongs to someone else
+    inline constexpr float reach_far      = 12.0f;  // unless it runs right past the front, on the ground
+    inline constexpr float side_reach     = 7.0f;   // a corner building is paved round to the side street within this
     inline constexpr float max_turn       = 14.0f * deg_to_rad;
     inline constexpr float step_rise      = 0.17f;
     inline constexpr float step_run       = 0.30f;
@@ -123,7 +125,7 @@ namespace spartan::street_fit
         }
 
         // first edge crossed on the way out of the lot, in plan
-        bool Cast(const Vector3& origin, const Vector3& direction, float range, float& distance, float& height) const
+        bool Cast(const Vector3& origin, const Vector3& direction, float range, float& distance, float& height, float height_limit = reach_height) const
         {
             distance = range;
             bool hit = false;
@@ -142,7 +144,7 @@ namespace spartan::street_fit
                 const float t  = (ox * ez - oz * ex) / cross;
                 const float s  = (ox * direction.z - oz * direction.x) / cross;
                 const float y  = edge.a.y + (edge.b.y - edge.a.y) * s;
-                if (t >= 0.0f && t < distance && s >= -0.001f && s <= 1.001f && fabsf(y - origin.y) < reach_height)
+                if (t >= 0.0f && t < distance && s >= -0.001f && s <= 1.001f && fabsf(y - origin.y) < height_limit)
                 {
                     distance = t;
                     height   = y;
@@ -398,7 +400,8 @@ namespace spartan::street_fit
     {
         Entity* entity = nullptr;
         Footprint print;
-        float scale = 1.0f;
+        float scale        = 1.0f;
+        float height_limit = reach_height;
         Pose pose;
 
         Vector3 Point(float x, float y, float z) const { return PointAt(pose, x, y, z); }
@@ -562,7 +565,7 @@ namespace spartan::street_fit
             const float x = lot.print.min_x + (lot.print.max_x - lot.print.min_x) * f;
             const Vector3 origin = lot.PointAt(pose, x, 0.0f, lot.print.front) - outward * inset;
             float distance = 0.0f, height = 0.0f;
-            if (streets.Cast(origin, outward, reach + inset, distance, height))
+            if (streets.Cast(origin, outward, reach + inset, distance, height, lot.height_limit))
             {
                 hits.push_back({(f - 0.5f) * width, distance - inset, height});
             }
@@ -687,13 +690,36 @@ namespace spartan::street_fit
         return crossed;
     }
 
+    // a bridge passes a front without belonging to it, a street lies on the ground
+    inline bool StreetOnGround(const Lot& lot, const View& view)
+    {
+        const Terrain* terrain = Terrain::FindActive();
+        const Vector3 p        = lot.Point((lot.print.min_x + lot.print.max_x) * 0.5f, 0.0f, lot.print.front) + lot.Outward() * view.gap;
+        float ground           = 0.0f;
+        return !terrain || !terrain->SampleHeight(p.x, p.z, ground) || fabsf(ground - view.height) < 2.0f;
+    }
+
     inline Result FitLot(const Streets& streets, const Lots& all, uint32_t index)
     {
-        const Lot& lot = all.lots[index];
+        Lot lot = all.lots[index];
         Result result;
         result.entity = lot.entity;
         result.pose   = lot.pose;
-        result.before = result.after = Look(streets, lot, lot.pose);
+        result.before = Look(streets, lot, lot.pose);
+        if (result.before.hits == 0)
+        {
+            lot.height_limit = reach_far;
+            result.before    = Look(streets, lot, lot.pose);
+            if (result.before.gap > reach * 0.6f)
+            {
+                result.before = {};
+            }
+        }
+        if (result.before.hits && fabsf(result.before.height - lot.pose.position.y) > 3.0f && !StreetOnGround(lot, result.before))
+        {
+            result.before = {};
+        }
+        result.after = result.before;
         if (result.before.hits == 0)
         {
             Vector3 direction;
@@ -1071,6 +1097,63 @@ namespace spartan::street_fit
                 bridge.push_back(i == 0 ? sections.back() : section_at(end + (to - end) * f, (outward * (1.0f - f) + neighbour.Outward() * f).Normalized(), 0.3f));
             }
             Pave(surface, bridge, origin, out, false, false);
+        }
+
+        // a corner building meets the side street as well
+        for (float side : {-1.0f, 1.0f})
+        {
+            if (side > 0.0f ? next != UINT32_MAX : previous)
+            {
+                continue;
+            }
+            const Vector3 out    = right * side;
+            const float x        = side > 0.0f ? lot.print.max_x : lot.print.min_x;
+            const float depth    = (lot.print.back - lot.print.front) * lot.scale;
+            const Section& first = side > 0.0f ? sections.back() : sections.front();
+            auto side_section    = [&](float along)
+            {
+                Section section = section_at(lot.Point(x, lot.print.sill, lot.print.front + along / lot.scale), out, 0.3f);
+                section.valid   = section.valid && Vector3(section.street.x - section.front.x, 0.0f, section.street.z - section.front.z).Length() < side_reach;
+                return section;
+            };
+
+            const uint32_t rows = std::max(static_cast<uint32_t>(ceilf(depth / 1.5f)), 1u);
+            std::vector<Section> flank;
+            for (uint32_t i = 0; i <= rows; i++)
+            {
+                flank.push_back(side_section(depth * i / rows));
+            }
+            if (!flank.front().valid)
+            {
+                continue;
+            }
+            Pave(surface, flank, origin, out, false, true);
+
+            // the wedge between the two streets, swept along the front line until it reaches the side street
+            const Section& turn  = flank.front();
+            const float span     = Vector3(turn.street.x - turn.front.x, 0.0f, turn.street.z - turn.front.z).Length();
+            const uint32_t steps = std::max(static_cast<uint32_t>(ceilf(span / 0.5f)), 1u);
+            std::vector<Section> wedge;
+            for (uint32_t i = 0; i <= steps; i++)
+            {
+                const float f    = static_cast<float>(i) / steps;
+                Section section  = i == 0 && first.valid ? first : section_at(turn.front + (turn.street - turn.front) * f, outward, 0.3f);
+                section.valid    = section.valid && Vector3(section.street.x - section.front.x, 0.0f, section.street.z - section.front.z).Length() < side_reach;
+                section.front.y  = turn.front.y + (turn.street.y - turn.front.y) * f;
+                section.sill     = section.front.y;
+                wedge.push_back(section);
+            }
+            Pave(surface, wedge, origin, outward, false, false);
+        }
+
+        // buried under the slab, it only keeps terrain grass from growing through the building's own paving
+        {
+            const float y = -0.6f / lot.scale;
+            surface.Quad(
+                lot.Point(lot.print.min_x, y, lot.print.front) - origin, lot.Point(lot.print.max_x, y, lot.print.front) - origin,
+                lot.Point(lot.print.min_x, y, lot.print.back) - origin, lot.Point(lot.print.max_x, y, lot.print.back) - origin,
+                Vector3(0.0f, 1.0f, 0.0f), Vector2(0.0f, 0.0f), Vector2(1.0f, 0.0f), Vector2(0.0f, 1.0f), Vector2(1.0f, 1.0f)
+            );
         }
 
         const float width = lot.Width();
