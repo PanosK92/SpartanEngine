@@ -32,9 +32,19 @@ Commercial use requires written permission and negotiated payment terms.
 #define ffxF32ToF16 f32tof16
 #define ffxFract frac
 #define ffxLerp lerp
-#define InvProjection get_projection_inverted
+#define InvProjection dnsr_projection_inverted
 #define InvView get_view_inverted
 #define PrevViewProjection get_view_projection_previous
+
+// The frame's inverse projection has no jitter, but the depth and the previous
+// view projection do. Remove the current jitter here, or the virtual hit point
+// lands off by it and the reflection history slides every frame.
+float4x4 dnsr_projection_inverted()
+{
+    float4x4 m = get_projection_inverted();
+    m[3] -= buffer_frame.taa_jitter_current.x * m[0] + buffer_frame.taa_jitter_current.y * m[1];
+    return m;
+}
 
 uint2 RenderSize() { return uint2(pass_uint(pass_dnsr::width), pass_uint(pass_dnsr::height)); }
 float2 InverseRenderSize() { return rcp(float2(RenderSize())); }

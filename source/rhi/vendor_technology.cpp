@@ -188,8 +188,10 @@ namespace spartan
 
         filter.input = output;
         filter.denoiser = Denoiser::Off;
-        RHI_Texture* scratch = GetRenderTarget(Target::nrd_in_spec_radiance);
-        const bool targets_ready = scratch && GetRenderTarget(Target::nrd_out_spec_radiance) && GetRenderTarget(Target::nrd_screen_viewz);
+        // Shading can run before the shadow denoiser, which overwrites nrd_in_spec_radiance
+        // and the nrd_screen guides. Only the reflection filters write nrd_out_spec_radiance.
+        RHI_Texture* scratch = GetRenderTarget(Target::nrd_out_spec_radiance);
+        const bool targets_ready = scratch && GetRenderTarget(Target::nrd_in_spec_radiance) && GetRenderTarget(Target::nrd_screen_viewz);
 
         // NRD consumes the packed checkerboard directly. Its first half-resolution
         // frame needs every sample before alternating the traced pixels.
