@@ -932,15 +932,16 @@ namespace spartan
                 // axes, including any misalignment at maximum travel.
                 auto segment = [&](physx::PxRigidDynamic* actor, bool tube)
                 {
-                    auto a = tube ? shock_top : shock_mid;
-                    auto b = tube ? shock_mid : shock_bottom;
-                    float radius = tube ? 0.028f : 0.014f;
+                    // The tube stands on the upright and the rod hangs from the chassis, both drawn from the bottom up.
+                    auto a = tube ? shock_bottom : shock_mid;
+                    auto b = tube ? shock_mid : shock_top;
+                    float radius = tube ? ::car::damper_tube_radius : ::car::damper_rod_radius;
                     physx::PxVec3 first, last;
                     if (get_capsule_endpoints(actor, first, last, radius))
                     {
                         const auto axis = (last - first).getNormalized();
-                        a = to_render(first - axis * radius);
-                        b = to_render(last + axis * radius);
+                        a = to_render(last + axis * radius);
+                        b = to_render(first - axis * radius);
                     }
                     static const Section barrel = {{0.0f,0.0f},{0.0f,0.56f},{0.08f,0.56f},{0.12f,1.0f},{0.18f,1.0f},
                         {0.20f,0.94f},{0.86f,0.94f},{0.87f,1.0f},{0.97f,1.0f},{1.0f,0.92f},{1.0f,0.53f},{0.15f,0.53f},{0.15f,0.0f}};

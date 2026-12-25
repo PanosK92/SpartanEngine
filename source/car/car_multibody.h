@@ -21,6 +21,28 @@ namespace car
     static constexpr PxU32 suspension_position_iterations = 64;
     static constexpr PxU32 suspension_velocity_iterations = 4;
 
+    // Pivots of a half shaft. The inner joint sits at the side of the differential casing,
+    // the outer one on the wheel axis behind the bearing.
+    static constexpr float halfshaft_inner_pivot = 0.118f;
+    static constexpr float halfshaft_outer_pivot = 0.120f;
+    // Share of the damper length covered by each of its two sliding halves.
+    static constexpr float damper_overlap = 0.55f;
+    static constexpr float damper_tube_radius = 0.028f;
+    static constexpr float damper_rod_radius = 0.014f;
+    // The coil reaches from under the top mount to the seat on the tube. The seat lies this far below the top,
+    // plus a share of the height of the damper. Struts are longer and carry it higher.
+    static constexpr float spring_top_gap = 0.0185f;
+    static constexpr float spring_seat_gap = 0.0526f;
+    static constexpr float spring_seat_share = 0.58f;
+    static constexpr float spring_seat_share_strut = 0.43f;
+    static constexpr float spring_radius = 0.055f;
+    // Pinion flange from the middle of a differential, and the gearbox output of a transaxle behind it.
+    static constexpr float pinion_flange_offset = 0.160f;
+    static constexpr float transaxle_output_offset = 0.200f;
+    // Disc plane, inboard of the wheel centre, and disc thickness where the car gives none.
+    static constexpr float brake_disc_offset = 0.012f;
+    static constexpr float brake_disc_thickness = 0.0276f;
+
     struct anti_roll_bar
     {
         PxRigidDynamic* left_half  = nullptr;
@@ -33,6 +55,7 @@ namespace car
         float arm_length = 0.0f;
         float pickup_ratio = 1.0f;
         static constexpr float bearing_offset = 0.04f;
+        static constexpr float drop_length = 0.085f; // from the lower arm up to the lever
 
         float twist() const;
         float torque() const;
@@ -66,7 +89,9 @@ namespace car
     {
         PxRigidDynamic* gearbox_output = nullptr;
         PxRigidDynamic* axle_input     = nullptr;
+        int axle_input_wheel           = 0; // left wheel of the axle it drives
         PxRigidDynamic* propshaft[2]   = {};
+        int propshaft_wheel[2]         = {}; // left wheel of the axle it drives
         PxRigidDynamic* differential[2] = {};
         PxRigidDynamic* inner_halfshaft[wheel_count] = {}; // differential side of the plunging pair
         PxRigidDynamic* halfshaft[wheel_count] = {};
@@ -89,8 +114,8 @@ namespace car
 
     struct coilover
     {
-        PxRigidDynamic* tube = nullptr;
-        PxRigidDynamic* rod = nullptr;
+        PxRigidDynamic* rod = nullptr;  // upper half, hangs from the chassis
+        PxRigidDynamic* tube = nullptr; // lower half, stands on the upright
         PxD6Joint* spring_joint = nullptr;
         float rest_length = 0.0f;
     };
@@ -109,6 +134,10 @@ namespace car
         PxRevoluteJoint* wheel_joint = nullptr;
         PxDistanceJoint* travel_joint = nullptr;
         coilover coilover_unit;
+        // The coil spring: a shape on the upper damper half whose length follows the damper.
+        PxShape* spring_shape = nullptr;
+        PxVec3 spring_start = PxVec3(0.0f);
+        float spring_design_length = 0.0f;
         // Chassis-relative upright stops. The links control alignment inside these limits.
         PxD6Joint* steering_stop = nullptr;
         float steering_limit = 0.0f;
@@ -121,6 +150,7 @@ namespace car
         float shock_length = 0.0f;
         float shock_velocity = 0.0f;
         float design_motion_ratio = 1.0f;
+        float stop_scale = 1.0f; // bump stop and packer rate for the leverage of this damper
         float shock_stiffness = 0.0f;
         float shock_damping = 0.0f;
     };

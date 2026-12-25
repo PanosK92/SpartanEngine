@@ -165,7 +165,7 @@ namespace car
             const auto& c = multibody.corners[i];
             out << "{\"wheel\":" << i << ",\"upright\":" << actor_id(c.upright) << ",\"wheel_body\":" << actor_id(c.wheel_body)
                 << ",\"wheel_joint\":" << joint_id(c.wheel_joint) << ",\"travel_joint\":" << joint_id(c.travel_joint)
-                << ",\"steering_stop\":" << joint_id(c.steering_stop) << ",\"coilover_bodies\":[" << actor_id(c.coilover_unit.tube) << ',' << actor_id(c.coilover_unit.rod)
+                << ",\"steering_stop\":" << joint_id(c.steering_stop) << ",\"coilover_bodies\":[" << actor_id(c.coilover_unit.rod) << ',' << actor_id(c.coilover_unit.tube)
                 << "],\"coilover_joint\":" << joint_id(c.coilover_unit.spring_joint) << ",\"shock_top_local\":";
             vec(c.chassis_shock_anchor); out << ",\"shock_bottom_local\":"; vec(c.upright_shock_anchor);
             out << ",\"shock_stiffness\":"; number(c.shock_stiffness); out << ",\"shock_damping\":"; number(c.shock_damping);

@@ -31,6 +31,16 @@ namespace car
         const float multi_link_kpi_tan     = 0.158f;
         const float multi_link_trail_front = 0.02f;
         const float multi_link_trail_rear  = -0.02f;
+
+        // Where a generated damper is mounted, metres. The top moves by top_inboard and z from the authored point,
+        // the bottom is measured from the hub. Straight below the authored top the damper would run through the
+        // drive shaft and the upper links. Beside them it stays clear through travel and full lock.
+        struct damper_mount { float top_inboard, top_z, bottom_inset, bottom_y, bottom_z; };
+        const damper_mount arms_front_damper = { 0.08f, 0.12f, 0.09f, 0.14f, 0.12f };
+        const damper_mount arms_rear_damper  = { 0.12f, 0.12f, 0.18f, 0.14f, 0.12f };
+        const damper_mount multi_link_damper = { 0.08f, 0.00f, 0.15f, 0.10f, 0.03f };
+        // clamp of a strut above the hub, on the same axis as before
+        const float strut_clamp_y = 0.13f;
     }
 
     inline bool solve_suspension_pose(const suspension_pickups& p, const PxVec3& hub, float bump, PxTransform& pose, float rack = 0, float tolerance = 2e-6f);
@@ -203,6 +213,22 @@ namespace car
         p.toe_outer = wheel + PxVec3(-side * toe_inset, g.tie_rod_y, toe_z);
         p.shock_top = wheel + PxVec3(-side * g.strut_top_inset, g.strut_top_y, 0);
         p.shock_bottom = wheel + PxVec3(0, g.lower_upright_y, 0);
+        if (p.strut)
+        {
+            // The strut locates the upright by its axis alone, so sliding the mount along it changes no motion.
+            const PxVec3 axis = p.shock_top - p.shock_bottom;
+            const float along = (kinematics_design::strut_clamp_y - g.lower_upright_y) / PxMax(axis.y, 0.1f);
+            p.shock_bottom += axis * PxClamp(along, 0.0f, 0.6f);
+        }
+        else
+        {
+            const auto& mount = multi ? kinematics_design::multi_link_damper
+                : front_axle ? kinematics_design::arms_front_damper : kinematics_design::arms_rear_damper;
+            // on the side of the axle away from the steering or toe link, multi links leave room only near the middle
+            const float away = multi ? (front_axle ? 1.0f : -1.0f) : (toe_z > 0.0f ? -1.0f : 1.0f);
+            p.shock_top += PxVec3(-side * mount.top_inboard, 0, away * mount.top_z);
+            p.shock_bottom = wheel + PxVec3(-side * mount.bottom_inset, mount.bottom_y, away * mount.bottom_z);
+        }
         tune_toe_link(p, wheel, front_axle ? kinematics_design::front_bump_steer : kinematics_design::rear_bump_steer);
         if (front_axle && multi && wheelbase > 0.0f)
         {

@@ -1200,8 +1200,9 @@ namespace spartan
                 case ::car::suspension_visual_role::member:
                     return (member_index >= 0 && member_index < corner.member_count) ? corner.members[member_index].actor : nullptr;
                 case ::car::suspension_visual_role::upright:              return corner.upright;
-                case ::car::suspension_visual_role::coilover_tube:        return corner.coilover_unit.tube;
-                case ::car::suspension_visual_role::coilover_rod:         return corner.coilover_unit.rod;
+                // cars that bring dampers of their own model them inverted, with the tube at the chassis
+                case ::car::suspension_visual_role::coilover_tube:        return corner.coilover_unit.rod;
+                case ::car::suspension_visual_role::coilover_rod:         return corner.coilover_unit.tube;
                 case ::car::suspension_visual_role::rack:                 return multibody.rack;
                 case ::car::suspension_visual_role::front_arb_left:       return multibody.front_arb.left_half;
                 case ::car::suspension_visual_role::front_arb_right:      return multibody.front_arb.right_half;

@@ -464,6 +464,13 @@ namespace car
         float read_driveline_twist() const;
         float read_driveline_gearbox_speed() const;
         void sync_driveline_axle_speed(float axle_speed);
+        float pinion_speed(int left);
+        float gearbox_output_z(float front_z, float rear_z) const;
+        void turn_propshafts();
+        void turn_shaft_poses(float dt);
+        bool attach_brake_shapes(int wheel_index);
+        bool attach_spring_shape(int wheel_index, bool strut);
+        void update_spring_shape(suspension_corner& corner);
         void set_driveline_torsion_enabled(bool enabled);
         void destroy_multibody();
         bool create_multibody(PxPhysics* physics, PxScene* scene, bool destroy_existing = true);

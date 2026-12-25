@@ -2123,7 +2123,7 @@ namespace car
             rim->setSimulationFilterData(PxFilterData(0, 0, 2, multibody_collision_group()));
             rim->setContactOffset(0.005f);
             corner.wheel_body->attachShape(*rim); rim->release();
-
+            if (!attach_brake_shapes(wheel_index)) return false;
 
             corner.wheel_joint = PxRevoluteJointCreate(*multibody.physics, corner.upright, PxTransform(PxIdentity), corner.wheel_body, PxTransform(PxIdentity));
             if (!corner.wheel_joint)
@@ -2163,6 +2163,22 @@ namespace car
             {
                 return false;
             }
+            if (geometry.mechanism == suspension_mechanism::macpherson)
+            {
+                // The upright of a strut is its damper tube, and the strut link is the rod sliding in it.
+                // The shape shows where it is. Mass and inertia of the upright already include it.
+                const PxVec3 axis = shock_bottom_world - shock_top_world;
+                const float tube_length = axis.magnitude() * damper_overlap;
+                PxShape* tube = multibody.physics->createShape(PxCapsuleGeometry(damper_tube_radius, PxMax(tube_length * 0.5f - damper_tube_radius, 0.01f)), *material, true);
+                if (!tube) return false;
+                configure_mechanism_shape(tube);
+                const PxVec3 direction = axis.getNormalized();
+                const PxTransform tube_pose(shock_bottom_world - direction * (tube_length * 0.5f), PxShortestRotation(PxVec3(1.0f, 0.0f, 0.0f), direction));
+                tube->setLocalPose(corner.upright->getGlobalPose().transformInv(tube_pose));
+                const bool attached = corner.upright->attachShape(*tube);
+                tube->release();
+                if (!attached) return false;
+            }
             corner.chassis_shock_anchor = shock_top_local;
             corner.upright_shock_anchor = corner.upright->getGlobalPose().transformInv(shock_bottom_world);
             const float static_load = supported_corner_mass(wheel_index) * 9.81f;
@@ -2171,6 +2187,17 @@ namespace car
             const float motion_ratio = suspension_motion_ratio(pickups, wheel_local);
             if (!std::isfinite(motion_ratio) || motion_ratio < 0.1f || motion_ratio > 3.0f) return false;
             corner.design_motion_ratio = motion_ratio;
+            // Stops and packers are tuned at a damper that stands straight on the lower ball joint. Where the damper
+            // stands beside the drive shaft they get the leverage back, so the wheel feels the authored rates.
+            corner.stop_scale = 1.0f;
+            if (!geometry.explicit_hardpoints && geometry.mechanism != suspension_mechanism::macpherson)
+            {
+                suspension_pickups upright_damper = pickups;
+                upright_damper.shock_top = wheel_local + PxVec3(-side * geometry.strut_top_inset, geometry.strut_top_y, 0.0f);
+                upright_damper.shock_bottom = wheel_local + PxVec3(0.0f, geometry.lower_upright_y, 0.0f);
+                const float ratio = suspension_motion_ratio(upright_damper, wheel_local) / motion_ratio;
+                corner.stop_scale = std::isfinite(ratio) ? PxClamp(ratio * ratio, 0.5f, 2.0f) : 1.0f;
+            }
             wheels[wheel_index].motion_ratio = motion_ratio;
             corner.shock_stiffness = spring_stiffness[wheel_index] / (motion_ratio * motion_ratio);
             corner.shock_damping = spring_damping[wheel_index] / (motion_ratio * motion_ratio);
@@ -2214,7 +2241,99 @@ namespace car
                 register_multibody_joint(corner.travel_joint);
             }
 
-            return true;
+            return attach_spring_shape(wheel_index, geometry.mechanism == suspension_mechanism::macpherson);
+    }
+
+
+    bool Simulation::attach_brake_shapes(int wheel_index)
+    {
+            // The disc turns with the wheel, the caliper is held by the upright. Both only mark the place of the
+            // part: their mass is in the wheel and the upright, and the brake torque acts between those two bodies.
+            suspension_corner& corner = multibody.corners[wheel_index];
+            const bool front = is_front(wheel_index);
+            const float side = wheel_offsets[wheel_index].x < 0.0f ? -1.0f : 1.0f;
+            const float radius = spec.disc_radius(front, cfg.wheel_radius_for(wheel_index));
+            const float authored = front ? spec.front_disc_thickness : spec.rear_disc_thickness;
+            const float half_thickness = 0.5f * (authored > 0.0f ? authored : brake_disc_thickness);
+            const PxVec3 center(-side * brake_disc_offset, 0.0f, 0.0f);
+
+            PxVec3 points[48];
+            for (int j = 0; j < 48; ++j)
+            {
+                const float angle = PxTwoPi * static_cast<float>(j % 24) / 24.0f;
+                points[j] = PxVec3(j < 24 ? -half_thickness : half_thickness, radius * cosf(angle), radius * sinf(angle));
+            }
+            PxConvexMeshDesc desc;
+            desc.points.count = 48;
+            desc.points.stride = sizeof(PxVec3);
+            desc.points.data = points;
+            desc.flags = PxConvexFlag::eCOMPUTE_CONVEX;
+            PxCookingParams cooking(multibody.physics->getTolerancesScale());
+            PxConvexMesh* mesh = PxCreateConvexMesh(cooking, desc, multibody.physics->getPhysicsInsertionCallback());
+            if (!mesh)
+            {
+                return false;
+            }
+            auto attach = [&](PxRigidDynamic* actor, const PxGeometry& geometry, const PxVec3& position) -> bool
+            {
+                PxShape* shape = multibody.physics->createShape(geometry, *material, true);
+                if (!shape)
+                {
+                    return false;
+                }
+                configure_mechanism_shape(shape);
+                shape->setLocalPose(PxTransform(position));
+                const bool attached = actor->attachShape(*shape);
+                shape->release();
+                return attached;
+            };
+            const bool disc = attach(corner.wheel_body, PxConvexMeshGeometry(mesh), center);
+            mesh->release();
+            // front calipers trail the axle, rear ones lead it
+            const PxVec3 half_extents(0.072f, radius * 0.54f, radius * 0.40f);
+            const PxVec3 caliper = center + PxVec3(-side * 0.014f, 0.0f, (front ? -1.0f : 1.0f) * radius * 0.76f);
+            return disc && attach(corner.upright, PxBoxGeometry(half_extents), caliper);
+    }
+
+
+    bool Simulation::attach_spring_shape(int wheel_index, bool strut)
+    {
+            suspension_corner& corner = multibody.corners[wheel_index];
+            // the strut link is the last member added so far, it is the rod of its damper
+            PxRigidDynamic* rod = strut ? (corner.member_count > 0 ? corner.members[corner.member_count - 1].actor : nullptr) : corner.coilover_unit.rod;
+            if (!rod)
+            {
+                return true;
+            }
+            const PxVec3 top = body->getGlobalPose().transform(corner.chassis_shock_anchor);
+            const PxVec3 bottom = body->getGlobalPose().transformInv(corner.upright->getGlobalPose().transform(corner.upright_shock_anchor));
+            const float height = corner.chassis_shock_anchor.y - bottom.y;
+            const float seat = spring_seat_gap + height * (strut ? spring_seat_share_strut : spring_seat_share);
+            corner.spring_design_length = seat - spring_top_gap;
+            corner.spring_start = rod->getGlobalPose().transformInv(top) + PxVec3(spring_top_gap, 0.0f, 0.0f);
+            corner.spring_shape = multibody.physics->createShape(PxBoxGeometry(0.05f, spring_radius, spring_radius), *material, true);
+            if (!corner.spring_shape)
+            {
+                return false;
+            }
+            configure_mechanism_shape(corner.spring_shape);
+            update_spring_shape(corner);
+            const bool attached = rod->attachShape(*corner.spring_shape);
+            corner.spring_shape->release(); // the body keeps it
+            return attached;
+    }
+
+
+    void Simulation::update_spring_shape(suspension_corner& corner)
+    {
+            if (!corner.spring_shape)
+            {
+                return;
+            }
+            // x of the rod runs down the damper, the seat moves up it with compression
+            const float length = PxMax(corner.spring_design_length + corner.shock_length - corner.shock_design_length, 0.02f);
+            corner.spring_shape->setGeometry(PxBoxGeometry(length * 0.5f, spring_radius, spring_radius));
+            corner.spring_shape->setLocalPose(PxTransform(corner.spring_start + PxVec3(length * 0.5f, 0.0f, 0.0f)));
     }
 
 
@@ -2248,17 +2367,11 @@ namespace car
                 ? PxQuat(PxPi, PxVec3(0.0f, 1.0f, 0.0f))
                 : PxQuat(cross.x, cross.y, cross.z, 1.0f + dot).getNormalized();
 
-            float tube_length = length * 0.55f;
-            float rod_length = length * 0.55f;
-            float tube_mass = PxMax(spec.coilover_mass * 0.55f, 0.5f);
-            float rod_mass = PxMax(spec.coilover_mass * 0.45f, 0.4f);
-            float tube_radius = 0.028f;
-            float rod_radius = 0.014f;
-
-            PxVec3 tube_start = top;
-            PxVec3 tube_end = top + direction * tube_length;
-            PxVec3 rod_start = bottom - direction * rod_length;
-            PxVec3 rod_end = bottom;
+            // The rod hangs from the top mount and dips into the tube, which stands on the upright. The upper half
+            // keeps the larger share of the mass, because it also carries the mount and the seat of the spring.
+            const float half_length = length * damper_overlap;
+            const float upper_mass = PxMax(spec.coilover_mass * 0.55f, 0.5f);
+            const float lower_mass = PxMax(spec.coilover_mass * 0.45f, 0.4f);
 
             auto make_segment = [&](const PxVec3& a, const PxVec3& b, float radius, float mass) -> PxRigidDynamic*
             {
@@ -2267,34 +2380,35 @@ namespace car
                 return create_mechanism_actor(PxTransform((a + b) * 0.5f, shock_rotation), geometry, mass);
             };
 
-            corner.coilover_unit.tube = make_segment(tube_start, tube_end, tube_radius, tube_mass);
-            corner.coilover_unit.rod = make_segment(rod_start, rod_end, rod_radius, rod_mass);
-            if (!corner.coilover_unit.tube || !corner.coilover_unit.rod)
+            coilover& unit = corner.coilover_unit;
+            unit.rod = make_segment(top, top + direction * half_length, damper_rod_radius, upper_mass);
+            unit.tube = make_segment(bottom - direction * half_length, bottom, damper_tube_radius, lower_mass);
+            if (!unit.rod || !unit.tube)
             {
                 return false;
             }
 
-            if (!create_spherical_joint(body, corner.coilover_unit.tube, top)
-                || !create_spherical_joint(corner.upright, corner.coilover_unit.rod, bottom))
+            if (!create_spherical_joint(body, unit.rod, top)
+                || !create_spherical_joint(corner.upright, unit.tube, bottom))
             {
                 return false;
             }
 
-            // prismatic telescope between tube and rod, x runs down the shock, frames share the midpoint
+            // prismatic telescope between rod and tube, x runs down the shock, frames share the midpoint
             PxVec3 joint_world = top + direction * (length * 0.5f);
-            PxTransform tube_frame(
-                corner.coilover_unit.tube->getGlobalPose().transformInv(joint_world),
-                (corner.coilover_unit.tube->getGlobalPose().q.getConjugate() * shock_rotation).getNormalized());
             PxTransform rod_frame(
-                corner.coilover_unit.rod->getGlobalPose().transformInv(joint_world),
-                (corner.coilover_unit.rod->getGlobalPose().q.getConjugate() * shock_rotation).getNormalized());
-            corner.coilover_unit.spring_joint = PxD6JointCreate(
+                unit.rod->getGlobalPose().transformInv(joint_world),
+                (unit.rod->getGlobalPose().q.getConjugate() * shock_rotation).getNormalized());
+            PxTransform tube_frame(
+                unit.tube->getGlobalPose().transformInv(joint_world),
+                (unit.tube->getGlobalPose().q.getConjugate() * shock_rotation).getNormalized());
+            unit.spring_joint = PxD6JointCreate(
                 *multibody.physics,
-                corner.coilover_unit.tube,
-                tube_frame,
-                corner.coilover_unit.rod,
-                rod_frame);
-            if (!corner.coilover_unit.spring_joint)
+                unit.rod,
+                rod_frame,
+                unit.tube,
+                tube_frame);
+            if (!unit.spring_joint)
             {
                 return false;
             }
@@ -2565,8 +2679,9 @@ namespace car
             const PxVec3 r = chassis_pose.transformInv(right_bottom);
             arb.arm_length = PxMax(0.16f, 1.25f * cfg.suspension_travel * arb.pickup_ratio);
             const float arm_z = is_front(left) ? arb.arm_length : -arb.arm_length;
-            const float bar_y = PxMax(0.5f * (left_corner.chassis_shock_anchor.y + right_corner.chassis_shock_anchor.y),
-                PxMax(l.y, r.y) + cfg.suspension_travel + 0.05f);
+            // The bar lies low, just above the arms, where it passes under the shafts and clear of the dampers.
+            // Its rate comes from the lever and the pickup alone, so the height does not change the handling.
+            const float bar_y = PxMax(l.y, r.y) + arb.drop_length;
             const float bar_z = 0.5f * (l.z + r.z) - arm_z;
 
             PxVec3 left_inboard_world = hardpoint_world(chassis_pose, PxVec3(-arb.bearing_offset, bar_y, bar_z));
@@ -2672,6 +2787,40 @@ namespace car
     }
 
 
+    float Simulation::gearbox_output_z(float front_z, float rear_z) const
+    {
+            const bool drives_front = spec.drivetrain_type == 1 || spec.drivetrain_type == 2;
+            const bool drives_rear = spec.drivetrain_type == 0 || spec.drivetrain_type == 2;
+            const auto& packaging = spec.packaging;
+            const bool transverse = packaging.authored && fabsf(packaging.gearbox.axis[0]) > 0.5f;
+            const float gearbox_center = packaging.gearbox.position[2];
+            // a gearbox well ahead of the rear axle reaches it through a propshaft
+            if (packaging.authored && !transverse && !drives_front && gearbox_center - rear_z > 0.5f)
+            {
+                return gearbox_center + packaging.gearbox.axis[2] * packaging.gearbox.size[2] * 0.5f;
+            }
+            // a transverse power unit holds the differential of its own axle, also when it drives the other one too
+            float output = spec.center_of_mass_z;
+            if (drives_front && (!drives_rear || (transverse && gearbox_center > 0.0f)))
+            {
+                output = front_z;
+            }
+            else if (!drives_front)
+            {
+                output = rear_z;
+            }
+            // clear of the casing it belongs to
+            for (const float axle : { front_z, rear_z })
+            {
+                if (fabsf(output - axle) < 0.08f)
+                {
+                    return axle + (axle >= 0.0f ? -1.0f : 1.0f) * transaxle_output_offset;
+                }
+            }
+            return output;
+    }
+
+
     bool Simulation::create_driveline_shafts()
     {
             driveline_assembly& driveline = multibody.driveline;
@@ -2682,24 +2831,7 @@ namespace car
             float axle_y = (wheel_offsets[front_left].y + wheel_offsets[rear_left].y) * 0.5f;
             float front_z = (wheel_offsets[front_left].z + wheel_offsets[front_right].z) * 0.5f;
             float rear_z = (wheel_offsets[rear_left].z + wheel_offsets[rear_right].z) * 0.5f;
-            // rwd/fwd package on the driven axle, awd power unit near the com
-            float gearbox_z = spec.center_of_mass_z;
-            if (drives_front && !drives_rear)
-            {
-                gearbox_z = front_z;
-            }
-            else if (drives_rear && !drives_front)
-            {
-                gearbox_z = rear_z;
-            }
-            {
-                float driven_axle_z = drives_rear ? rear_z : front_z;
-                if (fabsf(gearbox_z - driven_axle_z) < 0.08f)
-                {
-                    float toward_center = (driven_axle_z >= 0.0f) ? -1.0f : 1.0f;
-                    gearbox_z = driven_axle_z + toward_center * 0.10f;
-                }
-            }
+            const float gearbox_z = gearbox_output_z(front_z, rear_z);
             float gearbox_y = axle_y;
 
             auto add_axle = [&](bool front) -> bool
@@ -2748,8 +2880,12 @@ namespace car
                         return false;
                     }
                     // plunging cv shaft, dynamic, length free so suspension can travel
-                    PxVec3 hub_world = corner.wheel_body->getGlobalPose().p;
-                    PxVec3 delta = hub_world - diff_world;
+                    const float side = wheel_offsets[wheel_index].x < 0.0f ? -1.0f : 1.0f;
+                    const PxTransform wheel_pose = corner.wheel_body->getGlobalPose();
+                    const PxVec3 axle = wheel_pose.q.rotate(PxVec3(side, 0.0f, 0.0f));
+                    const PxVec3 inner_pivot = diff_world + chassis_pose.q.rotate(PxVec3(side * halfshaft_inner_pivot, 0.0f, 0.0f));
+                    const PxVec3 outer_pivot = wheel_pose.p - axle * halfshaft_outer_pivot;
+                    PxVec3 delta = outer_pivot - inner_pivot;
                     float length = delta.magnitude();
                     if (length < 0.08f)
                     {
@@ -2766,26 +2902,47 @@ namespace car
                     float inner_length = length * 0.55f;
                     float outer_length = length * 0.55f;
                     PxRigidDynamic* inner = create_segment_actor(
-                        diff_world,
-                        diff_world + direction * inner_length,
+                        inner_pivot,
+                        inner_pivot + direction * inner_length,
                         0.018f,
                         shaft_mass * 0.5f);
                     PxRigidDynamic* outer = create_segment_actor(
-                        hub_world - direction * outer_length,
-                        hub_world,
+                        outer_pivot - direction * outer_length,
+                        outer_pivot,
                         0.018f,
                         shaft_mass * 0.5f);
                     if (!inner || !outer)
                     {
                         return false;
                     }
-                    if (!create_spherical_joint(differential, inner, diff_world)
-                        || !create_spherical_joint(outer, corner.wheel_body, hub_world))
+                    // The shaft turns with the wheel. The default limit of 100 rad/s would brake it from 110 km/h.
+                    for (PxRigidDynamic* half : { inner, outer })
+                    {
+                        half->setMaxAngularVelocity(500.0f);
+                        half->setRigidBodyFlag(PxRigidBodyFlag::eENABLE_GYROSCOPIC_FORCES, true);
+                    }
+                    if (!create_spherical_joint(differential, inner, inner_pivot))
                     {
                         return false;
                     }
+                    // Constant velocity joint: free to bend, locked in twist, so wheel and shaft share one rotation.
+                    const PxQuat hub_rotation = (PxShortestRotation(direction, axle) * shaft_rotation).getNormalized();
+                    PxD6Joint* constant_velocity = PxD6JointCreate(
+                        *multibody.physics,
+                        outer,
+                        PxTransform(outer->getGlobalPose().transformInv(outer_pivot), (outer->getGlobalPose().q.getConjugate() * shaft_rotation).getNormalized()),
+                        corner.wheel_body,
+                        PxTransform(wheel_pose.transformInv(outer_pivot), (wheel_pose.q.getConjugate() * hub_rotation).getNormalized()));
+                    if (!constant_velocity)
+                    {
+                        return false;
+                    }
+                    constant_velocity->setMotion(PxD6Axis::eSWING1, PxD6Motion::eFREE);
+                    constant_velocity->setMotion(PxD6Axis::eSWING2, PxD6Motion::eFREE);
+                    constant_velocity->setConstraintFlag(PxConstraintFlag::eENABLE_EXTENDED_LIMITS, true);
+                    register_multibody_joint(constant_velocity);
 
-                    PxVec3 joint_world = diff_world + direction * (length * 0.5f);
+                    PxVec3 joint_world = inner_pivot + direction * (length * 0.5f);
                     PxTransform inner_frame(
                         inner->getGlobalPose().transformInv(joint_world),
                         (inner->getGlobalPose().q.getConjugate() * shaft_rotation).getNormalized());
@@ -2806,7 +2963,8 @@ namespace car
                     plunge->setMotion(PxD6Axis::eX, PxD6Motion::eLIMITED);
                     plunge->setMotion(PxD6Axis::eY, PxD6Motion::eLOCKED);
                     plunge->setMotion(PxD6Axis::eZ, PxD6Motion::eLOCKED);
-                    plunge->setMotion(PxD6Axis::eTWIST, PxD6Motion::eFREE);
+                    // splined, the inner half turns with the outer one
+                    plunge->setMotion(PxD6Axis::eTWIST, PxD6Motion::eLOCKED);
                     plunge->setMotion(PxD6Axis::eSWING1, PxD6Motion::eLOCKED);
                     plunge->setMotion(PxD6Axis::eSWING2, PxD6Motion::eLOCKED);
                     plunge->setLinearLimit(
@@ -2837,6 +2995,9 @@ namespace car
                     {
                         return false;
                     }
+                    prop->setMaxAngularVelocity(1000.0f);
+                    prop->setRigidBodyFlag(PxRigidBodyFlag::eENABLE_GYROSCOPIC_FORCES, true);
+                    driveline.propshaft_wheel[driveline.propshaft_count] = left;
                     driveline.propshaft[driveline.propshaft_count++] = prop;
                 }
                 return true;
@@ -2870,26 +3031,10 @@ namespace car
             float axle_y = (wheel_offsets[front_left].y + wheel_offsets[rear_left].y) * 0.5f;
             float front_z = (wheel_offsets[front_left].z + wheel_offsets[front_right].z) * 0.5f;
             float rear_z = (wheel_offsets[rear_left].z + wheel_offsets[rear_right].z) * 0.5f;
-            float gearbox_z = spec.center_of_mass_z;
-            if (drives_front && !drives_rear)
-            {
-                gearbox_z = front_z;
-            }
-            else if (drives_rear && !drives_front)
-            {
-                gearbox_z = rear_z;
-            }
+            const float gearbox_z = gearbox_output_z(front_z, rear_z);
             float axle_z = drives_rear ? rear_z : front_z;
-            if (drives_front && drives_rear)
-            {
-                axle_z = rear_z;
-            }
-            // keep a short flange gap so the torsion joint is not degenerate on transaxles
-            if (fabsf(gearbox_z - axle_z) < 0.08f)
-            {
-                float toward_center = (axle_z >= 0.0f) ? -1.0f : 1.0f;
-                gearbox_z = axle_z + toward_center * 0.10f;
-            }
+            // the input is the pinion flange on the side of the gearbox
+            axle_z += (gearbox_z >= axle_z ? 1.0f : -1.0f) * pinion_flange_offset;
             PxVec3 gearbox_local(0.0f, axle_y, gearbox_z);
             PxVec3 axle_local(0.0f, axle_y, axle_z);
             PxVec3 gearbox_world = hardpoint_world(chassis_pose, gearbox_local);
@@ -2940,11 +3085,20 @@ namespace car
                 return true;
             };
 
-            if (!make_bearing(driveline.gearbox_output, gearbox_world)
-                || !make_bearing(driveline.axle_input, axle_world))
+            // the output is a housing, the pinion flange turns with its shaft
+            PxRevoluteJoint* flange_bearing = PxRevoluteJointCreate(
+                *multibody.physics,
+                body,
+                PxTransform(chassis_pose.transformInv(axle_world), (chassis_pose.q.getConjugate() * shaft_rotation).getNormalized()),
+                driveline.axle_input,
+                PxTransform(PxIdentity));
+            if (!make_bearing(driveline.gearbox_output, gearbox_world) || !flange_bearing)
             {
                 return false;
             }
+            flange_bearing->setConstraintFlag(PxConstraintFlag::eENABLE_EXTENDED_LIMITS, true);
+            register_multibody_joint(flange_bearing);
+            driveline.axle_input_wheel = drives_rear ? rear_left : front_left;
 
             PxTransform gearbox_joint_frame(
                 driveline.gearbox_output->getGlobalPose().transformInv(gearbox_world),
@@ -3026,6 +3180,69 @@ namespace car
             PxVec3 axis = multibody.driveline.axle_input->getGlobalPose().q.rotate(PxVec3(1.0f, 0.0f, 0.0f));
             PxVec3 chassis_angular = body->getAngularVelocity();
             multibody.driveline.axle_input->setAngularVelocity(chassis_angular + axis * axle_speed);
+    }
+
+
+    float Simulation::pinion_speed(int left)
+    {
+            const float speed = 0.5f * (wheels[left].angular_velocity + wheels[left + 1].angular_velocity) * spec.pinion_ratio(current_gear);
+            return std::isfinite(speed) ? speed : 0.0f;
+    }
+
+
+    void Simulation::turn_propshafts()
+    {
+            // The final drive is part of the powertrain step and not a joint, so the shaft is given the speed of its
+            // pinion. Only the spin about its own axis is set. Its bearings and the chassis feel nothing of it.
+            const PxVec3 forward = body->getGlobalPose().q.rotate(PxVec3(0.0f, 0.0f, 1.0f));
+            const driveline_assembly& driveline = multibody.driveline;
+            for (int i = 0; i <= driveline.propshaft_count; i++)
+            {
+                const bool flange = i == driveline.propshaft_count;
+                PxRigidDynamic* prop = flange ? driveline.axle_input : driveline.propshaft[i];
+                if (!prop || !can_apply_force(prop))
+                {
+                    continue;
+                }
+                PxVec3 axis = prop->getGlobalPose().q.rotate(PxVec3(1.0f, 0.0f, 0.0f));
+                axis *= axis.dot(forward) < 0.0f ? -1.0f : 1.0f;
+                const float spin = (prop->getAngularVelocity() - body->getAngularVelocity()).dot(axis);
+                prop->setAngularVelocity(prop->getAngularVelocity() + axis * (pinion_speed(flange ? driveline.axle_input_wheel : driveline.propshaft_wheel[i]) - spin));
+            }
+    }
+
+
+    void Simulation::turn_shaft_poses(float dt)
+    {
+            // On the stand the bodies are not simulated. Turn the shafts with the wheels, or their
+            // locked joints would unwind the difference when the car is driven again.
+            auto turn = [](PxRigidDynamic* actor, float angle)
+            {
+                if (actor)
+                {
+                    PxTransform pose = actor->getGlobalPose();
+                    pose.q = (pose.q * PxQuat(angle, PxVec3(1.0f, 0.0f, 0.0f))).getNormalized();
+                    actor->setGlobalPose(pose);
+                }
+            };
+            driveline_assembly& driveline = multibody.driveline;
+            for (int i = 0; i < wheel_count; i++)
+            {
+                // both halves have x pointing outward, the wheels have it to the right
+                const float angle = wheels[i].angular_velocity * dt * (wheel_offsets[i].x < 0.0f ? -1.0f : 1.0f);
+                turn(driveline.inner_halfshaft[i], angle);
+                turn(driveline.halfshaft[i], angle);
+            }
+            const PxVec3 forward = body->getGlobalPose().q.rotate(PxVec3(0.0f, 0.0f, 1.0f));
+            for (int i = 0; i <= driveline.propshaft_count; i++)
+            {
+                const bool flange = i == driveline.propshaft_count;
+                if (PxRigidDynamic* prop = flange ? driveline.axle_input : driveline.propshaft[i])
+                {
+                    const float way = prop->getGlobalPose().q.rotate(PxVec3(1.0f, 0.0f, 0.0f)).dot(forward) < 0.0f ? -1.0f : 1.0f;
+                    turn(prop, pinion_speed(flange ? driveline.axle_input_wheel : driveline.propshaft_wheel[i]) * dt * way);
+                }
+            }
     }
 
 
@@ -3440,12 +3657,12 @@ namespace car
                     float bump_travel = PxMax(shock_travel - bump_start, 0.001f);
                     float bump_compression = travel_compression - bump_start;
                     float bump_progress = PxClamp(bump_compression / bump_travel, 0.0f, 1.0f);
-                    bump_extra += bump_compression * spec.bump_stop_stiffness * (1.0f + spec.bump_stop_progression * bump_progress * bump_progress);
+                    bump_extra += bump_compression * spec.bump_stop_stiffness * corner.stop_scale * (1.0f + spec.bump_stop_progression * bump_progress * bump_progress);
                 }
                 float packer_start = shock_travel * spec.packer_threshold;
                 if (travel_compression > packer_start)
                 {
-                    packer_force = (travel_compression - packer_start) * spec.packer_stiffness;
+                    packer_force = (travel_compression - packer_start) * spec.packer_stiffness * corner.stop_scale;
                     bump_extra += packer_force;
                 }
 
@@ -3465,6 +3682,7 @@ namespace car
 
                 corner.shock_velocity = (length - corner.shock_length) / delta_time;
                 corner.shock_length = length;
+                update_spring_shape(corner);
                 wheels[i].shock_length = corner.shock_length;
                 wheels[i].shock_rest_length = corner.shock_rest_length;
                 wheels[i].shock_velocity = corner.shock_velocity;
@@ -7284,6 +7502,7 @@ namespace car
                     actor->setGlobalPose(pose);
                 }
             }
+            turn_shaft_poses(h);
             update_vehicle_condition(h);
             integrate_powertrain(h);
             engine_rotation = fmodf(engine_rotation + engine_rpm * PxTwoPi / 60 * h, PxTwoPi);
@@ -7574,6 +7793,7 @@ namespace car
             prev_velocity = vel;
 
             refresh_wheel_actor_state();
+            turn_propshafts();
             for (int i = 0; i < wheel_count; i++)
             {
                 wheels[i].net_torque = 0.0f;
