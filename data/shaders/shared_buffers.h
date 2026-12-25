@@ -541,6 +541,13 @@ namespace pass_light
     static const SHARED_UINT foliage_special = 1; // bool
 }
 
+namespace pass_reflections_ssr
+{
+    static const SHARED_UINT checkerboard  = 0; // bool, thread x is a packed column
+    static const SHARED_UINT history_valid = 1; // bool, last frame's lit scene can be read
+    static const SHARED_UINT mip_count     = 2; // float, skysphere mips
+}
+
 namespace pass_reflections_shade
 {
     static const SHARED_UINT light_count   = 0; // uint
@@ -897,6 +904,7 @@ namespace exposure_grid
 namespace pass_downsample
 {
     static const SHARED_UINT minimum = 0; // bool
+    static const SHARED_UINT maximum = 1; // bool
 }
 
 namespace pass_spd

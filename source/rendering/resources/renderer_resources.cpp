@@ -743,7 +743,7 @@ namespace spartan
         const uint32_t rt_height = rt_half ? max(height / 2, 1u) : height;
 
         // recreate rt and nrd screen targets if r.rt_half_res changed at runtime
-        if (can_trace)
+        if (!is_secondary_target_set())
         {
             if (auto& tex_reflections = at(view_targets(), Renderer_RenderTarget::reflections))
             {
@@ -754,17 +754,20 @@ namespace spartan
                         RHI_Device::QueueWaitAll(true);
                     }
                     at(view_targets(), Renderer_RenderTarget::reflections)                 = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "reflections");
-                    at(view_targets(), Renderer_RenderTarget::ray_traced_shadows)          = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "ray_traced_shadows");
-                    at(view_targets(), Renderer_RenderTarget::ray_traced_shadows_local)    = make_shared<RHI_Texture>(RHI_Texture_Type::Type2DArray, rt_width, rt_height, nrd_local_shadow_max, 1, RHI_Format::R16G16B16A16_Float, flags, "ray_traced_shadows_local");
-                    at(view_targets(), Renderer_RenderTarget::nrd_screen_mv)               = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_screen_mv");
-                    at(view_targets(), Renderer_RenderTarget::nrd_screen_normal_roughness) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R10G10B10A2_Unorm, flags, "nrd_screen_normal_roughness");
                     at(view_targets(), Renderer_RenderTarget::nrd_screen_viewz)            = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R32_Float,         flags, "nrd_screen_viewz");
                     at(view_targets(), Renderer_RenderTarget::nrd_in_spec_radiance)        = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_in_spec_radiance");
                     at(view_targets(), Renderer_RenderTarget::nrd_out_spec_radiance)       = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_out_spec_radiance");
-                    at(view_targets(), Renderer_RenderTarget::nrd_in_penumbra)             = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R32_Float,         flags, "nrd_in_penumbra");
-                    at(view_targets(), Renderer_RenderTarget::nrd_out_shadow)              = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_out_shadow");
-                    at(view_targets(), Renderer_RenderTarget::nrd_out_shadow_local)        = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_out_shadow_local");
-                    at(view_targets(), Renderer_RenderTarget::sun_shadow_history)          = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "sun_shadow_history");
+                    if (can_trace)
+                    {
+                        at(view_targets(), Renderer_RenderTarget::ray_traced_shadows)          = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "ray_traced_shadows");
+                        at(view_targets(), Renderer_RenderTarget::ray_traced_shadows_local)    = make_shared<RHI_Texture>(RHI_Texture_Type::Type2DArray, rt_width, rt_height, nrd_local_shadow_max, 1, RHI_Format::R16G16B16A16_Float, flags, "ray_traced_shadows_local");
+                        at(view_targets(), Renderer_RenderTarget::nrd_screen_mv)               = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_screen_mv");
+                        at(view_targets(), Renderer_RenderTarget::nrd_screen_normal_roughness) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R10G10B10A2_Unorm, flags, "nrd_screen_normal_roughness");
+                        at(view_targets(), Renderer_RenderTarget::nrd_in_penumbra)             = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R32_Float,         flags, "nrd_in_penumbra");
+                        at(view_targets(), Renderer_RenderTarget::nrd_out_shadow)              = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_out_shadow");
+                        at(view_targets(), Renderer_RenderTarget::nrd_out_shadow_local)        = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_out_shadow_local");
+                        at(view_targets(), Renderer_RenderTarget::sun_shadow_history)          = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "sun_shadow_history");
+                    }
                     at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_position) = nullptr;
                     at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_normal)   = nullptr;
                     at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_albedo)   = nullptr;
@@ -820,6 +823,23 @@ namespace spartan
                 vector<uint32_t> zeros(elements, 0u);
                 cache->UploadSubRegion(zeros.data(), 0, zeros.size() * sizeof(uint32_t));
             }
+        }
+
+        // screen space reflections, only for gpus without ray tracing, last frame's lit scene and the closest depth pyramid they march
+        const bool need_ssr = !RHI_Device::Caps().ray_tracing && cvar_ray_traced_reflections.GetValue() == 1.0f &&
+                              !is_secondary_target_set() && !IsStereoView() && !IsPathTracingActive();
+        if (need_ssr && !at(view_targets(), Renderer_RenderTarget::reflections_scene))
+        {
+            // the march climbs six levels above the depth buffer
+            at(view_targets(), Renderer_RenderTarget::reflections_depth) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, max(width / 2, 64u), max(height / 2, 64u), 1, 6, RHI_Format::R32_Float, flags | RHI_Texture_PerMipViews, "reflections_depth");
+            at(view_targets(), Renderer_RenderTarget::reflections_scene) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "reflections_scene");
+            m_pass_state.reflections_scene_frame = 0;
+        }
+        else if (!need_ssr && at(view_targets(), Renderer_RenderTarget::reflections_scene))
+        {
+            at(view_targets(), Renderer_RenderTarget::reflections_depth) = nullptr;
+            at(view_targets(), Renderer_RenderTarget::reflections_scene) = nullptr;
+            m_pass_state.reflections_scene_frame = 0;
         }
 
         if (need_rt_reflections && !at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_position))
@@ -1114,6 +1134,8 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::ssao_raw)                    = nullptr;
             at(view_targets(), Renderer_RenderTarget::ssao_packed)                 = nullptr;
             at(view_targets(), Renderer_RenderTarget::reflections)                 = nullptr;
+            at(view_targets(), Renderer_RenderTarget::reflections_depth)           = nullptr;
+            at(view_targets(), Renderer_RenderTarget::reflections_scene)           = nullptr;
             at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_position)= nullptr;
             at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_normal)  = nullptr;
             at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_albedo)  = nullptr;
@@ -1301,13 +1323,21 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::light_diffuse_scattered) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width_render, height_render, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "light_diffuse_scattered");
 
             const bool rt_supported      = RHI_Device::Caps().ray_tracing;
-            const bool rt_half           = rt_supported && !is_secondary_target_set() && should_use_half_res(cvar_rt_half_res.GetValue(), height_render);
-            const uint32_t rt_width      = rt_supported ? (rt_half ? max(width_render / 2, 1u) : width_render) : 1;
-            const uint32_t rt_height     = rt_supported ? (rt_half ? max(height_render / 2, 1u) : height_render) : 1;
+            const bool rt_half           = !is_secondary_target_set() && should_use_half_res(cvar_rt_half_res.GetValue(), height_render);
+            // reflections run on every gpu, on screen when it has no ray tracing
+            const uint32_t reflections_width  = rt_half ? max(width_render / 2, 1u) : width_render;
+            const uint32_t reflections_height = rt_half ? max(height_render / 2, 1u) : height_render;
+            const uint32_t rt_width      = rt_supported ? reflections_width : 1;
+            const uint32_t rt_height     = rt_supported ? reflections_height : 1;
             at(view_targets(), Renderer_RenderTarget::sss)                      = make_shared<RHI_Texture>(RHI_Texture_Type::Type2DArray, width_render, height_render, 4, 1, RHI_Format::R16_Float,          RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "sss");
-            at(view_targets(), Renderer_RenderTarget::reflections)              = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "reflections");
+            at(view_targets(), Renderer_RenderTarget::reflections)              = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      reflections_width, reflections_height, 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "reflections");
             at(view_targets(), Renderer_RenderTarget::ray_traced_shadows)       = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "ray_traced_shadows");
             at(view_targets(), Renderer_RenderTarget::ray_traced_shadows_local) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2DArray, rt_width, rt_height, nrd_local_shadow_max, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "ray_traced_shadows_local");
+
+            // the reflection denoiser works in these with and without ray tracing
+            at(view_targets(), Renderer_RenderTarget::nrd_screen_viewz)            = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, reflections_width, reflections_height, 1, 1, RHI_Format::R32_Float,         flags, "nrd_screen_viewz");
+            at(view_targets(), Renderer_RenderTarget::nrd_in_spec_radiance)        = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, reflections_width, reflections_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_in_spec_radiance");
+            at(view_targets(), Renderer_RenderTarget::nrd_out_spec_radiance)       = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, reflections_width, reflections_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_out_spec_radiance");
 
             if (rt_supported)
             {
@@ -1315,9 +1345,6 @@ namespace spartan
                 // must share one resolution: both presets use the same nrd pool_screen
                 at(view_targets(), Renderer_RenderTarget::nrd_screen_mv)               = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_screen_mv");
                 at(view_targets(), Renderer_RenderTarget::nrd_screen_normal_roughness) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R10G10B10A2_Unorm, flags, "nrd_screen_normal_roughness");
-                at(view_targets(), Renderer_RenderTarget::nrd_screen_viewz)            = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R32_Float,         flags, "nrd_screen_viewz");
-                at(view_targets(), Renderer_RenderTarget::nrd_in_spec_radiance)        = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_in_spec_radiance");
-                at(view_targets(), Renderer_RenderTarget::nrd_out_spec_radiance)       = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_out_spec_radiance");
                 at(view_targets(), Renderer_RenderTarget::nrd_in_penumbra)             = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R32_Float,         flags, "nrd_in_penumbra");
                 // sigma_shadow_translucency writes the shadow in x and the glass colour in yzw
                 at(view_targets(), Renderer_RenderTarget::nrd_out_shadow)              = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_out_shadow");
@@ -1793,6 +1820,8 @@ namespace spartan
             { Renderer_Shader::icon_p,                                RHI_Shader_Type::Pixel,   "icon.hlsl"                                                                  },
             { Renderer_Shader::dithering_c,                           RHI_Shader_Type::Compute, "dithering.hlsl"                                                             },
             { Renderer_Shader::reflections_apply_c,                   RHI_Shader_Type::Compute, "reflections_apply.hlsl"                                                     },
+            { Renderer_Shader::reflections_ssr_c,                     RHI_Shader_Type::Compute, "reflections_ssr.hlsl"                                                       },
+            { Renderer_Shader::reflections_ssr_snapshot_c,            RHI_Shader_Type::Compute, "reflections_ssr.hlsl",                       RHI_Vertex_Type::Max, "SSR_SNAPSHOT" },
             { Renderer_Shader::auto_exposure_c,                       RHI_Shader_Type::Compute, "auto_exposure.hlsl"                                                         },
             { Renderer_Shader::local_exposure_c,                      RHI_Shader_Type::Compute, "local_exposure.hlsl"                                                        },
             { Renderer_Shader::preview_studio_c,                      RHI_Shader_Type::Compute, "preview_studio.hlsl"                                                        },
@@ -1906,13 +1935,10 @@ namespace spartan
 
         const auto reflection_shaders = RHI_VendorTechnology::Reflections_GetShaders();
         static_assert(size(table) + size(distant_shadow_shaders) + reflection_shaders.size() == static_cast<size_t>(Renderer_Shader::max));
-        if (rt)
+        for (const auto& shader : reflection_shaders)
         {
-            for (const auto& shader : reflection_shaders)
-            {
-                if (shader.file)
-                    compile_shader(shader.slot, RHI_Shader_Type::Compute, sd + shader.file, true, RHI_Vertex_Type::Max, shader.define, true);
-            }
+            if (shader.file)
+                compile_shader(shader.slot, RHI_Shader_Type::Compute, sd + shader.file, true, RHI_Vertex_Type::Max, shader.define, rt);
         }
 
 
@@ -1923,6 +1949,11 @@ namespace spartan
                 continue;
             }
             if (e.rt_only && !rt)
+            {
+                continue;
+            }
+            // Ray tracing replaces the screen space reflections.
+            if (rt && (e.id == Renderer_Shader::reflections_ssr_c || e.id == Renderer_Shader::reflections_ssr_snapshot_c))
             {
                 continue;
             }

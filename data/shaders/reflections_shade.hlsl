@@ -8,7 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES =================
 #include "common.hlsl"
 #include "brdf.hlsl"
-#include "fog_volume.hlsl"
+#include "common_reflections.hlsl"
 #include "common_ray_surface.hlsl"
 //============================
 
@@ -38,106 +38,6 @@ static const uint  k_cache_update_divisor   = 32;
 static const float k_cache_bounce_distance  = 32.0f;
 // a facing clearcoat is a few percent of the lobe, trace the coat only once it carries real energy
 static const float k_coat_trace_fresnel     = 0.25f;
-// misses cross this much air before reaching the sky
-static const float k_fog_miss_distance      = 256.0f;
-// paper whites one ray may add to its pixel, and the ggx alpha range over which that bound sets in
-static const float k_ray_limit_whites       = 1.1f;
-static const float k_ray_limit_alpha_start  = 0.001f;
-static const float k_ray_limit_alpha_end    = 0.025f;
-
-float3 reflections_compress_luminance(float3 color, float knee, float shoulder)
-{
-    float luma = luminance(color);
-    if (luma <= knee)
-    {
-        return color;
-    }
-
-    float excess          = luma - knee;
-    float compressed_luma = knee + excess / (1.0f + excess / max(shoulder, 1e-3f));
-    return color * (compressed_luma / max(luma, FLT_MIN));
-}
-
-// the most radiance one ray may return, reflections_apply weighs it with the split sum of the lobe the
-// tracer carried and the display path with the exposure, so the bound is set where it is seen, in paper
-// whites on screen, a lobe narrower than a small light resolves it with every ray and is left alone
-float reflections_ray_limit(float2 uv, float3 position, float roughness, float coat, float alpha)
-{
-    float sparse = smoothstep(k_ray_limit_alpha_start, k_ray_limit_alpha_end, alpha);
-    if (sparse <= 0.0f)
-        return FLT_MAX_16U;
-
-    float3 view     = normalize(get_camera_position() - position);
-    float  n_dot_v  = saturate(dot(get_normal(uv), view));
-    float3 albedo   = tex_albedo.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0).rgb;
-    float  metallic = gbuffer_unpack_material(tex_material[gbuffer_texel(uv)]).g;
-    float3 f0       = lerp(lerp(0.04f, albedo, metallic), 0.04f, coat);
-    float2 brdf     = ray_env_brdf(roughness, n_dot_v);
-    float  weight   = max(luminance(f0 * brdf.x + brdf.y), 0.01f);
-    // paper-white budget per ray scales down as the lobe widens so mirrors (<0.06) keep crisp bright glints
-    // while rough/semi-glossy lobes (car interiors next to glowing switches, brushed metal tubes) cannot fire
-    // blinding single-ray fireflies that NRD smears into boiling clouds under high indoor auto-exposure
-    float  whites   = lerp(k_ray_limit_whites, 0.25f, smoothstep(0.06f, 0.35f, roughness));
-    float  limit    = whites / (weight * LUMINOUS_EFFICACY_MAX * get_effective_exposure());
-    return min(limit / max(sparse, 0.15f), FLT_MAX_16U);
-}
-
-// the reflected ray crosses the same mist the camera looks through, the froxel volume holds the
-// medium and its in-scattered light at every world point it covers, so the segment is marched through
-// it, points outside the frustum take the nearest froxel and the phase stays the camera's
-float3 reflections_fog(float3 radiance, float3 origin, float3 direction, float distance)
-{
-    float3 transmittance = 1.0f;
-    float3 scattering    = 0.0f;
-    float  previous      = 0.0f;
-    uint   steps         = distance < 24.0f ? 2u : 4u;
-    float  inv_steps     = rcp(float(steps));
-    [loop]
-    for (uint i = 0; i < steps; i++)
-    {
-        // quadratic spacing, most short reflections end inside the first slices
-        float fraction = float(i + 1u) * inv_steps;
-        float t        = distance * fraction * fraction;
-        float dt       = t - previous;
-        float3 p       = origin + direction * (previous + dt * 0.5f);
-        previous       = t;
-
-        float3 p_view = world_to_view(p);
-        p_view.z      = max(p_view.z, buffer_frame.camera_near);
-        float3 coord  = float3(saturate(view_to_uv(p_view)), fog_distance_to_slice(length(p - get_camera_position())));
-        float2 medium = tex_fog_extinction.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), coord, 0.0f).rg;
-        float  air    = max(medium.r, 0.0f) * (1.0f - saturate(medium.g));
-        float3 source = tex_fog_air_source.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), coord, 0.0f).rgb * (1.0f - saturate(medium.g));
-
-        scattering    += transmittance * max(source, 0.0f) * fog_segment_weight(air, dt);
-        transmittance *= exp(-air * dt);
-    }
-    return radiance * transmittance + scattering;
-}
-
-// the skysphere holds no local mist, the camera sees its sky through the whole froxel column, so a
-// miss whose direction is on screen takes that column's transport, a few metres of origin offset are
-// negligible against it, directions off screen fall back to the short march
-float3 reflections_fog_sky(float3 radiance, float3 origin, float3 direction)
-{
-    float3 dir_view = world_to_view(direction, false);
-    if (dir_view.z > 0.05f)
-    {
-        float2 uv       = view_to_uv(dir_view, false);
-        float2 edge     = min(uv, 1.0f - uv);
-        float on_screen = smoothstep(0.0f, 0.05f, min(edge.x, edge.y));
-        if (on_screen > 0.0f)
-        {
-            FogTransport column = sample_fog_volume(uv, fog_far);
-            float3 sky = radiance * column.transmittance + column.scattering;
-            if (on_screen >= 1.0f)
-                return sky;
-
-            return lerp(reflections_fog(radiance, origin, direction, k_fog_miss_distance), sky, on_screen);
-        }
-    }
-    return reflections_fog(radiance, origin, direction, k_fog_miss_distance);
-}
 
 struct LightCandidate
 {
@@ -321,13 +221,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     // miss returns sky color, prefiltered by source surface roughness so smooth metals get sharp sky
     if (hit_distance == 0.0f)
     {
-        float3 ray_dir         = gbuffer_position.xyz;
-        float  sky_mip         = source_roughness * source_roughness * (mip_count - 1.0f);
-        float3 sky_color       = tex4.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), direction_sphere_uv(ray_dir), sky_mip).rgb;
-        sky_color              = reflections_fog_sky(sky_color, source_pos, ray_dir);
-        float  ray_limit       = reflections_ray_limit(uv_source, source_pos, source_roughness, source_coat, source_alpha);
-        sky_color              = reflections_compress_luminance(sky_color, ray_limit * 0.5f, ray_limit * 0.5f);
-        tex_uav[thread_id.xy]  = validate_output(float4(sky_color, 1000.0f));
+        tex_uav[thread_id.xy] = reflections_resolve_sky(tex4, mip_count, 1.0f, uv_source, source_pos, gbuffer_position.xyz, source_roughness, source_coat, source_alpha);
         return;
     }
 
@@ -639,25 +533,5 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     shaded  = lerp(shaded, cell_response * cached, cached_share);
     shaded += lerp(out_direct, cell_response * cache_direct, cached_direct_share);
 
-    // Bound known mesh lights in scene units. A sparse but legitimate emitter
-    // would otherwise be clipped here and again against a dark neighborhood.
-    float ray_limit     = reflections_ray_limit(uv_source, source_pos, source_roughness, source_coat, source_alpha);
-    float rough_clamp   = smoothstep(0.04f, 0.35f, source_roughness);
-    // Give NRD a neighborhood's worth of headroom, while limiting the single
-    // high-throughput samples that cause bright flashes on brushed metal.
-    float emission_knee = min(lerp(32.0f, 12.0f, rough_clamp), max(1.0f, 16.0f * ray_limit));
-    float3 emission     = reflections_compress_luminance(gbuffer_emission.rgb, emission_knee, emission_knee * 0.5f);
-    float3 final_color  = reflections_fog(shaded + emission, source_pos, -view_dir, view_dist);
-
-    float final_knee = lerp(128.0f, 6.0f, rough_clamp);
-    float emitted    = luminance(emission);
-    final_color = reflections_compress_luminance(final_color, final_knee + emitted, final_knee * 0.5f);
-    final_color = reflections_compress_luminance(final_color, ray_limit * 0.5f + emitted, ray_limit * 0.5f);
-
-    // Pack the emitter flag into the distance sign until nrd_pack_reflections.
-    // validate_output clamps negatives, so validate before setting the sign.
-    float4 result = validate_output(float4(final_color, hit_distance));
-    if (emitted > 1e-4f)
-        result.a = -result.a;
-    tex_uav[thread_id.xy] = result;
+    tex_uav[thread_id.xy] = reflections_resolve(shaded, gbuffer_emission.rgb, uv_source, source_pos, -view_dir, view_dist, source_roughness, source_coat, source_alpha);
 }

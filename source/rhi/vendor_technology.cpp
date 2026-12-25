@@ -147,7 +147,7 @@ namespace spartan
 
         void on_reflection_denoiser_change(const CVarVariant& value);
         TConsoleVar<float> cvar_reflection_denoiser("r.reflection_denoiser", static_cast<float>(default_denoiser),
-            "Ray-traced reflection denoiser (0 Off, 1 NVIDIA NRD, 2 AMD FidelityFX). Without NRD, 1 selects FidelityFX.",
+            "Reflection denoiser (0 Off, 1 NVIDIA NRD, 2 AMD FidelityFX). Picked for the GPU at startup. Without NRD or ray tracing, 1 selects FidelityFX.",
             on_reflection_denoiser_change);
         TConsoleVar<float> cvar_fidelityfx_reflections_stability("r.fidelityfx_reflections_stability", 0.8f,
             "FidelityFX reflection history clipping (0.1 responsive, 1 stable)");
@@ -162,9 +162,10 @@ namespace spartan
 
     std::array<RHI_VendorTechnology::ReflectionShader, 6> RHI_VendorTechnology::Reflections_GetShaders()
     {
+        const bool nrd = nrd_supported && RHI_Device::Caps().ray_tracing;
         return {{
-            { Renderer_Shader::reflections_pack_c,      nrd_supported ? "nrd_pack_reflections.hlsl" : nullptr },
-            { Renderer_Shader::reflections_unpack_c,    nrd_supported ? "nrd_unpack_reflections.hlsl" : nullptr },
+            { Renderer_Shader::reflections_pack_c,      nrd ? "nrd_pack_reflections.hlsl" : nullptr },
+            { Renderer_Shader::reflections_unpack_c,    nrd ? "nrd_unpack_reflections.hlsl" : nullptr },
             { Renderer_Shader::reflections_prepare_c,   "reflections_checkerboard.hlsl" },
             { Renderer_Shader::reflections_reproject_c, "dnsr.hlsl", "DNSR_REPROJECT" },
             { Renderer_Shader::reflections_prefilter_c, "dnsr.hlsl", "DNSR_PREFILTER" },
@@ -182,7 +183,10 @@ namespace spartan
         };
 
         using Target = Renderer_RenderTarget;
-        const Denoiser requested = cvar_reflection_denoiser.GetValueAs<Denoiser>();
+        Denoiser requested = cvar_reflection_denoiser.GetValueAs<Denoiser>();
+        // NRD's guides are shared with the ray traced shadows, screen space reflections alone use FidelityFX
+        if (requested == Denoiser::Nrd && !RHI_Device::Caps().ray_tracing)
+            requested = Denoiser::FidelityFx;
         if (filter.denoiser != requested)
             filter.history_valid = false;
 

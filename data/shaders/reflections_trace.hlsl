@@ -10,45 +10,9 @@ Commercial use requires written permission and negotiated payment terms.
 #endif
 
 //= INCLUDES ==================
-#include "common.hlsl"
+#include "common_reflections.hlsl"
 #include "common_ray_surface.hlsl"
 //=============================
-
-// Hash-based Owen-scrambled 2D Sobol (Burley 2020 JCGT / Laine-Karras permutation):
-// per-pixel independent seed eliminates diagonal wave scrolling ("river" drift) while
-// hitting 4/4 (2x2), 16/16 (4x4), and 64/64 (8x8) strata across consecutive frames for NRD REBLUR
-uint reflections_laine_karras(uint x, uint seed)
-{
-    x += seed;
-    x ^= x * 0x6c50b47cu;
-    x ^= x * 0xb82f1e52u;
-    x ^= x * 0xc7afe638u;
-    x ^= x * 0x8d22f6e6u;
-    return x;
-}
-
-uint reflections_owen_scramble(uint x, uint seed)
-{
-    return reversebits(reflections_laine_karras(reversebits(x), seed));
-}
-
-float2 reflections_sobol_2d(uint2 pixel, uint sample_index)
-{
-    uint seed0 = pcg_hash(pixel.x ^ pcg_hash(pixel.y ^ 0x9e3779b9u));
-    uint seed1 = pcg_hash(seed0 ^ 0x85ebca6bu);
-    uint seed2 = pcg_hash(seed1 ^ 0xc2b2ae35u);
-
-    uint y_bits = sample_index;
-    y_bits ^= (y_bits & 0xAAAAAAAAu) >> 1u;
-    y_bits ^= (y_bits & 0xCCCCCCCCu) >> 2u;
-    y_bits ^= (y_bits & 0xF0F0F0F0u) >> 4u;
-    y_bits ^= (y_bits & 0xFF00FF00u) >> 8u;
-    y_bits ^=  y_bits                >> 16u;
-
-    uint x = reflections_owen_scramble(reversebits(sample_index), seed1);
-    uint y = reflections_owen_scramble(reversebits(y_bits),       seed2);
-    return float2(x >> 8u, y >> 8u) * (1.0f / 16777216.0f);
-}
 
 [shader("raygeneration")]
 void ray_gen()
@@ -66,6 +30,7 @@ void ray_gen()
         tex_uav[launch_id] = 0.0f;
         return;
     }
+
     float2 uv = (pixel + 0.5f) / resolution;
 
     // early out for sky
@@ -80,58 +45,22 @@ void ray_gen()
         return;
     }
 
-    float3 pos_ws    = get_position(depth, render_uv_to_screen_uv(uv));
-    float3 normal_ws = get_normal(uv);
-    float3 V         = normalize(get_camera_position() - pos_ws);
-
-    // the lobe the tracer carries, its roughness drives the ray spread, the vndf sampler is mirror sharp at roughness 0
-    MaterialParameters mat = material_parameters[get_material_index(uv)];
     // a lobe past the roughness cut is not traced, its pixel is lit from the radiance cache instead
     if (get_rt_reflection_cached(uv) >= 1.0f)
     {
         tex_uav[launch_id] = 0.0f;
         return;
     }
-    float coat, alpha;
-    get_rt_reflection_roughness(uv, coat, alpha);
-
-    // Owen-scrambled 2D Sobol per pixel eliminates directional wave scrolling while converging rapidly in NRD REBLUR;
-    // under checkerboard each pixel is only traced every second frame, so shift frame by 1 to keep full Sobol stratification;
-    uint sample_index = checkerboard ? (buffer_frame.frame >> 1u) : buffer_frame.frame;
-    float2 xi         = reflections_sobol_2d(pixel, sample_index);
-    // Truncating the upper half of the distribution on rough surfaces loses
-    // broad area-light reflections. Reject only the high-variance tail.
-    xi.x *= 0.95f;
-
-    // sample a microfacet normal and reflect about it to turn the mirror ray into a glossy lobe
-    float3 tangent   = normalize(cross(abs(normal_ws.y) < 0.999f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f), normal_ws));
-    float3 bitangent = cross(normal_ws, tangent);
-    float3 v_local   = float3(dot(V, tangent), dot(V, bitangent), dot(V, normal_ws));
-    v_local.z        = max(v_local.z, 1e-4f);
-    float3 h_local   = ggx_vndf_sample(v_local, xi, alpha);
-    float3 H         = h_local.x * tangent + h_local.y * bitangent + h_local.z * normal_ws;
-    float3 R         = reflect(-V, H);
-
-    // a grazing sample can push the ray below the surface, fall back to the mirror direction
-    if (dot(R, normal_ws) <= 0.0f)
-    {
-        R = reflect(-V, normal_ws);
-    }
-
-    // the sea mostly reflects sky, and misses already sample it prefiltered by roughness, a jittered lobe only adds sparkle noise
-    // the sea surface is not in the tlas either, a wave slope reflecting below the horizon would pass through it and return the seabed
-    // on real water that ray meets the next wave and mirrors the sky above it, so fold it back over the horizon
-    if (material_is_open_water(mat) && buffer_frame.ocean_enabled > 0.5f)
-    {
-        R   = reflect(-V, normal_ws);
-        R.y = max(abs(R.y), 0.01f);
-    }
+    ReflectionRay reflection = reflections_ray(pixel, uv, depth, checkerboard);
+    float3 pos_ws            = reflection.position;
+    float3 normal_ws         = reflection.normal;
+    float3 R                 = reflection.direction;
 
     // ray origin offset scaled with camera distance, pushed along the reflection at grazing angles
     float3 to_camera      = get_camera_position() - pos_ws;
     float camera_distance = length(to_camera);
     float base_offset     = 0.001f + camera_distance * 0.0001f;
-    float n_dot_v         = saturate(dot(normal_ws, V));
+    float n_dot_v         = saturate(dot(normal_ws, reflection.view));
     float grazing_factor  = 1.0f - n_dot_v;
 
     // the blas holds the full detail mesh while the g-buffer drew a lod, the lod error is along the drawn surface
@@ -150,14 +79,14 @@ void ray_gen()
 
     RayDesc ray;
     ray.Origin    = ray_origin;
-    ray.Direction = normalize(R);
+    ray.Direction = R;
     ray.TMin      = 0.0001f;
     ray.TMax      = 1000.0f;
 
     // the pixel's cone leaves the surface as wide as the pixel, and spreads by the pixel angle plus
     // the lobe width, textures at the hit are prefiltered to what the denoised lobe resolves anyway
     float pixel_angle = 2.0f * tan(buffer_frame.camera_fov * 0.5f) / get_render_resolution_active().x;
-    float2 cone       = float2(camera_distance * pixel_angle, pixel_angle + alpha);
+    float2 cone       = float2(camera_distance * pixel_angle, pixel_angle + reflection.alpha);
 
     HitPayload hit_record;
 

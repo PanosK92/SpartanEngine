@@ -475,6 +475,8 @@ namespace spartan
         ray_hit_r,
         // reflections
         reflections_ray_generation_r,
+        reflections_ssr_c,
+        reflections_ssr_snapshot_c,
         reflections_shade_c,
         reflections_shade_few_lights_c,
         reflections_apply_c,
@@ -692,6 +694,8 @@ namespace spartan
         ssao_raw,
         ssao_packed,
         reflections,
+        reflections_depth, // closest depth pyramid the screen space reflections march, starts at half resolution
+        reflections_scene, // last frame's lit scene before fog, linear depth in alpha
         gbuffer_reflections_position,
         gbuffer_reflections_normal,
         gbuffer_reflections_albedo,

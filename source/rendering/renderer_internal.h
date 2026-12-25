@@ -248,6 +248,7 @@ namespace spartan
             bool cleared_reactivity      = false;
             bool skip_rt_trace           = false;
             RHI_VendorTechnology::ReflectionFilter reflection_filter;
+            uint64_t reflections_scene_frame = 0; // frame reflections_scene was taken in
             bool depth_history_cleared = false;
             // gbuffer_depth_hiz holds a complete depth pyramid from the previous frame the early cull can test against
             bool hiz_history_valid = false;

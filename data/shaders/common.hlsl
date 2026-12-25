@@ -1821,6 +1821,9 @@ static const float rt_reflection_cut_start = 0.62f;
 static const float rt_reflection_cut_band  = 0.16f;
 float get_rt_reflection_cached(float2 uv)
 {
+#ifndef RAY_TRACING_ENABLED
+    return 0.0f; // nothing fills the cache without rays, every lobe is answered on screen
+#endif
     // the directional light colour is the sun as the atmosphere lets it through, black below the horizon
     LightParameters sun = light_parameters[0];
     float3 sun_color    = (sun.flags & 1u) != 0u ? sun.color.rgb : 0.0f;
@@ -1875,6 +1878,16 @@ float3 ggx_vndf_sample(float3 ve, float2 xi, float alpha)
     float3 nh = t1_coeff * t1 + t2_coeff * t2 + sqrt(max(0.0f, 1.0f - t1_coeff * t1_coeff - t2_coeff * t2_coeff)) * vh;
 
     return normalize(float3(a * nh.x, a * nh.y, max(0.0f, nh.z)));
+}
+
+// karis 2014 analytic split sum environment brdf, avoids binding the brdf lut in ray passes
+float2 ray_env_brdf(float roughness, float n_dot_v)
+{
+    const float4 c0 = float4(-1.0f, -0.0275f, -0.572f, 0.022f);
+    const float4 c1 = float4(1.0f, 0.0425f, 1.04f, -0.04f);
+    float4 r        = roughness * c0 + c1;
+    float  a004     = min(r.x * r.x, exp2(-9.28f * n_dot_v)) * r.x + r.y;
+    return float2(-1.04f, 1.04f) * a004 + r.zw;
 }
 
 /*------------------------------------------------------------------------------

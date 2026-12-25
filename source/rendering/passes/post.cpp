@@ -1003,6 +1003,7 @@ namespace spartan
 
                 pass.Shader(Renderer_Shader::downsample_one_c, "downscale_one_mip");
                 pass.Set(pass_downsample::minimum, minimum);
+                pass.Set(pass_downsample::maximum, false); // shares its slot with the spd group count
                 pass.Bind(Renderer_BindingsSrv::tex, tex, mip_start, 1);
                 pass.Bind(Renderer_BindingsUav::tex, tex, mip_start + 1, 1);
                 constexpr uint32_t thread_group = 8;

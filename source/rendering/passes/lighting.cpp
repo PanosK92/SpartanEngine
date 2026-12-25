@@ -56,6 +56,20 @@ namespace spartan
         atomic<bool> force_full_rate_reflections{false};
         atomic<uint32_t> gi_probe_spacing_override{0};
 
+        // A secondary view is excluded, it is not in the tlas and its denoiser history belongs to the primary.
+        // Screen space needs one view with a history, so stereo without rays keeps the environment.
+        bool reflections_active()
+        {
+            return cvar_ray_traced_reflections.GetValue() == 1.0f && !Renderer::IsSecondaryViewActive() &&
+                   (RHI_Device::Caps().ray_tracing || !Renderer::IsStereoView());
+        }
+
+        // Initial scene preparation holds rays back, screen space alone has nothing to wait for.
+        bool reflections_waiting()
+        {
+            return RHI_Device::Caps().ray_tracing && Renderer::m_pass_state.skip_rt_trace;
+        }
+
         // Secondary hits keep the six brightest shadow casters after the sun.
         // If the entire list fits, trace them directly without sorting per hit.
         RHI_Shader* secondary_lighting_shader(Renderer_Shader full, Renderer_Shader few)
@@ -123,11 +137,9 @@ namespace spartan
         RenderPass pass("reflections_apply");
         pass.CommonTextures(eye_layer);
 
-        bool use_ray_traced =
-            (cvar_ray_traced_reflections.GetValue() == 1.0f) &&
-            !IsSecondaryViewActive();
+        const bool use_reflections = reflections_active();
 
-        if (!m_pass_state.cleared_reflections && !use_ray_traced)
+        if (!m_pass_state.cleared_reflections && !use_reflections)
         {
             RHI_CommandList::ClearTexture(tex_reflections, Color::standard_transparent);
             m_pass_state.cleared_reflections = true;
@@ -165,7 +177,7 @@ namespace spartan
                 {
                     pass.Bind(Renderer_BindingsSrv::tlas, tlas);
                     pass.Bind(Renderer_BindingsUav::geometry_info, Renderer_Buffer::GeometryInfo);
-                    ray_traced_refraction = use_ray_traced && !m_pass_state.skip_rt_trace;
+                    ray_traced_refraction = use_reflections && !m_pass_state.skip_rt_trace;
                 }
             }
             pass.Set(pass_reflections_apply::ray_traced_refraction, ray_traced_refraction);
@@ -173,6 +185,83 @@ namespace spartan
             pass.Dispatch(tex_frame, GetResolutionScale());
         }
         RHI_CommandList::EndMarker();
+    }
+
+    void Renderer::Pass_Reflections_Ssr(uint32_t eye_layer, RHI_Texture* output, bool checkerboard)
+    {
+        RHI_Texture* tex_pyramid = GetRenderTarget(Renderer_RenderTarget::reflections_depth);
+        RHI_Texture* tex_scene   = GetRenderTarget(Renderer_RenderTarget::reflections_scene);
+        RHI_Shader* shader       = GetShader(Renderer_Shader::reflections_ssr_c);
+        if (!tex_pyramid || !tex_scene || !shader || !shader->IsCompiled())
+        {
+            RHI_CommandList::ClearTexture(output, Color::standard_transparent);
+            return;
+        }
+
+        const bool history_valid = m_pass_state.reflections_scene_frame != 0 && m_pass_state.reflections_scene_frame + 1 == GetFrameNumber();
+        if (history_valid)
+        {
+            RenderPass pass("reflections_depth_pyramid");
+            const uint32_t thread_group = 8;
+            for (uint32_t mip = 0; mip < tex_pyramid->GetMipCount(); mip++)
+            {
+                pass.Shader(Renderer_Shader::downsample_one_c);
+                pass.Set(pass_downsample::minimum, false);
+                pass.Set(pass_downsample::maximum, true);
+                if (mip == 0)
+                {
+                    pass.Bind(Renderer_BindingsSrv::tex, Renderer_RenderTarget::gbuffer_depth);
+                }
+                else
+                {
+                    pass.Bind(Renderer_BindingsSrv::tex, tex_pyramid, mip - 1, 1);
+                }
+                pass.Bind(Renderer_BindingsUav::tex, tex_pyramid, mip, 1);
+                const uint32_t width  = max(tex_pyramid->GetWidth()  >> mip, 1u);
+                const uint32_t height = max(tex_pyramid->GetHeight() >> mip, 1u);
+                pass.Dispatch((width + thread_group - 1) / thread_group, (height + thread_group - 1) / thread_group);
+            }
+        }
+
+        {
+            RenderPass pass("reflections_ssr", shader);
+            RHI_Texture* tex_skysphere = GetLightingEnvironment();
+            pass.CommonTextures(eye_layer);
+            pass.Bind(Renderer_BindingsSrv::tex, tex_pyramid);
+            pass.Bind(Renderer_BindingsSrv::tex2, tex_scene);
+            pass.Bind(Renderer_BindingsSrv::tex3, tex_skysphere);
+            pass.Bind("tex_fog_extinction", Renderer_RenderTarget::fog_extinction);
+            pass.Bind("tex_fog_air_source", m_pass_state.fog_source);
+            pass.Bind("tex_fog_water_source", m_pass_state.fog_water_source);
+            pass.Bind("tex_fog_scattering", Renderer_RenderTarget::fog_integrated);
+            pass.Bind("tex_fog_transmittance", Renderer_RenderTarget::fog_transmittance);
+            pass.Bind(Renderer_BindingsUav::tex, output);
+            pass.Set(pass_reflections_ssr::checkerboard, checkerboard);
+            pass.Set(pass_reflections_ssr::history_valid, history_valid);
+            pass.Set(pass_reflections_ssr::mip_count, static_cast<float>(tex_skysphere->GetMipCount()));
+
+            const uint32_t thread_group = 8;
+            const uint32_t width        = GetScaledDimension(output->GetWidth());
+            const uint32_t height       = GetScaledDimension(output->GetHeight());
+            const uint32_t columns      = checkerboard ? (width + 1) / 2 : width;
+            pass.Dispatch((columns + thread_group - 1) / thread_group, (height + thread_group - 1) / thread_group);
+        }
+    }
+
+    void Renderer::Pass_Reflections_Snapshot()
+    {
+        RHI_Texture* tex_scene = GetRenderTarget(Renderer_RenderTarget::reflections_scene);
+        if (!tex_scene || !reflections_active())
+        {
+            return;
+        }
+
+        RenderPass pass("reflections_snapshot", Renderer_Shader::reflections_ssr_snapshot_c);
+        pass.CommonTextures(rhi_all_mips, false);
+        pass.Bind(Renderer_BindingsSrv::tex, Renderer_RenderTarget::frame_render);
+        pass.Bind(Renderer_BindingsUav::tex, tex_scene);
+        pass.Dispatch(tex_scene, GetResolutionScale());
+        m_pass_state.reflections_scene_frame = GetFrameNumber();
     }
 
     void Renderer::Pass_Reflections_Trace(uint32_t eye_layer /*= rhi_all_mips*/)
@@ -191,16 +280,13 @@ namespace spartan
         RHI_Texture* tex_reflections_normal   = GetRenderTarget(Renderer_RenderTarget::gbuffer_reflections_normal);
         RHI_Texture* tex_reflections_albedo   = GetRenderTarget(Renderer_RenderTarget::gbuffer_reflections_albedo);
 
-        if (tex_reflections_position && (tex_reflections_position->GetWidth() < min_rt_dimension || tex_reflections_position->GetHeight() < min_rt_dimension))
+        if (!tex_reflections || tex_reflections->GetWidth() < min_rt_dimension || tex_reflections->GetHeight() < min_rt_dimension)
         {
             return;
         }
-        // rt reflections owns primary specular across the full roughness range
-        // a secondary view is excluded, it is not in the tlas and its denoiser history belongs to the primary
-        const bool rt_reflections_active =
-            (cvar_ray_traced_reflections.GetValue() == 1.0f) &&
-            !IsSecondaryViewActive();
-        if (!rt_reflections_active || !tex_reflections_position)
+        // reflections own primary specular across the full roughness range
+        const bool ray_tracing = RHI_Device::Caps().ray_tracing;
+        if (!reflections_active() || (ray_tracing && !tex_reflections_position))
         {
             if (!m_pass_state.cleared_rt_reflections)
             {
@@ -212,19 +298,32 @@ namespace spartan
         m_pass_state.cleared_rt_reflections = false;
 
         // Initial scene preparation uses the same readiness gate as RT shadows.
-        if (m_pass_state.skip_rt_trace)
+        if (reflections_waiting())
         {
             return;
         }
 
-        RenderPass pass("reflections_trace");
         RHI_AccelerationStructure* tlas = GetTopLevelAccelerationStructure();
-        if (!tlas || !tlas->GetRhiResource())
+        if (ray_tracing && (!tlas || !tlas->GetRhiResource()))
         {
             RHI_CommandList::ClearTexture(tex_reflections, Color(1.0f, 1.0f, 0.0f, 1.0f));
             return;
         }
 
+        const bool half_resolution = tex_reflections->GetWidth() < static_cast<uint32_t>(GetResolutionRender().x);
+        const bool checkerboard    = !force_full_rate_reflections.load(memory_order_relaxed) &&
+            cvar_ray_traced_reflections_checkerboard.GetValueAs<bool>() &&
+            (!half_resolution || cvar_rt_half_res_checkerboard.GetValueAs<bool>());
+        RHI_VendorTechnology::Reflections_Prepare(filter, tex_reflections, checkerboard, half_resolution);
+
+        // without ray tracing the reflections come from the screen, already lit
+        if (!ray_tracing)
+        {
+            Pass_Reflections_Ssr(eye_layer, filter.input, filter.checkerboard);
+            return;
+        }
+
+        RenderPass pass("reflections_trace");
         pass.CommonTextures(eye_layer, false);
         pass.Shaders(
             Renderer_Shader::reflections_ray_generation_r,
@@ -243,12 +342,6 @@ namespace spartan
         pass.Bind(Renderer_BindingsUav::tex3, tex_reflections_albedo);
         pass.Bind(Renderer_BindingsUav::tex4, Renderer_RenderTarget::gbuffer_reflections_emissive);
 
-        const bool half_resolution = tex_reflections_position->GetWidth() < static_cast<uint32_t>(GetResolutionRender().x);
-        const bool checkerboard    = !force_full_rate_reflections.load(memory_order_relaxed) &&
-            cvar_ray_traced_reflections_checkerboard.GetValueAs<bool>() &&
-            (!half_resolution || cvar_rt_half_res_checkerboard.GetValueAs<bool>());
-        RHI_VendorTechnology::Reflections_Prepare(filter, tex_reflections, checkerboard, half_resolution);
-
         // the ray generation shader detects checkerboard from a launch narrower than its active rect
         uint32_t width  = GetScaledDimension(tex_reflections_position->GetWidth());
         uint32_t height = GetScaledDimension(tex_reflections_position->GetHeight());
@@ -258,11 +351,8 @@ namespace spartan
     void Renderer::Pass_Reflections_Shade(uint32_t eye_layer /*= rhi_all_mips*/)
     {
         // restir pt is diffuse only at the primary, so the two never double count specular
-        if (
-            cvar_ray_traced_reflections.GetValue() != 1.0f ||
-            IsSecondaryViewActive() ||
-            m_pass_state.skip_rt_trace
-        )
+        // without ray tracing the screen space pass already wrote lit radiance
+        if (!RHI_Device::Caps().ray_tracing || !reflections_active() || reflections_waiting())
         {
             return;
         }
@@ -327,12 +417,7 @@ namespace spartan
 
     void Renderer::Pass_Reflections_Denoise(uint32_t eye_layer /*= rhi_all_mips*/)
     {
-        if (
-            Window::IsMinimized() ||
-            m_pass_state.skip_rt_trace ||
-            cvar_ray_traced_reflections.GetValue() != 1.0f ||
-            IsSecondaryViewActive()
-        )
+        if (Window::IsMinimized() || !reflections_active() || reflections_waiting())
         {
             return;
         }

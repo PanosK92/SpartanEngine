@@ -603,6 +603,8 @@ namespace spartan
         void Pass_Transparent(uint32_t eye, uint32_t eye_layer = rhi_all_mips);
         void Pass_MeshletVisualize();
         void Pass_ScreenSpaceAmbientOcclusion();
+        void Pass_Reflections_Ssr(uint32_t eye_layer, RHI_Texture* output, bool checkerboard);
+        void Pass_Reflections_Snapshot();
         void Pass_Reflections_Trace(uint32_t eye_layer = rhi_all_mips);
         void Pass_Reflections_Shade(uint32_t eye_layer = rhi_all_mips);
         void Pass_Reflections_Denoise(uint32_t eye_layer = rhi_all_mips);

@@ -63,7 +63,7 @@ namespace
     float cvar_default(const char* name)
     {
         // these register during static init, before the device can report ray tracing support, so their stored default always reads as off
-        if (strcmp(name, "r.ray_traced_reflections") == 0 || strcmp(name, "r.ray_traced_gi") == 0 ||
+        if (strcmp(name, "r.ray_traced_gi") == 0 ||
             strcmp(name, "r.ray_traced_sun_shadows") == 0 || strcmp(name, "r.ray_traced_local_shadows") == 0)
         {
             return RHI_Device::Caps().ray_tracing ? 1.0f : 0.0f;
@@ -694,7 +694,7 @@ namespace
         {
             if (!rt_supported && section_unfiltered() && ensure_rows())
             {
-                row_note("This GPU does not support ray tracing, ray traced effects are unavailable.", style::color_warning);
+                row_note("This GPU does not support ray tracing. Reflections use screen space, ray traced GI and shadows are unavailable.", style::color_warning);
             }
 
             ImGui::BeginDisabled(!rt_supported);
@@ -727,22 +727,13 @@ namespace
 
             if (deferred)
             {
-                ImGui::BeginDisabled(!rt_supported);
-                cvar_combo("Reflections", "r.ray_traced_reflections",
-                    split_supported ? vector<string>{ "Off", "Ray Traced", "Split RC" } : vector<string>{ "Off", "Ray Traced" },
-                    "Off keeps environment reflections. Ray Traced traces off-screen surfaces. Split RC filters the shared probes without extra reflection rays.", "Ray Traced Split RC");
-                if (cvar_ray_traced_reflections.GetValue() == 1.0f)
+                cvar_toggle("Reflections", "r.ray_traced_reflections",
+                    "Your GPU does the best it can. With ray tracing, every reflection is traced. Without it, reflections come from the screen and the sky fills in the rest.");
+                if (section_unfiltered() && cvar_ray_traced_reflections.GetValue() != 0.0f && ensure_rows())
                 {
-                    cvar_combo("Reflection denoiser", "r.reflection_denoiser", { "Off", "NVIDIA NRD", "AMD FidelityFX" },
-                        "Filter ray-traced reflections independently of the upscaler. If NRD is unavailable, selecting it uses AMD FidelityFX.",
-                        "NVIDIA NRD AMD FidelityFX", 1);
-                    if (cvar_get("r.reflection_denoiser") == static_cast<float>(RHI_VendorTechnology::ReflectionDenoiser::FidelityFx))
-                    {
-                        cvar_slider("Temporal stability", "r.fidelityfx_reflections_stability",
-                            "Higher values retain more reflection history to reduce flicker. Lower values respond faster to movement and lighting changes.",
-                            0.1f, 1.0f, "%.0f%%", 100.0f, 0.0f, 2);
-                    }
+                    row_note(cvar_ray_traced_reflections.GetValue() == 2.0f ? "Split RC" : rt_supported ? "Ray traced" : "Screen space", style::color_text_faint);
                 }
+                ImGui::BeginDisabled(!rt_supported);
                 cvar_toggle("RT sun shadows", "r.ray_traced_sun_shadows",
                     "Trace sun shadows in direct lighting, GI and reflections. With only RT local shadows on, sunlight passes through walls. Turn both off for raster shadows in direct lighting and Split RC.");
                 cvar_toggle("RT local shadows", "r.ray_traced_local_shadows",

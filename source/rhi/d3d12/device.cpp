@@ -850,8 +850,10 @@ namespace spartan
             D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5 = {};
             if (SUCCEEDED(RHI_Context::device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5))))
             {
-                m_caps.ray_tracing        = (options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_0);
-                m_caps.inline_ray_tracing = (options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1);
+                // the argument shows what a gpu without ray tracing renders
+                const bool allowed        = !Engine::HasArgument("--no-ray-tracing");
+                m_caps.ray_tracing        = allowed && (options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_0);
+                m_caps.inline_ray_tracing = allowed && (options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1);
                 if (m_caps.ray_tracing)
                 {
                     SP_LOG_INFO("DXR raytracing tier %d supported", static_cast<int>(options5.RaytracingTier));

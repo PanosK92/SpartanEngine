@@ -366,16 +366,6 @@ RaySurface ray_surface_trace(RayDesc ray, float2 cone, uint instance_mask = 0xFF
     return ray_surface_reconstruct(query.CommittedRayT(), query.CommittedInstanceIndex(), RT_COMMITTED_PRIMITIVE(query), float3(1.0f - b.x - b.y, b.x, b.y), ray, cone);
 }
 
-// karis 2014 analytic split sum environment brdf, avoids binding the brdf lut in ray passes
-float2 ray_env_brdf(float roughness, float n_dot_v)
-{
-    const float4 c0 = float4(-1.0f, -0.0275f, -0.572f, 0.022f);
-    const float4 c1 = float4(1.0f, 0.0425f, 1.04f, -0.04f);
-    float4 r        = roughness * c0 + c1;
-    float  a004     = min(r.x * r.x, exp2(-9.28f * n_dot_v)) * r.x + r.y;
-    return float2(-1.04f, 1.04f) * a004 + r.zw;
-}
-
 // Secondary hits use the split sum for their reflected fraction. Reserve it
 // before applying the unit-albedo lighting from the cache, as in primary IBL.
 void ray_surface_energy(RaySurface s, float3 view_dir, out float3 diffuse, out float3 specular)

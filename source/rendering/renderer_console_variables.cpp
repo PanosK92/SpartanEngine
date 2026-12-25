@@ -142,10 +142,16 @@ namespace spartan
             return mode;
         }
 
+        // Every GPU has reflections, ray traced where it can and screen space everywhere else.
+        float reflections_option(const CVarVariant& value)
+        {
+            return bounded_option(value, 2.0f) == 1.0f ? 1.0f : lighting_option(value);
+        }
+
         // SetValue updates storage directly. Only the initiating console write runs a callback.
         void on_ray_traced_reflections_change(const CVarVariant& value)
         {
-            const float mode = lighting_option(value);
+            const float mode = reflections_option(value);
             cvar_ray_traced_reflections.SetValue(mode);
             if (mode == 2.0f)
             {
@@ -172,7 +178,7 @@ namespace spartan
             }
             else if (cvar_ray_traced_reflections.GetValue() == 2.0f)
             {
-                cvar_ray_traced_reflections.SetValue(lighting_option(cvar_split_rc_previous_reflections.GetValue()));
+                cvar_ray_traced_reflections.SetValue(reflections_option(cvar_split_rc_previous_reflections.GetValue()));
             }
         }
 
@@ -319,7 +325,7 @@ namespace spartan
     TConsoleVar<float> cvar_split_rc_specular               ("r.split_rc.specular", 0.0f, "Split RC reflections (0 Off, 1 On, 2 Specular Only, 3 C3 Radiance)", on_split_rc_specular_change);
     TConsoleVar<float> cvar_split_rc_interval               ("r.split_rc.interval", 1.0f, "First cutoff multiplier, 0.65 to 4.00", on_split_rc_interval_change);
     TConsoleVar<float> cvar_split_rc_previous_reflections   ("r.split_rc.previous_reflections", 1.0f, "Deferred reflection choice restored when Specular is turned off", on_split_rc_previous_reflections_change);
-    TConsoleVar<float> cvar_ray_traced_reflections         ("r.ray_traced_reflections",         static_cast<float>(RHI_Device::Caps().ray_tracing), "Reflections (0 Off, 1 Ray Traced, 2 Split RC)", on_ray_traced_reflections_change);
+    TConsoleVar<float> cvar_ray_traced_reflections         ("r.ray_traced_reflections",         1.0f, "Reflections (0 Off, 1 On, 2 Split RC). On is ray traced where the GPU can, screen space everywhere else", on_ray_traced_reflections_change);
     TConsoleVar<float> cvar_ray_traced_sun_shadows         ("r.ray_traced_sun_shadows",         static_cast<float>(RHI_Device::Caps().ray_tracing), "Trace sun shadows in deferred lighting and at ray hits", on_shadow_group_change<cvar_ray_traced_sun_shadows>);
     TConsoleVar<float> cvar_ray_traced_local_shadows       ("r.ray_traced_local_shadows",       static_cast<float>(RHI_Device::Caps().ray_tracing), "Trace point, spot and area light shadows in deferred lighting, GI and both path tracers", on_shadow_group_change<cvar_ray_traced_local_shadows>);
     TConsoleVar<float> cvar_ray_traced_shadows             ("r.ray_traced_shadows",             static_cast<float>(RHI_Device::Caps().ray_tracing), "Legacy command. Sets both RT shadow options and reads back whether either is enabled", on_ray_traced_shadows_change);

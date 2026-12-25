@@ -3333,7 +3333,7 @@ namespace spartan
 
     bool Renderer::IsRayTracedReflectionsActive()
     {
-        return (view().frame.options & (1u << 0)) != 0;
+        return RHI_Device::Caps().ray_tracing && (view().frame.options & (1u << 0)) != 0;
     }
 
     bool Renderer::IsRayTracedShadowsActive()
@@ -3978,7 +3978,9 @@ namespace spartan
         {
             m_pass_state.rt_gi_history.Reset();
         }
-        Renderer::view().frame.set_bit(!restir && (cvar_ray_traced_reflections.GetValue() == 1.0f) && ray_tracing_ready, 1 << 0);
+        // without ray tracing the reflections are screen space only and wait for nothing
+        const bool reflections_ready = RHI_Device::Caps().ray_tracing ? ray_tracing_ready : (!secondary_render_root_active && !IsStereoView() && !IsPathTracingActive());
+        Renderer::view().frame.set_bit(!restir && (cvar_ray_traced_reflections.GetValue() == 1.0f) && reflections_ready, 1 << 0);
         Renderer::view().frame.set_bit(!restir && WantsSsao() && !IsStereoView(),                                   1 << 1);
         Renderer::view().frame.set_bit(ray_traced_gi, 1 << 4);
         Renderer::view().frame.set_bit(cvar_subsurface_scattering.GetValueAs<bool>(),                       1 << 5);
@@ -10140,7 +10142,8 @@ namespace spartan
             }
 
             // trace after water gbuffer so water pixels own their reflection rays instead of the seabed behind them
-            if (!early_work_recorded || water_visible)
+            // without ray tracing the ambient occlusion has to be ready first, it dims the sky where the screen has no answer
+            if (!early_work_recorded || water_visible || !RHI_Device::Caps().ray_tracing)
             {
                 Pass_Reflections_Trace(eye_layer);
             }
@@ -10159,6 +10162,7 @@ namespace spartan
             }
 
             Pass_Reflections_Apply(eye_layer);
+            Pass_Reflections_Snapshot();
         }
         Pass_LightFlares(eye_layer);
         // Fog the background to scene depth. Clouds add only the fog in front
@@ -11115,7 +11119,7 @@ namespace spartan
                 Pass_Fog(0);
                 overlap_post_sky = true;
             }
-            if (!IsRestirActive() && early_work_recorded && !water_visible)
+            if (!IsRestirActive() && early_work_recorded && !water_visible && RHI_Device::Caps().ray_tracing)
             {
                 Pass_Reflections_Trace(rhi_all_mips);
                 if (fog_prepared_async && !gi_after_clouds)

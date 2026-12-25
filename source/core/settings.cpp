@@ -99,7 +99,7 @@ namespace spartan
         // diagnostic views are temporary, persisting them poisons the next launch
         bool is_persisted_cvar(string_view name)
         {
-            return name != "r.ray_traced_shadows" && name != "r.meshlet_visualize" && name != "r.cluster_visualize" && name != "r.fog.debug" && name != "r.watermark" && !name.starts_with("car.dirt") && name != "car.scratch" && !name.starts_with("showroom.");
+            return name != "r.ray_traced_shadows" && name != "r.reflection_denoiser" && name != "r.fidelityfx_reflections_stability" && name != "r.meshlet_visualize" && name != "r.cluster_visualize" && name != "r.fog.debug" && name != "r.watermark" && !name.starts_with("car.dirt") && name != "car.scratch" && !name.starts_with("showroom.");
         }
 
         // spartan.xml sections, in file order, a cvar lands in the first section whose name list contains it
@@ -119,7 +119,7 @@ namespace spartan
                   { "r.hdr", "r.gamma", "r.vsync", "r.tonemapping", "r.resolution_output_match_viewport", "r.resolution_scale", "r.dynamic_resolution", "r.antialiasing_upsampling", "r.dlss_reactivity", "r.variable_rate_shading" } },
                 { "LIGHTING - ambient occlusion, ray tracing and global illumination",
                   { "r.ssao", "r.ray_traced_sun_shadows", "r.ray_traced_local_shadows", "r.ray_traced_reflections",
-                    "r.reflection_denoiser", "r.fidelityfx_reflections_stability", "r.ray_traced_gi", "r.rt_light_culling",
+                    "r.ray_traced_gi", "r.rt_light_culling",
                     "r.split_rc.enabled", "r.split_rc.ray_rate", "r.split_rc.ray_mips", "r.split_rc.multibounce",
                     "r.split_rc.contact", "r.split_rc.specular", "r.split_rc.interval", "r.split_rc.previous_reflections",
                     "r.restir_pt", "r.restir_pt_emissive_pool", "r.restir_pt_scale", "r.restir_pt_reference" } },
@@ -419,13 +419,6 @@ namespace spartan
                     if (is_persisted_cvar(name) && !is_debug_cvar(name))
                     {
                         pugi::xml_node child = root.child(cvar_name_to_xml(string(name).c_str()).c_str());
-                        // Older Metal profiles stored an on/off switch for FidelityFX.
-                        if (name == "r.reflection_denoiser" && !child)
-                        {
-                            if (const auto legacy = root.child("r_fidelityfx_reflections"))
-                                ConsoleRegistry::Get().SetValueFromString(name, legacy.text().as_float() == 0.0f ? "0" : "2");
-                            continue;
-                        }
                         // Migrate old profiles per group so an explicit new value always wins.
                         const bool shadow_group = name == "r.ray_traced_sun_shadows" || name == "r.ray_traced_local_shadows";
                         if (shadow_group && !child)
@@ -449,7 +442,11 @@ namespace spartan
                                 }
                             }
                         }
-                        else if (name == "r.ray_traced_reflections" || shadow_group || name == "r.ray_traced_gi")
+                        else if (name == "r.ray_traced_reflections")
+                        {
+                            ConsoleRegistry::Get().SetValueFromString(string(name).c_str(), "1");
+                        }
+                        else if (shadow_group || name == "r.ray_traced_gi")
                         {
                             ConsoleRegistry::Get().SetValueFromString(string(name).c_str(), to_string(static_cast<float>(RHI_Device::Caps().ray_tracing)));
                         }
