@@ -1296,6 +1296,14 @@ namespace spartan
         target.has_pole = true;
     }
 
+    void Animator::SetArmRelax(IkLimb limb, float relax)
+    {
+        if (limb == IkLimb::HandLeft || limb == IkLimb::HandRight)
+        {
+            m_limb_ik[static_cast<size_t>(limb)].relax = clamp(relax, 0.0f, 1.0f);
+        }
+    }
+
     void Animator::SetHandGrip(IkLimb limb, float tube_radius, float closure, float weight, float rim_radius)
     {
         if (limb != IkLimb::HandLeft && limb != IkLimb::HandRight)
@@ -1525,6 +1533,7 @@ namespace spartan
         for (LimbIk& target : m_limb_ik)
         {
             target.weight   = 0.0f;
+            target.relax    = 0.0f;
             target.has_pole = false;
         }
     }
@@ -1563,6 +1572,54 @@ namespace spartan
         leg_r.upper   = m_foot_ik_r.thigh;
         leg_r.lower   = m_foot_ik_r.calf;
         leg_r.end     = m_foot_ik_r.foot;
+    }
+
+    // The solver only knows where the elbow is. An elbow is a hinge that folds towards the front of the upper arm and
+    // nowhere else, so the shoulder turns until that front faces the fold, and the forearm takes half the wrist's turn.
+    void Animator::RelaxArm(const Skeleton& skeleton, vector<Matrix>& local_matrices, const LimbIk& arm, const Vector3& pole)
+    {
+        const auto& bind = skeleton.bind_global_matrices;
+        if (bind.size() != skeleton.joint_count)
+        {
+            return;
+        }
+        skeleton.ComputeGlobalPose(local_matrices, m_ik_globals);
+        const Matrix& upper    = m_ik_globals[arm.upper];
+        const Matrix& lower    = m_ik_globals[arm.lower];
+        const Vector3 shoulder = upper.GetTranslation();
+        const Vector3 elbow    = lower.GetTranslation();
+        const Vector3 wrist    = m_ik_globals[arm.end].GetTranslation();
+        const Vector3 along    = (elbow - shoulder).Normalized();
+        const Vector3 onwards  = (wrist - elbow).Normalized();
+        const Vector3 line     = (wrist - shoulder).Normalized();
+        Vector3 fold           = shoulder - pole;
+        fold                   = fold - line * fold.Dot(line);
+        fold                   = fold - along * fold.Dot(along);
+        if (fold.LengthSquared() < 1e-8f)
+        {
+            return;
+        }
+        fold.Normalize();
+        const Vector3 fold_lower = fold * onwards.Dot(along) - along * onwards.Dot(fold);
+
+        // in the t-pose both halves of the arm fold towards where he faces
+        const Vector3 front(0.0f, 0.0f, -1.0f);
+        const Quaternion upper_turn = Quaternion::FromLookRotation(along, fold) *
+            Quaternion::FromLookRotation(bind[arm.lower].GetTranslation() - bind[arm.upper].GetTranslation(), front).Inverse();
+        const Quaternion lower_turn = Quaternion::FromLookRotation(onwards, fold_lower) *
+            Quaternion::FromLookRotation(bind[arm.end].GetTranslation() - bind[arm.lower].GetTranslation(), front).Inverse();
+
+        const Quaternion hand = arm.rotation * (lower_turn * bind[arm.end].GetRotation()).Inverse();
+        const float side      = hand.w < 0.0f ? -1.0f : 1.0f;
+        const float turn      = 2.0f * atan2f(side * Vector3(hand.x, hand.y, hand.z).Dot(onwards), side * hand.w);
+        const Quaternion roll = Quaternion::FromAxisAngle(onwards, clamp(turn, -1.6f, 1.6f) * 0.5f);
+
+        const float amount = arm.relax * arm.weight;
+        const Matrix new_upper(shoulder, Quaternion::Lerp(upper.GetRotation(), upper_turn * bind[arm.upper].GetRotation(), amount), upper.GetScale());
+        const Matrix new_lower(elbow, Quaternion::Lerp(lower.GetRotation(), roll * lower_turn * bind[arm.lower].GetRotation(), amount), lower.GetScale());
+        const int parent = skeleton.parent_indices[arm.upper];
+        local_matrices[arm.upper] = parent < 0 ? new_upper : new_upper * m_ik_globals[parent].Inverted();
+        local_matrices[arm.lower] = new_lower * new_upper.Inverted();
     }
 
     void Animator::ApplyLimbIk(const Skeleton& skeleton, vector<Matrix>& local_matrices)
@@ -1643,7 +1700,7 @@ namespace spartan
                 skeleton.ComputeGlobalPose(local_matrices, m_ik_globals);
                 const Vector3 shoulder = m_ik_globals[arm.upper].GetTranslation();
                 const Vector3 elbow    = m_ik_globals[arm.lower].GetTranslation();
-                const float reach      = (shoulder - elbow).Length() + (elbow - m_ik_globals[arm.end].GetTranslation()).Length() - 0.030f;
+                const float reach      = (shoulder - elbow).Length() + (elbow - m_ik_globals[arm.end].GetTranslation()).Length() - 0.045f;
                 const Matrix& joint    = m_ik_globals[joints[j]];
                 const Vector3 a        = shoulder - joint.GetTranslation();
                 const Vector3 b        = arm.position - joint.GetTranslation();
@@ -1700,8 +1757,19 @@ namespace spartan
             skeleton.ComputeGlobalPose(local_matrices, m_ik_globals);
 
             // the clip's own elbow or knee is the pole unless the script names one, so the limb bends the way it was animated
-            const Vector3 pole = target.has_pole ? target.pole : m_ik_globals[lower].GetTranslation();
+            Vector3 pole = target.has_pole ? target.pole : m_ik_globals[lower].GetTranslation();
+            if (target.relax > 0.0f)
+            {
+                // the weight of the arm takes the elbow down, clear of the ribs
+                const Vector3 shoulder = m_ik_globals[upper].GetTranslation();
+                const float outwards   = skeleton.bind_global_matrices[upper].GetTranslation().x < 0.0f ? -0.45f : 0.45f;
+                pole = Vector3::Lerp(pole, Vector3::Lerp(shoulder, target.position, 0.5f) + Vector3(outwards, -1.0f, 0.0f) * 0.25f, target.relax);
+            }
             animation_ik::SolveTwoBone(skeleton, local_matrices, upper, lower, end, target.position, pole, target.weight);
+            if (target.relax > 0.0f)
+            {
+                RelaxArm(skeleton, local_matrices, target, pole);
+            }
 
             // the chain put the end joint in place, its rotation is the target's whatever the forearm or shin did
             skeleton.ComputeGlobalPose(local_matrices, m_ik_globals);

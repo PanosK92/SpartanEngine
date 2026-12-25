@@ -105,6 +105,9 @@ namespace spartan
         // hands the limb back to the clip, and without a pole the elbow or knee keeps the clip's bend plane
         void SetLimbIk(IkLimb limb, const math::Vector3& position, const math::Quaternion& rotation, float weight);
         void SetLimbIkPole(IkLimb limb, const math::Vector3& pole);
+        // how far an arm lets go of the clip's elbow and hangs from the shoulder instead: the elbow down and out, folding the
+        // only way an elbow does, the forearm turning along with the wrist. it needs a t-pose with the palms down
+        void SetArmRelax(IkLimb limb, float relax);
         // rim_radius is the local radius of curvature across the fingers, in metres.
         void SetHandGrip(IkLimb limb, float tube_radius, float closure, float weight, float rim_radius = 0.165f);
         // over whatever the clip or a grip does with the fingers
@@ -227,6 +230,7 @@ namespace spartan
             math::Quaternion rotation = math::Quaternion::Identity;
             math::Vector3 pole        = math::Vector3::Zero;
             float weight  = 0.0f;
+            float relax   = 0.0f;
             bool has_pole = false;
         };
         struct HandGrip
@@ -312,6 +316,7 @@ namespace spartan
             FootIkLeg& leg
         );
         void ResolveLimbIkJoints(const Skeleton& skeleton);
+        void RelaxArm(const Skeleton& skeleton, std::vector<math::Matrix>& local_matrices, const LimbIk& arm, const math::Vector3& pole);
         void ApplyLimbIk(
             const Skeleton& skeleton,
             std::vector<math::Matrix>& local_matrices

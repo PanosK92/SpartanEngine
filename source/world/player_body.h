@@ -883,6 +883,7 @@ namespace spartan::player_body
                 state.animator->SetLimbIk(limb, math::Vector3::Zero, math::Quaternion::Identity, 0.0f);
                 state.animator->SetHandGrip(limb, 0.0f, 0.0f, 0.0f);
                 state.animator->SetHandPose(limb, HandPose::None, 0.0f);
+                state.animator->SetArmRelax(limb, 0.0f);
                 return;
             }
             math::Vector3 position    = anchor->GetPosition();
@@ -960,6 +961,7 @@ namespace spartan::player_body
             const float release = std::max(opening, std::sin(math::pi * blend));
             state.animator->SetHandGrip(limb, tube, 1.0f - release, column ? weight * (1.0f - blend) : 0.0f, bend_radius);
             state.animator->SetLimbIk(limb, joint, turned, weight);
+            state.animator->SetArmRelax(limb, blend);
         }
 
         inline void tick_foot(Car* car, Entity* seat, const BindFrame& bind, IkLimb limb, const char* idle_anchor, const char* press_anchor, float pressed, float weight, float plant)
@@ -1188,7 +1190,7 @@ namespace spartan::player_body
                 state.touch_pose = static_cast<HandPose>(car->GetDriverReachPose());
             }
             const bool same_pose = state.touch_pose == static_cast<HandPose>(car->GetDriverReachPose());
-            state.touch = wants_touch && can_touch && same_pose ? std::min(1.0f, state.touch + dt / 0.30f) : std::max(0.0f, state.touch - dt / (can_shift ? 0.28f : 0.10f));
+            state.touch = wants_touch && can_touch && same_pose ? std::min(1.0f, state.touch + dt / 0.40f) : std::max(0.0f, state.touch - dt / (can_shift ? 0.36f : 0.10f));
             car->SetDriverReachBlend(same_pose ? state.touch : 0.0f);
 
             const math::Vector3 seat_up = seat->GetRotation() * math::Vector3::Up;
