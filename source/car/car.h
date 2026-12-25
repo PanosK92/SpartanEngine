@@ -133,6 +133,14 @@ namespace spartan
         // where the car wants a part of its driver (seat, wheel, hand_left, foot_right, ...), an entity on the body or on the
         // part it rides, declared in the .car <driver> element. null when the car does not declare that anchor
         Entity* GetDriverAnchor(const std::string& name) const;
+        // the driver's right hand leaves the wheel for the "driver_reach" entity a script put on the body, whose forward runs
+        // along the hand and up out of its back. pose is a HandPose. it has to be asked for every tick and lapses on its own
+        void SetDriverReach(uint8_t pose) { m_reach_pose = pose; m_reach_hold = 0.1f; }
+        uint8_t GetDriverReachPose() const { return m_reach_pose; }
+        float ConsumeDriverReach(float dt) { const float hold = m_reach_hold; m_reach_hold = std::max(0.0f, hold - dt); return hold; }
+        // how far the hand got, 1 is touching. stays at 0 while the wheel or the gears need it
+        void SetDriverReachBlend(float blend) { m_reach_blend = blend; }
+        float GetDriverReachBlend() const { return m_reach_blend; }
         CarView GetView() const { return m_current_view; }
         bool IsOccupied() const { return m_is_occupied; }
         bool IsDrivable() const { return m_is_drivable; }
@@ -339,6 +347,9 @@ namespace spartan
         Entity*           m_vehicle_entity  = nullptr;  // root entity for drivable cars
         Entity*           m_body_entity     = nullptr;  // car body mesh entity
         Entity*           m_window_entity   = nullptr;  // car window entity (for hiding when inside)
+        uint8_t           m_reach_pose      = 0;
+        float             m_reach_hold      = 0.0f;
+        float             m_reach_blend     = 0.0f;
         bool              m_is_occupied     = false;
         bool              m_dyno = false;
         bool              m_show_telemetry  = false;

@@ -344,6 +344,7 @@ namespace spartan::scripting
         register_world_helpers(state_view);
         register_hud(state_view);
         register_network(state_view);
+        register_radio(state_view);
         register_car_tuning(state_view);
 
         visual::enumeration<ComponentType>(state_view, "ComponentType", {

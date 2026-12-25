@@ -34,6 +34,7 @@ Commercial use requires written permission and negotiated payment terms.
 #ifdef _WIN32
 #include "../video/video.h"
 #endif
+#include "../audio/radio.h"
 #include "../steam/steam.h"
 #include "../network/network.h"
 #include "../resource/icon_atlas.h"
@@ -233,6 +234,7 @@ namespace spartan
 #ifdef _WIN32
         Video::Shutdown();
 #endif
+        radio::Shutdown();
         Profiler::Shutdown();
 
         // Join existing work, then keep workers available while entity Stop callbacks finish.

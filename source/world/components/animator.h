@@ -36,6 +36,15 @@ namespace spartan
         Count
     };
 
+    // what the fingers do away from the wheel
+    enum class HandPose : uint8_t
+    {
+        None,
+        Press, // the index finger points, the rest are folded away
+        Pinch, // thumb and index hold a knob between them
+        Count
+    };
+
     class Animator : public Component
     {
     public:
@@ -98,6 +107,10 @@ namespace spartan
         void SetLimbIkPole(IkLimb limb, const math::Vector3& pole);
         // rim_radius is the local radius of curvature across the fingers, in metres.
         void SetHandGrip(IkLimb limb, float tube_radius, float closure, float weight, float rim_radius = 0.165f);
+        // over whatever the clip or a grip does with the fingers
+        void SetHandPose(IkLimb limb, HandPose pose, float weight);
+        // the point of that pose that touches things, from the wrist in the bind pose's axes
+        math::Vector3 GetHandPoseContact(IkLimb limb, HandPose pose);
         void ClearLimbIk();
         float GetLimbIkWeight(IkLimb limb) const { return m_limb_ik[static_cast<size_t>(limb)].weight; }
 
@@ -232,6 +245,16 @@ namespace spartan
             float weight = 0.0f;
         };
         void BuildHandGrip(const Skeleton& skeleton, HandGrip& grip, bool left);
+        struct HandGesture
+        {
+            HandGrip::Joint joints[15];
+            math::Vector3 contact    = math::Vector3::Zero;
+            const Skeleton* skeleton = nullptr;
+            HandPose pose            = HandPose::None;
+            float weight             = 0.0f;
+        };
+        HandGesture* BuildHandPose(IkLimb limb, HandPose pose);
+        HandGesture m_gestures[2];
         HandGrip m_grips[2];
         int32_t m_grip_spine = -1;
         struct BindEntityPose

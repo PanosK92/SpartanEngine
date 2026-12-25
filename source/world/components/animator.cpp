@@ -1385,8 +1385,141 @@ namespace spartan
         }
     }
 
+    Animator::HandGesture* Animator::BuildHandPose(IkLimb limb, HandPose pose)
+    {
+        const Skeleton* skeleton = GetSkeleton();
+        if ((limb != IkLimb::HandLeft && limb != IkLimb::HandRight) || pose == HandPose::None || pose >= HandPose::Count ||
+            !skeleton || skeleton->bind_global_matrices.size() != skeleton->joint_count || skeleton->joint_names.size() != skeleton->joint_count)
+        {
+            return nullptr;
+        }
+        const bool left      = limb == IkLimb::HandLeft;
+        HandGesture& gesture = m_gestures[left ? 0 : 1];
+        if (gesture.skeleton == skeleton && gesture.pose == pose)
+        {
+            return &gesture;
+        }
+        const string suffix = left ? ".l" : ".r";
+        const int32_t wrist = FindJointIndex(*skeleton, "hand" + suffix);
+        if (wrist < 0)
+        {
+            return nullptr;
+        }
+        gesture.skeleton = skeleton;
+        gesture.pose     = pose;
+        gesture.contact  = Vector3::Zero;
+
+        // Bend of every phalanx away from the straight hand, in degrees, index to pinky.
+        constexpr float bends[2][4][3] =
+        {
+            { { 5.0f, 16.0f, 26.0f }, { 64.0f, 142.0f, 184.0f }, { 68.0f, 150.0f, 192.0f }, { 70.0f, 152.0f, 196.0f } },
+            { { 35.0f, 70.0f, 90.0f }, { 42.0f, 82.0f, 104.0f }, { 52.0f, 98.0f, 122.0f }, { 58.0f, 108.0f, 132.0f } }
+        };
+        const auto& bind         = skeleton->bind_global_matrices;
+        const Vector3 origin     = bind[wrist].GetTranslation();
+        const Quaternion palm    = bind[wrist].GetRotation();
+        const float side         = left ? 1.0f : -1.0f;
+        // The knob is held with the knuckles above it. Its axis runs 50 degrees off the straight hand, down into the
+        // palm, so from the index the thumb is across that axis.
+        const Vector3 opposite(-side * 0.766f, -0.643f, 0.0f);
+        const char* digits[]     = { "index", "middle", "ring", "pinky", "thumb" };
+        Vector3 index_middle     = Vector3::Zero;
+        Vector3 index_tip        = Vector3::Zero;
+        for (int digit = 0; digit < 5; ++digit)
+        {
+            HandGrip::Joint* chain = gesture.joints + digit * 3;
+            for (int i = 0; i < 3; ++i)
+            {
+                chain[i].index = FindJointIndex(*skeleton, string(digits[digit]) + "_0" + to_string(i + 1) + suffix);
+            }
+            if (chain[0].index < 0 || chain[1].index < 0 || chain[2].index < 0)
+            {
+                chain[0].index = chain[1].index = chain[2].index = -1;
+                continue;
+            }
+            const Vector3 segments[] =
+            {
+                bind[chain[1].index].GetTranslation() - bind[chain[0].index].GetTranslation(),
+                bind[chain[2].index].GetTranslation() - bind[chain[1].index].GetTranslation(),
+                (bind[chain[2].index].GetTranslation() - bind[chain[1].index].GetTranslation()) * 0.9f // there is no fingertip joint
+            };
+            Vector3 p         = bind[chain[0].index].GetTranslation() - origin;
+            Quaternion parent = palm;
+            if (digit < 4)
+            {
+                const Vector3 straight(side, 0.0f, 0.0f);
+                for (int i = 0; i < 3; ++i)
+                {
+                    // two halves, a single shortest arc has no defined axis near half a turn
+                    const float half        = bends[static_cast<int>(pose) - 1][digit][i] * 0.5f * deg_to_rad;
+                    const Quaternion bend   = Quaternion::FromRotation(straight, Vector3(side * cosf(half), -sinf(half), 0.0f));
+                    const Quaternion turned = bend * bend * bind[chain[i].index].GetRotation();
+                    chain[i].closed         = parent.Inverse() * turned;
+                    parent                  = turned;
+                    p                      += bend * bend * segments[i];
+                    if (digit == 0 && i == 0)
+                    {
+                        index_middle = p;
+                    }
+                }
+                if (digit == 0)
+                {
+                    index_tip       = p;
+                    gesture.contact = pose == HandPose::Pinch ? p + opposite * 0.018f : p;
+                }
+                continue;
+            }
+
+            // The thumb meets the index on the other side of the knob, or rests under it while it points. It bows
+            // outwards by as much as the distance leaves over.
+            const Vector3 target = pose == HandPose::Pinch ? index_tip + opposite * 0.036f : index_middle - Vector3(0.0f, 0.027f, 0.0f);
+            const Vector3 across = target - p;
+            const float distance = max(across.Length(), 0.001f);
+            const Vector3 ahead  = across / distance;
+            Vector3 out          = Vector3(0.0f, -1.0f, 0.0f) + ahead * ahead.y;
+            out.Normalize();
+            const float bow      = acosf(clamp((distance - segments[1].Length()) / (segments[0].Length() + segments[2].Length()), 0.2f, 1.0f));
+            Quaternion carry     = Quaternion::Identity;
+            for (int i = 0; i < 3; ++i)
+            {
+                const float angle       = bow * (1.0f - i);
+                const Vector3 direction = ahead * cosf(angle) + out * sinf(angle);
+                carry                   = Quaternion::FromRotation(carry * segments[i], direction) * carry;
+                const Quaternion turned = carry * bind[chain[i].index].GetRotation();
+                chain[i].closed         = parent.Inverse() * turned;
+                parent                  = turned;
+            }
+        }
+        return &gesture;
+    }
+
+    void Animator::SetHandPose(IkLimb limb, HandPose pose, float weight)
+    {
+        if (limb != IkLimb::HandLeft && limb != IkLimb::HandRight)
+        {
+            return;
+        }
+        if (weight <= 0.0f || pose == HandPose::None)
+        {
+            m_gestures[limb == IkLimb::HandLeft ? 0 : 1].weight = 0.0f;
+            return;
+        }
+        if (HandGesture* gesture = BuildHandPose(limb, pose))
+        {
+            gesture->weight = min(weight, 1.0f);
+        }
+    }
+
+    Vector3 Animator::GetHandPoseContact(IkLimb limb, HandPose pose)
+    {
+        const HandGesture* gesture = BuildHandPose(limb, pose);
+        return gesture ? gesture->contact : Vector3::Zero;
+    }
+
     void Animator::ClearLimbIk()
     {
+        for (HandGesture& gesture : m_gestures)
+            gesture.weight = 0.0f;
         for (HandGrip& grip : m_grips)
             grip.weight = 0.0f;
         for (LimbIk& target : m_limb_ik)
@@ -1457,6 +1590,7 @@ namespace spartan
             skeleton.ComputeGlobalPose(local_matrices, m_ik_globals);
             const Matrix& spine = m_ik_globals[m_grip_spine];
             float lean = 0.0f;
+            float held = 0.0f; // what the hands that hold something ask for
             for (int i = 0; i < 2; ++i)
             {
                 const LimbIk& arm = m_limb_ik[i];
@@ -1473,15 +1607,80 @@ namespace spartan
                 if (limit > dot && cross > 0.0f)
                 {
                     const float angle = atan2f(cross, dot) - acosf(clamp(limit / sqrtf(dot*dot + cross*cross), -1.0f, 1.0f));
-                    lean = max(lean, min(angle, 0.85f) * arm.weight);
+                    // A hand on its way to the dash gets there with the shoulder instead, see below.
+                    const float asked = min(angle, 0.85f) * arm.weight;
+                    const float busy  = m_gestures[i].weight;
+                    lean = max(lean, min(asked, lerp(0.85f, 0.10f, busy)));
+                    held = max(held, asked * (1.0f - busy));
                 }
             }
+            lean = max(lean, held);
             if (lean > 0.0f)
             {
                 const int parent = skeleton.parent_indices[m_grip_spine];
                 const Quaternion turn = Quaternion::FromAxisAngle(Vector3::Right, -lean);
                 const Matrix bent(spine.GetTranslation(), turn * spine.GetRotation(), spine.GetScale());
                 local_matrices[m_grip_spine] = parent < 0 ? bent : bent * m_ik_globals[parent].Inverted();
+            }
+        }
+
+        // Reaching across a car turns the chest, brings the shoulder forward and leans the back a little. The rest comes
+        // from the shoulder blade, more of a lean would put the collar in front of the driver's own eyes. The hips stay
+        // in the seat, and it is only as far as the arm is short.
+        for (int i = 0; i < 2; ++i)
+        {
+            const LimbIk& arm = m_limb_ik[i];
+            if (m_gestures[i].weight <= 0.0f || arm.weight <= 0.0f || arm.upper < 0 || arm.lower < 0 || arm.end < 0)
+                continue;
+            const int clavicle = skeleton.parent_indices[arm.upper];
+            const int chest    = clavicle < 0 ? -1 : skeleton.parent_indices[clavicle];
+            const int joints[] = { chest, clavicle, m_grip_spine };
+            const float most[] = { 0.45f, 0.42f, 0.12f };
+            for (int j = 0; j < 3; ++j)
+            {
+                if (joints[j] < 0)
+                    continue;
+                skeleton.ComputeGlobalPose(local_matrices, m_ik_globals);
+                const Vector3 shoulder = m_ik_globals[arm.upper].GetTranslation();
+                const Vector3 elbow    = m_ik_globals[arm.lower].GetTranslation();
+                const float reach      = (shoulder - elbow).Length() + (elbow - m_ik_globals[arm.end].GetTranslation()).Length() - 0.030f;
+                const Matrix& joint    = m_ik_globals[joints[j]];
+                const Vector3 a        = shoulder - joint.GetTranslation();
+                const Vector3 b        = arm.position - joint.GetTranslation();
+                Vector3 axis           = j == 0 ? Vector3::Up : Vector3::Cross(a, b);
+                if (axis.LengthSquared() < 1e-8f)
+                    continue;
+                axis.Normalize();
+                if ((Quaternion::FromAxisAngle(axis, 0.01f) * a - b).LengthSquared() > (Quaternion::FromAxisAngle(axis, -0.01f) * a - b).LengthSquared())
+                    axis = -axis;
+                float low = 0.0f, high = most[j];
+                if ((a - b).LengthSquared() <= reach * reach)
+                    continue;
+                for (int n = 0; n < 12; ++n)
+                {
+                    const float middle = (low + high) * 0.5f;
+                    ((Quaternion::FromAxisAngle(axis, middle) * a - b).LengthSquared() > reach * reach ? low : high) = middle;
+                }
+                const int parent = skeleton.parent_indices[joints[j]];
+                const Matrix turned(joint.GetTranslation(), Quaternion::FromAxisAngle(axis, high * m_gestures[i].weight) * joint.GetRotation(), joint.GetScale());
+                local_matrices[joints[j]] = parent < 0 ? turned : turned * m_ik_globals[parent].Inverted();
+            }
+
+            if (clavicle >= 0 && chest >= 0)
+            {
+                skeleton.ComputeGlobalPose(local_matrices, m_ik_globals);
+                const Vector3 shoulder = m_ik_globals[arm.upper].GetTranslation();
+                const Vector3 elbow    = m_ik_globals[arm.lower].GetTranslation();
+                const float reach      = (shoulder - elbow).Length() + (elbow - m_ik_globals[arm.end].GetTranslation()).Length() - 0.012f;
+                const Vector3 away     = arm.position - shoulder;
+                const float distance   = away.Length();
+                if (distance > reach)
+                {
+                    const Matrix& joint = m_ik_globals[clavicle];
+                    const Vector3 slide = away * (min(distance - reach, 0.12f) * m_gestures[i].weight / distance);
+                    const Matrix moved(joint.GetTranslation() + slide, joint.GetRotation(), joint.GetScale());
+                    local_matrices[clavicle] = moved * m_ik_globals[chest].Inverted();
+                }
             }
         }
 
@@ -1525,6 +1724,19 @@ namespace spartan
                 const Quaternion open = skeleton.bind_local_matrices[joint.index].GetRotation();
                 const Quaternion pose = Quaternion::Lerp(open, joint.closed, grip.closure);
                 local = Matrix(local.GetTranslation(), Quaternion::Lerp(local.GetRotation(), pose, grip.weight), local.GetScale());
+            }
+        }
+
+        for (const HandGesture& gesture : m_gestures)
+        {
+            if (gesture.weight <= 0.0f || gesture.skeleton != &skeleton)
+                continue;
+            for (const HandGrip::Joint& joint : gesture.joints)
+            {
+                if (joint.index < 0 || static_cast<size_t>(joint.index) >= local_matrices.size())
+                    continue;
+                Matrix& local = local_matrices[joint.index];
+                local = Matrix(local.GetTranslation(), Quaternion::Lerp(local.GetRotation(), joint.closed, gesture.weight), local.GetScale());
             }
         }
     }
@@ -5250,8 +5462,9 @@ namespace spartan
             m_foot_ik_pelvis_offset = 0.0f;
             m_foot_ik_l.has_smooth = m_foot_ik_r.has_smooth = false;
         }
-        ApplyLimbIk(*skeleton, local_matrices);
+        // A glance turns the upper back too, the hands stay on what they hold.
         ApplyLookAt(*skeleton, local_matrices, dt_real);
+        ApplyLimbIk(*skeleton, local_matrices);
         m_last_local_matrices = local_matrices;
         const bool look_at_or_emotion_active =
             m_look_at_blend > 0.001f || m_look_at_target_weight > 0.001f ||

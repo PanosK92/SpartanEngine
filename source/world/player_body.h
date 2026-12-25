@@ -275,6 +275,8 @@ namespace spartan::player_body
             int last_gear                 = -1;
             float shift_hold              = 0.0f;
             float shift                   = 0.0f;
+            float touch                   = 0.0f; // the right hand on its way to something on the dash
+            HandPose touch_pose           = HandPose::None;
             bool has_last_position        = false;
             math::Vector3 last_position   = math::Vector3::Zero;
             bool has_facing               = false;
@@ -869,17 +871,18 @@ namespace spartan::player_body
                 state.hands = {};
                 measure_wheel(wheel, column, out_column.radius, out_column.tube, definition->rim_offset);
             }
-            state.hands.advance(angle, dt, definition->grip_angle_deg, state.shift > 0.001f);
+            state.hands.advance(angle, dt, definition->grip_angle_deg, state.shift > 0.001f || state.touch > 0.001f);
             return true;
         }
 
-        inline void tick_hand(Car* car, const ColumnFrame* column, const char* name, const BindFrame& bind, IkLimb limb, float weight, const char* shift_anchor = nullptr, float shift_blend = 0.0f, const math::Vector3& arc_up = math::Vector3::Up)
+        inline void tick_hand(Car* car, const ColumnFrame* column, const char* name, const BindFrame& bind, IkLimb limb, float weight, const char* shift_anchor = nullptr, float shift_blend = 0.0f, const math::Vector3& arc_up = math::Vector3::Up, float touch_blend = 0.0f)
         {
             Entity* anchor = car->GetDriverAnchor(name);
             if (!anchor || weight <= 0.0f)
             {
                 state.animator->SetLimbIk(limb, math::Vector3::Zero, math::Quaternion::Identity, 0.0f);
                 state.animator->SetHandGrip(limb, 0.0f, 0.0f, 0.0f);
+                state.animator->SetHandPose(limb, HandPose::None, 0.0f);
                 return;
             }
             math::Vector3 position    = anchor->GetPosition();
@@ -931,6 +934,24 @@ namespace spartan::player_body
                     rotation = math::Quaternion::Lerp(rotation, shifter->GetRotation(), blend);
                 }
             }
+
+            float fingers = 0.0f;
+            if (touch_blend > 0.001f)
+            {
+                if (Entity* touched = car->GetDriverAnchor("reach"))
+                {
+                    // the fingertip goes to the anchor, so the palm stays back by what that pose puts in front of it
+                    const float near_blend          = smoothstep(touch_blend);
+                    const math::Quaternion aimed    = touched->GetRotation();
+                    const math::Vector3 fingertip   = aimed * (bind.frame.Inverse() * state.animator->GetHandPoseContact(limb, state.touch_pose));
+                    const math::Vector3 palm        = touched->GetPosition() - fingertip + (aimed * math::Vector3::Forward) * palm_along - (aimed * math::Vector3::Up) * palm_depth;
+                    position = math::Vector3::Lerp(position, palm, near_blend) + arc_up * (0.035f * std::sin(math::pi * near_blend));
+                    rotation = math::Quaternion::Lerp(rotation, aimed, near_blend);
+                    blend    = std::max(blend, near_blend);
+                    fingers  = smoothstep((touch_blend - 0.15f) / 0.55f);
+                }
+            }
+            state.animator->SetHandPose(limb, state.touch_pose, fingers * weight);
 
             math::Vector3 joint;
             math::Quaternion turned;
@@ -1055,6 +1076,7 @@ namespace spartan::player_body
                 state.last_gear   = -1;
                 state.shift_hold  = 0.0f;
                 state.shift       = 0.0f;
+                state.touch       = 0.0f;
                 animator->SetFootIkEnabled(false);
                 animator->SetBlendDuration(0.25f);
             }
@@ -1158,9 +1180,20 @@ namespace spartan::player_body
                 ? std::min(1.0f, state.shift + dt / 0.12f)
                 : std::max(0.0f, state.shift - dt / return_time);
 
+            // The gears come first, and a hand that is steering stays where it is.
+            const bool wants_touch = car->ConsumeDriverReach(dt) > 0.0f && !has_motion && state.reach >= 0.85f;
+            const bool can_touch   = can_shift && state.shift_hold <= 0.0f && state.shift <= 0.001f;
+            if (wants_touch && (state.touch <= 0.001f || state.touch_pose == HandPose::None))
+            {
+                state.touch_pose = static_cast<HandPose>(car->GetDriverReachPose());
+            }
+            const bool same_pose = state.touch_pose == static_cast<HandPose>(car->GetDriverReachPose());
+            state.touch = wants_touch && can_touch && same_pose ? std::min(1.0f, state.touch + dt / 0.30f) : std::max(0.0f, state.touch - dt / (can_shift ? 0.28f : 0.10f));
+            car->SetDriverReachBlend(same_pose ? state.touch : 0.0f);
+
             const math::Vector3 seat_up = seat->GetRotation() * math::Vector3::Up;
             tick_hand(car, has_column ? &column : nullptr, "hand_left",  state.bind_hand_left,  IkLimb::HandLeft,  left_hand);
-            tick_hand(car, has_column ? &column : nullptr, "hand_right", state.bind_hand_right, IkLimb::HandRight, right_hand, "hand_shifter", state.shift, seat_up);
+            tick_hand(car, has_column ? &column : nullptr, "hand_right", state.bind_hand_right, IkLimb::HandRight, right_hand, "hand_shifter", state.shift, seat_up, state.touch);
             tick_foot(car, seat, state.bind_foot_right, IkLimb::FootRight, "foot_throttle", "foot_brake",  smoothstep(state.brake),  right_foot, plant);
             tick_foot(car, seat, state.bind_foot_left,  IkLimb::FootLeft,  "foot_rest",     "foot_clutch", smoothstep(state.clutch), left_foot, plant);
 

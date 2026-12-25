@@ -34,6 +34,7 @@ namespace spartan::scripting
     void register_world_systems(lua_State* state);
     void register_hud(lua_State* state);
     void register_network(lua_State* state);
+    void register_radio(lua_State* state);
     void register_car_tuning(lua_State* state);
     void clear_car_tuning();
 

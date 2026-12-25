@@ -655,6 +655,22 @@ namespace spartan::scripting
             return car ? car->GetDriverAnchor(name) : nullptr;
         };
 
+        // Sends the driver's right hand to the "driver_reach" entity on the body, to press (1) or to hold a knob (2). Ask every
+        // tick for as long as it should stay. Returns how far it got, 1 is touching, 0 when there is no driver or no hand to spare.
+        tuning["SetDriverReach"] = [](std::optional<Entity*> entity, int pose) -> float
+        {
+            Car* car = resolve_car(entity);
+            if (!car || !car->IsOccupied())
+            {
+                return 0.0f;
+            }
+            if (pose > 0)
+            {
+                car->SetDriverReach(static_cast<uint8_t>(std::min(pose, 2)));
+            }
+            return car->GetDriverReachBlend();
+        };
+
         // chase, hood, interior or wheel, empty without a car
         tuning["GetView"] = [](std::optional<Entity*> entity) -> std::string
         {
