@@ -291,12 +291,14 @@ void WriteScreenSpaceShadow(struct DispatchParameters inParameters, int3 inGroup
             // Return first component on the texture compared to original, due to texture format change
 			depths.x = inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, read_xy * inParameters.InvDepthTextureSize, 0).x;
 			depths.y = inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, (read_xy + offset_xy) * inParameters.InvDepthTextureSize, 0).x;
+			float depth_opposite = inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, (read_xy - offset_xy) * inParameters.InvDepthTextureSize, 0).x;
 		#else
 			int bias = bilinear > 0 ? 1 : -1;
 			int2 offset_xy = int2(x_axis_major ? 0 : bias, x_axis_major ? bias : 0);
             // Return first component on the texture compared to original, due to texture format change
 			depths.x = inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, read_xy * inParameters.InvDepthTextureSize, 0).x;
 			depths.y = inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, read_xy * inParameters.InvDepthTextureSize, 0, offset_xy).x;
+			float depth_opposite = inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, read_xy * inParameters.InvDepthTextureSize, 0, -offset_xy).x;
 		#endif
 
 			// Depth thresholds (bilinear/shadow thickness) are based on a fractional ratio of the difference between sampled depth and the far clip depth
@@ -307,7 +309,11 @@ void WriteScreenSpaceShadow(struct DispatchParameters inParameters, int3 inGroup
 			depth_thickness_scale[i] = max(far_depth_delta, min_depth_thickness_scale);
 
 			// If depth variance is more than a specific threshold, then just use point filtering
-			bool use_point_filter = abs(depths.x - depths.y) > depth_thickness_scale[i] * inParameters.BilinearThreshold;
+			// A plane is linear in this depth space, so a road near the horizon has a steep slope but no bend.
+			// Require both, or every row of that road counts as an edge and shadows itself in stripes.
+			float edge_threshold  = depth_thickness_scale[i] * inParameters.BilinearThreshold;
+			float depth_bend      = abs(depths.y - 2.0 * depths.x + depth_opposite);
+			bool use_point_filter = abs(depths.x - depths.y) > edge_threshold && depth_bend > edge_threshold;
 
 			// Store for debug output when inParameters.DebugOutputEdgeMask is true
 			if (i == 0) is_edge = use_point_filter;
