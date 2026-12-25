@@ -129,6 +129,7 @@ struct TerrainAnalysis
     float wear;        // 0 untouched, 1 scoured bedrock
     float insolation;  // 0 permanently shaded, 1 baked
     float river;       // sediment coverage along carved channels
+    float river_sand;  // how the sediment splits, 0 gravel, 1 sand
     float talus;       // 0 no scree, 1 scree fan
 };
 
@@ -142,6 +143,7 @@ TerrainAnalysis terrain_analysis_neutral()
     a.wear        = 0.3f;
     a.insolation  = 0.5f;
     a.river       = 0.0f;
+    a.river_sand  = 0.57f;
     a.talus       = 0.2f;
     return a;
 }
@@ -176,6 +178,7 @@ TerrainAnalysis terrain_sample_analysis(MaterialParameters surface, float3 posit
     a.wear        = map_b.r;
     a.insolation  = map_b.g;
     a.river       = map_b.b;
+    a.river_sand  = 0.57f;
     a.talus       = map_b.a;
     return a;
 }
@@ -314,7 +317,7 @@ float terrain_layer_weight(
     );
 
     // Deposited sand and gravel also occur above the coastal altitude band.
-    float sediment = layer.terrain_layer_sand() ? 2.4f : (layer.terrain_talus_influence > 0.0f ? 1.8f : 0.0f);
+    float sediment = layer.terrain_layer_sand() ? 4.2f * analysis.river_sand : (layer.terrain_talus_influence > 0.0f ? 4.2f * (1.0f - analysis.river_sand) : 0.0f);
     if (weight <= 0.0f)
     {
         return analysis.river * sediment;

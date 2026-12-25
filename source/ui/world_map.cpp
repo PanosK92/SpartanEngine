@@ -22,7 +22,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../rhi/texture.h"
 #include "../world/traffic/road_traffic_world.h"
 #include "../world/components/camera.h"
+#include "../world/components/terrain.h"
 #include "../world/components/traffic.h"
+#include "../world/terrain/river_network.h"
 #include <array>
 #include <charconv>
 #include <optional>
@@ -425,6 +427,46 @@ namespace spartan::world_map
             if (texture) dl->PopTexture();
         }
 
+        void draw_rivers(ImDrawList* dl, const View& view, float s, ImU32 tint)
+        {
+            const Terrain* terrain = Terrain::FindActive();
+            const shared_ptr<const RiverNetwork> network = terrain ? terrain->GetRiverNetwork() : nullptr;
+            if (!network || !terrain->GetEntity())
+            {
+                return;
+            }
+
+            // a few pixels between points are enough, the courses hold one every five metres
+            const Vector3 origin = terrain->GetEntity()->GetPosition();
+            const float spacing  = max(3.0f * s, 1.5f) / max(view.scale, 1e-5f);
+            for (const RiverNetwork::River& river : network->GetRivers())
+            {
+                const auto& points = river.points;
+                auto on_map = [&](size_t i)
+                {
+                    return view.Screen({ points[i].position.x + origin.x, points[i].position.z + origin.z });
+                };
+                size_t from        = 0;
+                Vector2 previous   = on_map(0);
+                for (size_t i = 1; i < points.size(); ++i)
+                {
+                    if (points[i].distance - points[from].distance < spacing && i + 1 < points.size())
+                    {
+                        continue;
+                    }
+                    const Vector2 next = on_map(i);
+                    const float width  = max(points[i].radius * 2.0f * view.scale, 2.4f * s);
+                    if (view.Inside(previous, -width) || view.Inside(next, -width))
+                    {
+                        dl->AddLine(pixel(previous), pixel(next), tint, width);
+                        dl->AddCircleFilled(pixel(next), width * 0.5f, tint, 8);
+                    }
+                    previous = next;
+                    from     = i;
+                }
+            }
+        }
+
         void draw_surface(ImDrawList* dl, const View& view, float s, const Palette& colors)
         {
             const Vector2 low = map_terrain::GetMin();
@@ -476,6 +518,9 @@ namespace spartan::world_map
                     dl->AddQuad(a, b, c, d, color_of(colors.outline));
                 }
             }
+
+            // under the roads, the bridges stay readable
+            draw_rivers(dl, view, s, color_of(colors.river));
 
             for (const Road& road : atlas.roads)
             {

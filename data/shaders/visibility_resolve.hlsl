@@ -152,6 +152,9 @@ VisTriVertex transform_vis_vertex(
         float3 pos_world = mul(float4(pos_local, 1.0f), xform).xyz;
         world_xz         = pos_world.xz;
         uv               = pos_world.xz * draw.uv_tiling;
+        // the pages along a river carry its sediment and the height over the water in the unused uv
+        height_percent   = input_uv.x;
+        width_percent    = input_uv.y;
     }
 
     if (has_wind)

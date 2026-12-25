@@ -18,9 +18,12 @@ Commercial use requires written permission and negotiated payment terms.
 #include "components/terrain_common.h"
 #include "components/camera.h"
 #include "terrain/terrain_habitat.h"
+#include "terrain/river_network.h"
 #include "../core/thread_pool.h"
 #include <cstring>
 #include <future>
+#include <numeric>
+#include <random>
 #include "../core/stopwatch.h"
 #include "../rendering/renderer.h"
 #include "../rendering/materials/material.h"
@@ -1296,6 +1299,234 @@ namespace spartan
                         enqueue(path, scatter_import_flags());
                 });
         }
+    }
+
+    void WorldHelpers::PopulateRivers(Terrain* terrain)
+    {
+        const shared_ptr<const RiverNetwork> network = terrain ? terrain->GetRiverNetwork() : nullptr;
+        if (!network || !terrain->HasHeightfield())
+        {
+            return;
+        }
+
+        const Stopwatch timer;
+        static const string river_prop_tag = "river_prop";
+        const uint32_t axis = max(terrain->GetTileCountAxis(), 1u);
+        vector<Entity*> tiles(axis * axis, nullptr);
+        for (Entity* child : terrain->GetEntity()->GetChildren())
+        {
+            const int index = Terrain::ParseTileIndex(child);
+            if (index < 0 || static_cast<size_t>(index) >= tiles.size())
+            {
+                continue;
+            }
+            tiles[index] = child;
+            const vector<Entity*> props = child->GetChildren();
+            for (Entity* prop : props)
+            {
+                if (prop && prop->HasTag(river_prop_tag))
+                {
+                    World::RemoveEntity(prop);
+                }
+            }
+        }
+
+        const TerrainGridMapping mapping = terrain->GetGridMapping();
+        const Vector3 origin             = terrain->GetEntity()->GetPosition();
+        const float cells_x              = static_cast<float>(terrain->GetDenseWidth() - 1);
+        const float cells_z              = static_cast<float>(terrain->GetDenseHeight() - 1);
+        uint32_t total                   = 0;
+
+        // the grass mask holds the channel itself, so the stones ask the roads directly
+        constexpr float road_cell = 16.0f;
+        unordered_map<uint64_t, vector<Vector3>> roads;
+        auto road_key = [](float x, float z)
+        {
+            return (static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(floorf(x / road_cell)))) << 32) | static_cast<uint32_t>(static_cast<int32_t>(floorf(z / road_cell)));
+        };
+        for (const Vector3& disc : terrain->CollectRoadsAlongRivers())
+        {
+            roads[road_key(disc.x, disc.y)].push_back(disc);
+        }
+        auto on_road = [&](float x, float z, float margin)
+        {
+            for (int32_t j = -1; j <= 1; ++j)
+            {
+                for (int32_t i = -1; i <= 1; ++i)
+                {
+                    const auto cell = roads.find(road_key(x + i * road_cell, z + j * road_cell));
+                    if (cell == roads.end())
+                    {
+                        continue;
+                    }
+                    for (const Vector3& disc : cell->second)
+                    {
+                        const float dx    = disc.x - x;
+                        const float dz    = disc.y - z;
+                        const float reach = disc.z + margin;
+                        if (dx * dx + dz * dz < reach * reach)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        };
+        mt19937 generator(9173);
+        uniform_real_distribution<float> unit(0.0f, 1.0f);
+        for (const RiverNetwork::Scatter& scatter : network->GetScatter())
+        {
+            vector<Mesh*> palette;
+            vector<BoundingBox> sizes;
+            visit_scatter_models("", scatter.model, [&](const string& path)
+            {
+                if (Mesh* mesh = resolve_scatter_mesh(path))
+                {
+                    palette.push_back(mesh);
+                    sizes.push_back(scatter_mesh_bounds(mesh));
+                }
+            });
+            if (palette.empty())
+            {
+                SP_LOG_WARNING("river scatter '%s' has no model", scatter.name.c_str());
+                continue;
+            }
+
+            const uint32_t variants = static_cast<uint32_t>(palette.size());
+            vector<ScatterPart> parts(tiles.size() * variants);
+            const bool in_bed  = scatter.zone == "bed";
+            const bool on_bank = scatter.zone == "bank";
+            for (const RiverNetwork::River& river : network->GetRivers())
+            {
+                const auto& points   = river.points;
+                const float length   = points.back().distance;
+                const uint32_t count = static_cast<uint32_t>(length * scatter.density * 0.01f);
+                for (uint32_t i = 0; i < count; ++i)
+                {
+                    const float along = unit(generator) * length;
+                    const float pick  = unit(generator);
+                    const float reach = unit(generator);
+                    const float size  = unit(generator);
+                    const float yaw   = unit(generator) * pi_2;
+                    const float lean  = (unit(generator) * 2.0f - 1.0f) * scatter.tilt * deg_to_rad;
+                    const float side  = unit(generator) < 0.5f ? -1.0f : 1.0f;
+                    const uint32_t variant = min(static_cast<uint32_t>(unit(generator) * static_cast<float>(variants)), variants - 1);
+
+                    const auto upper = lower_bound(points.begin() + 1, points.end() - 1, along, [](const RiverNetwork::Point& point, float value) { return point.distance < value; });
+                    const RiverNetwork::Point& b = *upper;
+                    const RiverNetwork::Point& a = *(upper - 1);
+                    const float t      = clamp((along - a.distance) / max(b.distance - a.distance, 1e-3f), 0.0f, 1.0f);
+                    const float radius = lerp(a.radius, b.radius, t);
+                    const float bar    = RiverNetwork::BarWidth(a, side);
+                    float lateral      = 0.0f;
+                    if (in_bed)       lateral = reach * 0.92f * radius;
+                    else if (on_bank) lateral = radius + bar * 0.8f + reach * 4.0f;
+                    else              lateral = radius - 0.25f + reach * (bar + 0.5f);
+
+                    // a slow wave along the bank gathers some things in groups and leaves gaps between them
+                    const float wave = 0.5f + 0.5f * sinf(along * 0.21f + side * 1.7f + 2.0f * sinf(along * 0.083f));
+                    if (pick < scatter.cluster * (1.0f - wave * wave))
+                    {
+                        continue;
+                    }
+
+                    const Vector2 axis_side = a.Side();
+                    const float x = lerp(a.position.x, b.position.x, t) + axis_side.x * side * lateral;
+                    const float z = lerp(a.position.z, b.position.z, t) + axis_side.y * side * lateral;
+                    auto height_at = [&](float px, float pz, RiverNetwork::Shape& shape)
+                    {
+                        float ground = 0.0f;
+                        terrain->SampleHeightBase(px + origin.x, pz + origin.z, ground);
+                        shape = network->Evaluate(px, pz, ground - origin.y);
+                        return shape.height;
+                    };
+                    RiverNetwork::Shape shape, scratch;
+                    float y = height_at(x, z, shape);
+                    if (on_road(x, z, in_bed ? 1.0f : 2.5f) || (!in_bed && shape.edge < -0.5f) || (on_bank && (shape.sediment > 0.45f || shape.edge < 0.4f)) || (in_bed && shape.edge > 0.0f))
+                    {
+                        continue;
+                    }
+
+                    // the ground is drawn from metre wide cells that cut straight across a hollow, so a small stone sits on that
+                    const float west  = height_at(x - 0.5f, z, scratch);
+                    const float east  = height_at(x + 0.5f, z, scratch);
+                    const float south = height_at(x, z - 0.5f, scratch);
+                    const float north = height_at(x, z + 0.5f, scratch);
+                    y = max(y, (west + east + south + north) * 0.25f);
+
+                    const bool lies_flat = scatter.scale_max > 0.45f && !scatter.foliage;
+                    const Vector3 normal = !lies_flat ? Vector3::Up : Vector3(west - east, 1.0f, south - north).Normalized();
+                    const float scale    = lerp(scatter.scale_min, scatter.scale_max, size * size);
+                    const BoundingBox& bounds = sizes[variant];
+                    const float height   = max(bounds.GetSize().y, 0.01f) * scale;
+                    const Quaternion upright = !lies_flat ? Quaternion::Identity : Quaternion::FromRotation(Vector3::Up, normal);
+                    const Quaternion rotation = upright * Quaternion::FromAxisAngle(Vector3::Up, yaw) * Quaternion::FromAxisAngle(Vector3::Right, lean);
+
+                    const uint32_t tile_x = min(static_cast<uint32_t>(clamp((x + mapping.offset_x) / mapping.scale_x / cells_x, 0.0f, 1.0f) * static_cast<float>(axis)), axis - 1);
+                    const uint32_t tile_z = min(static_cast<uint32_t>(clamp((z + mapping.offset_z) / mapping.scale_z / cells_z, 0.0f, 1.0f) * static_cast<float>(axis)), axis - 1);
+                    const uint32_t tile   = tile_z * axis + tile_x;
+                    if (!tiles[tile])
+                    {
+                        continue;
+                    }
+
+                    const Vector3 offset = tiles[tile]->GetPositionLocal();
+                    const Vector3 place(x - offset.x, y - bounds.GetMin().y * scale - scatter.sink * height - offset.y, z - offset.z);
+                    Instance instance;
+                    instance.SetMatrix(Matrix(place, rotation, Vector3(scale, scale, scale)));
+                    ScatterPart& part = parts[static_cast<size_t>(tile) * variants + variant];
+                    part.packed.push_back(instance);
+                    part.scale_sum += scale;
+                    ++total;
+                }
+            }
+
+            TerrainScatterLayer layer;
+            layer.name            = scatter.name;
+            layer.mesh_path       = scatter.model;
+            layer.render_distance = scatter.distance;
+            layer.shadow_distance = min(scatter.distance, 90.0f);
+            layer.blend_height    = 0.0f; // that blend reads the coarse ground, which lies elsewhere in a carved channel
+            layer.flags           = (scatter.shadows ? TerrainScatterFlags_CastShadows : 0) | (scatter.collision ? TerrainScatterFlags_Collision : 0) |
+                (scatter.foliage ? TerrainScatterFlags_ColorVariation | TerrainScatterFlags_Wind : 0);
+            layer.coating         = 0.0f; // the current washes the soil off
+            const bool tinted = scatter.tint != Vector3::One;
+            if (tinted)
+            {
+                layer.foliage_scattering = 0.36f; // off its default, which gives the layer its own copy of the material
+            }
+            vector<uint32_t> order(tiles.size());
+            iota(order.begin(), order.end(), 0u);
+            attach_scatter_layer(palette, layer, tiles, parts, order, 0, static_cast<uint32_t>(order.size()), terrain->GetBlendHeight());
+
+            // the biome pass strips its props from rivers and roads, these belong here
+            for (Entity* tile : tiles)
+            {
+                if (!tile) continue;
+                for (Entity* prop : tile->GetChildren())
+                {
+                    if (prop && prop->GetObjectName() == scatter.name && prop->HasTag(terrain_prop_tag))
+                    {
+                        prop->RemoveTag(terrain_prop_tag);
+                        prop->AddTag(river_prop_tag);
+                        vector<Entity*> pieces = { prop };
+                        prop->GetDescendants(&pieces);
+                        for (Entity* piece : pieces)
+                        {
+                            Render* render = piece->GetComponent<Render>();
+                            if (tinted && render && render->GetMaterial())
+                            {
+                                render->GetMaterial()->SetPropertyRuntime(MaterialProperty::ColorR, scatter.tint.x);
+                                render->GetMaterial()->SetPropertyRuntime(MaterialProperty::ColorG, scatter.tint.y);
+                                render->GetMaterial()->SetPropertyRuntime(MaterialProperty::ColorB, scatter.tint.z);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        SP_LOG_INFO("Placed %u stones and plants along the rivers, %.2f ms", total, timer.GetElapsedTimeMs());
     }
 
     void WorldHelpers::PopulateTerrainBiomeProps(Terrain* terrain)

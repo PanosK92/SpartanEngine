@@ -968,6 +968,47 @@ float canopy_sun_shadow(gbuffer_vertex vertex, float3 bitangent, float2 uv_frame
     return impostor_raymarch_sun_shadow(uv_frames, depth_z, direction, noise_blue(vertex.position.xy)) * weight;
 }
 
+// value noise in x with its gradient in yz
+float3 river_noise(float2 p, uint seed)
+{
+    int2 i    = int2(floor(p));
+    float2 f  = frac(p);
+    float2 u  = f * f * f * (f * (f * 6.0f - 15.0f) + 10.0f);
+    float2 du = 30.0f * f * f * (f * (f - 2.0f) + 1.0f);
+    float a   = hash_unit(hash_u32((uint)i.x,      (uint)i.y,      seed));
+    float b   = hash_unit(hash_u32((uint)i.x + 1u, (uint)i.y,      seed));
+    float c   = hash_unit(hash_u32((uint)i.x,      (uint)i.y + 1u, seed));
+    float d   = hash_unit(hash_u32((uint)i.x + 1u, (uint)i.y + 1u, seed));
+    float k   = a - b - c + d;
+    return float3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y, du * float2(b - a + k * u.y, c - a + k * u.x));
+}
+
+// the surface of running water, two copies of the ripples drift with the current and cross fade before
+// either has stretched, xy the slope along and across the flow, z and w a coarse and a fine froth pattern
+float4 river_flow(float2 position, float2 along, float speed, float amplitude)
+{
+    const float period = 2.4f;
+    const float time   = (float)buffer_frame.time;
+    float2 slope       = 0.0f;
+    float2 froth       = 0.0f;
+    [unroll]
+    for (uint copy = 0; copy < 2; copy++)
+    {
+        float cycle  = time / period + copy * 0.5f + river_noise(position * 0.07f, 0x91u).x;
+        float phase  = frac(cycle);
+        float weight = 1.0f - abs(phase * 2.0f - 1.0f);
+        // every restart lands elsewhere in the pattern, so no patch is seen twice
+        float2 p     = position - along * speed * period * (phase - 0.5f) + floor(cycle) * float2(3.17f, 7.71f) + copy * 19.3f;
+        float3 broad = river_noise(p * 1.1f, 0x21u);
+        float3 mid   = river_noise(p * 2.9f + broad.x, 0x22u);
+        float3 fine  = river_noise(p * 7.3f + mid.x, 0x23u);
+        slope       += weight * (broad.yz * 0.045f + mid.yz * 0.060f + fine.yz * 0.050f);
+        froth       += weight * float2(broad.x * 0.4f + mid.x * 0.6f, fine.x);
+    }
+    slope *= amplitude;
+    return float4(dot(slope, along), dot(slope, float2(-along.y, along.x)), froth);
+}
+
 #ifdef VISIBILITY_RESOLVE
 gbuffer evaluate_gbuffer(gbuffer_vertex vertex, bool is_front_face, float3 dpdx_world, float3 dpdy_world, float3 face_normal_in, float3 dndx_normal, float3 dndy_normal)
 {
@@ -1445,6 +1486,18 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         float2 duvdy = dpdy.xz * tiling;
         float analysis_lod = 0.0f;
         TerrainAnalysis analysis = terrain_sample_analysis(material, position_world, analysis_lod);
+        // the fine pages along a river know their own sediment, a metre apart instead of a map texel
+        const bool river_page   = vertex.uv_misc.z > 1.5f;
+        const float river_above = vertex.width_percent - 10.0f;
+        if (river_page)
+        {
+            // the current sorts what it drops, sand in the slack corners and stones where it ran fast
+            float sorted        = grass_value_noise(position_world.xz * 0.21f, 0x3a7u) * 0.65f + grass_value_noise(position_world.xz * 0.83f, 0x1c5u) * 0.35f;
+            float fringe        = grass_value_noise(position_world.xz * 1.9f, 0x6d1u);
+            analysis.river      = saturate(vertex.uv_misc.z - 2.0f + fringe * 0.25f * saturate(4.0f * (vertex.uv_misc.z - 2.0f)));
+            analysis.river      = smoothstep(0.15f, 0.75f, analysis.river);
+            analysis.river_sand = lerp(0.12f, 0.80f, smoothstep(-0.10f, 0.45f, sorted + (river_above < 0.0f ? -0.12f : 0.08f)));
+        }
         float slope_radians      = acos(saturate(dot(vertex.normal, float3(0.0f, 1.0f, 0.0f))));
 
         // the grass slot's own pocket field, the layers read it so soil shows exactly where the blades stop
@@ -1500,6 +1553,17 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         // light, which is as close to a shadow as a deferred surface gets without a channel of its own
         occlusion       = terrain.occlusion * (1.0f - relief_shadow * TERRAIN_RELIEF_SHADOW);
         terrain_sand    = terrain.sand;
+
+        // damp stones trace the water line, below it a film of algae browns the bed
+        if (river_page && analysis.river > 0.0f)
+        {
+            float lap   = 0.05f * grass_value_noise(position_world.xz * 2.7f, 0x2b3u);
+            float damp  = (1.0f - smoothstep(0.02f, 0.26f, river_above + lap)) * saturate(analysis.river * 2.0f);
+            float algae = smoothstep(0.05f, 0.7f, -river_above) * (0.65f + 0.35f * grass_value_noise(position_world.xz * 0.6f, 0x57fu));
+            albedo.rgb *= lerp(1.0f, 0.52f, damp);
+            albedo.rgb  = lerp(albedo.rgb, albedo.rgb * float3(0.74f, 0.80f, 0.55f), saturate(algae));
+            roughness   = lerp(roughness, 0.28f, damp * 0.8f);
+        }
 
         // tire ruts strip the far grass carpet, the soil itself is drawn after the terrain blend
         float rut_offset = terrain_deformation_offset(position_world.xz);
@@ -2172,25 +2236,24 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     // interval keep the phases continuous across segment boundaries.
     if (surface.is_river())
     {
-        float u = vertex.uv_misc.x;
-        float v = vertex.uv_misc.y * (6.2831853f / 32.0f);
-        float time = (float)buffer_frame.time;
-        float3 flow = normalize(vertex.tangent);
-        float3 side = normalize(cross(vertex.normal, flow));
-        float eddy = sin(13.0f * u + 3.0f * v - time * 0.75f);
-        float ripple = sin(17.0f * v - time * 4.6f + 4.0f * u + eddy);
-        float chop = sin(41.0f * v - time * 9.7f - 19.0f * u + 1.8f * eddy);
-        float fade = 1.0f - smoothstep(40.0f, 220.0f, distance);
-        float bank = smoothstep(0.52f, 1.0f, abs(u));
-        normal = normalize(vertex.normal + fade * (flow * (0.055f * ripple + 0.035f * chop)
-            + side * (0.035f * eddy + 0.025f * chop)));
-        roughness = 0.11f + bank * 0.09f;
+        float u      = abs(vertex.uv_misc.x);
+        float3 flow  = normalize(vertex.tangent);
+        float3 side  = normalize(cross(vertex.normal, flow));
+        float2 along = normalize(flow.xz);
+        float fall   = saturate(-flow.y);
+        // the middle runs faster than the banks, and a steep bed faster than a flat one
+        float speed  = (0.35f + 3.2f * sqrt(fall)) * lerp(1.0f, 0.45f, saturate(u * u));
+        float fade   = 1.0f - smoothstep(60.0f, 260.0f, distance);
+        float4 water = river_flow(position_world.xz, along, speed, 0.5f + 0.5f * saturate(fall * 14.0f));
+        float height = lerp(0.35f, 1.0f, saturate(fall * 14.0f));
+        normal       = normalize(vertex.normal - fade * height * (flow * water.x + side * water.y));
+        roughness    = lerp(0.16f, 0.07f, fade);
         // Water has no diffuse lobe. Carry advected froth in its unused red
         // channel for the reflection and transmission composite.
-        float streak = sin(72.0f * u + 2.0f * eddy + 5.0f * v - time * 1.3f);
-        float rapids = saturate(-flow.y * 9.0f);
-        albedo.r = fade * (0.48f * bank + 0.65f * rapids) * smoothstep(0.52f, 0.96f,
-            0.52f * streak + 0.30f * ripple + 0.18f * chop);
+        float rapids = smoothstep(0.03f, 0.16f, fall);
+        float bank   = smoothstep(0.82f, 1.02f, u) * 0.30f;
+        float broken = smoothstep(lerp(0.80f, 0.52f, rapids), lerp(1.05f, 0.86f, rapids), water.z * 0.7f + water.w * 0.3f + bank);
+        albedo.r     = lerp(0.5f, 1.0f, fade) * broken * saturate(0.03f + 0.85f * rapids + bank * smoothstep(0.004f, 0.05f, fall));
     }
     else if (surface.is_pool())
     {

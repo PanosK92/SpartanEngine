@@ -25,6 +25,7 @@ namespace spartan::world_map
     {
         math::Vector4 ocean, building, outline, main, road, muted, highlight;
         math::Vector4 terrain = {1.0f, 1.0f, 1.0f, 1.0f}; // tints the relief
+        math::Vector4 river   = {0.25f, 0.68f, 1.0f, 1.0f};
     };
 
     bool IsOpen();

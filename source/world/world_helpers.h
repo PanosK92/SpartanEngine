@@ -32,6 +32,8 @@ namespace spartan
         static void PopulateTerrainBiomeProps(class Terrain* terrain);
         // Main-thread steps; returns true when all camera-first tile batches are published.
         static std::function<bool()> BeginTerrainBiomeProps(class Terrain* terrain);
+        // stones and plants along the authored rivers of the terrain
+        static void PopulateRivers(class Terrain* terrain);
 
         // place the mesh layers again on the given tiles only, the rest of the map keeps its props
         static void RepopulateTerrainProps(class Terrain* terrain, const std::vector<uint32_t>& tile_indices);

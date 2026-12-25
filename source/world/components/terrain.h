@@ -38,6 +38,7 @@ namespace spartan
     class Mesh;
     class RHI_Buffer;
     class Material;
+    class RiverNetwork;
     struct TerrainDetailCook;
     namespace math
     {
@@ -239,7 +240,9 @@ namespace spartan
             float max_z = 0.0f;
         };
         std::vector<PlatformFootprint> GetPlatformFootprints() const;
+        // true where nothing wild may stand, a road or a river that lowered the ground
         bool IsOnRoad(float world_x, float world_z, float clearance = 0.0f) const;
+        bool IsUnderPavement(float world_x, float world_z, float clearance = 0.0f) const;
         RHI_Buffer* GetRoadExclusionBuffer();
         RHI_Texture* GetPropMask() const        { return m_prop_mask.get(); }
         // Includes in-place height and biome patches, which keep the same texture handles.
@@ -409,7 +412,16 @@ namespace spartan
         // trace the flow map into spline ribbons that use the ocean water material
         void PrepareFlowRivers();
         void SpawnFlowRivers();
+        // stone bridges wherever a road that grades the ground passes over an authored river
+        void SpawnRiverBridges();
+        // the roads close to the rivers as discs in terrain space, x, z and the half width with its shoulder
+        std::vector<math::Vector3> CollectRoadsAlongRivers() const;
+        // the gap under a bridge, grown by a margin in metres
+        std::vector<math::Vector2> FindRiverBridges(std::vector<math::Vector3> road) const;
+        float LowerToRiver(float world_x, float world_z, float world_y) const;
         std::span<const math::BoundingBox> GetRiverBounds(uint64_t entity_id) const;
+        // the authored rivers in terrain space, null when the world has none
+        const std::shared_ptr<const RiverNetwork>& GetRiverNetwork() const { return m_river_network; }
 
         // find the first terrain with a heightfield in the loaded world
         static Terrain* FindActive();
@@ -502,6 +514,9 @@ namespace spartan
         // rebuild the road cut and fill inside whatever corridor changed, then repair that region only
         void RefreshSplineHeightCarves();
         void ClearRoadCarve();
+        // the coarse grid follows the authored rivers wherever no road or pad already shaped it, so the
+        // valley reads from afar, the pages near the camera start again from the untouched ground
+        void CutRiverGround(int32_t x0, int32_t z0, int32_t x1, int32_t z1, bool restore = false);
         void PatchTilesInRegion(float local_min_x, float local_min_z, float local_max_x, float local_max_z);
         void RebuildPhysicsInRegion(float local_min_x, float local_min_z, float local_max_x, float local_max_z, bool holes_only = false);
         void PunchPropMaskFootprint(
@@ -710,6 +725,7 @@ namespace spartan
             float cut_slope = 0.0f;
             float shoulder = 0.0f;
             std::array<int32_t, 4> bounds = {0, -1, 0, -1};
+            std::vector<uint8_t> on_bridge; // per segment, masonry carries the road over a river there
         };
         std::unordered_map<uint64_t, RoadCarveJob> m_road_carve_jobs;
         std::unordered_set<uint64_t> m_road_carve_dirty_ids;
@@ -791,6 +807,9 @@ namespace spartan
         // what the erosion simulation moved, only populated on a from-scratch generate
         TerrainErosionMaps m_erosion_maps;
         std::vector<TerrainFlowPath> m_rivers;
+        std::shared_ptr<const RiverNetwork> m_river_network;
+        std::unordered_map<uint32_t, float> m_river_ground; // coarse vertex to its height in the valley
+        std::unordered_set<uint32_t> m_river_cut;           // the ones that are lowered right now
         std::unordered_map<uint64_t, std::vector<math::BoundingBox>> m_river_bounds;
         std::vector<math::Vector3> m_tile_offsets;
         std::vector<math::Vector3> m_positions;

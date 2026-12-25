@@ -1865,6 +1865,9 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
     if (surface.is_terrain())
     {
         vertex.uv_misc.xy = position.xz * uv_tiling;
+        // the pages along a river carry its sediment and the height over the water in the unused uv
+        vertex.uv_misc.z     = input_uv.x;
+        vertex.width_percent = input_uv.y;
     }
     
     // transform normal and tangent to world space (extract 3x3 rotation/scale matrix)

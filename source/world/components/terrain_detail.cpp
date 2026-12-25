@@ -16,6 +16,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world.h"
 #include "../terrain/terrain_system.h"
 #include "../terrain/terrain_placement.h"
+#include "../terrain/river_network.h"
 #include "../../geometry/mesh.h"
 #include "../../rendering/materials/material.h"
 #include "../../profiling/profiler.h"
@@ -206,6 +207,7 @@ namespace spartan
             Vector3 points[2];
             float half_widths[2];
             float bed_drop, fill_margin, fill_slope, cut_slope, shoulder;
+            float bridge; // one where masonry carries the road over a river
         };
 
         struct RoadCell
@@ -226,8 +228,9 @@ namespace spartan
             vector<uint8_t> want;
             vector<uint32_t> candidates;
             vector<float> stencil;
+            shared_ptr<const RiverNetwork> rivers;
 
-            vector<vector<float>> Build(bool refine_slopes, const vector<Vector3>& positions, const vector<Vector3>& seed) const;
+            vector<vector<float>> Build(bool refine_slopes, const vector<Vector3>& positions, const vector<Vector3>& seed, const unordered_set<uint32_t>& river_cut) const;
 
             // Only dense, refined requests are eligible. Compare actual inputs
             // so an edit, teleport or reshuffled window can never reuse old heights.
@@ -237,7 +240,7 @@ namespace spartan
                 {
                     return a.size() == b.size() && (a.empty() || memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
                 };
-                return !stencil.empty() && rx0 == other.rx0 && rz0 == other.rz0 && region_w == other.region_w &&
+                return !stencil.empty() && rivers == other.rivers && rx0 == other.rx0 && rz0 == other.rz0 && region_w == other.region_w &&
                     cells_x == other.cells_x && cells_z == other.cells_z && memcmp(&mapping, &other.mapping, sizeof(mapping)) == 0 &&
                     want == other.want && candidates == other.candidates && identical(stencil, other.stencil) &&
                     identical(pads, other.pads) && identical(roads, other.roads) && cells == other.cells;
@@ -273,6 +276,58 @@ namespace spartan
             for (size_t i = 0; i < heights.size(); ++i)
                 if (low[i] != numeric_limits<float>::max())
                     heights[i] = min(max(heights[i], high[i]), low[i]);
+        }
+
+        // The valley comes last, over the pads and the graded roads. Next to a road only the channel itself
+        // opens, the ground that carries the road stays and the bridge abutment covers the step.
+        void carve_river_page(const RiverNetwork& rivers, const vector<DetailSegment>& roads, const RoadCell* cell,
+                              const vector<const PadLocal*>& pads, const float* xs, const float* zs, uint32_t stride, vector<float>& heights)
+        {
+            const float cell_reach   = 1.6f; // a raised sample lifts the ground this far around it, the masonry has to cover that
+            const float opening      = RiverNetwork::abutment_clearance + cell_reach + 1.4f; // the arch is straight, the river may bend
+            const float abutment     = 0.7f;
+            const float pad_blend    = 4.0f;
+            for (uint32_t j = 0; j < stride; ++j)
+            {
+                for (uint32_t i = 0; i < stride; ++i)
+                {
+                    float& y      = heights[static_cast<size_t>(j) * stride + i];
+                    const float x = xs[i];
+                    const float z = zs[j];
+                    const RiverNetwork::Shape shape = rivers.Evaluate(x, z, y);
+                    if (shape.height == y)
+                    {
+                        continue;
+                    }
+
+                    float keep = 0.0f;
+                    if (cell && shape.opening > opening)
+                    {
+                        for (uint32_t index : cell->grading)
+                        {
+                            const DetailSegment& road = roads[index];
+                            const Vector3& a = road.points[0];
+                            const Vector3& b = road.points[1];
+                            const float dx   = b.x - a.x;
+                            const float dz   = b.z - a.z;
+                            const float t    = clamp(((x - a.x) * dx + (z - a.z) * dz) / max(dx * dx + dz * dz, 1e-6f), 0.0f, 1.0f);
+                            const float ox   = x - (a.x + dx * t);
+                            const float oz   = z - (a.z + dz * t);
+                            const float half = lerp(road.half_widths[0], road.half_widths[1], t) + road.fill_margin;
+                            // sheer and tucked in behind the wing walls, a slope again once they have ended
+                            const float road_blend = lerp(3.0f, 0.3f, road.bridge);
+                            const float over       = sqrtf(ox * ox + oz * oz) - half + cell_reach * road.bridge;
+                            keep = max(keep, 1.0f - smooth_step(over / road_blend));
+                        }
+                    }
+                    for (const PadLocal* pad : pads)
+                    {
+                        keep = max(keep, 1.0f - smooth_step((pad->OutsideDistance(x, z) - 1.0f) / pad_blend));
+                    }
+                    keep *= smooth_step((shape.opening - opening) / abutment);
+                    y = lerp(shape.height, y, keep);
+                }
+            }
         }
 
         void write_tangent(RHI_Vertex_PosTexNorTan& vertex, const Vector3& n)
@@ -777,7 +832,7 @@ namespace spartan
 
     // Fine streaming pages use only the copied four-by-four stencils. Large
     // editor operations and low-resolution terrain still read the owner grids.
-    vector<vector<float>> DetailPageInput::Build(bool refine_slopes, const vector<Vector3>& positions, const vector<Vector3>& seed) const
+    vector<vector<float>> DetailPageInput::Build(bool refine_slopes, const vector<Vector3>& positions, const vector<Vector3>& seed, const unordered_set<uint32_t>& river_cut) const
     {
         const float sx = max(mapping.scale_x, 1e-4f), sz = max(mapping.scale_z, 1e-4f);
         const uint32_t n = detail_subdivisions(mapping), stride = n + 1;
@@ -789,7 +844,9 @@ namespace spartan
         {
             if (!stencil.empty())
                 return stencil[static_cast<size_t>(vz - rz0 + 1) * (region_w + 3) + (vx - rx0 + 1)];
-            return positions[static_cast<size_t>(vz) * (cells_x + 1) + vx].y;
+            // the coarse grid already dips into the valley, the pages carve the untouched ground
+            const size_t index = static_cast<size_t>(vz) * (cells_x + 1) + vx;
+            return river_cut.contains(static_cast<uint32_t>(index)) ? seed[index].y : positions[index].y;
         };
 
         vector<vector<float>> computed(candidates.size());
@@ -880,11 +937,12 @@ namespace spartan
                 }
 
                 const bool grade = cell && !cell->grading.empty();
+                const bool carve = rivers && rivers->Reaches(page_x0, page_z0, page_x1, page_z1);
                 vector<float>& heights = computed[c];
                 heights.resize(static_cast<size_t>(stride) * stride);
                 // Most of the moving window has no roads or pads. These
                 // columns already contain the complete surface in that case.
-                if (refine_slopes && !grade && page_pads.empty())
+                if (refine_slopes && !grade && !carve && page_pads.empty())
                 {
                     for (uint32_t j = 0; j < stride; ++j)
                         for (uint32_t i = 0; i < stride; ++i)
@@ -925,16 +983,23 @@ namespace spartan
                     }
                 }
 
-                if (!grade) continue;
-                // roads grade the page after the pads, the same order the coarse grid gets them in, but on a
-                // bench one sample wide instead of the coarse one that has to span a whole cell
-                TerrainGridMapping page_mapping;
-                page_mapping.scale_x  = sub_x;
-                page_mapping.scale_z  = sub_z;
-                page_mapping.offset_x = mapping.offset_x - static_cast<float>(static_cast<uint32_t>(x) * n) * sub_x;
-                page_mapping.offset_z = mapping.offset_z - static_cast<float>(static_cast<uint32_t>(z) * n) * sub_z;
-                // every segment that reaches a sample is within half a diagonal of the cell centre, the list above holds them all
-                grade_detail_page(roads, *cell, page_mapping, xs, zs, n, plateau, heights);
+                if (grade)
+                {
+                    // roads grade the page after the pads, the same order the coarse grid gets them in, but on a
+                    // bench one sample wide instead of the coarse one that has to span a whole cell
+                    TerrainGridMapping page_mapping;
+                    page_mapping.scale_x  = sub_x;
+                    page_mapping.scale_z  = sub_z;
+                    page_mapping.offset_x = mapping.offset_x - static_cast<float>(static_cast<uint32_t>(x) * n) * sub_x;
+                    page_mapping.offset_z = mapping.offset_z - static_cast<float>(static_cast<uint32_t>(z) * n) * sub_z;
+                    // every segment that reaches a sample is within half a diagonal of the cell centre, the list above holds them all
+                    grade_detail_page(roads, *cell, page_mapping, xs, zs, n, plateau, heights);
+                }
+
+                if (carve)
+                {
+                    carve_river_page(*rivers, roads, cell, page_pads, xs, zs, stride, heights);
+                }
             }
         };
         const uint32_t count = static_cast<uint32_t>(candidates.size());
@@ -988,6 +1053,7 @@ namespace spartan
         input.region_w = region_w;
         input.cells_x = cells_x;
         input.cells_z = cells_z;
+        input.rivers = m_river_network;
         input.roads.clear();
         input.candidates.clear();
         input.stencil.clear();
@@ -1102,7 +1168,9 @@ namespace spartan
                 const size_t v = static_cast<size_t>(z) * width + x;
                 const float high = max(max(m_positions[v].y, m_positions[v + 1].y),
                                        max(m_positions[v + width].y, m_positions[v + width + 1].y));
-                if (high > sea)
+                const float cell_x0 = static_cast<float>(x) * sx - mapping.offset_x;
+                const float cell_z0 = static_cast<float>(z) * sz - mapping.offset_z;
+                if (high > sea || (m_river_network && m_river_network->Reaches(cell_x0, cell_z0, cell_x0 + sx, cell_z0 + sz)))
                     slot = 1;
             }
         }
@@ -1148,6 +1216,7 @@ namespace spartan
                 const float dz = b.z - a.z;
                 const float length_sq = dx * dx + dz * dz;
                 const uint32_t segment = static_cast<uint32_t>(input.roads.size());
+                const float bridge     = s < job.on_bridge.size() && job.on_bridge[s] ? 1.0f : 0.0f;
                 for (int32_t z = sz0; z <= sz1; z++)
                 {
                     for (int32_t x = sx0; x <= sx1; x++)
@@ -1170,7 +1239,7 @@ namespace spartan
                             RoadCell& cell = small ? local_cells[index] : sparse_cells[index];
                             if (segment == input.roads.size())
                                 input.roads.push_back({{a, b}, {job.half_widths[s], job.half_widths[s + 1]},
-                                    job.bed_drop, job.fill_margin, job.fill_slope, job.cut_slope, job.shoulder});
+                                    job.bed_drop, job.fill_margin, job.fill_slope, job.cut_slope, job.shoulder, bridge});
                             if (slot != 1 && distance_squared <= edge_reach * edge_reach)
                             {
                                 slot = 2;
@@ -1213,7 +1282,11 @@ namespace spartan
             input.stencil.reserve((region_w + 3) * (region_h + 3));
             for (int32_t z = rz0 - 1; z <= rz1 + 2; ++z)
                 for (int32_t x = rx0 - 1; x <= rx1 + 2; ++x)
-                    input.stencil.push_back(coarse(clamp(x, 0, cells_x), clamp(z, 0, cells_z)));
+                {
+                    // the coarse grid already dips into the valley, the pages carve the untouched ground
+                    const uint32_t vertex = static_cast<uint32_t>(clamp(z, 0, cells_z)) * width + static_cast<uint32_t>(clamp(x, 0, cells_x));
+                    input.stencil.push_back(m_river_cut.contains(vertex) ? m_positions_seed[vertex].y : m_positions[vertex].y);
+                }
         }
         if (prefetch)
         {
@@ -1223,7 +1296,7 @@ namespace spartan
             job->task = ThreadPool::AddTask([request = weak_ptr<DetailPageJob>(job)]()
             {
                 if (auto pending = request.lock())
-                    pending->computed = pending->input.Build(true, {}, {});
+                    pending->computed = pending->input.Build(true, {}, {}, {});
             });
             SP_PROFILE_CPU_END();
             return false;
@@ -1236,7 +1309,7 @@ namespace spartan
         if (computed.size() != candidates.size())
         {
             SP_PROFILE_CPU_START("detail_pages_sync");
-            computed = input.Build(refine_slopes, m_positions, m_positions_seed);
+            computed = input.Build(refine_slopes, m_positions, m_positions_seed, m_river_cut);
             SP_PROFILE_CPU_END();
         }
 
@@ -1852,6 +1925,9 @@ namespace spartan
                         continue;
                     }
                 }
+                const float page_x = static_cast<float>(x) * sx - mapping.offset_x;
+                const float page_z = static_cast<float>(z) * sz - mapping.offset_z;
+                const bool river   = m_river_network && m_river_network->Reaches(page_x, page_z, page_x + sx, page_z + sz);
                 bool uses_coarse = flags != 1;
                 uint32_t vertex_cursor = base;
                 const bool left   = (flags & 2u) != 0;
@@ -1890,6 +1966,14 @@ namespace spartan
                         auto& vertex = vertices[vertex_cursor++];
                         vertex.set_position(Vector3(lx - origin_x, y, lz - origin_z));
                         vertex.uv = column.uv | row.uv;
+                        if (river)
+                        {
+                            // the shader derives the terrain uv from the world position, so these pages carry
+                            // the loose sediment as 2..3 and the height over the water around 10
+                            const RiverNetwork::Shape shape = m_river_network->Evaluate(lx, lz, y);
+                            vertex.uv = vertex_pack::float_to_half(2.0f + shape.sediment) |
+                                (static_cast<uint32_t>(vertex_pack::float_to_half(10.0f + clamp(y - shape.level, -4.0f, 6.0f))) << 16);
+                        }
                         write_tangent(vertex, normal);
                     }
                 }

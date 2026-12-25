@@ -37,6 +37,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world.h"
 #include "../terrain/terrain_system.h"
 #include "../terrain/terrain_placement.h"
+#include "../terrain/river_network.h"
+#include "../terrain/river_bridge.h"
 #include "../../rhi/texture.h"
 #include "../../resource/resource_cache.h"
 #include "../../geometry/mesh.h"
@@ -2738,6 +2740,10 @@ namespace spartan
             road_surface_hash.Add(m_density);
             road_surface_hash.Add(m_scale);
             road_surface_hash.Add(GetEntity()->GetMatrix());
+            if (m_river_network)
+            {
+                road_surface_hash.Add(m_river_network->GetHash());
+            }
             // Roads use the sculpted seed, independently of movable building pads.
             // The same base must identify their bakes or saving a house invalidates every road.
             const auto& road_base = m_positions_seed.size() == m_positions.size() ? m_positions_seed : m_positions;
@@ -2812,6 +2818,7 @@ namespace spartan
 
         DetachTileMeshes();
         ClearTileEntities();
+        CutRiverGround(0, 0, static_cast<int32_t>(m_dense_width) - 1, static_cast<int32_t>(m_dense_height) - 1);
 
         if (!m_prop_mask_bake_dirty.IsEmpty())
         {
@@ -2866,6 +2873,7 @@ namespace spartan
         PushToRenderer();
         const float layers_end_ms = commit_timer.GetElapsedTimeMs();
         SpawnFlowRivers();
+        SpawnRiverBridges();
         DestroyPadOverlays();
         DestroyAllPadRefines();
         RebuildCommittedRefines();
@@ -2913,6 +2921,7 @@ namespace spartan
             return;
         }
         m_props_population_step = {};
+        WorldHelpers::PopulateRivers(this);
         FinishPreload();
         m_progress.Finish();
         m_is_generating.store(false, memory_order_release);
@@ -3779,6 +3788,21 @@ namespace spartan
                 const float reach = half + job.shoulder + padding;
                 job.segment_bounds.push_back(to_grid_bounds(low.x - reach, low.z - reach, high.x + reach, high.z + reach));
             }
+            if (m_river_network)
+            {
+                const vector<Vector2> bridges = m_river_network->FindBridges(job.points);
+                job.on_bridge.assign(job.points.size(), 0);
+                float along = 0.0f;
+                for (size_t i = 0; i + 1 < job.points.size() && !bridges.empty(); ++i)
+                {
+                    const float next = along + Vector2::Distance(Vector2(job.points[i].x, job.points[i].z), Vector2(job.points[i + 1].x, job.points[i + 1].z));
+                    for (const Vector2& bridge : bridges)
+                    {
+                        if (next > bridge.x && along < bridge.y) job.on_bridge[i] = 1;
+                    }
+                    along = next;
+                }
+            }
             jobs.push_back(move(job));
         }
 
@@ -3874,6 +3898,7 @@ namespace spartan
             const uint32_t rect_height = static_cast<uint32_t>(rect_z1 - rect_z0 + 1);
 
             // put the ground back the way it was before any road touched this region
+            CutRiverGround(rect_x0, rect_z0, rect_x1, rect_z1, true);
             for (int32_t z = rect_z0; z <= rect_z1; z++)
             {
                 const size_t row = static_cast<size_t>(z) * m_dense_width;
@@ -3927,6 +3952,7 @@ namespace spartan
                     baked_heights.push_back(m_positions[size_t(z) * m_dense_width + x].y);
                 generated_cache::Save(carve_path, carve_hash.value, baked_heights);
             }
+            CutRiverGround(rect_x0, rect_z0, rect_x1, rect_z1);
 
             if (m_defer_surface_commit)
             {
@@ -3976,8 +4002,99 @@ namespace spartan
                 }
             }
         }
+        if (!m_defer_surface_commit)
+        {
+            SpawnRiverBridges();
+        }
         SP_LOG_INFO("Road carve bake: %u hits, %u misses (missing/stale/invalid), %.2f ms",
             bake_hits, bake_misses, bake_timer.GetElapsedTimeMs());
+    }
+
+    void Terrain::CutRiverGround(int32_t x0, int32_t z0, int32_t x1, int32_t z1, bool restore)
+    {
+        if (!m_river_network || m_positions_seed.size() != m_positions.size())
+        {
+            return;
+        }
+
+        const TerrainGridMapping mapping = GetGridMapping();
+        if (m_river_ground.empty())
+        {
+            float min_x = 0.0f, min_z = 0.0f, max_x = 0.0f, max_z = 0.0f;
+            if (!m_river_network->GetBounds(min_x, min_z, max_x, max_z))
+            {
+                return;
+            }
+
+            const int32_t vx0 = max(static_cast<int32_t>((min_x + mapping.offset_x) / mapping.scale_x), 0);
+            const int32_t vz0 = max(static_cast<int32_t>((min_z + mapping.offset_z) / mapping.scale_z), 0);
+            const int32_t vx1 = min(static_cast<int32_t>((max_x + mapping.offset_x) / mapping.scale_x) + 1, static_cast<int32_t>(m_dense_width) - 1);
+            const int32_t vz1 = min(static_cast<int32_t>((max_z + mapping.offset_z) / mapping.scale_z) + 1, static_cast<int32_t>(m_dense_height) - 1);
+            // a triangle that crosses the channel has to clear the water with all of its corners
+            const float cover = max(mapping.scale_x, mapping.scale_z) * 1.1f;
+            const float sea   = GetSeaLevelLocal();
+            for (int32_t z = vz0; z <= vz1; ++z)
+            {
+                for (int32_t x = vx0; x <= vx1; ++x)
+                {
+                    const uint32_t index  = static_cast<uint32_t>(z) * m_dense_width + static_cast<uint32_t>(x);
+                    const Vector3& ground = m_positions_seed[index];
+                    if (!m_river_network->Reaches(ground.x, ground.z))
+                    {
+                        continue;
+                    }
+
+                    const RiverNetwork::Shape shape = m_river_network->Evaluate(ground.x, ground.z, ground.y);
+                    float height = min(shape.height, ground.y);
+                    if (shape.edge < cover)
+                    {
+                        height = min(height, shape.level - (shape.level < sea + 0.2f ? 0.6f : 0.2f));
+                    }
+
+                    if (height < ground.y - 0.02f)
+                    {
+                        m_river_ground.emplace(index, height);
+                    }
+                }
+            }
+        }
+
+        const bool sync_heights = m_height_data.size() == m_positions.size();
+        for (const auto& [index, height] : m_river_ground)
+        {
+            const int32_t x = static_cast<int32_t>(index % m_dense_width);
+            const int32_t z = static_cast<int32_t>(index / m_dense_width);
+            if (x < x0 || x > x1 || z < z0 || z > z1)
+            {
+                continue;
+            }
+
+            float& y          = m_positions[index].y;
+            const float ground = m_positions_seed[index].y;
+            if (restore)
+            {
+                if (m_river_cut.erase(index) == 0)
+                {
+                    continue;
+                }
+                y = ground;
+            }
+            else
+            {
+                // roads and pads keep what they built, the pages open the channel under them
+                if (m_river_cut.contains(index) || fabsf(y - ground) > 1e-3f)
+                {
+                    continue;
+                }
+                m_river_cut.insert(index);
+                y = height;
+            }
+
+            if (sync_heights)
+            {
+                m_height_data[index] = y;
+            }
+        }
     }
 
     void Terrain::ApplyRoadHeightConstraints(
@@ -4955,6 +5072,10 @@ namespace spartan
         const Stopwatch timer;
         generated_cache::Hash hash;
         hash.Add(uint32_t(7)); hash.Add(grid_size); hash.Add(mapping);
+        if (m_river_network)
+        {
+            hash.Add(m_river_network->GetHash());
+        }
         vector<Entity*> roads;
         for (Entity* entity : World::GetEntities())
         {
@@ -5084,6 +5205,45 @@ namespace spartan
                 }
             };
             for (Entity* entity : roads) add_render(entity);
+            if (m_river_network && GetEntity())
+            {
+                // water and loose stones carry no meadow, the outer half of a bar grows some tufts
+                const Matrix& world = GetEntity()->GetMatrix();
+                auto add_triangle = [&](const Vector3& a, const Vector3& b, const Vector3& c)
+                {
+                    const int x0 = cell_x(min(a.x, min(b.x, c.x))), x1 = cell_x(max(a.x, max(b.x, c.x)));
+                    const int z0 = cell_z(min(a.z, min(b.z, c.z))), z1 = cell_z(max(a.z, max(b.z, c.z)));
+                    for (int z = z0; z <= z1; ++z)
+                    {
+                        for (int x = x0; x <= x1; ++x)
+                        {
+                            auto& cell = cells[z * grid_size + x];
+                            cell.emplace_back(a.x, a.z, b.x, b.z);
+                            cell.emplace_back(c.x, c.z, 0.0f, 0.0f);
+                        }
+                    }
+                };
+                for (const RiverNetwork::River& river : m_river_network->GetRivers())
+                {
+                    Vector3 left, right;
+                    for (size_t i = 0; i < river.points.size(); ++i)
+                    {
+                        const RiverNetwork::Point& point = river.points[i];
+                        const Vector2 side = point.Side();
+                        const float reach_right = point.radius + 0.6f * RiverNetwork::BarWidth(point, 1.0f);
+                        const float reach_left  = point.radius + 0.6f * RiverNetwork::BarWidth(point, -1.0f);
+                        const Vector3 next_right = world * (point.position + Vector3(side.x, 0.0f, side.y) * reach_right);
+                        const Vector3 next_left  = world * (point.position - Vector3(side.x, 0.0f, side.y) * reach_left);
+                        if (i > 0)
+                        {
+                            add_triangle(left, right, next_left);
+                            add_triangle(right, next_right, next_left);
+                        }
+                        left  = next_left;
+                        right = next_right;
+                    }
+                }
+            }
             m_road_exclusions.assign(2 + grid_size * grid_size, Vector4::Zero);
             m_road_exclusions[0] = mapping;
             m_road_exclusions[1] = Vector4(static_cast<float>(grid_size), static_cast<float>(grid_size), 0.0f, 0.0f);
@@ -5152,6 +5312,29 @@ namespace spartan
 
     bool Terrain::IsOnRoad(float world_x, float world_z, float clearance) const
     {
+        if (m_river_network && m_entity_ptr)
+        {
+            // the terrain only ever carries a translation, this runs for millions of plants
+            const Vector3& origin = m_entity_ptr->GetMatrix().GetTranslation();
+            const float x = world_x - origin.x;
+            const float z = world_z - origin.z;
+            float ground  = 0.0f;
+            if (m_river_network->Reaches(x, z) && m_positions_seed.size() == m_positions.size())
+            {
+                ground = TerrainSystem::SampleHeight(m_positions_seed, m_dense_width, m_dense_height, x, z, GetGridMapping());
+                const RiverNetwork::Shape shape = m_river_network->Evaluate(x, z, ground);
+                if (shape.edge < 0.8f + clearance || shape.sediment > 0.6f || fabsf(ground - shape.height) > 0.6f)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return IsUnderPavement(world_x, world_z, clearance);
+    }
+
+    bool Terrain::IsUnderPavement(float world_x, float world_z, float clearance) const
+    {
         if (m_road_exclusions.size() < 2) return false;
         if (clearance > 0.0f)
         {
@@ -5159,7 +5342,7 @@ namespace spartan
             constexpr float d = 0.70710678f;
             static const Vector2 ring[] = {{1,0}, {d,d}, {0,1}, {-d,d}, {-1,0}, {-d,-d}, {0,-1}, {d,-d}};
             for (const Vector2& dir : ring)
-                if (IsOnRoad(world_x + dir.x * clearance, world_z + dir.y * clearance)) return true;
+                if (IsUnderPavement(world_x + dir.x * clearance, world_z + dir.y * clearance)) return true;
         }
         const Vector4& mapping = m_road_exclusions[0];
         const float u = (world_x - mapping.x) * mapping.z, v = (world_z - mapping.y) * mapping.w;
@@ -5969,7 +6152,17 @@ namespace spartan
     {
         auto& paths = m_rivers;
         paths.clear();
+        m_river_ground.clear();
+        m_river_cut.clear();
         const float sea_level = ResolveSeaLevelLocal();
+
+        // authored rivers replace the traced ones, they shape the ground without editing the heights
+        m_river_network = RiverNetwork::Load(get_terrain_cache_directory() + "rivers.xml", sea_level);
+        if (m_river_network)
+        {
+            return;
+        }
+
         constexpr uint32_t max_paths = 16;
         generated_cache::Hash recipe;
         recipe.Add(uint32_t(2)); // flow tracing policy
@@ -6082,8 +6275,38 @@ namespace spartan
             }
         }
 
-        const auto& paths = m_rivers;
-        if (paths.empty())
+        struct Ribbon
+        {
+            vector<Vector3> points;
+            vector<float> radii;
+        };
+        vector<Ribbon> ribbons;
+        const bool authored = m_river_network != nullptr;
+        if (authored)
+        {
+            for (const RiverNetwork::River& river : m_river_network->GetRivers())
+            {
+                Ribbon& ribbon = ribbons.emplace_back();
+                for (const RiverNetwork::Point& point : river.points)
+                {
+                    ribbon.points.push_back(point.position);
+                    ribbon.radii.push_back(point.radius);
+                }
+            }
+        }
+        else
+        {
+            for (const TerrainFlowPath& path : m_rivers)
+            {
+                Ribbon& ribbon = ribbons.emplace_back();
+                ribbon.points  = path.points;
+                for (size_t i = 0; i < path.points.size(); ++i)
+                {
+                    ribbon.radii.push_back(river_radius(path, i));
+                }
+            }
+        }
+        if (ribbons.empty())
         {
             return;
         }
@@ -6099,9 +6322,9 @@ namespace spartan
         water_material->SetProperty(MaterialProperty::Ior,                  Material::EnumToIor(MaterialIor::Water));
         water_material->SetProperty(MaterialProperty::CullMode,             static_cast<float>(RHI_CullMode::None));
 
-        for (uint32_t i = 0; i < paths.size(); i++)
+        for (uint32_t i = 0; i < ribbons.size(); i++)
         {
-            const TerrainFlowPath& path = paths[i];
+            const Ribbon& path = ribbons[i];
             if (path.points.size() < 3)
             {
                 continue;
@@ -6140,7 +6363,8 @@ namespace spartan
             vector<uint32_t> indices;
             const Vector3 tile_offset = m_tile_offsets[tile_index];
             float distance = 0.0f;
-            constexpr float cross_section[] = {-1.45f, -0.94f, 0.0f, 0.94f, 1.45f};
+            // an authored bank wanders around the radius, the water runs level under it and meets it anywhere
+            constexpr uint32_t cross_section_size = 5;
             for (size_t j = 1; j < path.points.size(); ++j)
             {
                 const float length = Vector3::Distance(path.points[j - 1], path.points[j]);
@@ -6151,11 +6375,14 @@ namespace spartan
                     const Vector3 tangent = (path.points[min(k + 1, path.points.size() - 1)] - path.points[k ? k - 1 : 0]).Normalized();
                     const Vector3 side = Vector3(tangent.z, 0, -tangent.x).Normalized();
                     const Vector3 normal = Vector3::Cross(tangent, side);
+                    const float radius = path.radii[k];
+                    const float outer  = authored ? 1.25f + 0.6f / max(radius, 0.1f) : 1.45f;
+                    const float cross_section[cross_section_size] = { -outer, -0.94f, 0.0f, 0.94f, outer };
                     for (float u : cross_section)
                     {
-                        Vector3 p = path.points[k] - tile_offset + side * (u * river_radius(path, k));
+                        Vector3 p = path.points[k] - tile_offset + side * (u * radius);
                         // Submerge the skirts inside the banks.
-                        if (fabsf(u) > 1.0f) p.y -= 3.5f;
+                        if (!authored && fabsf(u) > 1.0f) p.y -= 3.5f;
                         vertices.emplace_back(p, Vector2(u, k == j ? start + length : start), normal, tangent);
                     }
                 }
@@ -6166,7 +6393,7 @@ namespace spartan
             // A single river can cross kilometres of unrelated terrain. Keep
             // local bounds for short stretches before the mesh is reordered.
             auto& bounds = m_river_bounds[river->GetObjectId()];
-            constexpr size_t vertices_per_box = 8 * 2 * size(cross_section);
+            constexpr size_t vertices_per_box = 8 * 2 * cross_section_size;
             for (size_t first = 0; first < vertices.size(); first += vertices_per_box)
             {
                 const size_t count = min(vertices_per_box, vertices.size() - first);
@@ -6183,6 +6410,245 @@ namespace spartan
             render->SetMaterial(water_material);
             render->SetFlag(RenderFlags::CastsShadows, false);
         }
+    }
+
+    vector<Vector2> Terrain::FindRiverBridges(vector<Vector3> road) const
+    {
+        if (!m_river_network || !m_entity_ptr)
+        {
+            return {};
+        }
+
+        const Vector3 origin = m_entity_ptr->GetMatrix().GetTranslation();
+        for (Vector3& point : road)
+        {
+            point -= origin;
+        }
+        return m_river_network->FindBridges(road);
+    }
+
+    float Terrain::LowerToRiver(float world_x, float world_z, float world_y) const
+    {
+        if (!m_river_network || !m_entity_ptr)
+        {
+            return world_y;
+        }
+
+        const Vector3 origin = m_entity_ptr->GetMatrix().GetTranslation();
+        const float x = world_x - origin.x;
+        const float z = world_z - origin.z;
+        return m_river_network->Reaches(x, z) ? min(world_y, m_river_network->Evaluate(x, z, world_y - origin.y).height + origin.y) : world_y;
+    }
+
+    vector<Vector3> Terrain::CollectRoadsAlongRivers() const
+    {
+        vector<Vector3> discs;
+        if (!m_river_network)
+        {
+            return discs;
+        }
+
+        for (const auto& [id, job] : m_road_carve_jobs)
+        {
+            for (size_t i = 0; i + 1 < job.points.size(); ++i)
+            {
+                const Vector3& a      = job.points[i];
+                const Vector3& b      = job.points[i + 1];
+                const float length    = Vector2::Distance(Vector2(a.x, a.z), Vector2(b.x, b.z));
+                const uint32_t pieces = max(static_cast<uint32_t>(ceilf(length / 2.0f)), 1u);
+                for (uint32_t k = 0; k < pieces; ++k)
+                {
+                    const float t = static_cast<float>(k) / static_cast<float>(pieces);
+                    const float x = lerp(a.x, b.x, t);
+                    const float z = lerp(a.z, b.z, t);
+                    if (m_river_network->Reaches(x, z))
+                    {
+                        discs.emplace_back(x, z, lerp(job.half_widths[i], job.half_widths[i + 1], t) + job.fill_margin);
+                    }
+                }
+            }
+        }
+        return discs;
+    }
+
+    void Terrain::SpawnRiverBridges()
+    {
+        Entity* root = GetEntity();
+        if (!root)
+        {
+            return;
+        }
+
+        const vector<Entity*> children = root->GetChildren();
+        for (Entity* child : children)
+        {
+            if (child && child->GetObjectName().rfind("bridge_river_", 0) == 0)
+            {
+                World::RemoveEntity(child);
+            }
+        }
+
+        if (!m_river_network || m_road_carve_jobs.empty())
+        {
+            return;
+        }
+
+        shared_ptr<Material> material;
+        if (!m_river_network->GetBridgeMaterial().empty())
+        {
+            if (shared_ptr<Material> source = ResourceCache::Load<Material>(m_river_network->GetBridgeMaterial()))
+            {
+                // the stones follow the arches, so the bridge brings its own uv in metres
+                material = source->Clone("river_bridge" + string(EXTENSION_MATERIAL));
+                material->SetPersistent(false);
+                material->SetPropertyRuntime(MaterialProperty::WorldSpaceUv, 0.0f);
+                material->SetPropertyRuntime(MaterialProperty::TextureTilingX, 1.0f);
+                material->SetPropertyRuntime(MaterialProperty::TextureTilingY, 1.0f);
+            }
+        }
+
+        uint32_t count = 0;
+        const Matrix& to_world = root->GetMatrix();
+        for (const auto& [id, job] : m_road_carve_jobs)
+        {
+            float distance = 0.0f;
+            float last     = -numeric_limits<float>::max();
+            vector<float> along(job.points.size(), 0.0f);
+            for (size_t i = 1; i < job.points.size(); ++i)
+            {
+                along[i] = along[i - 1] + Vector2::Distance(Vector2(job.points[i].x, job.points[i].z), Vector2(job.points[i - 1].x, job.points[i - 1].z));
+            }
+
+            for (size_t i = 0; i + 1 < job.points.size(); ++i)
+            {
+                RiverNetwork::Crossing crossing;
+                const Vector3& a = job.points[i];
+                const Vector3& b = job.points[i + 1];
+                if (!m_river_network->Reaches((a.x + b.x) * 0.5f, (a.z + b.z) * 0.5f) || !m_river_network->FindCrossing(a, b, crossing))
+                {
+                    continue;
+                }
+
+                const float length = max(along[i + 1] - along[i], 1e-4f);
+                distance = along[i] + Vector2::Distance(Vector2(a.x, a.z), crossing.center);
+                if (distance - last < 12.0f)
+                {
+                    continue; // the road brushes the same bend twice
+                }
+                last = distance;
+
+                auto sample = [&](float s, RiverBridge::Frame& frame)
+                {
+                    const float target = clamp(s, 0.0f, along.back());
+                    const size_t upper = clamp(static_cast<size_t>(upper_bound(along.begin(), along.end(), target) - along.begin()), size_t(1), along.size() - 1);
+                    const float t      = clamp((target - along[upper - 1]) / max(along[upper] - along[upper - 1], 1e-4f), 0.0f, 1.0f);
+                    frame.position     = job.points[upper - 1] + (job.points[upper] - job.points[upper - 1]) * t;
+                    frame.half_width   = lerp(job.half_widths[upper - 1], job.half_widths[upper], t) + job.fill_margin;
+                };
+
+                const Vector2 direction = Vector2(b.x - a.x, b.z - a.z) / length;
+                const Vector2 across(direction.y, -direction.x);
+                const float sine   = max(fabsf(crossing.flow.x * across.x + crossing.flow.y * across.y), 0.5f);
+                const float cosine = (crossing.flow.x * direction.x + crossing.flow.y * direction.y) *
+                    ((crossing.flow.x * across.x + crossing.flow.y * across.y) < 0.0f ? -1.0f : 1.0f);
+
+                RiverBridge bridge;
+                bridge.opening  = (RiverNetwork::OpeningRadius(crossing.radius) + RiverNetwork::abutment_clearance) / sine;
+                bridge.skew     = clamp(cosine / sine, -1.0f, 1.0f);
+                bridge.level    = crossing.level;
+                bridge.bed_drop = job.bed_drop;
+
+                // the road may end at a junction close to the water, the wing walls stop with it
+                RiverBridge::Frame middle;
+                sample(distance, middle);
+                const float wanted = bridge.opening + RiverNetwork::WingLength(middle.position.y - crossing.level) + 0.5f;
+                const float reach  = max(min({ wanted, distance, along.back() - distance }), bridge.opening + 2.0f);
+                const uint32_t steps = static_cast<uint32_t>(ceilf(2.0f * reach / bridge.step));
+                for (uint32_t k = 0; k <= steps; ++k)
+                {
+                    const float s = distance + (static_cast<float>(k) - static_cast<float>(steps) * 0.5f) * bridge.step;
+                    RiverBridge::Frame frame, before, after;
+                    sample(s, frame);
+                    sample(s - 1.0f, before);
+                    sample(s + 1.0f, after);
+                    const Vector2 delta(after.position.x - before.position.x, after.position.z - before.position.z);
+                    frame.direction = delta.LengthSquared() > 1e-6f ? delta.Normalized() : direction;
+                    bridge.frames.push_back(frame);
+                }
+
+                // another road that joins here keeps its mouth free of parapets
+                vector<pair<const RoadCarveJob*, size_t>> neighbours;
+                for (const auto& [other_id, other] : m_road_carve_jobs)
+                {
+                    for (size_t k = 0; other_id != id && k + 1 < other.points.size(); ++k)
+                    {
+                        const Vector3& p = other.points[k];
+                        if (fabsf(p.x - crossing.center.x) < reach + 30.0f && fabsf(p.z - crossing.center.y) < reach + 30.0f)
+                        {
+                            neighbours.push_back({ &other, k });
+                        }
+                    }
+                }
+                bridge.blocked = [&neighbours](float x, float z)
+                {
+                    for (const auto& [other, k] : neighbours)
+                    {
+                        const Vector3& p = other->points[k];
+                        const Vector3& q = other->points[k + 1];
+                        const float vx = q.x - p.x;
+                        const float vz = q.z - p.z;
+                        const float t  = clamp(((x - p.x) * vx + (z - p.z) * vz) / max(vx * vx + vz * vz, 1e-4f), 0.0f, 1.0f);
+                        const float ox = x - p.x - vx * t;
+                        const float oz = z - p.z - vz * t;
+                        const float half = lerp(other->half_widths[k], other->half_widths[k + 1], t) + 0.4f;
+                        if (ox * ox + oz * oz < half * half)
+                        {
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+
+                RiverBridge::Frame centre;
+                sample(distance, centre);
+                const Vector3 origin = centre.position;
+                Entity* owner        = World::GetEntityById(id);
+                SP_LOG_INFO("River crossing: road '%s' at (%.1f, %.2f, %.1f), water %.2f, clearance %.2f m, width %.1f m",
+                    owner ? owner->GetObjectName().c_str() : "?", origin.x, (to_world * origin).y, origin.z,
+                    (to_world * Vector3(origin.x, crossing.level, origin.z)).y, origin.y - crossing.level, crossing.radius * 2.0f);
+
+                vector<RHI_Vertex_PosTexNorTan> vertices;
+                vector<uint32_t> indices;
+                if (!bridge.Build(origin, vertices, indices))
+                {
+                    SP_LOG_WARNING("Road '%s' at (%.1f, %.2f, %.1f) is only %.2f m over the river, too low for a bridge",
+                        owner ? owner->GetObjectName().c_str() : "?", origin.x, (to_world * origin).y, origin.z, origin.y - crossing.level);
+                    continue;
+                }
+
+                Entity* entity = World::CreateEntity();
+                entity->SetObjectName("bridge_river_" + to_string(count++));
+                entity->SetTransient(true);
+                entity->SetParent(root);
+                entity->SetPositionLocal(origin);
+                auto mesh = make_shared<Mesh>();
+                mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessOptimize), false);
+                mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessNormalizeScale), false);
+                mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessSkipCache), true);
+                mesh->AddGeometry(vertices, indices);
+                mesh->CreateGpuBuffers();
+                Render* render = entity->AddComponent<Render>();
+                render->SetOwnedMesh(mesh);
+                if (material)
+                {
+                    render->SetMaterial(material);
+                }
+                Physics* physics = entity->AddComponent<Physics>();
+                physics->SetUseConvexHull(false);
+                physics->SetBodyType(BodyType::Mesh);
+            }
+        }
+        SP_LOG_INFO("Built %u river bridges", count);
     }
 
     void Terrain::MakeIslandShore()
@@ -6524,6 +6990,11 @@ namespace spartan
             }
         }
         if (allow_cache && m_preload) m_preload->current.analysis = {analysis_input.value, surface_hash};
+        // the gravel of the authored rivers is painted into the analysis
+        if (m_river_network)
+        {
+            surface_hash = (surface_hash ^ m_river_network->GetHash()) * 1099511628211ull;
+        }
         if (!allow_cache || !LoadTerrainMapsFromCache(surface_hash))
         {
             TerrainAnalysisMaps analysis;
@@ -6576,6 +7047,23 @@ namespace spartan
             {
                 const float bank = saturate(0.65f + (sample.radius * 1.45f - sample.distance) / texel);
                 m_map_b_pixels[index * 4 + 2] = to_byte(bank);
+            }
+            if (m_river_network)
+            {
+                for (uint32_t z = 0; z < m_map_height; ++z)
+                {
+                    for (uint32_t x = 0; x < m_map_width; ++x)
+                    {
+                        const float lx = m_positions.front().x + static_cast<float>(x) * texel;
+                        const float lz = m_positions.front().z + static_cast<float>(z) * texel;
+                        if (!m_river_network->Reaches(lx, lz))
+                        {
+                            continue;
+                        }
+                        const float edge = m_river_network->Evaluate(lx, lz, 1.0e5f).edge;
+                        m_map_b_pixels[(static_cast<size_t>(z) * m_map_width + x) * 4 + 2] = to_byte(saturate(0.55f - (edge - 1.5f) / texel));
+                    }
+                }
             }
 
             BakePropMask();
@@ -7096,6 +7584,9 @@ namespace spartan
         m_height_data.clear();
         m_erosion_maps = TerrainErosionMaps();
         m_rivers.clear();
+        m_river_network.reset();
+        m_river_ground.clear();
+        m_river_cut.clear();
         m_prop_mask_seed.clear();
         m_prop_instance_seed.clear();
         m_prop_entity_seed.clear();

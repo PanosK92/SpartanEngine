@@ -2439,8 +2439,12 @@ namespace spartan
     {
         float ground;
         if (!terrain || !terrain->SampleHeightBase(toe.x, toe.z, ground)) return 0.0f;
+        ground = terrain->LowerToRiver(toe.x, toe.z, ground);
         return max(0.0f, toe.y - min(ground, bed_y) + 0.18f);
     }
+
+    // next to a river bridge the bank has the whole valley to come down to, only the fit may go past the authored limit
+    static constexpr float river_bank_depth = 24.0f;
 
     void Spline::FitEmbankments(vector<SplineFrame>& frames) const
     {
@@ -2458,6 +2462,22 @@ namespace spartan
         const float run = 1.0f / tanf(clamp(m_embankment_slope_degrees, 5.0f, 89.0f) * deg_to_rad);
         struct Bank { Vector3 start, direction; float depth, bed, gap; };
         vector<Bank> banks(frames.size());
+        vector<Vector3> centre(frames.size());
+        vector<float> centre_distance(frames.size(), 0.0f);
+        for (size_t i = 0; i < frames.size(); ++i)
+        {
+            centre[i] = matrix * frames[i].position;
+            if (i) centre_distance[i] = centre_distance[i - 1] + Vector2::Distance(Vector2(centre[i].x, centre[i].z), Vector2(centre[i - 1].x, centre[i - 1].z));
+        }
+        const vector<Vector2> bridges = terrain->FindRiverBridges(centre);
+        vector<float> deepest(frames.size(), maximum);
+        for (size_t i = 0; i < frames.size(); ++i)
+        {
+            for (const Vector2& bridge : bridges)
+            {
+                if (centre_distance[i] > bridge.x - 50.0f && centre_distance[i] < bridge.y + 50.0f) deepest[i] = max(maximum, river_bank_depth);
+            }
+        }
         for (float side : {-1.0f, 1.0f})
         {
             for (size_t i = 0; i < frames.size(); ++i)
@@ -2509,13 +2529,22 @@ namespace spartan
                     previous = toe;
                 }
                 bool changed = false;
-                for (Bank& b : banks)
+                for (size_t i = 0; i < banks.size(); ++i)
                 {
-                    if (b.gap < 0.005f || b.depth >= maximum) continue;
-                    b.depth = min(maximum, b.depth + b.gap / max(-b.direction.y, 0.1f));
+                    Bank& b = banks[i];
+                    if (b.gap < 0.005f || b.depth >= deepest[i]) continue;
+                    b.depth = min(deepest[i], b.depth + b.gap / max(-b.direction.y, 0.1f));
                     changed = true;
                 }
                 if (!changed) break;
+            }
+            // a bridge carries the road over an authored river, no bank may hang into its arches
+            for (size_t i = 0; i < banks.size() && !bridges.empty(); ++i)
+            {
+                for (const Vector2& bridge : bridges)
+                {
+                    if (centre_distance[i] > bridge.x + 0.8f && centre_distance[i] < bridge.y - 0.8f) banks[i].depth = minimum;
+                }
             }
             for (size_t i = 0; i < frames.size(); ++i)
                 (side < 0 ? frames[i].fill_left : frames[i].fill_right) = banks[i].depth;
@@ -2553,7 +2582,7 @@ namespace spartan
                     if (spline->UsesEmbankment())
                     {
                         const float minimum = applied_terrain_offset(spline->m_terrain_offset);
-                        depth = clamp(left ? frame.fill_left : frame.fill_right, minimum, max(minimum, spline->m_embankment_max_height));
+                        depth = clamp(left ? frame.fill_left : frame.fill_right, minimum, max({ minimum, spline->m_embankment_max_height, river_bank_depth }));
                         run = depth / tanf(clamp(spline->m_embankment_slope_degrees, 5.0f, 89.0f) * deg_to_rad);
                         if (road_surface::Enabled(spline->m_entity_ptr))
                         {
@@ -3686,7 +3715,7 @@ namespace spartan
 
         // never let the skirt collapse onto the deck edge, that would emit degenerate triangles
         const float min_depth = applied_terrain_offset(m_terrain_offset);
-        const float max_depth = max(m_embankment_max_height, min_depth);
+        const float max_depth = max({ m_embankment_max_height, min_depth, river_bank_depth });
 
         // past a certain height an earth bank stops being believable, the deck becomes a viaduct edge
         const float depth_left  = clamp(fill_left,  min_depth, max_depth);
