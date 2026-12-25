@@ -1103,6 +1103,7 @@ struct MaterialParameters
     // the left handed import mirrors the tangent frame, so the bitangent rebuilt from cross(n, t) points down the texture
     bool is_normal_green_up()    { return (surface_flags & 2u) != 0; }
     bool has_stem_wind()         { return (surface_flags & 4u) != 0; }
+    float retroreflection()      { return float((surface_flags >> 8) & 0xFFu) * 4.0f; } // cd/lx/m2, white sheeting at 0.2 degrees
     bool has_texture_albedo()    { return (flags & (1 << 2))  != 0; }
     bool has_texture_normal()    { return (flags & (1 << 1))  != 0; }
     bool has_texture_height()    { return (flags & (1 << 0))  != 0; }

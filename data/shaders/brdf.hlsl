@@ -280,6 +280,58 @@ float3 BRDF_Specular_DualLobe_Skin(inout Surface surface, AngularInfo angular_in
 }
 
 /*------------------------------------------------------------------------------
+    RETROREFLECTION
+------------------------------------------------------------------------------*/
+
+// Fraction of the 0.2 degree value left at a wider angle between the light and the eye. One curve follows
+// the EN 12899-1 tables, 250 / 180 / 5 at 0.2 / 0.33 / 2 degrees, so a headlamp under the driver lights the sign
+// far more than one seen from a camera high above the car.
+float retro_observation(float3 l, float3 v)
+{
+    if (dot(l, v) <= 0.0f)
+        return 0.0f;
+
+    float degrees_apart = asin(saturate(length(cross(l, v)))) * 57.29578f;
+    float x             = degrees_apart / 0.37f;
+    return 1.38f / (1.0f + x * x) * exp(-degrees_apart / 3.0f);
+}
+
+// Prismatic sheeting and lenses. The coefficient is luminous intensity per lux on a plane facing the light and
+// per square metre, so the luminance needs the light without its cosine. Multiply by the light and the colour.
+float retro_sheeting(float coefficient, float3 n, float3 l, float3 v)
+{
+    float entrance = saturate(dot(n, l));
+    float exitance = saturate(dot(n, v));
+    if (entrance <= 0.0f || exitance <= 0.0f)
+        return 0.0f;
+
+    // 1 / 0.6 / 0.4 at 5 / 30 / 40 degrees of entrance
+    return coefficient * retro_observation(l, v) * pow(entrance, 3.5f) / max(exitance, 0.2f);
+}
+
+// The light crosses the coloured film on the way in and out, which deepens the colour. Black ink is opaque and returns nothing.
+float3 retro_film(float3 albedo)
+{
+    float strongest = max(max(albedo.r, albedo.g), albedo.b);
+    return albedo * sqrt(albedo / max(strongest, 0.001f)) * smoothstep(0.04f, 0.12f, strongest);
+}
+
+// Glass beads in road paint, EN 1436. Beads work at grazing light where a flat sheet does not, and they
+// drown under a film of water, which leaves the raised studs to mark the lane in the rain.
+float retro_road_paint(float3 albedo, float roughness, float3 l, float3 v)
+{
+    const float luminance_dry = 0.20f; // cd/m2/lx at 30 m
+    float paint = smoothstep(0.20f, 0.42f, luminance(albedo));
+    float dry   = smoothstep(0.22f, 0.42f, roughness);
+    if (paint * dry <= 0.0f || dot(l, v) <= 0.0f)
+        return 0.0f;
+
+    float degrees_apart = asin(saturate(length(cross(l, v)))) * 57.29578f;
+    float x             = degrees_apart / 2.0f;
+    return luminance_dry * paint * dry * 1.28f / (1.0f + x * x);
+}
+
+/*------------------------------------------------------------------------------
     EYE - CONCAVE REFRACTIVE IRIS CAUSTIC
 ------------------------------------------------------------------------------*/
 

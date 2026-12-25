@@ -62,6 +62,7 @@ namespace spartan
 {
     namespace { vector<uint64_t> edit_targets; }
     void Terrain::SetEditTargets(const vector<uint64_t>& entities) { edit_targets = entities; }
+    bool Terrain::IsEditTarget(uint64_t entity) { return find(edit_targets.begin(), edit_targets.end(), entity) != edit_targets.end(); }
 
     namespace
     {

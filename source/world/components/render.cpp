@@ -268,7 +268,7 @@ namespace spartan
                 const math::Matrix matrix = instance.GetMatrix();
                 std::snprintf(
                     matrix_text, sizeof(matrix_text),
-                    "%g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g",
+                    "%g %g %g %g %g %g %g %g %g %g %g %g %.9g %.9g %.9g %g",
                     matrix.m00, matrix.m01, matrix.m02, matrix.m03,
                     matrix.m10, matrix.m11, matrix.m12, matrix.m13,
                     matrix.m20, matrix.m21, matrix.m22, matrix.m23,

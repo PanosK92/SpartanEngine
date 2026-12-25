@@ -25,6 +25,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../resource/resource_cache.h"
 #include "../entity.h"
 #include "../world.h"
+#include "../roads/street_fit.h"
 #include "../traffic/traffic_furniture.h"
 #include "../traffic/traffic_indicators.h"
 #include "terrain.h"
@@ -697,9 +698,53 @@ namespace spartan
             Terrain* terrain = Terrain::FindActive();
             uint32_t counts[7]{};
             unordered_set<size_t> signal_junctions;
+            auto on_road = [&](const Vector3& point)
+            {
+                for (const auto& edge : m_road_network->edges)
+                {
+                    const auto& points = edge.lane.points;
+                    const float reach = edge.lane.Length() + edge.width;
+                    if (points.empty() || (points.front() - point).LengthSquared() > reach * reach) continue;
+                    for (size_t k = 1; k < points.size(); ++k)
+                    {
+                        Vector3 span = points[k] - points[k - 1], delta = point - points[k - 1];
+                        if (fabsf(delta.y) > 4.0f) continue;
+                        span.y = delta.y = 0.0f;
+                        const float t = clamp(delta.Dot(span) / max(span.LengthSquared(), 0.00001f), 0.0f, 1.0f);
+                        // half a lane either side, the opposite lane is an edge of its own
+                        const float clearance = edge.width * 0.5f - road_cross_section::TrafficOffset(edge.width) + 0.6f;
+                        if ((delta - span * t).LengthSquared() < clearance * clearance) return true;
+                    }
+                }
+                return false;
+            };
             for (size_t i = 0; i < m_plan.lanes.size(); ++i)
             {
                 const auto& lane = m_plan.lanes[i];
+                if (lane.control == Control::Left || lane.control == Control::Right)
+                {
+                    // Two roads that join at a sharp angle are a bend, a driver has no direction to choose. A chevron
+                    // board stands straight ahead on the outside. Along a single road the road's own markers do this.
+                    const auto& edge = m_road_network->edges[i];
+                    const auto& next = m_road_network->edges[lane.exits.front()];
+                    if (next.road == edge.road) continue;
+                    const Vector3 forward = Flat(edge.lane.Sample(edge.lane.Length()).tangent);
+                    const float across = fabsf(forward.Cross(Flat(next.lane.Sample(0).tangent)).y);
+                    Entity* road = World::GetEntityById(next.road);
+                    const Spline* spline = road ? road->GetComponent<Spline>() : nullptr;
+                    const float walk = spline && spline->GetSidewalkEnabled() ? spline->GetSidewalkWidth() : 0.0f;
+                    Vector3 board = m_road_network->nodes[edge.to].position + forward * ((next.width * 0.5f + walk + 1.5f) / max(across, 0.6f));
+                    float ground = board.y;
+                    if (terrain && terrain->SampleHeight(board.x, board.z, ground))
+                    {
+                        if (ground - board.y > 1.0f) continue;
+                        board.y = max(board.y, ground);
+                    }
+                    if (street_fit::fronts.Near(board) || on_road(board)) continue;
+                    m_furniture->Add(board, OffSquare(forward, lane.control == Control::Right ? 1.0f : -1.0f), static_cast<size_t>(lane.control), invalid);
+                    ++counts[static_cast<size_t>(lane.control)];
+                    continue;
+                }
                 if (!lane.place || lane.control == Control::None || lane.control == Control::Priority) continue;
                 Vector3 pole = lane.pole;
                 float ground = pole.y;
@@ -707,10 +752,28 @@ namespace spartan
                     pole.y = ground;
                 const size_t model = static_cast<size_t>(lane.control);
                 if (lane.group != invalid) signal_junctions.insert(lane.junction);
-                m_furniture->Add(pole, lane.forward, model, lane.group);
+                m_furniture->Add(pole, lane.group == invalid ? OffSquare(lane.forward) : lane.forward, model, lane.group);
                 if (lane.junction != invalid)
                     m_furniture->AddLine(m_road_network->edges[i], lane);
                 ++counts[model];
+            }
+            // Drivers on the open road are warned of traffic lights 150 m ahead, Vienna Convention annex 1.
+            // A shorter approach has no room for the sign and no speed to need it.
+            for (size_t i = 0; i < m_plan.lanes.size(); ++i)
+            {
+                const auto& lane = m_plan.lanes[i];
+                const auto& edge = m_road_network->edges[i];
+                const float at = edge.lane.Length() - lane.setback - 150.0f;
+                if (!lane.place || lane.group == invalid || at < 20.0f) continue;
+                const auto pose = edge.lane.Sample(at);
+                const Vector3 forward = Flat(pose.tangent);
+                // far enough out to stand behind a guardrail
+                Vector3 pole = pose.position + Vector3(forward.z, 0, -forward.x) * (edge.width * 0.5f + 1.8f - road_cross_section::TrafficOffset(edge.width));
+                if (street_fit::fronts.Near(pole)) continue;
+                float ground = pole.y;
+                if (terrain && terrain->SampleHeight(pole.x, pole.z, ground) && fabsf(ground - pole.y) < 1.5f)
+                    pole.y = max(pole.y, ground);
+                m_furniture->Add(pole, OffSquare(forward), Furniture::signals_ahead, invalid);
             }
             m_furniture->Publish(rules.directory);
             m_signals.fill(Control::None);

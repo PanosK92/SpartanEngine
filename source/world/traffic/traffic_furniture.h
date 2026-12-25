@@ -23,7 +23,7 @@ namespace spartan::road_traffic
         static constexpr size_t colors = 3;
         static constexpr size_t groups = 8;
         static constexpr std::array names = {
-            "signal_red", "signal_amber", "signal_green", "stop", "yield", "left", "right"
+            "signal_red", "signal_amber", "signal_green", "stop", "yield", "left", "right", "signals_ahead"
         };
         struct Batch
         {
@@ -37,6 +37,8 @@ namespace spartan::road_traffic
         uint64_t root_id = 0;
 
     public:
+        static constexpr size_t signals_ahead = names.size() - 1;
+
         void Add(const math::Vector3& position, const math::Vector3& direction, size_t model, size_t group)
         {
             if (model >= names.size() || (model < colors && group >= groups)) return;

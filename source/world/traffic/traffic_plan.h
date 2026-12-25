@@ -70,6 +70,13 @@ namespace spartan::road_traffic
         return v.Normalized();
     }
 
+    // A sign stands about 5 degrees off square, or its smooth face mirrors the headlamps back at the driver.
+    // Positive turns the face to the right as the driver sees it, away from the road for a sign on the right.
+    inline Vector3 OffSquare(const Vector3& forward, float way = 1.0f)
+    {
+        return (forward - Vector3(forward.z, 0, -forward.x) * (0.087f * way)).Normalized();
+    }
+
     // The generated road deck rounds the corners between the separate
     // approach strips. Keep the post and its footing off those flares too.
     struct JunctionDeck

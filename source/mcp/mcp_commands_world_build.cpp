@@ -35,6 +35,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/prefab.h"
 #include "../world/game_ready.h"
 #include "../world/roads/street_fit.h"
+#include "../world/roads/street_snap.h"
 #include "../car/car.h"
 #include "../car/car_simulation.h"
 #include "../car/car_state.h"
@@ -2445,20 +2446,17 @@ namespace spartan::mcp_world_build
 
         const std::string action = get_argument(request, "action").value_or("audit");
         const bool apply         = action == "apply";
-        if (!apply && action != "audit")
+        const bool changes       = action == "changes";
+        if (!apply && !changes && action != "audit")
         {
-            return json_error("action must be audit or apply");
+            return json_error("action must be audit, apply or changes");
         }
         if (apply && !is_edit_mode())
         {
             return json_error("street_fit apply requires edit mode");
         }
 
-        std::vector<std::string> tags = split_csv_tokens(get_argument(request, "tags").value_or(street_fit::lot_tag));
-        if (tags.empty())
-        {
-            return json_error("tags is empty");
-        }
+        const std::vector<std::string> tags = split_csv_tokens(get_argument(request, "tags").value_or(""));
 
         math::Vector3 center = math::Vector3::Zero;
         float radius         = 1e9f;
@@ -2485,8 +2483,40 @@ namespace spartan::mcp_world_build
             return json_error("output must be inside cache/mcp");
         }
 
+        static constexpr const char* names[] = { "fitted", "partial", "blocked", "behind", "no_street" };
+        if (changes)
+        {
+            // where everything the automatic snap touched stands now, props that went along have the verdict carried
+            if (output.empty())
+            {
+                return json_error("changes needs an output");
+            }
+            std::error_code error;
+            std::filesystem::create_directories(std::filesystem::path(output).parent_path(), error);
+            std::ofstream file(output, std::ios::binary);
+            file << "id,name,verdict,x,y,z,qx,qy,qz,qw\n";
+            uint32_t rows = 0;
+            for (const auto& [id, verdict] : street_snap::changes)
+            {
+                Entity* entity = World::GetEntityById(id);
+                if (!entity)
+                {
+                    continue;
+                }
+                const math::Vector3 p    = entity->GetPosition();
+                const math::Quaternion q = entity->GetRotation();
+                char row[512];
+                snprintf(row, sizeof(row), "%llu,%s,%s,%.4f,%.4f,%.4f,%.7f,%.7f,%.7f,%.7f\n", static_cast<unsigned long long>(id), entity->GetObjectName().substr(0, 80).c_str(),
+                    street_fit::IsBuilding(entity) ? names[static_cast<size_t>(verdict)] : "carried", p.x, p.y, p.z, q.x, q.y, q.z, q.w);
+                file << row;
+                rows++;
+            }
+            const size_t planted = street_snap::planted.size();
+            street_snap::SavePlants();
+            return file ? "{\"ok\":true,\"rows\":" + std::to_string(rows) + ",\"plant_prefabs_saved\":" + std::to_string(planted) + ",\"output\":" + json_string(output) + "}" : json_error("could not write " + output);
+        }
+
         const std::vector<street_fit::Result> results = street_fit::Fit(tags, center, radius, apply);
-        static constexpr const char* names[]          = { "fitted", "partial", "blocked", "behind", "no_street" };
         std::array<uint32_t, 5> counts                = {};
         uint32_t seen                                 = 0;
         uint32_t meeting_before                       = 0;

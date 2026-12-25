@@ -133,6 +133,7 @@ namespace spartan
 
         IsRiver,                    // flowing water with downstream mesh coordinates
         IsRoadShoulder,             // gravel U is signed distance from the pavement in texture repeats
+        Retroreflection,            // light sent back to its source by prismatic sheeting, cd/lx/m2 for white at 0.2 degrees, metal texels opt out
         Max                         // total number of properties
     };
 

@@ -25,11 +25,13 @@
 
 // Seats buildings against the finished sidewalk and paves whatever is left between the two.
 // A building faces the street along its local -z. Fit() moves it, the tag "street_lot" keeps its paving.
+// street_snap.h calls it by itself whenever a building is placed or moved or a road changes.
 namespace spartan::street_fit
 {
     using namespace math;
 
     inline constexpr const char* lot_tag  = "street_lot";
+    inline constexpr const char* free_tag = "street_free"; // stays wherever it is put
     inline constexpr float reach          = 22.0f;  // farthest sidewalk a front is pulled to
     inline constexpr float reach_height   = 8.0f;   // a street farther above or below than this belongs to someone else
     inline constexpr float reach_far      = 12.0f;  // unless it runs right past the front, on the ground
@@ -42,6 +44,8 @@ namespace spartan::street_fit
     inline constexpr float paving_cell    = 128.0f;
     inline constexpr uint32_t probe_count = 9;
     inline constexpr uint32_t facade_bins = 32;
+    inline constexpr float bare_apron     = 2.0f;   // a house without a forecourt gets this much pavement on a road without a sidewalk
+    inline constexpr float front_clearance = 5.0f;  // no guardrail this close to a front
     inline constexpr float facade_reach   = 4.0f;   // deepest recess that is paved up to the wall
 
     inline uint64_t cell_key(float x, float z, float size)
@@ -56,17 +60,28 @@ namespace spartan::street_fit
     {
         Vector3 a;
         Vector3 b;
+        bool bare = false;  // no sidewalk, this is the shoulder
+    };
+
+    // a stretch of carriageway
+    struct Lane
+    {
+        Vector3 a;
+        Vector3 b;
+        float half = 0.0f;
     };
 
     struct Streets
     {
+        std::vector<Lane> lanes;
+        std::unordered_map<uint64_t, std::vector<uint32_t>> lane_cells;
         std::vector<Edge> edges;
         std::unordered_map<uint64_t, std::vector<uint32_t>> cells;
 
-        void Add(const Vector3& a, const Vector3& b)
+        void Add(const Vector3& a, const Vector3& b, bool bare = false)
         {
             const uint32_t index = static_cast<uint32_t>(edges.size());
-            edges.push_back({a, b});
+            edges.push_back({a, b, bare});
             const int32_t x0 = static_cast<int32_t>(floorf(std::min(a.x, b.x) / street_cell));
             const int32_t x1 = static_cast<int32_t>(floorf(std::max(a.x, b.x) / street_cell));
             const int32_t z0 = static_cast<int32_t>(floorf(std::min(a.z, b.z) / street_cell));
@@ -78,6 +93,37 @@ namespace spartan::street_fit
                     cells[cell_key((x + 0.5f) * street_cell, (z + 0.5f) * street_cell, street_cell)].push_back(index);
                 }
             }
+        }
+
+        void AddLane(const Vector3& a, const Vector3& b, float half)
+        {
+            const uint32_t index = static_cast<uint32_t>(lanes.size());
+            lanes.push_back({a, b, half});
+            const int32_t x1 = static_cast<int32_t>(floorf((std::max(a.x, b.x) + half) / street_cell));
+            const int32_t z1 = static_cast<int32_t>(floorf((std::max(a.z, b.z) + half) / street_cell));
+            for (int32_t z = static_cast<int32_t>(floorf((std::min(a.z, b.z) - half) / street_cell)); z <= z1; z++)
+            {
+                for (int32_t x = static_cast<int32_t>(floorf((std::min(a.x, b.x) - half) / street_cell)); x <= x1; x++)
+                {
+                    lane_cells[cell_key((x + 0.5f) * street_cell, (z + 0.5f) * street_cell, street_cell)].push_back(index);
+                }
+            }
+        }
+
+        // the terrain's own test counts paving as road, a plot would never be free again
+        bool OnRoad(const Vector3& p) const
+        {
+            const auto found = lane_cells.find(cell_key(p.x, p.z, street_cell));
+            return found != lane_cells.end() && std::any_of(found->second.begin(), found->second.end(), [&](uint32_t index)
+            {
+                const Lane& lane = lanes[index];
+                const float ex   = lane.b.x - lane.a.x;
+                const float ez   = lane.b.z - lane.a.z;
+                const float s    = std::clamp(((p.x - lane.a.x) * ex + (p.z - lane.a.z) * ez) / std::max(ex * ex + ez * ez, 1e-6f), 0.0f, 1.0f);
+                const float dx   = lane.a.x + ex * s - p.x;
+                const float dz   = lane.a.z + ez * s - p.z;
+                return dx * dx + dz * dz < lane.half * lane.half && fabsf(lane.a.y - p.y) < reach_height;
+            });
         }
 
         template<typename Visit>
@@ -125,7 +171,7 @@ namespace spartan::street_fit
         }
 
         // first edge crossed on the way out of the lot, in plan
-        bool Cast(const Vector3& origin, const Vector3& direction, float range, float& distance, float& height, float height_limit = reach_height) const
+        bool Cast(const Vector3& origin, const Vector3& direction, float range, float& distance, float& height, float height_limit = reach_height, bool* bare = nullptr) const
         {
             distance = range;
             bool hit = false;
@@ -149,6 +195,10 @@ namespace spartan::street_fit
                     distance = t;
                     height   = y;
                     hit      = true;
+                    if (bare)
+                    {
+                        *bare = edge.bare;
+                    }
                 }
             });
             return hit;
@@ -178,6 +228,8 @@ namespace spartan::street_fit
             };
             for (size_t i = 1; i < frames.size(); i++)
             {
+                const Vector3 center = matrix * frames[i].position;
+                streets.AddLane(matrix * frames[i - 1].position, center, (edge_at(frames[i], 1.0f) - center).Length());
                 // the junction patch draws this stretch with its own border
                 if (spline->IsJunctionSegment(i - 1))
                 {
@@ -185,7 +237,7 @@ namespace spartan::street_fit
                 }
                 for (float side : {-1.0f, 1.0f})
                 {
-                    streets.Add(edge_at(frames[i - 1], side), edge_at(frames[i], side));
+                    streets.Add(edge_at(frames[i - 1], side), edge_at(frames[i], side), !spline->GetSidewalkEnabled() || spline->GetSidewalkWidthAt(frames[i].t) < 0.3f);
                 }
             }
             for (const auto& patch : spline->GetJunctionPatches())
@@ -212,6 +264,8 @@ namespace spartan::street_fit
         float back  = 0.0f;
         float sill  = 0.0f;  // height of its own paving at the front edge
         float valid = 0.0f;
+        float height = 0.0f;
+        Quaternion turn = Quaternion::Identity;  // from the entity to the house in it, an arcade stands sideways in its prefab
         std::array<float, facade_bins> facade = {};  // how far behind the front edge the building really starts, left to right
 
         float Recess(float x) const
@@ -313,6 +367,7 @@ namespace spartan::street_fit
         for (const auto& vertex : vertices)
         {
             const Vector3 p = vertex.get_position();
+            print.height    = std::max(print.height, p.y);
             if (p.y < -0.35f || p.y > 0.45f)
             {
                 continue;
@@ -340,19 +395,80 @@ namespace spartan::street_fit
     }
 
     inline std::unordered_map<uint64_t, Footprint> footprints;
+    inline std::unordered_map<std::string, uint64_t> footprint_keys;
 
-    inline uint64_t FootprintKey(Render* render)
+    // the parts of a house, a prefab has one per material
+    inline std::vector<Render*> HouseParts(Entity* entity)
+    {
+        std::vector<Entity*> entities;
+        entity->GetDescendants(&entities);
+        entities.insert(entities.begin(), entity);
+        std::vector<Render*> parts;
+        for (Entity* part : entities)
+        {
+            Render* render = part->GetComponent<Render>();
+            if (render && render->GetMesh() && !render->HasInstancing() && (part == entity || part->IsPrefabOwned()))
+            {
+                parts.push_back(render);
+            }
+        }
+        return parts;
+    }
+
+    inline uint64_t FootprintKey(const std::string& path, uint32_t vertex_count)
     {
         generated_cache::Hash hash;
-        hash.Add(uint32_t(2));
-        const std::string& path = render->GetMesh()->GetResourceFilePath();
+        hash.Add(uint32_t(3));
         hash.Add(path);
         std::error_code error;
         const auto size = std::filesystem::file_size(path, error);
-        hash.Add(static_cast<uint64_t>(error ? render->GetMesh()->GetVertexCount() : size));
+        hash.Add(static_cast<uint64_t>(error ? vertex_count : size));
         const auto time = std::filesystem::last_write_time(path, error);
         hash.Add(static_cast<int64_t>(error ? 0 : time.time_since_epoch().count()));
         return hash.value;
+    }
+
+    inline Footprint MeasureHouse(Entity* entity, const std::vector<Render*>& parts)
+    {
+        // the largest part tells which way the house stands
+        const Quaternion back = entity->GetRotation().Inverse();
+        Quaternion turn       = Quaternion::Identity;
+        float largest         = 0.0f;
+        for (Render* part : parts)
+        {
+            const Vector3 size  = part->GetBoundingBoxMesh().GetSize();
+            const float volume  = size.x * size.y * size.z;
+            const Quaternion to = back * part->GetEntity()->GetRotation();
+            if (volume > largest && (to * Vector3(0.0f, 1.0f, 0.0f)).y > 0.999f)
+            {
+                largest = volume;
+                turn    = to;
+            }
+        }
+
+        std::vector<uint32_t> indices;
+        std::vector<RHI_Vertex_PosTexNorTan> vertices;
+        const Matrix to_entity = entity->GetMatrix().Inverted();
+        const Quaternion unturn = turn.Inverse();
+        for (Render* part : parts)
+        {
+            std::vector<uint32_t> part_indices;
+            std::vector<RHI_Vertex_PosTexNorTan> part_vertices;
+            part->GetGeometry(&part_indices, &part_vertices);
+            const Matrix to_house = part->GetEntity()->GetMatrix() * to_entity;
+            const uint32_t base   = static_cast<uint32_t>(vertices.size());
+            for (const auto& vertex : part_vertices)
+            {
+                vertices.emplace_back(unturn * (to_house * vertex.get_position()), Vector2(0.0f, 0.0f), Vector3(0.0f, 1.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f));
+            }
+            for (uint32_t index : part_indices)
+            {
+                indices.push_back(base + index);
+            }
+        }
+        Footprint print = MeasureFootprint(vertices, indices);
+        print.turn      = turn;
+        return print;
     }
 
     // decoding a mesh is slow, so the few numbers it yields are kept on disk
@@ -360,16 +476,17 @@ namespace spartan::street_fit
     {
         static const Footprint none;
         Render* render = entity->GetComponent<Render>();
-        if (!render || !render->GetMesh())
+        const bool own = render && render->GetMesh();
+        if (!own && entity->GetPrefabFilePath().empty())
         {
             return none;
         }
 
-        static std::unordered_map<Mesh*, uint64_t> keys;
-        auto key = keys.find(render->GetMesh());
-        if (key == keys.end())
+        const std::string& path = own ? render->GetMesh()->GetResourceFilePath() : entity->GetPrefabFilePath();
+        auto key = footprint_keys.find(path);
+        if (key == footprint_keys.end())
         {
-            key = keys.emplace(render->GetMesh(), FootprintKey(render)).first;
+            key = footprint_keys.emplace(path, FootprintKey(path, own ? render->GetMesh()->GetVertexCount() : 0)).first;
         }
         auto found = footprints.find(key->second);
         if (found != footprints.end())
@@ -377,19 +494,48 @@ namespace spartan::street_fit
             return found->second;
         }
 
-        const auto path = generated_cache::Path(World::GetResourceDirectory(), "street_footprints", key->second);
+        const auto cache = generated_cache::Path(World::GetResourceDirectory(), "street_footprints", key->second);
         std::vector<Footprint> cached;
-        if (!generated_cache::Load(path, key->second, cached) || cached.size() != 1)
+        if (!generated_cache::Load(cache, key->second, cached) || cached.size() != 1)
         {
-            std::vector<uint32_t> indices;
-            std::vector<RHI_Vertex_PosTexNorTan> vertices;
-            render->GetGeometry(&indices, &vertices);
-            cached = {MeasureFootprint(vertices, indices)};
-            generated_cache::Save(path, key->second, cached);
+            const std::vector<Render*> parts = own ? std::vector<Render*>{render} : HouseParts(entity);
+            if (parts.empty())
+            {
+                // its meshes are still on the way
+                return none;
+            }
+            cached = {MeasureHouse(entity, parts)};
+            generated_cache::Save(cache, key->second, cached);
         }
         return footprints.emplace(key->second, cached.front()).first->second;
     }
 
+    // anything tagged as a building, and every house that is a prefab from a buildings folder
+    inline bool IsBuilding(Entity* entity)
+    {
+        if (!entity || entity->IsTransient())
+        {
+            return false;
+        }
+        bool tagged = false;
+        for (const std::string& tag : entity->GetTags())
+        {
+            if (tag == free_tag || tag == "world_layer")
+            {
+                return false;
+            }
+            tagged = tagged || tag == lot_tag || tag.rfind("building_", 0) == 0;
+        }
+        const std::string& path = entity->GetPrefabFilePath();
+        if (tagged || path.find("buildings/") == std::string::npos)
+        {
+            return tagged;
+        }
+        const Footprint& print = GetFootprint(entity);
+        const float width      = print.max_x - print.min_x;
+        const float depth      = print.back - print.front;
+        return print.valid != 0.0f && print.height > 2.5f && std::min(width, depth) > 4.0f && std::max(width, depth) < 60.0f;
+    }
     struct Pose
     {
         Vector3 position;
@@ -402,6 +548,7 @@ namespace spartan::street_fit
         Footprint print;
         float scale        = 1.0f;
         float height_limit = reach_height;
+        float apron        = 0.0f;
         Pose pose;
 
         Vector3 Point(float x, float y, float z) const { return PointAt(pose, x, y, z); }
@@ -425,9 +572,22 @@ namespace spartan::street_fit
             return false;
         }
         lot.entity = entity;
+        lot.apron  = entity->GetPrefabFilePath().empty() ? 0.0f : bare_apron;
         lot.scale  = entity->GetScale().x;
-        lot.pose   = {entity->GetPosition(), rotation};
+        lot.pose   = {entity->GetPosition(), rotation * lot.print.turn};
         return lot.scale > 0.01f;
+    }
+
+    inline Quaternion EntityRotation(const Lot& lot, const Pose& pose)
+    {
+        return pose.rotation * lot.print.turn.Inverse();
+    }
+
+    inline void Seat(const Lot& lot, const Pose& pose)
+    {
+        lot.entity->SetPosition(pose.position);
+        lot.entity->SetRotation(EntityRotation(lot, pose));
+        lot.entity->AddTag(lot_tag);
     }
 
     // plan rectangle of a lot
@@ -546,6 +706,7 @@ namespace spartan::street_fit
         float height     = 0.0f;  // edge height in front of the middle
         float height_min = 0.0f;
         float height_max = 0.0f;
+        bool bare        = false; // mostly shoulder, no sidewalk
     };
 
     inline View Look(const Streets& streets, const Lot& lot, const Pose& pose)
@@ -556,6 +717,7 @@ namespace spartan::street_fit
         struct Hit
         {
             float x, gap, y;
+            bool bare;
         };
         std::vector<Hit> hits;
         const float width = lot.Width();
@@ -565,9 +727,10 @@ namespace spartan::street_fit
             const float x = lot.print.min_x + (lot.print.max_x - lot.print.min_x) * f;
             const Vector3 origin = lot.PointAt(pose, x, 0.0f, lot.print.front) - outward * inset;
             float distance = 0.0f, height = 0.0f;
-            if (streets.Cast(origin, outward, reach + inset, distance, height, lot.height_limit))
+            bool bare      = false;
+            if (streets.Cast(origin, outward, reach + inset, distance, height, lot.height_limit, &bare))
             {
-                hits.push_back({(f - 0.5f) * width, distance - inset, height});
+                hits.push_back({(f - 0.5f) * width, distance - inset, height, bare});
             }
         }
         if (hits.size() < 5)
@@ -609,6 +772,7 @@ namespace spartan::street_fit
             xg += (hit.x - mean_x) * (hit.gap - mean_gap);
             xy += (hit.x - mean_x) * (hit.y - mean_y);
         }
+        view.bare   = std::count_if(hits.begin(), hits.end(), [](const Hit& hit) { return hit.bare; }) * 2 > static_cast<int64_t>(hits.size());
         view.hits   = static_cast<uint32_t>(hits.size());
         view.slope  = xx > 0.01f ? xg / xx : 0.0f;
         view.height = mean_y - (xx > 0.01f ? xy / xx : 0.0f) * mean_x;
@@ -635,6 +799,8 @@ namespace spartan::street_fit
         float moved       = 0.0f;
         float raised      = 0.0f;
         float level_error = 0.0f;  // front paving against the sidewalk, before
+        uint32_t crowded  = 0;     // places turned down because of a neighbour
+        uint32_t crossing = 0;     // and because they reach into a road
 
         // closest street from the middle of the building, whichever way it faces
         float street_distance = -1.0f;
@@ -651,7 +817,7 @@ namespace spartan::street_fit
     inline float Setback(const Lot& lot, const Pose& pose, const View& view)
     {
         const float rise = pose.position.y + lot.print.sill * lot.scale - view.height;
-        return 0.02f + std::clamp(ceilf(rise / step_rise) - 1.0f, 0.0f, 6.0f) * step_run;
+        return 0.02f + (view.bare ? lot.apron : 0.0f) + std::clamp(ceilf(rise / step_rise) - 1.0f, 0.0f, 6.0f) * step_run;
     }
 
     inline bool OnStreet(const Streets& streets, const Lot& lot, const Pose& pose)
@@ -699,9 +865,23 @@ namespace spartan::street_fit
         return !terrain || !terrain->SampleHeight(p.x, p.z, ground) || fabsf(ground - view.height) < 2.0f;
     }
 
-    inline Result FitLot(const Streets& streets, const Lots& all, uint32_t index)
+    // the edge test misses a house that stands between both sidewalks
+    inline bool OnRoad(const Streets& streets, const Lot& lot, const Pose& pose)
     {
-        Lot lot = all.lots[index];
+        const Box box = MakeBox(lot, pose);
+        for (float f : {0.0f, 0.5f, -0.5f})
+        {
+            if (streets.OnRoad(box.center + box.forward * (box.half_z * f)))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // a placed building was just put there by hand, it finds a free place even when it was dropped on the road or on a neighbour
+    inline Result FitLot(const Streets& streets, const Lots& all, uint32_t index, Lot lot, bool placed = false, float tolerance = 0.3f)
+    {
         Result result;
         result.entity = lot.entity;
         result.pose   = lot.pose;
@@ -733,6 +913,15 @@ namespace spartan::street_fit
         }
         result.level_error = lot.pose.position.y + lot.print.sill * lot.scale - result.before.height;
 
+        std::vector<std::pair<uint32_t, float>> neighbours;
+        const Box start = MakeBox(lot, lot.pose);
+        bool dropped_on = false;
+        all.Near(all.boxes[index].center, index, [&](uint32_t other)
+        {
+            neighbours.emplace_back(other, Overlap(start, all.boxes[other]));
+            dropped_on = dropped_on || (placed && neighbours.back().second > 1.0f);
+        });
+
         // someone else has the frontage
         uint32_t screened = 0;
         for (float f : {0.2f, 0.5f, 0.8f})
@@ -747,24 +936,29 @@ namespace spartan::street_fit
                 }
             }
         }
-        if (screened >= 2)
+        if (screened >= 2 && !dropped_on)
         {
             result.verdict = Verdict::Behind;
             return result;
         }
 
-        std::vector<std::pair<uint32_t, float>> neighbours;
-        all.Near(all.boxes[index].center, index, [&](uint32_t other) { neighbours.emplace_back(other, Overlap(all.boxes[index], all.boxes[other])); });
         const bool on_street_before = OnStreet(streets, lot, lot.pose);
         auto free = [&](const Pose& pose)
         {
             const Box box = MakeBox(lot, pose);
             for (const auto& [other, depth] : neighbours)
             {
-                if (Overlap(box, all.boxes[other]) > std::max(depth, 0.05f))
+                if (Overlap(box, all.boxes[other]) > (placed ? tolerance : std::max(depth, 0.05f)))
                 {
+                    result.crowded++;
                     return false;
                 }
+            }
+            if (placed)
+            {
+                const bool clear = !OnStreet(streets, lot, pose) && !OnRoad(streets, lot, pose);
+                result.crossing += clear ? 0 : 1;
+                return clear;
             }
             return on_street_before || !OnStreet(streets, lot, pose);
         };
@@ -816,12 +1010,18 @@ namespace spartan::street_fit
             {1.0f, 0.0f, 1.0f}, {0.5f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f},
             {1.0f, 1.0f, 1.0f}, {1.0f, -1.0f, 1.0f}, {1.0f, 2.0f, 1.0f}, {1.0f, -2.0f, 1.0f}, {1.0f, 3.5f, 1.0f}, {1.0f, -3.5f, 1.0f},
             {0.0f, 2.0f, 1.0f}, {0.0f, -2.0f, 1.0f},
+            {1.0f, 6.0f, 1.0f}, {1.0f, -6.0f, 1.0f}, {1.0f, 9.0f, 1.0f}, {1.0f, -9.0f, 1.0f}, {1.0f, 13.0f, 1.0f}, {1.0f, -13.0f, 1.0f},
+            {1.0f, 18.0f, 1.0f}, {1.0f, -18.0f, 1.0f}, {1.0f, 24.0f, 1.0f}, {1.0f, -24.0f, 1.0f},
             {1.0f, 0.0f, 0.5f}, {0.0f, 0.0f, 0.5f}, {0.0f, 0.0f, 0.2f}, {0.0f, 0.0f, 0.0f}
         };
         for (const Attempt& attempt : attempts)
         {
             Pose pose;
             View view;
+            if (!placed && fabsf(attempt.slide) > 4.0f)
+            {
+                continue;
+            }
             if (settle(attempt.turn, attempt.slide, attempt.advance, pose, view) && free(pose))
             {
                 result.pose    = pose;
@@ -843,7 +1043,7 @@ namespace spartan::street_fit
         return std::any_of(tags.begin(), tags.end(), [entity](const std::string& tag) { return entity->HasTag(tag); });
     }
 
-    // lots nearest their street choose first, so a back row never takes a front row's place
+    // lots nearest their street choose first, so a back row never takes a front row's place. no tags means every building
     inline std::vector<Result> Fit(const std::vector<std::string>& tags, const Vector3& center, float radius, bool apply)
     {
         const Streets streets = CollectStreets();
@@ -851,7 +1051,7 @@ namespace spartan::street_fit
         for (Entity* entity : World::GetEntities())
         {
             Lot lot;
-            if (HasAnyTag(entity, tags) && MakeLot(entity, lot))
+            if ((tags.empty() ? IsBuilding(entity) : HasAnyTag(entity, tags)) && MakeLot(entity, lot))
             {
                 all.Add(lot);
             }
@@ -872,17 +1072,16 @@ namespace spartan::street_fit
         std::vector<Result> results;
         for (const auto& [gap, index] : order)
         {
-            Result result = FitLot(streets, all, index);
+            Result result = FitLot(streets, all, index, all.lots[index]);
             if (result.verdict == Verdict::Fitted || result.verdict == Verdict::Partial)
             {
                 all.Move(index, result.pose);
                 if (apply)
                 {
-                    result.entity->SetPosition(result.pose.position);
-                    result.entity->SetRotation(result.pose.rotation);
-                    result.entity->AddTag(lot_tag);
+                    Seat(all.lots[index], result.pose);
                 }
             }
+            result.pose.rotation = EntityRotation(all.lots[index], result.pose);
             results.push_back(result);
         }
         return results;
@@ -1169,6 +1368,85 @@ namespace spartan::street_fit
         }
     }
 
+    // the front line of every building at a street, a guardrail leaves it open
+    struct Fronts
+    {
+        std::vector<std::pair<Vector3, Vector3>> lines;
+        std::unordered_map<uint64_t, std::vector<uint32_t>> cells;
+        uint64_t signature = 0;
+        uint64_t revision  = 0;
+
+        bool Near(const Vector3& p) const
+        {
+            const auto found = cells.find(cell_key(p.x, p.z, street_cell));
+            if (found == cells.end())
+            {
+                return false;
+            }
+            return std::any_of(found->second.begin(), found->second.end(), [&](uint32_t index)
+            {
+                const auto& [a, b] = lines[index];
+                const float ex     = b.x - a.x;
+                const float ez     = b.z - a.z;
+                const float s      = std::clamp(((p.x - a.x) * ex + (p.z - a.z) * ez) / std::max(ex * ex + ez * ez, 1e-6f), 0.0f, 1.0f);
+                const float dx     = a.x + ex * s - p.x;
+                const float dz     = a.z + ez * s - p.z;
+                return dx * dx + dz * dz < front_clearance * front_clearance && fabsf(a.y - p.y) < 4.0f;
+            });
+        }
+    };
+    inline Fronts fronts;
+
+    // true when a front came, went or moved
+    inline bool UpdateFronts(const Lots& all)
+    {
+        generated_cache::Hash hash;
+        for (const Lot& lot : all.lots)
+        {
+            hash.Add(lot.pose.position);
+            hash.Add(lot.pose.rotation);
+        }
+        if (hash.value == fronts.signature)
+        {
+            return false;
+        }
+        fronts.signature = hash.value;
+        fronts.revision++;
+        fronts.lines.clear();
+        fronts.cells.clear();
+        for (const Lot& lot : all.lots)
+        {
+            const uint32_t index = static_cast<uint32_t>(fronts.lines.size());
+            const Vector3 a      = lot.Point(lot.print.min_x, lot.print.sill, lot.print.front);
+            const Vector3 b      = lot.Point(lot.print.max_x, lot.print.sill, lot.print.front);
+            fronts.lines.emplace_back(a, b);
+            const int32_t x1 = static_cast<int32_t>(floorf((std::max(a.x, b.x) + front_clearance) / street_cell));
+            const int32_t z1 = static_cast<int32_t>(floorf((std::max(a.z, b.z) + front_clearance) / street_cell));
+            for (int32_t z = static_cast<int32_t>(floorf((std::min(a.z, b.z) - front_clearance) / street_cell)); z <= z1; z++)
+            {
+                for (int32_t x = static_cast<int32_t>(floorf((std::min(a.x, b.x) - front_clearance) / street_cell)); x <= x1; x++)
+                {
+                    fronts.cells[cell_key((x + 0.5f) * street_cell, (z + 0.5f) * street_cell, street_cell)].push_back(index);
+                }
+            }
+        }
+        return true;
+    }
+
+    inline Lots StreetLots()
+    {
+        Lots all;
+        for (Entity* entity : World::GetEntities())
+        {
+            Lot lot;
+            if (entity->HasTag(lot_tag) && MakeLot(entity, lot))
+            {
+                all.Add(lot);
+            }
+        }
+        return all;
+    }
+
     struct Cell
     {
         uint64_t signature = 0;
@@ -1187,7 +1465,20 @@ namespace spartan::street_fit
         paving_roads    = UINT64_MAX;
         paving_root     = 0;
         paving_wait     = 0.0f;
+        fronts          = {};
         footprints.clear();
+        footprint_keys.clear();
+    }
+
+    inline const Streets& CurrentStreets()
+    {
+        const uint64_t roads = Spline::GetRoadNetworkRevision();
+        if (roads != paving_roads)
+        {
+            paving_streets = CollectStreets();
+            paving_roads   = roads;
+        }
+        return paving_streets;
     }
 
     inline Entity* PublishPaving(Entity* root, const Vector3& origin, Surface& surface)
@@ -1229,26 +1520,15 @@ namespace spartan::street_fit
         {
             return;
         }
-        Lots all;
-        for (Entity* entity : World::GetEntities())
-        {
-            Lot lot;
-            if (entity->HasTag(lot_tag) && MakeLot(entity, lot))
-            {
-                all.Add(lot);
-            }
-        }
+        const Lots all = StreetLots();
+        UpdateFronts(all);
         if (all.lots.empty() && paving.empty())
         {
             return;
         }
 
         const uint64_t roads = Spline::GetRoadNetworkRevision();
-        if (roads != paving_roads)
-        {
-            paving_streets = CollectStreets();
-            paving_roads   = roads;
-        }
+        CurrentStreets();
 
         std::unordered_map<uint64_t, std::vector<uint32_t>> blocks;
         std::unordered_map<uint64_t, uint64_t> signatures;

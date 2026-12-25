@@ -352,6 +352,7 @@ void evaluate_light(
     bool    is_transparent,
     float3  diffuse_precomputed,
     float3  specular_precomputed,
+    float   retroreflection,
     inout float3 out_diffuse,
     inout float3 out_specular)
 {
@@ -582,6 +583,16 @@ void evaluate_light(
         AngularInfo angular_info;
         angular_info.Build(light, surface);
 
+        // Sheeting, lenses and beaded paint return the light to the lamp it came from. The paint is found by its
+        // colour, the deck and its markings share one material.
+        if (has_brdf && retroreflection != 0.0f)
+        {
+            float3 retro = retroreflection > 0.0f
+                ? retro_sheeting(retroreflection, surface.normal, angular_info.l, angular_info.v) * retro_film(base_albedo)
+                : retro_road_paint(base_albedo, surface.roughness, angular_info.l, angular_info.v) * base_albedo;
+            out_specular += light_radiance_raw * retro * specular_precomputed;
+        }
+
         // chan 2018 microshadowing, ao driven terminator darkening, occlusion 1 means no effect
         // the aperture is centred on the bent normal, so light from the open side of a crevice is kept
         float bent_n_dot_l = saturate(dot(surface.bent_normal, -light.to_pixel));
@@ -807,6 +818,23 @@ void light_pixel(uint2 pixel)
         }
     }
 
+    // negative marks road paint, positive is the coefficient of the sheeting
+    float retroreflection = 0.0f;
+    if (surface.is_opaque())
+    {
+        if ((surface.flags & ((1u << 22) | (1u << 23))) != 0u)
+        {
+            retroreflection = -1.0f;
+        }
+        else
+        {
+            uint2 texel     = gbuffer_texel(surface.uv);
+            retroreflection = material_parameters[gbuffer_unpack_material_index(tex_normal[texel].x, tex_material[texel])].retroreflection();
+            // housings and sign backs share the atlas with the lenses, metal never retroreflects
+            retroreflection *= saturate(1.0f - surface.metallic * 2.0f);
+        }
+    }
+
     uint total_lights = buffer_frame.cluster_light_count;
 
     uint2 range = 0u;
@@ -841,6 +869,7 @@ void light_pixel(uint2 pixel)
             is_transparent,
             diffuse_precomputed,
             specular_precomputed,
+            retroreflection,
             out_diffuse,
             out_specular
         );

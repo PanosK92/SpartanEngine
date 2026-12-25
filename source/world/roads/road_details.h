@@ -23,11 +23,12 @@
 #include <array>
 #include <cstring>
 #include "road_guardrail.h"
+#include "road_markers.h"
 
 namespace spartan::road_details
 {
     using namespace math;
-    enum Finish { White, Red, Metal, Dark, Yellow, Galvanized, ReflectiveAmber, FinishCount };
+    enum Finish { White, Red, Metal, Dark, Yellow, Galvanized, Retroreflective, Plastic, FinishCount };
     struct Road
     {
         uint64_t id;
@@ -35,6 +36,7 @@ namespace spartan::road_details
         uint64_t signature = 0;
         uint64_t transform_revision = UINT64_MAX;
         uint64_t frames_revision = UINT64_MAX;
+        uint64_t fronts_revision = UINT64_MAX;
         bool guardrails_ready = false;
     };
     inline std::vector<Road> roads;
@@ -75,7 +77,7 @@ namespace spartan::road_details
         if (!materials[finish])
         {
             static const Color colors[] = {Color(.88f,.89f,.84f,1),Color(.65f,.015f,.012f,1),
-                Color(.35f,.38f,.4f,1),Color(.025f,.03f,.035f,1),Color(1,.65f,.015f,1),Color(1,1,1,1),Color(1,1,1,1)};
+                Color(.35f,.38f,.4f,1),Color(.025f,.03f,.035f,1),Color(1,.65f,.015f,1),Color(1,1,1,1),Color(1,1,1,1),Color(1,1,1,1)};
             materials[finish] = std::make_shared<Material>();
             materials[finish]->SetObjectName("roadside_finish_"+std::to_string(finish));
             materials[finish]->SetColor(colors[finish]);
@@ -92,17 +94,22 @@ namespace spartan::road_details
                 materials[finish]->SetProperty(MaterialProperty::Metalness,1.0f);
                 materials[finish]->SetProperty(MaterialProperty::Normal,1.0f);
             }
-            else if (finish==ReflectiveAmber)
+            else if (finish==Retroreflective || finish==Plastic)
             {
-                materials[finish]->SetTexture(MaterialTextureType::Color,assets+"reflector_color.png");
-                materials[finish]->SetTexture(MaterialTextureType::Normal,assets+"reflector_normal.png");
-                materials[finish]->SetPackedSources(0, "", assets+"reflector_roughness.png", "", "");
+                // One sheet holds every lens, sign face and moulded part at 2 pixels per millimetre.
+                materials[finish]->SetTexture(MaterialTextureType::Color,assets+"reflective_color.png");
+                materials[finish]->SetTexture(MaterialTextureType::Normal,assets+"reflective_normal.png");
+                materials[finish]->SetPackedSources(0, assets+"reflective_ao.png", assets+"reflective_roughness.png", assets+"reflective_metalness.png", assets+"reflective_height.png");
                 materials[finish]->SetProperty(MaterialProperty::Roughness,1.0f);
+                materials[finish]->SetProperty(MaterialProperty::Metalness,1.0f);
                 materials[finish]->SetProperty(MaterialProperty::Normal,1.0f);
-                // Amber inserts reflect the sky and headlamps. Albedo
-                // emission at full strength made each one a 100,000 nit lamp.
-                materials[finish]->SetProperty(MaterialProperty::Clearcoat,.70f);
-                materials[finish]->SetProperty(MaterialProperty::Clearcoat_Roughness,.18f);
+                // the prisms lie 3 mm under the clear face, parallax gives them that depth
+                materials[finish]->SetProperty(MaterialProperty::Height,finish==Retroreflective ? .023f : 0.0f);
+                materials[finish]->SetProperty(MaterialProperty::Retroreflection,finish==Retroreflective ? 300.0f : 0.0f);
+            }
+            else if (finish==White || finish==Red)
+            {
+                materials[finish]->SetProperty(MaterialProperty::Retroreflection,250.0f);
             }
         }
         Entity* part = World::CreateEntity();
@@ -117,9 +124,9 @@ namespace spartan::road_details
         else if (triangular) render->SetMesh(triangle.get());
         else render->SetMesh(MeshType::Cube);
         render->SetMaterial(materials[finish]);
-        render->SetMaxRenderDistance(finish==Galvanized || finish==ReflectiveAmber ? 650.0f : 250.0f);
+        render->SetMaxRenderDistance(finish==Galvanized || finish==Retroreflective ? 650.0f : 250.0f);
         render->SetMaxShadowDistance(finish==Galvanized ? 120.0f : 45.0f);
-        if (finish!=Galvanized && finish!=ReflectiveAmber) render->SetFlag(RenderFlags::ExcludeFromRayTracing);
+        if (finish!=Galvanized && finish!=Retroreflective) render->SetFlag(RenderFlags::ExcludeFromRayTracing);
         render->SetFlag(RenderFlags::ExcludeFromTerrainBlend);
         render->SetFlag(RenderFlags::ResidentRayProxy);
         return part;
@@ -129,16 +136,19 @@ namespace spartan::road_details
     // separate render entities for every 64 metres of otherwise identical hardware.
     inline void PublishGuardrailInstances(Entity* group, std::array<std::vector<Matrix>, road_guardrail::ModuleCount>& instances)
     {
-        for (const auto module : {road_guardrail::Beam, road_guardrail::Post, road_guardrail::Splice, road_guardrail::Reflector})
+        for (int i = 0; i < road_guardrail::ModuleCount; ++i)
         {
+            const auto module = static_cast<road_guardrail::Module>(i);
             auto& transforms = instances[module];
             if (transforms.empty()) continue;
             const Vector3 origin = transforms.front().GetTranslation();
             const Matrix local(-origin, Quaternion::Identity, Vector3::One);
             for (auto& transform : transforms) transform = transform * local;
             Entity* batch = Part(group, road_guardrail::InstanceName(module), origin, Vector3::One,
-                module == road_guardrail::Reflector ? ReflectiveAmber : Galvanized);
+                road_markers::IsLens(module) ? Retroreflective : module == road_guardrail::Delineator ? Plastic : Galvanized);
             Render* render = batch->GetComponent<Render>();
+            if (module > road_guardrail::TerminalFace) render->SetFlag(RenderFlags::ExcludeFromRayTracing);
+            if (module == road_guardrail::Stud) render->SetFlag(RenderFlags::CastsShadows, false);
             render->SetOwnedMesh(road_guardrail::SharedMesh(module));
             render->SetInstances(transforms);
             if (module == road_guardrail::Beam) road_guardrail::AddCollision(batch);
@@ -191,7 +201,7 @@ namespace spartan::road_details
             const float half = (spline->GetRoadWidth()+(spline->GetRoadWidthEnd()-spline->GetRoadWidth())*frames[i].t)*.5f;
             return matrix*frames[i].position+Vector3::Up.Cross(direction)*(half+spline->GetSidewalkWidthAt(frames[i].t)+1.0f)*side;
         };
-        std::vector<size_t> junctions, yield_junctions;
+        std::vector<size_t> junctions;
         size_t control = 0;
         const size_t count = spline->GetControlPointCount();
         for (Entity* point : road->GetChildren())
@@ -201,22 +211,17 @@ namespace spartan::road_details
             if (std::none_of(point->GetTags().begin(),point->GetTags().end(),[](const std::string& tag){return tag.find("road_node_")==0;})) continue;
             const auto it = std::lower_bound(frames.begin(),frames.end(),t,[](const SplineFrame& f,float t){return f.t<t;});
             const size_t frame=std::min(static_cast<size_t>(it-frames.begin()),frames.size()-1);
-            junctions.push_back(frame);
+            // Two arms are one road that goes on, its rail, studs and chevrons do too.
             for (const std::string& tag:point->GetTags())
                 if (const auto found=junction_degree.find(tag);found!=junction_degree.end() && found->second>=3)
-                    yield_junctions.push_back(frame);
+                    junctions.push_back(frame);
         }
-        auto near_junction = [&](size_t i, float clearance)
-        {
-            for (size_t j : junctions) if (fabsf(frames[i].distance-frames[j].distance)<clearance) return true;
-            return false;
-        };
         // End approaches of smaller roads yield. Major through routes keep priority.
         if (spline->GetRoadWidth() <= 8.0f && length > 65)
         for (bool end : {false,true})
         {
             const size_t node = end ? frames.size()-1 : 0;
-            if (std::none_of(yield_junctions.begin(),yield_junctions.end(),[&](size_t j)
+            if (std::none_of(junctions.begin(),junctions.end(),[&](size_t j)
                 {return fabsf(frames[j].distance-frames[node].distance)<2;})) continue;
             size_t i = node;
             while (fabsf(frames[i].distance-frames[node].distance)<24 && (end ? i>0 : i+1<frames.size()))
@@ -228,78 +233,6 @@ namespace spartan::road_details
             Part(sign,"yield_face",Vector3(0,2.15f,.008f),Vector3(.79f,.79f,1),White,true);
             Part(sign,"yield_back",Vector3(0,2.15f,-.008f),Vector3(.99f,.99f,1),Metal,true);
         }
-        float next_marker = 60;
-        float next_bend = 0;
-        for (size_t i = 2; i+2 < frames.size(); ++i)
-        {
-            if (near_junction(i,30)) continue;
-            const Vector3 direction = tangent_at(i);
-            if (frames[i].distance >= next_marker)
-            {
-                for (float side : {-1.0f,1.0f})
-                {
-                    Entity* marker = Anchor(group,"roadside_delineator",roadside(i,direction,side),direction*side);
-                    Part(marker,"post",Vector3(0,.5f,0),Vector3(.12f,1,.09f),White);
-                    Part(marker,"reflector_band",Vector3(0,.8f,.05f),Vector3(.105f,.22f,.018f),Dark);
-                    Part(marker,"reflector",Vector3(0,.8f,.063f),Vector3(.05f,.1f,.01f),side>0 ? Red : White);
-                }
-                next_marker = frames[i].distance+std::max(160.0f,length/24);
-            }
-            size_t before=i,after=i;
-            while (before>0 && frames[i].distance-frames[before].distance<18) --before;
-            while (after+1<frames.size() && frames[after].distance-frames[i].distance<18) ++after;
-            const Vector3 a=tangent_at(before),b=tangent_at(after);
-            if (a.Dot(b)>.82f || frames[i].distance<next_bend) continue;
-            next_bend=frames[i].distance+200;
-            const float turn = a.Cross(b).y > 0 ? 1.0f : -1.0f;
-            Entity* sign=Anchor(group,"roadside_bend_chevron",roadside(i,direction,-turn),-a);
-            Part(sign,"post",Vector3(0,.9f,0),Vector3(.065f,1.8f,.065f),Metal);
-            Part(sign,"board",Vector3(0,1.7f,0),Vector3(1.0f,.65f,.055f),Dark);
-            for (float half : {-1.0f,1.0f})
-                Part(sign,"chevron",Vector3(0,1.7f+half*.13f,.04f),Vector3(.42f,.1f,.02f),Yellow)
-                    ->SetRotationLocal(Quaternion::FromEulerAngles(0,0,-turn*half*40));
-        }
-        // Repeated furniture shares merged meshes. Keep signs individually
-        // selectable, without retaining thousands of post/rail entities.
-        std::array<std::vector<Matrix>,FinishCount> batches;
-        const std::vector<Entity*> children=group->GetChildren();
-        for (Entity* anchor:children)
-        {
-            const std::string& name=anchor->GetObjectName();
-            if (name!="roadside_delineator") continue;
-            for (Entity* part:anchor->GetChildren())
-            {
-                Render* render=part->GetComponent<Render>();
-                if (!render) continue;
-                for (size_t finish=0;finish<FinishCount;++finish)
-                    if (render->GetMaterial()==materials[finish].get()) batches[finish].push_back(part->GetMatrix());
-            }
-            World::RemoveEntity(anchor);
-        }
-        for (size_t finish=0;finish<FinishCount;++finish)
-        {
-            if (batches[finish].empty()) continue;
-            const Vector3 origin=batches[finish].front().GetTranslation();
-            Entity* batch=Part(group,"roadside_furniture",origin,Vector3::One,static_cast<Finish>(finish));
-            Render* render=batch->GetComponent<Render>();
-            std::vector<RHI_Vertex_PosTexNorTan> cube,vertices;
-            std::vector<uint32_t> cube_indices,indices;
-            render->GetGeometry(&cube_indices,&cube);
-            for (const Matrix& transform:batches[finish])
-            {
-                const uint32_t offset=static_cast<uint32_t>(vertices.size());
-                const Quaternion rotation=transform.GetRotation();
-                for (const auto& vertex:cube)
-                    vertices.emplace_back(transform*vertex.get_position()-origin,vertex.get_uv(),
-                        rotation*vertex.get_normal(),rotation*vertex.get_tangent());
-                for (uint32_t index:cube_indices) indices.push_back(offset+index);
-            }
-            auto mesh=std::make_shared<Mesh>();
-            mesh->SetObjectName("roadside_furniture_"+std::to_string(batch->GetObjectId()));
-            mesh->AddGeometry(vertices,indices);
-            mesh->CreateGpuBuffers();
-            render->SetOwnedMesh(mesh);
-        }
         struct GuardrailBatch
         {
             Vector3 origin;
@@ -310,7 +243,10 @@ namespace spartan::road_details
         std::vector<GuardrailBatch> guardrails;
         std::array<std::vector<Matrix>, road_guardrail::ModuleCount> hardware;
         progress.SetStep("Placing guardrails");
-        road_guardrail::Build(road,spline,junctions,[&](const Vector3& origin,size_t finish,road_guardrail::Geometry& geometry)
+        const road_guardrail::Path path = road_guardrail::BuildPath(road, spline);
+        const std::vector<road_guardrail::Run> runs = road_guardrail::FindRuns(path, junctions);
+        if (road_guardrail::asset_hash) road_markers::Place(path, junctions, runs, road_surface::Enabled(road), hardware);
+        road_guardrail::Build(path,runs,[&](const Vector3& origin,size_t finish,road_guardrail::Geometry& geometry)
         {
             guardrails.push_back({origin, finish, std::move(geometry), {}});
         },[&](const Vector3& origin,road_guardrail::Module module,const std::vector<Matrix>& instances)
@@ -341,7 +277,7 @@ namespace spartan::road_details
             for (auto& batch : guardrails)
             {
                 Entity* entity = Part(group, batch.finish == 0 ? "roadside_guardrail_steel" : "roadside_guardrail_reflectors",
-                    batch.origin, Vector3::One, batch.finish == 0 ? Galvanized : ReflectiveAmber);
+                    batch.origin, Vector3::One, batch.finish == 0 ? Galvanized : Retroreflective);
                 batch.mesh->SetObjectName(entity->GetObjectName() + "_" + std::to_string(entity->GetObjectId()));
                 batch.mesh->CreateGpuBuffers();
                 entity->GetComponent<Render>()->SetOwnedMesh(batch.mesh);
@@ -642,8 +578,6 @@ namespace spartan::road_details
         const std::string resources = World::GetResourceDirectory();
         std::function<void(Entity*, uint32_t)> visit = [&](Entity* entity, uint32_t parent)
         {
-            // These temporary anchors were already merged and are pending removal.
-            if (entity->GetObjectName() == "roadside_delineator") return;
             BakedPart p;
             p.parent = parent; p.position = entity->GetPositionLocal(); p.scale = entity->GetScaleLocal();
             p.rotation = entity->GetRotationLocal();
@@ -700,7 +634,7 @@ namespace spartan::road_details
     )
     {
         generated_cache::Hash base;
-        base.Add(uint32_t(8)); base.Add(sizeof(BakedPart)); base.Add(sizeof(GeometryRange));
+        base.Add(uint32_t(11)); base.Add(road_surface::Enabled(entity)); base.Add(sizeof(BakedPart)); base.Add(sizeof(GeometryRange));
         base.Add(road_guardrail::asset_hash);
         base.Add(spline->GetRoadFrames()); base.Add(spline->GetControlPointCount());
         for (const auto& f : spline->GetRoadFrames()) base.Add(spline->GetSidewalkWidthAt(f.t));
@@ -745,6 +679,32 @@ namespace spartan::road_details
                         sig.Add(valid && edge.y - height > std::max(1.5f, offset * .35f));
                         key.Add(valid);
                         if (valid) add_f(key.value, height);
+                    }
+                }
+            }
+        }
+        // only where a front opens the guardrail, a house that moves a little rebuilds nothing
+        const auto& frames = spline->GetRoadFrames();
+        for (float side : { -1.0f, 1.0f })
+        {
+            auto edge_at = [&](const SplineFrame& f)
+            {
+                const Vector3 center = matrix * f.position;
+                const Vector3 right  = matrix * (f.position + f.right) - center;
+                const float half     = (spline->GetRoadWidth() + (spline->GetRoadWidthEnd() - spline->GetRoadWidth()) * f.t) * .5f;
+                return center + (right * half + right.Normalized() * .8f) * side;
+            };
+            for (size_t i = 1; i < frames.size(); ++i)
+            {
+                const Vector3 a      = edge_at(frames[i - 1]);
+                const Vector3 b      = edge_at(frames[i]);
+                const uint32_t steps = std::max(static_cast<uint32_t>((b - a).Length() / road_guardrail::sample_spacing), 1u);
+                for (uint32_t k = 0; k < steps; ++k)
+                {
+                    if (!street_fit::fronts.Near(a + (b - a) * (static_cast<float>(k) / steps))) continue;
+                    for (generated_cache::Hash* hash : { &sig, &key })
+                    {
+                        hash->Add(side); hash->Add(static_cast<uint32_t>(i)); hash->Add(k);
                     }
                 }
             }
@@ -911,6 +871,7 @@ namespace spartan::road_details
         if (record.signature != 0 &&
             record.transform_revision == entity_transform_rev &&
             record.frames_revision == spline_frames_rev &&
+            record.fronts_revision == street_fit::fronts.revision &&
             record.guardrails_ready == guardrails_ready)
         {
             return;
@@ -920,6 +881,7 @@ namespace spartan::road_details
         SP_PROFILE_CPU_END();
         record.transform_revision = entity_transform_rev;
         record.frames_revision    = spline_frames_rev;
+        record.fronts_revision    = street_fit::fronts.revision;
         record.guardrails_ready   = guardrails_ready;
         if (record.signature == signature) return;
         spartan::ScopedTimeBlock rebuild_block("road_details_rebuild");

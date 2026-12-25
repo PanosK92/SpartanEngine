@@ -5745,6 +5745,8 @@ namespace spartan
                     material->GetProperty(MaterialProperty::IsWater) == 0.0f ? 1u : 0u;
                 properties[count].surface_flags |= material->GetProperty(MaterialProperty::Gltf) == 1.0f ? 2u : 0u;
                 properties[count].surface_flags |= material->GetProperty(MaterialProperty::WindAnimation) == 2.0f ? 4u : 0u;
+                // bits 8 to 15 hold the retroreflection in steps of 4 cd/lx/m2
+                properties[count].surface_flags |= static_cast<uint32_t>(clamp(material->GetProperty(MaterialProperty::Retroreflection) * 0.25f + 0.5f, 0.0f, 255.0f)) << 8;
 
                 // flags describe slot 0 maps (detail/mask maps in slots 1..3 are indexed explicitly by shaders)
                 const bool has_packed_slot0 = material->GetTexture(MaterialTextureType::Packed, 0) != nullptr;

@@ -3452,11 +3452,11 @@ register_tool(
   "street_fit",
   [
     "Seat buildings against the finished sidewalk they face: turns each one parallel to the street, slides its front to the sidewalk edge, sets its ground floor to sidewalk height, and paves what is left between the two (steps and walls included).",
-    "action audit only measures, apply moves them in edit mode. A building faces the street along its local -z. tags is a comma separated list of entity tags that mark buildings, default street_lot.",
+    "The editor does this by itself when a building is placed or moved, when a road changes and when a world loads (cvar world.street_snap, tag street_free exempts a building). action audit only measures, apply moves them in edit mode, changes writes what the automatic snap moved since the world loaded to output and saves the plants that went along. A building faces the street along its local -z. tags is a comma separated list of entity tags, every building when omitted.",
     "center and radius limit the area. output writes one csv row per building under cache/mcp/. Fitted buildings are tagged street_lot, their paving is generated and follows them.",
   ].join(" "),
   {
-    action: z.enum(["audit", "apply"]).optional(),
+    action: z.enum(["audit", "apply", "changes"]).optional(),
     tags: z.string().optional().describe("comma separated building tags"),
     center: z.string().optional().describe("world xyz, whole world when omitted"),
     radius: z.number().positive().optional().describe("metres around center, default 200"),

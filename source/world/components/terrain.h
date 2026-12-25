@@ -145,6 +145,7 @@ namespace spartan
     {
     public:
         static void SetEditTargets(const std::vector<uint64_t>& entities);
+        static bool IsEditTarget(uint64_t entity);
         // entities placed outside the editor (mcp, scripts) that should cut a pad if they rest on the ground
         static void RequestConform(const std::vector<uint64_t>& entities);
         Terrain(Entity* entity);

@@ -18,6 +18,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "environment/ambient_atmosphere.h"
 #include "roads/road_details.h"
 #include "roads/street_fit.h"
+#include "roads/street_snap.h"
 #include "../core/progress_tracker.h"
 #include "../input/input.h"
 #include "../profiling/profiler.h"
@@ -194,10 +195,18 @@ namespace spartan::world_systems
                 if (!TerrainSystem::PrepareWorld(entities, progress))
                 {
                     if (Terrain* terrain = Terrain::FindActive(); terrain && terrain->IsPopulatingProps() && road_details::preparation_keys.empty())
+                    {
+                        street_fit::UpdateFronts(street_fit::StreetLots());
                         road_details::Tick(0.0f, true);
+                    }
                     return false;
                 }
                 landscape_prepared = true;
+                if (street_fit::UpdateFronts(street_fit::StreetLots()))
+                {
+                    road_details::preparation_keys.clear();
+                    road_details::preparation_signatures.clear();
+                }
                 // Only one rain/dirt atlas is resident. Choose the player vehicle
                 // once, instead of baking the first AI car and replacing it on Play.
                 CarRain::PrepareAtlas(Car::GetPlayerCar());
@@ -218,6 +227,7 @@ namespace spartan::world_systems
             ambient_atmosphere::Clear(false);
             road_details::Clear();
             street_fit::Clear();
+            street_snap::Clear();
             breakable_trees::Clear();
             vegetation_interaction::Clear();
             config = {};
@@ -246,6 +256,7 @@ namespace spartan::world_systems
         {
             SP_PROFILE_CPU_START("road_details_tick");
             road_details::Tick(dt);
+            street_snap::Tick(dt);
             street_fit::Tick(dt);
             SP_PROFILE_CPU_END();
             if (!Engine::IsFlagSet(EngineMode::Paused))
@@ -271,6 +282,7 @@ namespace spartan::world_systems
             queue_companion_script(node);
         };
         callbacks.save = [](pugi::xml_node& node) {
+            street_snap::SavePlants();
             if (!config.map_title.empty())
                 node.append_attribute("map_title") = config.map_title.c_str();
         };
