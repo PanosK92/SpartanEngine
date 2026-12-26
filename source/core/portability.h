@@ -93,6 +93,16 @@ inline int sprintf_s(char (&buffer)[size], const char* format, ...)
     return result;
 }
 
+// numeric formats only, msvc also takes a buffer size after every %s, %c and %[
+inline int sscanf_s(const char* text, const char* format, ...)
+{
+    va_list arguments;
+    va_start(arguments, format);
+    const int result = vsscanf(text, format, arguments);
+    va_end(arguments);
+    return result;
+}
+
 inline errno_t fopen_s(FILE** file, const char* path, const char* mode)
 {
     if (!file)
