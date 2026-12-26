@@ -1084,6 +1084,12 @@ namespace car
         definition.file_path = path;
         definition.name      = root.attribute("name").as_string("unnamed car");
 
+        const pugi::xml_node market = root.child("market");
+        definition.market.year  = market.attribute("year").as_int();
+        definition.market.price = std::max(market.attribute("price").as_float(), 0.0f);
+        definition.market.shop  = market.attribute("shop").as_string();
+        definition.market.note  = market.attribute("note").as_string();
+
         if (pugi::xml_node body = root.child("body"))
         {
             definition.body_model     = body.attribute("model").as_string("");
@@ -1244,7 +1250,7 @@ namespace car
         for (pugi::xml_node section : root.children())
         {
             const string section_name = section.name();
-            if (section_name == "body" || section_name == "wheels")
+            if (section_name == "body" || section_name == "wheels" || section_name == "market")
             {
                 continue;
             }

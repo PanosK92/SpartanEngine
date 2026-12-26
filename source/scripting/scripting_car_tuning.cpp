@@ -20,6 +20,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <sstream>
 #include <physx/PxPhysicsAPI.h>
 #include "../world/entity.h"
+#include "../world/components/render.h"
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_iostream.h>
 #include <SDL3/SDL_stdinc.h>
@@ -479,6 +480,7 @@ namespace spartan::scripting
             stats.set("oil_quality", condition.oil_quality);
             stats.set("oil_temperature", condition.oil_temperature);
             stats.set("chassis_quality", condition.chassis_quality);
+            stats.set("engine_quality", condition.engine_quality);
             stats.set("distance_km", condition.distance_km);
             stats.set("oil_distance_km", condition.oil_distance_km);
             stats.set("nitrous_kg", condition.nitrous_kg);
@@ -594,6 +596,83 @@ namespace spartan::scripting
             if (!snapshot.empty()) return simulation->read_tuning(doc);
             if (same) simulation->load_car(definition->performance);
             return true;
+        };
+
+        // Every car the game has, whether or not one is in the world. A new .car file is on the list by itself.
+        tuning["ListModels"] = [](lua_State* lua)
+        {
+            auto models = luau::create_table(lua);
+            int index = 1;
+            for (const auto& entry : ::car::preset_registry)
+            {
+                if (!entry.definition) continue;
+                const auto& car = *entry.definition;
+                luau::Table model = luau::create_table(lua);
+                model.set("id", FileSystem::GetFileNameWithoutExtensionFromFilePath(car.file_path));
+                model.set("name", car.name);
+                model.set("power_kw", ::car::engine_peak_power_kw(car.performance));
+                model.set("mass_kg", car.performance.mass);
+                model.set("drivetrain", car.performance.drivetrain_type);
+                model.set("year", car.market.year);
+                model.set("price", car.market.price);
+                model.set("shop", car.market.shop);
+                model.set("note", car.market.note);
+                models.set(index++, model);
+            }
+            return models;
+        };
+
+        // A car on display: the body on its wheels, resting on the ground point, that nobody can drive. The colour is
+        // linear. It is never saved with the world and stays until Unpark.
+        tuning["Park"] = [](const std::string& model, const math::Vector3& ground, const math::Quaternion& rotation,
+                            float red, float green, float blue, bool metallic) -> Entity*
+        {
+            for (const auto& entry : ::car::preset_registry)
+            {
+                if (!entry.definition || FileSystem::GetFileNameWithoutExtensionFromFilePath(entry.definition->file_path) != model) continue;
+                Car::Config config;
+                config.car_file     = entry.definition->file_path;
+                config.position     = ground;
+                config.paint_color  = Color(red, green, blue, 1.0f);
+                config.paint_preset = metallic ? MaterialPaintPreset::Metallic : MaterialPaintPreset::GlossSolid;
+                Car* car = Car::Create(config);
+                if (!car) return nullptr;
+                Entity* root = car->GetRootEntity();
+                if (!root || !car->GetBodyEntity())
+                {
+                    car->Destroy();
+                    return nullptr;
+                }
+                root->SetTransient(true);
+                root->SetObjectName("parked_" + model);
+                // Display wheels sit where the model has them, so measure how far down they reach.
+                float lowest = root->GetPosition().y;
+                std::vector<Entity*> parts;
+                root->GetDescendants(&parts);
+                for (Entity* part : parts)
+                {
+                    Render* render = part->GetComponent<Render>();
+                    if (render && part->GetActive())
+                        lowest = std::min(lowest, (render->GetBoundingBoxMesh() * part->GetMatrix()).GetMin().y); // the world box only follows on the next tick
+                }
+                root->SetPosition(ground + math::Vector3::Up * (root->GetPosition().y - lowest));
+                root->SetRotation(rotation);
+                return root;
+            }
+            return nullptr;
+        };
+
+        tuning["Unpark"] = [](Entity* entity)
+        {
+            for (Car* car : Car::GetAll())
+            {
+                if (entity && car && car->GetRootEntity() == entity && !car->IsDrivable())
+                {
+                    car->Destroy();
+                    return true;
+                }
+            }
+            return false;
         };
 
         tuning["GetPlayerCar"] = []() -> Entity*

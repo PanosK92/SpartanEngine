@@ -4411,6 +4411,20 @@ namespace car
     { return mapped_torque(spec, spec, rpm); }
 
 
+    float engine_peak_power_kw(const car_preset& spec)
+    {
+        float peak = 0.0f;
+        for (float rpm = PxMax(spec.engine_idle_rpm, 500.0f); rpm <= spec.engine_redline_rpm; rpm += 50.0f)
+        {
+            const float speed    = rpm * PxTwoPi / 60.0f;
+            const float friction = mechanical_loss(spec, speed);
+            const float gross    = gross_torque(spec, spec, rpm, friction);
+            peak = PxMax(peak, (gross * charge_density_ratio(spec, boost_target(spec, 1.0f, rpm)) - friction) * speed / 1000.0f);
+        }
+        return PxMax(peak, spec.electric_enabled && spec.engine_peak_torque <= 0.0f ? spec.electric_motor_power_kw : 0.0f);
+    }
+
+
     float Simulation::get_engine_torque(float rpm)
     { return mapped_torque(spec, base_spec, rpm); }
 
@@ -6811,8 +6825,7 @@ namespace car
             for (int i = 0; i < wheel_count; i++)
             {
                 wheels[i].brake_temp = environment_enabled ? ambient_temperature : PxMax(spec.brake_ambient_temp, 0.0f);
-                wheels[i].clear_wear();
-                wheels[i].damage = 0;
+                wheels[i].damage = 0; // the wear stays, moving a car does not buy it new tyres
                 wheels[i].dissipated_energy_j = 0;
                 wheels[i].thermal.reset_temperature(environment_enabled ? ambient_temperature : PxMax(spec.tire_ambient_temp, 0.0f));
                 wheels[i].effective_radius = cfg.wheel_radius_for(i);
@@ -6854,10 +6867,11 @@ namespace car
             profile = {};
             four_wheel_drive = false;
             condition = vehicle_condition{};
-            oil_wear_pending = chassis_wear_pending = 0.0;
+            oil_wear_pending = chassis_wear_pending = engine_wear_pending = 0.0;
             reset_drivetrain_transients();
             prev_velocity = body ? body->getLinearVelocity() : PxVec3(0.0f);
             reset_wheel_thermals();
+            reset_tire_wear();
 
             SP_LOG_INFO("loaded car preset: %s (mass=%.0f kg, wheelbase=%.3f m, track f/r=%.3f/%.3f m, drivetrain=%s)",
                 new_spec.name ? new_spec.name : "?",
@@ -6871,20 +6885,22 @@ namespace car
         // Additional shaft losses, never folded back into the published net torque curve.
         const float hot = PxMax(condition.oil_temperature - 120.0f, 0.0f) / 80.0f;
         const float oil = (1.0f - condition.oil_quality) * 0.06f + hot * 0.015f;
+        const float worn = (1.0f - condition.engine_quality) * 0.12f;
         const float belt = engine.turbo_enabled && engine.forced_induction > 0 &&
             (!base_spec.turbo_enabled || base_spec.forced_induction == 0) ? 0.04f : 0.0f;
-        return engine.engine_peak_torque * (oil + belt) *
+        return engine.engine_peak_torque * (oil + worn + belt) *
             PxClamp(speed / PxMax(engine.engine_redline_rpm * PxTwoPi / 60.0f, 1.0f), 0.0f, 1.5f);
     }
 
     bool Simulation::set_condition(const vehicle_condition& value)
     {
         if (!std::isfinite(value.oil_quality) || !std::isfinite(value.oil_temperature) ||
-            !std::isfinite(value.chassis_quality) || !std::isfinite(value.distance_km) ||
+            !std::isfinite(value.chassis_quality) || !std::isfinite(value.engine_quality) || !std::isfinite(value.distance_km) ||
             !std::isfinite(value.oil_distance_km) || !std::isfinite(value.nitrous_kg)) return false;
         condition = value;
-        oil_wear_pending = chassis_wear_pending = 0.0;
+        oil_wear_pending = chassis_wear_pending = engine_wear_pending = 0.0;
         condition.oil_quality = PxClamp(value.oil_quality, 0.0f, 1.0f);
+        condition.engine_quality = PxClamp(value.engine_quality, 0.0f, 1.0f);
         condition.chassis_quality = PxClamp(value.chassis_quality, 0.0f, 1.0f);
         condition.oil_temperature = PxClamp(value.oil_temperature, -40.0f, 200.0f);
         condition.distance_km = PxClamp(value.distance_km, 0.0, 10000000.0);
@@ -6896,8 +6912,14 @@ namespace car
     bool Simulation::service_vehicle(const std::string& service)
     {
         if (body && body->getLinearVelocity().magnitude() > 0.5f) return false;
-        if (service == "oil" && base_spec.engine_peak_torque > 0.0f)
+        if ((service == "oil" || service == "engine") && base_spec.engine_peak_torque > 0.0f)
         {
+            // A rebuilt engine is filled with fresh oil.
+            if (service == "engine")
+            {
+                condition.engine_quality = 1.0f;
+                engine_wear_pending = 0.0;
+            }
             condition.oil_quality = 1.0f;
             oil_wear_pending = 0.0;
             condition.oil_distance_km = 0.0f;
@@ -6928,6 +6950,13 @@ namespace car
                 oil_wear_pending = 0.0;
             }
             condition.oil_distance_km += km;
+            // Dirty oil wears the engine up to five times as fast.
+            engine_wear_pending += stress * (5.0 - 4.0 * condition.oil_quality) * km / 400000.0;
+            if (engine_wear_pending >= 0.00001)
+            {
+                condition.engine_quality = PxMax(0.0f, condition.engine_quality - static_cast<float>(engine_wear_pending));
+                engine_wear_pending = 0.0;
+            }
         }
         else
             condition.oil_temperature += (ambient_temperature - condition.oil_temperature) * (1.0f - expf(-dt / 600.0f));
@@ -7041,6 +7070,8 @@ namespace car
         state.append_attribute("oil") = condition.oil_quality;
         state.append_attribute("temperature") = condition.oil_temperature;
         state.append_attribute("chassis") = condition.chassis_quality;
+        state.append_attribute("engine") = condition.engine_quality;
+        state.append_attribute("tires") = get_tire_wear();
         state.append_attribute("km") = condition.distance_km;
         state.append_attribute("oil_km") = condition.oil_distance_km;
         state.append_attribute("nitrous") = condition.nitrous_kg;
@@ -7106,11 +7137,16 @@ namespace car
         restored.oil_quality = state.attribute("oil").as_float(1.0f);
         restored.oil_temperature = state.attribute("temperature").as_float(20.0f);
         restored.chassis_quality = state.attribute("chassis").as_float(1.0f);
+        restored.engine_quality = state.attribute("engine").as_float(1.0f);
         restored.distance_km = state.attribute("km").as_double();
         restored.oil_distance_km = state.attribute("oil_km").as_double();
         restored.nitrous_kg = state.attribute("nitrous").as_float();
         if (!set_condition(restored)) return false;
-        if (apply_tuning(loaded)) return true;
+        if (apply_tuning(loaded))
+        {
+            set_tire_wear(state.attribute("tires").as_float()); // older saves did not keep the tyres, they load as new
+            return true;
+        }
         condition = previous_condition;
         return false;
     }
@@ -8382,11 +8418,20 @@ namespace car
     { return is_valid_wheel(i) ? wheels[i].wear : 0.0f; }
 
 
-    void Simulation::reset_tire_wear()
+    float Simulation::get_tire_wear() const
     {
+            float wear = 0.0f;
+            for (const wheel& w : wheels) wear += w.wear;
+            return wear / static_cast<float>(wheel_count);
+    }
+
+
+    void Simulation::set_tire_wear(float wear)
+    {
+            wear = std::isfinite(wear) ? PxClamp(wear, 0.0f, 1.0f) : 0.0f;
             for (int i = 0; i < wheel_count; i++)
             {
-                wheels[i].clear_wear();
+                wheels[i].set_wear(wear);
                 wheels[i].damage = 0;
                 wheels[i].dissipated_energy_j = 0;
             }

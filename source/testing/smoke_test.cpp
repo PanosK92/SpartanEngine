@@ -549,6 +549,13 @@ namespace spartan
             simulation.service_vehicle("oil");
             const float restored = run(false);
             if (!check(restored > old + 5, "Oil service failed to restore shaft torque")) return false;
+            condition = simulation.get_condition();
+            condition.engine_quality = 0;
+            simulation.set_condition(condition);
+            const float worn = run(false);
+            if (!check(worn < restored * 0.95f && worn > restored * 0.8f, "A worn engine does not lose a believable share of its torque")) return false;
+            simulation.service_vehicle("engine");
+            if (!check(run(false) > worn + 5 && simulation.get_condition().engine_quality == 1.0f, "Engine rebuild failed to restore shaft torque")) return false;
             const float gas_before = simulation.get_condition().nitrous_kg;
             const float injected = run(true);
             if (!check(injected > restored + 20 && simulation.get_condition().nitrous_kg < gas_before, "Nitrous must increase measured torque and consume gas")) return false;
@@ -572,6 +579,10 @@ namespace spartan
             simulation.mount_dyno(false);
             if (!check(simulation.set_upgrade_stage("suspension", 1) && simulation.set_upgrade_setting("spring_front", 2.0f),
                 "Could not set garage override")) return false;
+            condition = simulation.get_condition();
+            condition.engine_quality = 0.5f;
+            simulation.set_condition(condition);
+            simulation.set_tire_wear(0.25f);
             const auto saved_settings = simulation.get_upgrades().settings;
             const float saved_spring = simulation.get_spec().front_spring_freq;
             const auto save = std::filesystem::temp_directory_path() / "spartan_tuning_regression.xml";
@@ -582,6 +593,7 @@ namespace spartan
             std::filesystem::remove(save, remove_error);
             std::filesystem::remove(save.string() + ".tmp", remove_error);
             if (!check(saved && loaded && simulation.get_upgrade_stage("nitrous") == 1 &&
+                simulation.get_condition().engine_quality == 0.5f && std::abs(simulation.get_tire_wear() - 0.25f) < 0.001f &&
                 simulation.get_condition().oil_quality == saved_condition.oil_quality, "Garage save/load did not preserve parts and condition")) return false;
             if (!check(simulation.get_upgrades().settings == saved_settings && simulation.get_spec().front_spring_freq == saved_spring,
                 "Garage save/load changed manual overrides or reapplied a modifier")) return false;

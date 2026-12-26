@@ -263,10 +263,12 @@ namespace car
             return peak;
         }
 
-        void clear_wear()
+        void clear_wear() { set_wear(0.0f); }
+
+        void set_wear(float value)
         {
-            for (float& value : sector_wear) value = 0;
-            wear = 0;
+            for (float& sector : sector_wear) sector = value;
+            wear = value;
         }
 
         surface_type road_surface         = surface_asphalt; // underlying material for tire forces and water queries
@@ -374,6 +376,7 @@ namespace car
         float oil_quality = 1.0f;
         float oil_temperature = 20.0f;
         float chassis_quality = 1.0f;
+        float engine_quality = 1.0f; // rings, valves and bearings, only a rebuild brings it back
         double distance_km = 0.0;
         double oil_distance_km = 0.0;
         float nitrous_kg = 0.0f;

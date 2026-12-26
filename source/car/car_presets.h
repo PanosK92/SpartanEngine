@@ -704,11 +704,21 @@ namespace car
         int                    index  = 0; // corner.members[index] when role == member
     };
 
+    // what a dealer knows about the car, the <market> element. the game decides what the words mean
+    struct car_market
+    {
+        int         year  = 0;    // 0 when not given
+        float       price = 0.0f; // new, 0 when not given
+        std::string shop;
+        std::string note;
+    };
+
     // a complete car described by a .car xml file: visuals, geometry and performance
     struct car_definition
     {
         std::string name;
         std::string file_path;
+        car_market  market;
 
         // body visual, optional, a missing model uses the Ferrari placeholder
         std::string body_model;

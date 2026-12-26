@@ -1554,9 +1554,7 @@ namespace spartan
                 }
             }
             if (supported) position.y = height + 0.05f;
-            PlaceRootAt(position, upright);
-            simulation.service_vehicle("chassis");
-            simulation.service_vehicle("oil");
+            PlaceRootAt(position, upright); // back on its wheels, but worn parts are the workshop's to mend
         }
         if (m_surface_effects) m_surface_effects->Tick(m_vehicle_entity, 0.0f, false);
         m_haptic_left = m_haptic_right = m_haptic_shift = 0.0f;

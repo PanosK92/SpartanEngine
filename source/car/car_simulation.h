@@ -25,6 +25,7 @@ namespace car
 {
     // Full-load map value, net of losses and including stock boost for net maps.
     float engine_torque_curve(const car_preset& spec, float rpm);
+    float engine_peak_power_kw(const car_preset& spec); // of a car that is not loaded, as good as new
 
     // Free hub speeds relative to the uprights (rad/s), step sizes dt/I,
     // brake and clutch capacities (Nm), viscous coefficient (Nm per rad/s).
@@ -144,7 +145,7 @@ namespace car
         bool build_tuning(const active_upgrades& selected, car_preset& candidate, tuning_effects& result) const;
         bool apply_tuning(const active_upgrades& selected);
         vehicle_condition condition;
-        double oil_wear_pending = 0.0, chassis_wear_pending = 0.0;
+        double oil_wear_pending = 0.0, chassis_wear_pending = 0.0, engine_wear_pending = 0.0;
         bool nitrous_requested = false;
         float nitrous_delivery = 0.0f;
         wheel           wheels[wheel_count];
@@ -738,7 +739,9 @@ namespace car
         int get_diff_type();
         const char* get_diff_type_name();
         float get_wheel_wear(int i);
-        void reset_tire_wear();
+        void reset_tire_wear() { set_tire_wear(0.0f); }
+        void set_tire_wear(float wear);
+        float get_tire_wear() const; // mean over the four tyres
         float get_wheel_wear_grip_factor(int i);
         float get_wheel_brake_temp(int i);
         float get_wheel_brake_efficiency(int i);
