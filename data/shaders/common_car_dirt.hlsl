@@ -10,14 +10,6 @@ Commercial use requires written permission and negotiated payment terms.
 #ifndef SPARTAN_CAR_DIRT
 #define SPARTAN_CAR_DIRT
 
-StructuredBuffer<float4> car_dirt_entries : register(t80);
-Texture2D<uint> tex_car_dirt_color : register(t90); // rgb sqrt encoded albedo and coverage, 8 bits each
-Texture2D<uint> tex_car_dirt_state : register(t91); // drying deadline:24 | material:2 | coarseness:6
-Texture2D<uint> tex_car_dirt_wear  : register(t93); // paint cut depth | groove direction << 8 | strands << 16 | rust << 24
-
-Texture2DArray<float4> tex_car_dirt_albedo : register(t94); // sRGB pigment, AO
-Texture2DArray<float4> tex_car_dirt_detail : register(t95); // normal XY, roughness, height
-
 // the last stretch of drying, where the dark wet sheen fades into the pale crust
 static const float car_dirt_dry_seconds = 50.0f;
 // metres between the strands of a scuff, each strand a groove the grit or the edge that did it ploughed

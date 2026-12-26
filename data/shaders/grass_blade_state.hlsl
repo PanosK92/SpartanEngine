@@ -16,11 +16,6 @@ Commercial use requires written permission and negotiated payment terms.
 // Each blade stores two uint4s per frame for its bend, root pressure and interaction.
 // The prepare pass computes both frames. Blades beyond the buffer capacity compute
 // the same state in the mesh shader.
-#if defined(SP_SHADER_STAGE_COMPUTE)
-RWStructuredBuffer<uint4> grass_blade_state : register(u15);
-#else
-StructuredBuffer<uint4> grass_blade_state : register(t18);
-#endif
 
 struct grass_blade_frame
 {

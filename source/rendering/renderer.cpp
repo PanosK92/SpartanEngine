@@ -7759,16 +7759,16 @@ namespace spartan
                 vector<Sb_GeometryInfo>().swap(tlas_geometry_infos);
             }
         }
-        if (mode == TlasMode::Disabled)
+        if (mode == TlasMode::Disabled || !RHI_Device::Caps().ray_tracing)
         {
             s_blas_status = {};
             return;
         }
 
-        if (!RHI_Device::Caps().ray_tracing || !RHI_Device::IsRecording())
+        if (!RHI_Device::IsRecording())
         {
             s_blas_status = {};
-            SP_LOG_WARNING("Ray tracing or command list invalid, skipping update");
+            SP_LOG_WARNING("Command list invalid, skipping update");
             return;
         }
 

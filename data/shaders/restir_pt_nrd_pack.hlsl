@@ -5,11 +5,11 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+#define RESOURCES_RESTIR_NRD_PACK
 //= INCLUDES ====================
 #include "common.hlsl"
 #include "nrd/NRD.hlsli"
 #include "restir_material_factors.hlsl"
-[[vk::image_format("unknown")]] RWTexture2D<float4> restir_specular_input : register(u68);
 //===============================
 
 // packs unified restir radiance + gbuffer guides into nrd reblur diffuse/specular inputs

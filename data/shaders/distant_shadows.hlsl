@@ -5,13 +5,6 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
-// A static set of alpha-tested shadow casters outside the moving, detailed
-// scene. Only the two directional shadow passes use these resources.
-#if defined(RT_DISTANT_SHADOWS)
-RaytracingAccelerationStructure distant_shadow_tlas : register(t26);
-StructuredBuffer<GeometryInfo> distant_shadow_geometry : register(t96);
-#endif
-
 float directional_ray_range(float local_range)
 {
 #if defined(RT_DISTANT_SHADOWS)

@@ -23,9 +23,15 @@ namespace audio_clip_cache
 {
     struct AudioClip;
 }
+namespace audio_clip_playback
+{
+    struct Voice;
+}
 
 namespace spartan
 {
+    class AudioReverb;
+
     // callback type for audio synthesis: generates stereo samples into buffer
     // parameters: output buffer (stereo interleaved), number of sample frames
     // runs on the sdl audio thread, so it must not block or allocate
@@ -50,7 +56,7 @@ namespace spartan
 
         // Keeping this handle alive retains a decoded effect without creating a stream.
         struct ClipHandle { std::shared_ptr<audio_clip_cache::AudioClip> clip; };
-        static ClipHandle PreloadAudioClip(const std::string& file_path, bool stereo);
+        static ClipHandle PreloadAudioClip(const std::string& file_path);
         void SetAudioClip(const std::string& file_path);
         const std::string& GetAudioClipName() const { return m_name; };
 
@@ -68,9 +74,9 @@ namespace spartan
         float GetProgress() const;
         float GetDuration() const; // seconds, 0 without a clip
 
-        // seconds into the clip that are audible now, the feed runs ahead of the speakers by the queued audio
+        // seconds into the clip that are audible now
         float GetPlaybackPosition() const;
-        // jumps the clip to a time and drops whatever was queued so the jump is heard immediately
+        // jumps the playing clip to a time
         void SetPlaybackPosition(float seconds);
 
         // the mixer group, auto resolves ambient beds to ambience and the rest to sfx
@@ -88,7 +94,7 @@ namespace spartan
         void SetLoop(const bool loop) { m_loop = loop; }
 
         bool GetIs3d() const           { return m_is_3d; }
-        void SetIs3d(const bool is_3d) { m_is_3d = is_3d; }
+        void SetIs3d(const bool is_3d); // 2d plays a clip in stereo, 3d folds it into a point in space
 
         // Stereo ambience follows the listener's weight in the Volume on this entity.
         bool GetAmbient() const { return m_ambient; }
@@ -116,7 +122,8 @@ namespace spartan
         void SetReverbWet(const float wet);
 
     private:
-        bool FeedAudioChunk(); // false when the stream has enough audio or playback has stopped
+        void UpdateSpatial();
+        void PublishClipMix();
         void PublishSynthesisMix();
         void RenderSynthesis(SDL_AudioStream* stream, int bytes_needed);
         void DestroyStream();
@@ -124,11 +131,9 @@ namespace spartan
         void TickAmbient(bool in_play_mode);
         void ApplyMixer();
 
-        std::vector<float> m_stereo_chunk; // reused to avoid per-call allocation
+        std::unique_ptr<audio_clip_playback::Voice> m_voice; // the clip being played, null for synthesis
         AudioGroup m_group                             = AudioGroup::Auto;
-        float m_lowpass_l                              = 0.0f; // clip feed, main thread
-        float m_lowpass_r                              = 0.0f;
-        float m_mixer_gain                             = 1.0f; // SDL's default for a new stream
+        float m_mixer_gain                             = -1.0f; // what the stream was given, negative until it has a level
         float m_mixer_pitch                            = 1.0f;
         std::string m_name                             = "N/A";
         bool m_is_3d                                   = false;
@@ -141,10 +146,11 @@ namespace spartan
         float m_pan                                    = 0.0f; // -1.0 (left) to 1.0 (right)
         bool m_is_playing                              = false;
         bool m_auto_play_consumed                      = false; // gates play_on_start so it fires once per play session
-        uint32_t m_position                            = 0; // in bytes
-        SDL_AudioStream* m_stream                      = nullptr;
+        SDL_AudioStream* m_stream                      = nullptr; // synthesis
         float m_doppler_ratio                          = 1.0f;
-        math::Vector3 position_previous                = math::Vector3::Zero;
+        math::Vector3 m_position_previous              = math::Vector3::Zero;
+        math::Vector3 m_camera_position_previous       = math::Vector3::Zero;
+        bool m_has_previous                            = false; // the previous positions are from the last frame
         std::shared_ptr<audio_clip_cache::AudioClip> m_clip = nullptr;
         std::string m_file_path;
         bool m_ambient = false;
@@ -180,10 +186,7 @@ namespace spartan
         float m_reverb_room_size      = 0.5f;  // 0.0 to 1.0, affects delay times
         float m_reverb_decay          = 0.5f;  // 0.0 to 1.0, feedback factor
         float m_reverb_wet            = 0.3f;  // 0.0 to 1.0, wet/dry mix
-        std::vector<float> m_reverb_buffer_l;  // circular buffer for left channel
-        std::vector<float> m_reverb_buffer_r;  // circular buffer for right channel
-        uint32_t m_reverb_write_pos   = 0;     // write position in reverb buffers
-        static constexpr uint32_t reverb_buffer_size = 48000; // ~1 second at 48khz
+        std::unique_ptr<AudioReverb> m_reverb; // synthesis, a clip's voice has its own
 
         // volume-driven reverb override
         bool m_volume_reverb_active = false;

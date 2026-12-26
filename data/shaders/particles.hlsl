@@ -5,6 +5,7 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+#define RESOURCES_PARTICLE_FLUID
 //= INCLUDES =========
 #include "common.hlsl"
 #include "fog_volume.hlsl"

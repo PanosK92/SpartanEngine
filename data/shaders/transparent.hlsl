@@ -5,6 +5,7 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+#define RESOURCES_TRANSPARENT
 //= INCLUDES ========================
 #include "common_vertex_processing.hlsl"
 #include "common_glass.hlsl"
@@ -20,8 +21,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "common_ray_surface.hlsl"
 #endif
 //===================================
-
-Texture2D tex_transparent_sky_sh : register(t87);
 
 // dual-source output: frame_render = radiance + transmittance * frame_render
 struct transparent_output
@@ -311,7 +310,9 @@ void evaluate_forward_light(
     }
 }
 
+#if !defined(API_WEBGPU)
 [earlydepthstencil]
+#endif
 transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 {
     pass_load_draw_data_from_vertex(vertex.material_index);

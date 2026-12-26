@@ -5,6 +5,8 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+#define RESOURCES_PARTICLE_FLUID
+#define RESOURCES_PARTICLE_VOLUME
 #include "common.hlsl"
 #include "common_particle_lighting.hlsl"
 #include "fog.hlsl"
@@ -12,10 +14,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "light_cluster.hlsl"
 #include "common_particle_volume.hlsl"
 #include "common_rain.hlsl"
-
-Texture3D<float> tex_volume_age : register(t56);
-Texture3D<float4> tex_volume_noise : register(t86); // tiled Perlin-Worley field shared with clouds
-[[vk::image_format("unknown")]] RWTexture3D<float> tex_volume_age_uav : register(u83);
 
 static const uint particle_render_billboard   = 0u;
 static const uint particle_render_volumetric  = 1u;

@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 #ifndef SPARTAN_GRASS_PLACEMENT
 #define SPARTAN_GRASS_PLACEMENT
 
+#define RESOURCES_GRASS_PLACEMENT
 //= INCLUDES =================
 #include "common.hlsl"
 #include "common_culling.hlsl"
@@ -18,14 +19,6 @@ Commercial use requires written permission and negotiated payment terms.
 
 // gpu scatter placement, every test that decides whether a (cell, blade) candidate becomes an instance,
 // kept apart from the populate compute that commits the survivors into grass_instances
-
-// Per-slot: solid detail flag, sink per unit scale, habitat and sea level.
-// The vehicle entry and the per-ring dispatch windows follow the slots.
-StructuredBuffer<float4> grass_lod_parameters : register(t62);
-
-// Exact projected road triangles, indexed by a world-space grid. The coarse
-// biome mask stays intact outside roads, even when a road is narrower than one texel.
-StructuredBuffer<uint2> terrain_road_exclusions : register(t63);
 
 // Match pack_road_exclusions. Each occupied cell has a two-pair header followed
 // by either raw triangles or a local table of exact float2 values and indices.

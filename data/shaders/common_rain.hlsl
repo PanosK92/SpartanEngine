@@ -12,8 +12,6 @@
 // exposed surfaces soak, porous ones darken, smooth hydrophobic ones bead, steep ones carry running
 // rivulets and standing water rings with impacts
 
-StructuredBuffer<float> rain_occlusion : register(t68);
-
 static const float rain_height_exposed = -1.0e5f;
 
 float rain_weather_rain()       { return buffer_frame.weather.x; }
@@ -467,19 +465,6 @@ float rain_drops(float3 p, float3 n, float density, float footprint, float time,
 // the body is baked into six orthographic height maps packed in one atlas, a pixel finds its texel through the map its
 // normal looks along, and anything the maps do not see (the cabin behind the glass, a door jamb, the wheels) stays dry
 // every texel holds micro droplets, too small to ever slide, and the id of the drop covering it
-struct CarRainDrop
-{
-    float2 uv;     // atlas texel coordinates of the centre
-    float  radius; // metres, 0 for a free slot
-    float  seed;
-    float3 lean;   // car local, the force along the paint over the pinning force
-    float  speed;  // m/s
-};
-
-StructuredBuffer<CarRainDrop> car_rain_drops : register(t69);
-Texture2D<float> tex_car_rain_surface        : register(t70);
-Texture2D<float2> tex_car_rain_micro         : register(t71);
-Texture2D<uint> tex_car_rain_ids             : register(t72);
 
 bool rain_car_active()
 {

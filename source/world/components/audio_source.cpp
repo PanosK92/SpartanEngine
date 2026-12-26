@@ -17,6 +17,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world.h"
 #include "../world_systems.h"
 #include "../../core/engine.h"
+#include "../../audio/audio_reverb.h"
 #ifdef _WIN32
 #include "../../audio/audio_capture.h"
 #endif
@@ -24,6 +25,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../file_system/file_system.h"
 SP_WARNINGS_OFF
 #include <SDL3/SDL_audio.h>
+#include <SDL3/SDL_timer.h>
 #define DR_MP3_IMPLEMENTATION
 #include <SDL3/dr_mp3.h>
 #include "../../../third_party/pugixml/pugixml.hpp"
@@ -75,13 +77,13 @@ namespace audio_clip_cache
     unordered_map<string, weak_ptr<AudioClip>> cache;
     mutex cache_mutex;
 
-    shared_ptr<AudioClip> Get(const string& file_path, bool stereo = false)
+    // a clip keeps the channels it was made with, up to stereo, 3d sources fold them when they play
+    shared_ptr<AudioClip> Get(const string& file_path)
     {
         // parallel entity loads can hit this together, the map is not thread safe without a lock
         lock_guard<mutex> lock(cache_mutex);
 
-        const string key = file_path + (stereo ? "#stereo" : "#mono");
-        auto it = cache.find(key);
+        auto it = cache.find(file_path);
         if (it != cache.end())
         {
             if (shared_ptr<AudioClip> existing = it->second.lock())
@@ -123,7 +125,7 @@ namespace audio_clip_cache
         SDL_AudioSpec target_spec = {};
         target_spec.freq          = source_spec.freq;
         target_spec.format        = SDL_AUDIO_F32;
-        target_spec.channels      = stereo ? 2 : 1;
+        target_spec.channels      = min(source_spec.channels, 2);
         uint8_t* target_buffer    = nullptr;
         int target_length         = 0;
         const bool converted      = SDL_ConvertAudioSamples(&source_spec, source_buffer, static_cast<int>(source_length), &target_spec, &target_buffer, &target_length);
@@ -146,7 +148,7 @@ namespace audio_clip_cache
         clip->length = static_cast<uint32_t>(target_length);
         clip->spec   = new SDL_AudioSpec(target_spec);
 
-        cache[key] = clip;
+        cache[file_path] = clip;
         return clip;
     }
 
@@ -157,38 +159,317 @@ namespace audio_clip_cache
     }
 }
 
+namespace audio_clip_playback
+{
+    // one playing clip, pulled by the audio thread so a slow frame can never starve it. The source publishes
+    // the mix, a stopped voice outlives its source for the few milliseconds it takes to fade
+    struct Voice
+    {
+        ~Voice()
+        {
+            // unbinding takes the device lock, so no callback is running once this returns
+            if (stream)
+            {
+                SDL_DestroyAudioStream(stream);
+            }
+        }
+
+        static void SDLCALL Callback(void* userdata, SDL_AudioStream* stream, int additional_amount, int total_amount)
+        {
+            if (additional_amount > 0)
+            {
+                static_cast<Voice*>(userdata)->Render(additional_amount);
+            }
+        }
+
+        // audio thread: no allocation, no locks
+        void Render(int bytes_needed)
+        {
+            // everything rendered last time has been heard by now
+            if (drained)
+            {
+                silent.store(true, memory_order_release);
+            }
+
+            const float* samples  = reinterpret_cast<const float*>(clip->buffer);
+            const float rate      = static_cast<float>(clip->spec->freq);
+            const uint32_t stride = static_cast<uint32_t>(clip->spec->channels);
+            const uint32_t frames_total = clip->length / (stride * sizeof(float));
+            const uint32_t right  = stride - 1;
+
+            const int64_t jump = seek.exchange(-1, memory_order_acq_rel);
+            if (jump >= 0)
+            {
+                cursor = min(static_cast<uint32_t>(jump), frames_total);
+            }
+
+            // a source that stopped ticking (inactive entity, loading screen) holds its place in silence
+            const bool leaving    = stopping.load(memory_order_acquire);
+            const bool abandoned  = !detached.load(memory_order_acquire) && SDL_GetTicks() - heartbeat.load(memory_order_relaxed) > 500;
+            const float gate_goal = leaving || abandoned ? 0.0f : 1.0f;
+            const float goal_l    = target_l.load(memory_order_relaxed);
+            const float goal_r    = target_r.load(memory_order_relaxed);
+            const float goal_fade = target_fade.load(memory_order_relaxed);
+            const bool loops      = loop.load(memory_order_relaxed);
+            const bool folds      = fold.load(memory_order_relaxed) && stride == 2;
+            const bool rings      = reverb_enabled.load(memory_order_acquire);
+            const float slew      = 1.0f - expf(-1.0f / (rate * 0.005f));
+            const float fade_slew = spartan::audio_region::slew(0.0f, 1.0f, rate, 0.5f);
+            const float room      = room_size.load(memory_order_relaxed);
+            const float feedback  = decay.load(memory_order_relaxed);
+            const float wetness   = wet.load(memory_order_relaxed);
+            const spartan::AudioGroup bus = static_cast<spartan::AudioGroup>(group.load(memory_order_relaxed));
+            const float muffled   = muffle.load(memory_order_relaxed);
+            const float lowpass_a = muffled > 0.0f ? spartan::AudioMixer::GetMuffleCoefficient(muffled, rate) : 1.0f;
+
+            float chunk[chunk_frames * 2];
+            float peak = 0.0f;
+            int frames_needed = (bytes_needed + static_cast<int>(2 * sizeof(float)) - 1) / static_cast<int>(2 * sizeof(float));
+            while (frames_needed > 0)
+            {
+                const int frames = min(frames_needed, chunk_frames);
+                frames_needed   -= frames;
+
+                if (drained || (gate < 1e-4f && gate_goal == 0.0f))
+                {
+                    fill(chunk, chunk + frames * 2, 0.0f);
+                    drained = drained || leaving;
+                    SDL_PutAudioStreamData(stream, chunk, frames * 2 * static_cast<int>(sizeof(float)));
+                    continue;
+                }
+
+                for (int i = 0; i < frames; ++i)
+                {
+                    if (cursor >= frames_total && loops)
+                    {
+                        cursor = 0;
+                    }
+
+                    float left_sample  = 0.0f;
+                    float right_sample = 0.0f;
+                    if (cursor < frames_total)
+                    {
+                        left_sample  = samples[cursor * stride];
+                        right_sample = samples[cursor * stride + right];
+                        cursor++;
+                    }
+                    if (folds)
+                    {
+                        left_sample = right_sample = (left_sample + right_sample) * 0.5f;
+                    }
+
+                    gain_l += (goal_l - gain_l) * slew;
+                    gain_r += (goal_r - gain_r) * slew;
+                    fade   += (goal_fade - fade) * fade_slew;
+                    chunk[2 * i]     = left_sample * gain_l * fade;
+                    chunk[2 * i + 1] = right_sample * gain_r * fade;
+                }
+
+                // the buffers appear with the first published reverb, the flag is what makes them safe to read
+                reverb_ready = reverb_ready || rings;
+                if (reverb_ready)
+                {
+                    reverb.Process(chunk, frames, rings, room, feedback, wetness, rate);
+                }
+
+                float chunk_peak = 0.0f;
+                for (int i = 0; i < frames; ++i)
+                {
+                    lowpass_l += (chunk[2 * i] - lowpass_l) * lowpass_a;
+                    lowpass_r += (chunk[2 * i + 1] - lowpass_r) * lowpass_a;
+                    gate      += (gate_goal - gate) * slew;
+                    chunk[2 * i]     = lowpass_l * gate;
+                    chunk[2 * i + 1] = lowpass_r * gate;
+                    chunk_peak = max(chunk_peak, max(fabsf(chunk[2 * i]), fabsf(chunk[2 * i + 1])));
+                }
+                peak = max(peak, chunk_peak);
+
+                // past its end the clip only has the echo of the space it played in
+                if (cursor >= frames_total && !loops)
+                {
+                    ended.store(true, memory_order_release);
+                    quiet_frames = chunk_peak < 1e-4f ? quiet_frames + static_cast<uint32_t>(frames) : 0;
+                    drained      = !reverb_ready || !reverb.IsActive() || quiet_frames > spartan::AudioReverb::longest_delay;
+                }
+
+                SDL_PutAudioStreamData(stream, chunk, frames * 2 * static_cast<int>(sizeof(float)));
+            }
+
+            position.store(cursor, memory_order_relaxed);
+            fade_now.store(fade, memory_order_relaxed);
+            spartan::AudioMixer::ReportPeak(bus, peak * spartan::AudioMixer::GetGain(bus));
+        }
+
+        static constexpr int chunk_frames = 512;
+
+        shared_ptr<audio_clip_cache::AudioClip> clip;
+        SDL_AudioStream* stream = nullptr;
+        spartan::AudioReverb reverb;
+
+        // main thread
+        uint64_t retired_at = 0;
+
+        // published by the main thread
+        atomic<float> target_l        { 0.0f };
+        atomic<float> target_r        { 0.0f };
+        atomic<float> target_fade     { 1.0f }; // slow half second fade of the ambient beds
+        atomic<bool> loop             { false };
+        atomic<bool> fold             { false }; // both channels into one point in space
+        atomic<bool> stopping         { false };
+        atomic<bool> detached         { false }; // no source ticks it anymore
+        atomic<uint64_t> heartbeat    { 0 };
+        atomic<int64_t> seek          { -1 };
+        atomic<bool> reverb_enabled   { false };
+        atomic<float> room_size       { 0.5f };
+        atomic<float> decay           { 0.5f };
+        atomic<float> wet             { 0.3f };
+        atomic<float> muffle          { 0.0f };
+        atomic<uint8_t> group         { 0 };
+
+        // published by the audio thread
+        atomic<uint32_t> position     { 0 };
+        atomic<float> fade_now        { 1.0f };
+        atomic<bool> ended            { false };
+        atomic<bool> silent           { false };
+
+        // audio thread
+        uint32_t cursor       = 0;
+        uint32_t quiet_frames = 0;
+        float gain_l          = 0.0f;
+        float gain_r          = 0.0f;
+        float fade            = 1.0f;
+        float gate            = 1.0f;
+        float lowpass_l       = 0.0f;
+        float lowpass_r       = 0.0f;
+        bool reverb_ready     = false;
+        bool drained          = false;
+    };
+
+    mutex retired_mutex;
+    vector<unique_ptr<Voice>> retired;
+    atomic<uint32_t> retired_count { 0 };
+
+    // let go of a voice, cut fades it out at once, otherwise its echo rings out
+    void retire(unique_ptr<Voice> voice, bool cut)
+    {
+        voice->stopping.store(cut, memory_order_release);
+        voice->detached.store(true, memory_order_release);
+        voice->retired_at = SDL_GetTicks();
+
+        lock_guard<mutex> lock(retired_mutex);
+        retired.push_back(move(voice));
+        retired_count.store(static_cast<uint32_t>(retired.size()), memory_order_relaxed);
+    }
+
+    // the time limit covers a device that stopped asking for audio
+    void release_silent(bool all = false)
+    {
+        if (retired_count.load(memory_order_relaxed) == 0)
+        {
+            return;
+        }
+
+        lock_guard<mutex> lock(retired_mutex);
+        const uint64_t now = SDL_GetTicks();
+        erase_if(retired, [all, now](const unique_ptr<Voice>& voice)
+        {
+            const uint64_t limit = voice->stopping.load(memory_order_relaxed) ? 1000 : 15000;
+            return all || voice->silent.load(memory_order_acquire) || now - voice->retired_at > limit;
+        });
+        retired_count.store(static_cast<uint32_t>(retired.size()), memory_order_relaxed);
+    }
+}
+
 namespace audio_device
 {
     mutex device_mutex;
     SDL_AudioSpec spec  = {};
     uint32_t id         = 0;
     uint32_t references = 0;
-    float limiter_gain  = 1.0f; // audio thread
 
-    // every source sums into one bus, keep the sum under full scale instead of letting it hard clip:
-    // instant attack to exactly the ceiling, slow release so the gain riding is inaudible
+    // sdl clamps the sum to full scale after every stream it adds, before the limiter sees it. Streams go in
+    // this quiet and the limiter restores the level, so a busy scene is turned down instead of clipped
+    constexpr float headroom = 1.0f / 16.0f;
+
+    // every source sums into one bus, keep the sum under full scale instead of letting it hard clip. The bus runs
+    // a moment behind so the gain is already down when a peak arrives, stepping it on the peak itself distorts
+    struct Limiter
+    {
+        static constexpr int frames_max   = 512;
+        static constexpr int channels_max = 8;
+        float delay[frames_max * channels_max];
+        float needed[frames_max];
+        float smoothed[frames_max];
+        float lowest;
+        float envelope;
+        double sum;
+        int window;
+        int channels;
+        int position;
+
+        void Reset(int new_window, int new_channels)
+        {
+            window   = new_window;
+            channels = new_channels;
+            position = 0;
+            lowest   = envelope = 1.0f;
+            sum      = static_cast<double>(window);
+            fill(begin(delay), end(delay), 0.0f);
+            fill(begin(needed), end(needed), 1.0f);
+            fill(begin(smoothed), end(smoothed), 1.0f);
+        }
+    };
+    Limiter limiter; // audio thread
+
     void SDLCALL master_limiter(void* userdata, const SDL_AudioSpec* mix_spec, float* buffer, int buffer_bytes)
     {
-        const int channels = max(mix_spec->channels, 1);
-        const int frames   = buffer_bytes / static_cast<int>(sizeof(float) * channels);
+        const int channels  = clamp(mix_spec->channels, 1, Limiter::channels_max);
+        const int rate      = max(mix_spec->freq, 8000);
+        const int frames    = buffer_bytes / static_cast<int>(sizeof(float) * channels);
+        const int window    = clamp(rate * 3 / 2000, 16, Limiter::frames_max); // 1.5 ms
         const float ceiling = 0.97f;
-        const float release = 1.0f - expf(-1.0f / (0.15f * static_cast<float>(max(mix_spec->freq, 8000))));
+        const float release = 1.0f - expf(-1.0f / (0.15f * static_cast<float>(rate)));
+        if (limiter.window != window || limiter.channels != channels)
+        {
+            limiter.Reset(window, channels);
+        }
+
         for (int frame = 0; frame < frames; frame++)
         {
             float* samples = buffer + frame * channels;
-            float peak = 0.0f;
+            float* held    = limiter.delay + limiter.position * channels;
+            float peak     = 0.0f;
             for (int c = 0; c < channels; c++)
             {
-                peak = max(peak, fabsf(samples[c]));
+                // one bad sample from a synthesizer must not stay in the running sum
+                held[c] = isfinite(samples[c]) ? samples[c] / headroom : 0.0f;
+                peak    = max(peak, fabsf(held[c]));
             }
-            const float target = peak > ceiling ? ceiling / peak : 1.0f;
-            limiter_gain = target < limiter_gain ? target : limiter_gain + (target - limiter_gain) * release;
-            if (limiter_gain < 1.0f)
+
+            // the lowest gain any frame in the window asks for
+            const float need    = peak > ceiling ? ceiling / peak : 1.0f;
+            const float leaving = limiter.needed[limiter.position];
+            limiter.needed[limiter.position] = need;
+            if (need <= limiter.lowest)
             {
-                for (int c = 0; c < channels; c++)
-                {
-                    samples[c] *= limiter_gain;
-                }
+                limiter.lowest = need;
+            }
+            else if (leaving <= limiter.lowest)
+            {
+                limiter.lowest = *min_element(limiter.needed, limiter.needed + window);
+            }
+
+            // down at once, back up slowly so the gain riding is inaudible, then averaged into a ramp
+            limiter.envelope = limiter.lowest < limiter.envelope ? limiter.lowest : limiter.envelope + (limiter.lowest - limiter.envelope) * release;
+            limiter.sum     += limiter.envelope - limiter.smoothed[limiter.position];
+            limiter.smoothed[limiter.position] = limiter.envelope;
+
+            const float gain = min(static_cast<float>(limiter.sum / window), 1.0f);
+            limiter.position = (limiter.position + 1) % window;
+            held             = limiter.delay + limiter.position * channels;
+            for (int c = 0; c < channels; c++)
+            {
+                samples[c] = held[c] * gain;
             }
         }
 
@@ -200,8 +481,10 @@ namespace audio_device
     // acquire the shared audio device, open it if it's not already open
     void acquire()
     {
+        // every source counts, also when the device failed to open, since every source releases
         lock_guard<mutex> lock(device_mutex);
-        if (references == 0)
+        ++references;
+        if (id == 0)
         {
             id = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
             if (id == 0)
@@ -213,13 +496,12 @@ namespace audio_device
             {
                 SP_LOG_ERROR("%s", SDL_GetError());
             }
-            limiter_gain = 1.0f;
+            limiter.window = 0; // the first block sizes it
             if (!SDL_SetAudioPostmixCallback(id, master_limiter, nullptr))
             {
                 SP_LOG_ERROR("%s", SDL_GetError());
             }
         }
-        ++references;
     }
 
     int sample_rate()
@@ -235,6 +517,7 @@ namespace audio_device
         --references;
         if (references == 0 && id != 0)
         {
+            audio_clip_playback::release_silent(true);
             SDL_CloseAudioDevice(id);
             id = 0;
         }
@@ -315,8 +598,68 @@ namespace spartan
         StopClip();
     }
 
+    void AudioSource::UpdateSpatial()
+    {
+        Camera* camera = m_is_3d ? World::GetCamera() : nullptr;
+        if (!camera)
+        {
+            return;
+        }
+
+        const Vector3 camera_position = camera->GetEntity()->GetPosition();
+        const Vector3 sound_position  = GetEntity()->GetPosition();
+        const Vector3 camera_to_sound = sound_position - camera_position;
+        const float distance          = camera_to_sound.Length();
+
+        // panning, a source as big as a car surrounds a listener sitting in it or standing beside it,
+        // so it only takes a direction a few meters out
+        const float directional = clamp((distance - 0.5f) / 2.5f, 0.0f, 1.0f);
+        m_pan                   = distance > 1e-4f ? Vector3::Dot(camera_to_sound / distance, camera->GetEntity()->GetRight()) * directional : 0.0f;
+
+        // attenuation
+        const float rolloff_factor = 15.0f;
+        m_attenuation              = 1.0f / (1.0f + (distance * distance) / (rolloff_factor * rolloff_factor));
+
+        // doppler effect, a source that was not playing last frame has no motion to compare with
+        const float dt = static_cast<float>(Timer::GetDeltaTimeRealSec());
+        if (m_has_previous && dt > 1e-5f && distance > 1e-4f)
+        {
+            const float speed_of_sound = 343.0f;
+            const Vector3 rel_velocity = ((camera_position - m_camera_position_previous) - (sound_position - m_position_previous)) / dt;
+            float approach_speed       = Vector3::Dot(camera_to_sound / distance, rel_velocity);
+
+            // nothing on the island moves this fast, it is a camera cut or a teleport
+            if (fabs(approach_speed) > 200.0f)
+            {
+                approach_speed = 0.0f;
+            }
+            m_doppler_ratio = lerp(m_doppler_ratio, 1.0f + approach_speed / speed_of_sound, 1.0f - expf(-dt / 0.075f));
+            SetPitch(m_pitch);
+        }
+        m_camera_position_previous = camera_position;
+        m_position_previous        = sound_position;
+        m_has_previous             = true;
+    }
+
+    void AudioSource::SetIs3d(const bool is_3d)
+    {
+        if (m_is_3d == is_3d)
+        {
+            return;
+        }
+
+        m_is_3d         = is_3d;
+        m_pan           = 0.0f;
+        m_attenuation   = 1.0f;
+        m_doppler_ratio = 1.0f;
+        m_has_previous  = false;
+        SetPitch(m_pitch);
+    }
+
     void AudioSource::Tick()
     {
+        audio_clip_playback::release_silent();
+
         const bool in_play_mode = Engine::IsPlayingUnpaused();
         if (m_ambient)
         {
@@ -338,59 +681,20 @@ namespace spartan
             DestroyStream();
         }
 
+        // the clip has run out, what is left of its echo plays on without the source
+        if (m_voice && m_voice->ended.load(memory_order_acquire))
+        {
+            audio_clip_playback::retire(move(m_voice), false);
+            m_is_playing = false;
+        }
+
         if (!m_is_playing)
         {
+            m_has_previous = false;
             return;
         }
 
-        if (m_is_3d)
-        {
-            if (Camera* camera = World::GetCamera())
-            {
-                // get current positions
-                static Vector3 camera_position_previous = Vector3::Zero;
-                Vector3 camera_position                 = camera->GetEntity()->GetPosition();
-                Vector3 sound_position                  = GetEntity()->GetPosition();
-
-                // panning, a source as big as a car surrounds a listener sitting in it or standing beside it,
-                // so it only takes a direction a few meters out
-                {
-                    Vector3 camera_to_sound = sound_position - camera_position;
-                    const float distance    = camera_to_sound.Length();
-                    const float directional = clamp((distance - 0.5f) / 2.5f, 0.0f, 1.0f);
-                    Vector3 camera_right    = camera->GetEntity()->GetRight();
-                    m_pan                   = distance > 1e-4f ? Vector3::Dot(camera_to_sound / distance, camera_right) * directional : 0.0f;
-                }
-
-                // attenuation
-                {
-                    float distance_squared     = Vector3::DistanceSquared(camera_position, sound_position);
-                    const float rolloff_factor = 15.0f;
-                    m_attenuation              = 1.0f / (1.0f + (distance_squared / (rolloff_factor * rolloff_factor)));
-                    m_attenuation              = clamp(m_attenuation, 0.0f, 1.0f);
-                }
-                // doppler effect
-                {
-                    const float dt             = static_cast<float>(Timer::GetDeltaTimeRealSec());
-                    const float speed_of_sound = 343.0f;
-
-                    Vector3 rel_velocity = (camera_position - camera_position_previous) / dt - (sound_position - position_previous) / dt;
-                    Vector3 to_sound     = (sound_position - camera_position).Normalized();
-                    float radial_v       = Vector3::Dot(to_sound, rel_velocity);
-                    float target_ratio   = 1.0f + radial_v / speed_of_sound;
-
-                    // clamping and smooething
-                    target_ratio    = clamp(target_ratio, 0.5f, 2.0f);
-                    const float s   = 0.2f; // smoothing factor
-                    m_doppler_ratio = lerp(m_doppler_ratio, target_ratio, s);
-                    SetPitch(m_pitch);
-                }
-
-                // update previous positions
-                camera_position_previous = camera_position;
-                position_previous        = sound_position;
-            }
-        }
+        UpdateSpatial();
 
         // check if inside any volume that has reverb enabled
         {
@@ -409,14 +713,6 @@ namespace spartan
                 BoundingBox transformed_box = volume->GetBoundingBox() * entity->GetMatrix();
                 if (transformed_box.Contains(source_position))
                 {
-                    // allocate reverb buffers if they haven't been yet, a synthesis stream owns its own
-                    if (m_reverb_buffer_l.empty() && !m_synthesis_mode)
-                    {
-                        m_reverb_buffer_l.assign(reverb_buffer_size, 0.0f);
-                        m_reverb_buffer_r.assign(reverb_buffer_size, 0.0f);
-                        m_reverb_write_pos = 0;
-                    }
-
                     // derive reverb parameters from the volume's physical size
                     // larger volumes produce longer, more resonant reverb
                     Vector3 size       = transformed_box.GetSize();
@@ -443,14 +739,14 @@ namespace spartan
 
         ApplyMixer();
 
-        // clips are pushed from here, synthesis is pulled by the audio thread and only needs the mix
+        // the audio thread pulls the sound itself, it only needs the mix
         if (m_synthesis_mode)
         {
             PublishSynthesisMix();
         }
         else
         {
-            FeedAudioChunk();
+            PublishClipMix();
         }
     }
 
@@ -501,7 +797,7 @@ namespace spartan
         src_spec.format        = SDL_AUDIO_F32;
         src_spec.channels      = 2;
         m_stream = SDL_CreateAudioStream(&src_spec, &audio_device::spec);
-        m_mixer_gain = 1.0f;
+        m_mixer_gain = -1.0f;
         if (!m_stream)
         {
             SP_LOG_ERROR("%s", SDL_GetError());
@@ -509,13 +805,16 @@ namespace spartan
         }
 
         // everything the audio thread touches is allocated here, before it can run
-        m_reverb_buffer_l.assign(reverb_buffer_size, 0.0f);
-        m_reverb_buffer_r.assign(reverb_buffer_size, 0.0f);
-        m_reverb_write_pos = 0;
+        if (!m_reverb)
+        {
+            m_reverb = make_unique<AudioReverb>();
+        }
+        m_reverb->Allocate();
         m_synthesis_chunk.assign(synthesis_chunk_frames * 2, 0.0f);
         m_synthesis_gain_l = m_synthesis_gain_r = 0.0f;
         m_synthesis_state.store(synthesis_running, memory_order_release);
         m_is_playing = true;
+        ApplyMixer();
         PublishSynthesisMix();
 
         CHECK_SDL_ERROR(SDL_SetAudioStreamGetCallback(m_stream, &AudioSource::SynthesisStreamCallback, this));
@@ -582,22 +881,14 @@ namespace spartan
         const bool stopping   = state != synthesis_running;
         const float target_l  = stopping ? 0.0f : m_synthesis_target_l.load(memory_order_relaxed);
         const float target_r  = stopping ? 0.0f : m_synthesis_target_r.load(memory_order_relaxed);
-        const bool reverb     = m_synthesis_reverb.load(memory_order_relaxed) && !m_reverb_buffer_l.empty();
+        const bool reverb     = m_synthesis_reverb.load(memory_order_relaxed);
         const float rate      = static_cast<float>(m_synthesis_rate);
         // 5 ms slew hides frame-rate volume and pan steps, the stop fade reaches -80 db in about 40 ms
         const float slew      = 1.0f - expf(-1.0f / (rate * (stopping ? 0.0045f : 0.005f)));
 
-        const uint32_t base_delays[6] = { 4799, 6907, 8893, 10007, 11903, 13313 };
-        const float room_scale        = 0.3f + m_synthesis_room_size.load(memory_order_relaxed) * 0.7f;
-        uint32_t delays[6];
-        for (int d = 0; d < 6; ++d)
-        {
-            delays[d] = static_cast<uint32_t>(base_delays[d] * room_scale);
-        }
-        const float tap_gain = 1.0f / 6.0f;
-        const float feedback = m_synthesis_decay.load(memory_order_relaxed) * 0.85f;
-        const float wet      = m_synthesis_wet.load(memory_order_relaxed);
-        const float dry      = 1.0f - wet * 0.4f;
+        const float room_size = m_synthesis_room_size.load(memory_order_relaxed);
+        const float decay     = m_synthesis_decay.load(memory_order_relaxed);
+        const float wet       = m_synthesis_wet.load(memory_order_relaxed);
 
         int frames_needed = (bytes_needed + static_cast<int>(2 * sizeof(float)) - 1) / static_cast<int>(2 * sizeof(float));
         float peak = 0.0f;
@@ -634,33 +925,7 @@ namespace spartan
                     }
                 }
 
-                // feedback delay network, 6 long taps for large-space character (tunnels, halls)
-                if (reverb)
-                {
-                    for (int i = 0; i < frames; ++i)
-                    {
-                        float dry_l = chunk[2 * i];
-                        float dry_r = chunk[2 * i + 1];
-
-                        float reverb_l = 0.0f;
-                        float reverb_r = 0.0f;
-                        for (int d = 0; d < 6; ++d)
-                        {
-                            uint32_t read_pos_l = (m_reverb_write_pos + reverb_buffer_size - delays[d]) % reverb_buffer_size;
-                            uint32_t read_pos_r = (m_reverb_write_pos + reverb_buffer_size - delays[d] - 181) % reverb_buffer_size;
-                            reverb_l += m_reverb_buffer_l[read_pos_l] * tap_gain;
-                            reverb_r += m_reverb_buffer_r[read_pos_r] * tap_gain;
-                        }
-
-                        m_reverb_buffer_l[m_reverb_write_pos] = dry_l + reverb_l * feedback;
-                        m_reverb_buffer_r[m_reverb_write_pos] = dry_r + reverb_r * feedback;
-
-                        chunk[2 * i]     = dry_l * dry + reverb_l * wet;
-                        chunk[2 * i + 1] = dry_r * dry + reverb_r * wet;
-
-                        m_reverb_write_pos = (m_reverb_write_pos + 1) % reverb_buffer_size;
-                    }
-                }
+                m_reverb->Process(chunk, frames, reverb, room_size, decay, wet, rate);
 
                 for (int i = 0; i < frames; ++i)
                 {
@@ -698,7 +963,6 @@ namespace spartan
         StopClip();
         m_ambient = value;
         m_ambient_gain = m_ambient_target = m_ambient_update_timer = 0.0f;
-        if (!m_file_path.empty()) SetAudioClip(m_file_path);
     }
 
     void AudioSource::TickAmbient(bool in_play_mode)
@@ -799,17 +1063,13 @@ namespace spartan
         if (!m_is_playing)
         {
             PlayClip();
-            if (m_is_playing)
-            {
-                const uint32_t frames = m_clip->length / (m_clip->spec->channels * sizeof(float));
-                const auto elapsed = static_cast<uint64_t>(Timer::GetTimeSec() * m_clip->spec->freq);
-                m_position = static_cast<uint32_t>((elapsed + GetEntity()->GetObjectId()) % frames) * m_clip->spec->channels * sizeof(float);
-            }
         }
-        ApplyMixer();
-        // Refill enough frames even at low rendering frame rates, with a bounded queue.
-        for (int i = 0; i < 4; ++i)
-            if (!FeedAudioChunk()) break;
+        if (m_voice)
+        {
+            ApplyMixer();
+            PublishClipMix();
+            m_ambient_gain = m_voice->fade_now.load(memory_order_relaxed);
+        }
     }
 
     AudioGroup AudioSource::GetResolvedGroup() const
@@ -831,14 +1091,15 @@ namespace spartan
         const AudioGroup group = GetResolvedGroup();
         m_synthesis_group.store(static_cast<uint8_t>(group), memory_order_relaxed);
         m_synthesis_muffle.store(AudioMixer::GetMuffle(group), memory_order_relaxed);
-        if (!m_stream)
+        SDL_AudioStream* stream = m_voice ? m_voice->stream : m_stream;
+        if (!stream)
         {
             return;
         }
 
         // the stream gain is applied at mix time, so a fader move is heard without waiting for queued audio
-        const float gain = AudioMixer::GetGain(group);
-        if (gain != m_mixer_gain && SDL_SetAudioStreamGain(m_stream, gain))
+        const float gain = AudioMixer::GetGain(group) * audio_device::headroom;
+        if (gain != m_mixer_gain && SDL_SetAudioStreamGain(stream, gain))
             m_mixer_gain = gain;
         const float pitch = AudioMixer::GetPitch(group);
         if (pitch != m_mixer_pitch)
@@ -850,31 +1111,19 @@ namespace spartan
 
     float AudioSource::GetPlaybackPosition() const
     {
-        if (!m_clip || !m_clip->spec || m_clip->spec->freq <= 0 || m_clip->spec->channels <= 0)
-        {
-            return 0.0f;
-        }
-        const float frame_bytes   = static_cast<float>(m_clip->spec->channels * sizeof(float));
-        const float queued_frames = m_stream ? static_cast<float>(SDL_GetAudioStreamQueued(m_stream)) / static_cast<float>(2 * sizeof(float)) : 0.0f;
-        const float frames        = static_cast<float>(m_position) / frame_bytes - queued_frames;
-        return max(frames, 0.0f) / static_cast<float>(m_clip->spec->freq);
+        return GetProgress() * GetDuration();
     }
 
     void AudioSource::SetPlaybackPosition(float seconds)
     {
-        if (!m_clip || !m_clip->spec || m_clip->spec->freq <= 0 || m_clip->spec->channels <= 0)
+        if (!m_voice)
         {
             return;
         }
-        const uint32_t frame_bytes = static_cast<uint32_t>(m_clip->spec->channels) * sizeof(float);
-        const uint32_t frames      = m_clip->length / frame_bytes;
-        const float clamped        = isfinite(seconds) ? max(seconds, 0.0f) : 0.0f;
-        const uint32_t frame       = min(static_cast<uint32_t>(clamped * static_cast<float>(m_clip->spec->freq)), frames);
-        m_position                 = frame * frame_bytes;
-        if (m_stream)
-        {
-            SDL_ClearAudioStream(m_stream);
-        }
+        const float clamped = isfinite(seconds) ? clamp(seconds, 0.0f, GetDuration()) : 0.0f;
+        const uint32_t frame = static_cast<uint32_t>(clamped * static_cast<float>(m_clip->spec->freq));
+        m_voice->position.store(frame, memory_order_relaxed);
+        m_voice->seek.store(frame, memory_order_release);
     }
 
     void AudioSource::Save(pugi::xml_node& node)
@@ -915,9 +1164,9 @@ namespace spartan
         SetAudioClip(m_file_path);
     }
 
-    AudioSource::ClipHandle AudioSource::PreloadAudioClip(const string& file_path, bool stereo)
+    AudioSource::ClipHandle AudioSource::PreloadAudioClip(const string& file_path)
     {
-        return { audio_clip_cache::Get(file_path, stereo) };
+        return { audio_clip_cache::Get(file_path) };
     }
 
     void AudioSource::SetAudioClip(const string& file_path)
@@ -927,7 +1176,7 @@ namespace spartan
         // store the filename from the provided path
         m_file_path = file_path;
         m_name      = FileSystem::GetFileNameFromFilePath(file_path);
-        m_clip      = audio_clip_cache::Get(file_path, m_ambient);
+        m_clip      = audio_clip_cache::Get(file_path);
         if (!m_clip)
         {
             SP_LOG_ERROR("Failed to load audio clip: %s", file_path.c_str());
@@ -948,57 +1197,78 @@ namespace spartan
             return;
         }
 
-        // create stream: source is stereo float32, destination is device spec
+        audio_clip_playback::release_silent();
+
+        // source is stereo float32, destination is device spec
+        auto voice             = make_unique<audio_clip_playback::Voice>();
         SDL_AudioSpec src_spec = {};
         src_spec.freq          = m_clip->spec->freq;
         src_spec.format        = SDL_AUDIO_F32;
         src_spec.channels      = 2;
-        m_stream = SDL_CreateAudioStream(&src_spec, &audio_device::spec);
-        m_mixer_gain = 1.0f;
-        if (!m_stream)
+        voice->clip            = m_clip;
+        voice->stream          = SDL_CreateAudioStream(&src_spec, &audio_device::spec);
+        if (!voice->stream)
         {
             SP_LOG_ERROR("%s", SDL_GetError());
             return;
         }
 
-        CHECK_SDL_ERROR(SDL_BindAudioStream(audio_device::id, m_stream));
+        // Regional recordings are staggered so overlapping copies do not reinforce one another, and
+        // carry on as if they had played all along.
+        if (m_ambient)
+        {
+            const uint32_t frames = m_clip->length / static_cast<uint32_t>(m_clip->spec->channels * sizeof(float));
+            const auto elapsed    = static_cast<uint64_t>(Timer::GetTimeSec() * m_clip->spec->freq);
+            voice->cursor         = frames ? static_cast<uint32_t>((elapsed + GetEntity()->GetObjectId()) % frames) : 0;
+            voice->fade           = 0.0f;
+            voice->fade_now.store(0.0f, memory_order_relaxed);
+            voice->position.store(voice->cursor, memory_order_relaxed);
+        }
 
-        // initialize reverb buffers
-        m_reverb_buffer_l.assign(reverb_buffer_size, 0.0f);
-        m_reverb_buffer_r.assign(reverb_buffer_size, 0.0f);
-        m_reverb_write_pos = 0;
-
-        // start playing
-        CHECK_SDL_ERROR(SDL_ResumeAudioStreamDevice(m_stream));
-        // Stagger regional recordings so overlapping copies do not reinforce one another.
-        const uint32_t frame_bytes = static_cast<uint32_t>(m_clip->spec->channels) * sizeof(float);
-        const uint32_t frames = m_clip->length / frame_bytes;
-        m_position   = m_ambient && frames ? static_cast<uint32_t>(GetEntity()->GetObjectId() % frames) * frame_bytes : 0;
+        m_voice      = move(voice);
         m_is_playing = true;
+        m_mixer_gain = -1.0f;
+
+        // the first sample already has its place, volume and pitch
+        m_has_previous  = false;
+        m_doppler_ratio = 1.0f;
+        UpdateSpatial();
+        ApplyMixer();
         SetPitch(m_pitch);
+        PublishClipMix();
+        m_voice->gain_l = m_voice->target_l.load(memory_order_relaxed);
+        m_voice->gain_r = m_voice->target_r.load(memory_order_relaxed);
+
+        if (!SDL_SetAudioStreamGetCallback(m_voice->stream, &audio_clip_playback::Voice::Callback, m_voice.get()) || !SDL_BindAudioStream(audio_device::id, m_voice->stream))
+        {
+            SP_LOG_ERROR("%s", SDL_GetError());
+            m_voice.reset();
+            m_is_playing = false;
+        }
     }
 
     void AudioSource::StopClip()
     {
-        // a synthesis stream can still be fading after its source stopped playing, release it too
-        if (!m_is_playing && !m_stream)
+        // cutting mid waveform clicks, the voice fades by itself in a few milliseconds
+        if (m_voice)
         {
-            return;
+            audio_clip_playback::retire(move(m_voice), true);
         }
 
+        // a synthesis stream can still be fading after its source stopped playing, release it too
         DestroyStream();
         m_is_playing = false;
-        m_position = 0;
     }
 
     float AudioSource::GetProgress() const
     {
-        if (!m_clip || m_clip->length == 0)
+        if (!m_voice)
         {
             return 0.0f;
         }
 
-        return static_cast<float>(m_position) / static_cast<float>(m_clip->length);
+        const uint32_t frames = m_clip->length / static_cast<uint32_t>(m_clip->spec->channels * sizeof(float));
+        return frames ? static_cast<float>(m_voice->position.load(memory_order_relaxed)) / static_cast<float>(frames) : 0.0f;
     }
 
     float AudioSource::GetDuration() const
@@ -1030,10 +1300,11 @@ namespace spartan
     {
         m_pitch = clamp(pitch, 0.01f, 5.0f);
 
-        if (m_is_playing && m_stream)
+        SDL_AudioStream* stream = m_voice ? m_voice->stream : m_stream;
+        if (m_is_playing && stream)
         {
             const float effective_pitch = clamp(m_pitch * m_doppler_ratio * m_mixer_pitch, 0.01f, 10.0f);
-            CHECK_SDL_ERROR(SDL_SetAudioStreamFrequencyRatio(m_stream, effective_pitch));
+            CHECK_SDL_ERROR(SDL_SetAudioStreamFrequencyRatio(stream, effective_pitch));
         }
     }
 
@@ -1052,137 +1323,40 @@ namespace spartan
         m_reverb_wet = clamp(wet, 0.0f, 1.0f);
     }
 
-    bool AudioSource::FeedAudioChunk()
+    void AudioSource::PublishClipMix()
     {
-        if (!m_stream || !m_is_playing)
+        if (!m_voice)
         {
-            return false;
+            return;
         }
 
-        int queued               = SDL_GetAudioStreamQueued(m_stream);
-        const int low_water_mark = 16384;
-        if (queued >= low_water_mark)
+        // an ambient bed is not a point in space, its region decides how loud it is
+        float left_factor  = 1.0f;
+        float right_factor = 1.0f;
+        if (!m_ambient)
         {
-            return false;
+            pan_gains(m_pan, left_factor, right_factor);
         }
+        const float gain = is_silenced(*this) ? 0.0f : m_volume * m_attenuation;
+        m_voice->target_l.store(gain * left_factor, memory_order_relaxed);
+        m_voice->target_r.store(gain * right_factor, memory_order_relaxed);
+        m_voice->target_fade.store(m_ambient ? m_ambient_target : 1.0f, memory_order_relaxed);
+        m_voice->loop.store(m_loop, memory_order_relaxed);
+        m_voice->fold.store(m_is_3d && !m_ambient, memory_order_relaxed);
 
-        const uint32_t target_mono_samples = 2048;
-        const uint32_t channels = static_cast<uint32_t>(m_clip->spec->channels);
-        const uint32_t frame_bytes = channels * sizeof(float);
-        uint32_t bytes_to_add = target_mono_samples * frame_bytes;
-        if (m_position + bytes_to_add > m_clip->length)
+        const AudioGroup group = GetResolvedGroup();
+        m_voice->group.store(static_cast<uint8_t>(group), memory_order_relaxed);
+        m_voice->muffle.store(AudioMixer::GetMuffle(group), memory_order_relaxed);
+
+        const bool reverb = m_reverb_enabled && !m_ambient;
+        if (reverb && !m_voice->reverb.IsAllocated())
         {
-            bytes_to_add = m_clip->length - m_position;
+            m_voice->reverb.Allocate();
         }
-
-        if (bytes_to_add == 0)
-        {
-            if (m_loop)
-            {
-                m_position = 0;
-                bytes_to_add = min<uint32_t>(target_mono_samples * frame_bytes, m_clip->length);
-            }
-            else
-            {
-                StopClip();
-                return false;
-            }
-        }
-
-        uint32_t num_samples = bytes_to_add / frame_bytes;
-        float* mono_samples  = reinterpret_cast<float*>(m_clip->buffer + m_position);
-        m_stereo_chunk.resize(num_samples * 2); // reuses capacity, no allocation if size fits
-        float gain           = is_silenced(*this) ? 0.0f : m_volume * m_attenuation;
-
-        float left_factor    = 0.0f;
-        float right_factor   = 0.0f;
-        pan_gains(m_pan, left_factor, right_factor);
-        float left_gain      = gain * left_factor;
-        float right_gain     = gain * right_factor;
-        const float ambient_slew = m_ambient
-            ? audio_region::slew(0.0f, 1.0f, static_cast<float>(m_clip->spec->freq), 0.5f)
-            : 0.0f;
-        for (uint32_t i = 0; i < num_samples; ++i)
-        {
-            if (m_ambient)
-            {
-                m_ambient_gain += (m_ambient_target - m_ambient_gain) * ambient_slew;
-                const float ambient_gain = m_volume * m_ambient_gain;
-                m_stereo_chunk[2 * i] = mono_samples[i * channels] * ambient_gain;
-                m_stereo_chunk[2 * i + 1] = mono_samples[i * channels + channels - 1] * ambient_gain;
-            }
-            else
-            {
-                float sample = mono_samples[i * channels];
-                m_stereo_chunk[2 * i] = sample * left_gain;
-                m_stereo_chunk[2 * i + 1] = sample * right_gain;
-            }
-        }
-
-        // apply reverb effect using a feedback delay network
-        // 6 taps with long delays for large-space character (tunnels, halls)
-        if (!m_ambient && m_reverb_enabled && !m_reverb_buffer_l.empty())
-        {
-            const uint32_t base_delays[6] = { 4799, 6907, 8893, 10007, 11903, 13313 };
-            const float room_scale        = 0.3f + m_reverb_room_size * 0.7f;
-            uint32_t delays[6];
-            for (int d = 0; d < 6; ++d)
-            {
-                delays[d] = static_cast<uint32_t>(base_delays[d] * room_scale);
-            }
-
-            const float tap_gain = 1.0f / 6.0f;
-            const float feedback = m_reverb_decay * 0.85f;
-            const float wet      = m_reverb_wet;
-            const float dry      = 1.0f - wet * 0.4f;
-
-            for (uint32_t i = 0; i < num_samples; ++i)
-            {
-                float dry_l = m_stereo_chunk[2 * i];
-                float dry_r = m_stereo_chunk[2 * i + 1];
-
-                float reverb_l = 0.0f;
-                float reverb_r = 0.0f;
-                for (int d = 0; d < 6; ++d)
-                {
-                    uint32_t read_pos_l = (m_reverb_write_pos + reverb_buffer_size - delays[d]) % reverb_buffer_size;
-                    uint32_t read_pos_r = (m_reverb_write_pos + reverb_buffer_size - delays[d] - 181) % reverb_buffer_size;
-                    reverb_l += m_reverb_buffer_l[read_pos_l] * tap_gain;
-                    reverb_r += m_reverb_buffer_r[read_pos_r] * tap_gain;
-                }
-
-                m_reverb_buffer_l[m_reverb_write_pos] = dry_l + reverb_l * feedback;
-                m_reverb_buffer_r[m_reverb_write_pos] = dry_r + reverb_r * feedback;
-
-                m_stereo_chunk[2 * i]     = dry_l * dry + reverb_l * wet;
-                m_stereo_chunk[2 * i + 1] = dry_r * dry + reverb_r * wet;
-
-                m_reverb_write_pos = (m_reverb_write_pos + 1) % reverb_buffer_size;
-            }
-        }
-
-        // mixer muffle, a coefficient of one passes the signal through and keeps the filter state warm
-        {
-            const AudioGroup group = GetResolvedGroup();
-            const float muffle     = AudioMixer::GetMuffle(group);
-            const float a          = muffle > 0.0f ? AudioMixer::GetMuffleCoefficient(muffle, static_cast<float>(m_clip->spec->freq)) : 1.0f;
-            float peak             = 0.0f;
-            for (uint32_t i = 0; i < num_samples; ++i)
-            {
-                m_lowpass_l += (m_stereo_chunk[2 * i] - m_lowpass_l) * a;
-                m_lowpass_r += (m_stereo_chunk[2 * i + 1] - m_lowpass_r) * a;
-                m_stereo_chunk[2 * i]     = m_lowpass_l;
-                m_stereo_chunk[2 * i + 1] = m_lowpass_r;
-                peak = max(peak, max(fabsf(m_lowpass_l), fabsf(m_lowpass_r)));
-            }
-            AudioMixer::ReportPeak(group, peak * AudioMixer::GetGain(group));
-        }
-
-        if (!SDL_PutAudioStreamData(m_stream, m_stereo_chunk.data(), static_cast<int>(m_stereo_chunk.size() * sizeof(float))))
-        {
-            SP_LOG_ERROR("%s", SDL_GetError());
-        }
-        m_position += bytes_to_add;
-        return true;
+        m_voice->room_size.store(m_reverb_room_size, memory_order_relaxed);
+        m_voice->decay.store(m_reverb_decay, memory_order_relaxed);
+        m_voice->wet.store(m_reverb_wet, memory_order_relaxed);
+        m_voice->reverb_enabled.store(reverb, memory_order_release);
+        m_voice->heartbeat.store(SDL_GetTicks(), memory_order_relaxed);
     }
 }

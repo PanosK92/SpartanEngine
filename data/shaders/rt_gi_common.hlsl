@@ -59,19 +59,6 @@ float rt_gi_surface_stability(float motion_px, float depth, float previous_z)
     return (1.0f - smoothstep(1.0f, 3.0f, motion_px)) * (1.0f - smoothstep(0.005f, 0.02f, depth_change));
 }
 
-// 32 bytes (8 uints/floats), matches EnsureBufferCapacity stride in renderer_resources.cpp
-struct RtGiProbe
-{
-    float3 position;
-    float  depth;
-    float3 normal;
-    uint   screen_packed; // low 16 bits = pixel x, high 16 bits = pixel y, rt_gi_probe_invalid if empty
-};
-
-RWStructuredBuffer<RtGiProbe> rt_gi_probes        : register(u71);
-RWStructuredBuffer<uint>      rt_gi_adaptive_grid : register(u72);
-RWStructuredBuffer<RtGiProbe> rt_gi_probes_prev   : register(u73);
-
 uint rt_gi_pack_pixel(uint2 pixel)
 {
     return (pixel.x & 0xFFFFu) | ((pixel.y & 0xFFFFu) << 16u);

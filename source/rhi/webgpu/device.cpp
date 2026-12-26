@@ -996,6 +996,7 @@ namespace spartan
             WGPUFeatureName_IndirectFirstInstance,
             WGPUFeatureName_DepthClipControl,
             WGPUFeatureName_DualSourceBlending,
+            WGPUFeatureName_PrimitiveIndex,
             #if !defined(__EMSCRIPTEN__)
             WGPUFeatureName_ImplicitDeviceSynchronization, // shaders and pipelines are created on worker threads
             #endif

@@ -3,16 +3,8 @@
 // https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 // Commercial use requires written permission and negotiated payment terms.
 // Persistent tire deformation, independent of the transient grass instance pool.
+#define RESOURCES_GRASS_INTERACTION
 #include "common.hlsl"
-
-struct GrassWheelContact
-{
-    float4 start_width;        // xyz = previous contact (or foot position), w = half width
-    float4 end_length;         // xyz = current contact, w = longitudinal influence radius
-    float4 direction_pressure; // xy = world xz bend direction, z = normalized load, w = foot side (+1 right, -1 left, 0 = tire)
-    float4 normal;             // xyz = ground normal, w = foot push (0 walk, 1 run)
-};
-RWStructuredBuffer<GrassWheelContact> grass_wheel_contacts : register(u61);
 
 [numthreads(8, 8, 1)]
 void main_cs(uint3 id : SV_DispatchThreadID)

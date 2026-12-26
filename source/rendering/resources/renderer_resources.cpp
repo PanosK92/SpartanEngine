@@ -2408,7 +2408,12 @@ namespace spartan
         {
             at(render_targets, target) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, format, RHI_Texture_Uav | RHI_Texture_Srv, name);
         };
+#if defined(API_GRAPHICS_WEBGPU)
+        // webgpu can not read and write a two channel float texture in place
+        create(Renderer_RenderTarget::car_rain_micro, RHI_Format::R32G32B32A32_Float, "car_rain_micro");
+#else
         create(Renderer_RenderTarget::car_rain_micro, RHI_Format::R32G32_Float, "car_rain_micro");
+#endif
         create(Renderer_RenderTarget::car_rain_ids,   RHI_Format::R32_Uint, "car_rain_ids");
         create(Renderer_RenderTarget::car_dirt_color, RHI_Format::R32_Uint, "car_dirt_color");
         create(Renderer_RenderTarget::car_dirt_state, RHI_Format::R32_Uint, "car_dirt_state");

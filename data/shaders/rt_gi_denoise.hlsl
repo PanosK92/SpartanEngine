@@ -5,6 +5,7 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+#define RESOURCES_RT_GI
 //= INCLUDES ==================
 #include "common.hlsl"
 #include "rt_gi_common.hlsl"

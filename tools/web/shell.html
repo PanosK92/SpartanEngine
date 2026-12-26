@@ -165,7 +165,8 @@
                 "texture-compression-bc",
                 "indirect-first-instance",
                 "depth-clip-control",
-                "dual-source-blending"
+                "dual-source-blending",
+                "primitive-index"
             ];
             const requiredFeatures = wanted.filter((feature) => adapter.features && adapter.features.has(feature));
             const requiredLimits   = {};

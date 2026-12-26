@@ -198,8 +198,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
 #elif defined(SSAO_TEMPORAL)
 
-Texture2D<uint2> tex_normal_previous : register(t87);
-
 float3 ssao_previous_guide_normal(int2 ssao_prev_pixel, ssao_gb_map gb_map)
 {
     uint2  gb_prev = ssao_to_gbuffer_fast(uint2(ssao_prev_pixel), gb_map);

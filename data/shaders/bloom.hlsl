@@ -13,9 +13,8 @@ Commercial use requires written permission and negotiated payment terms.
 // Pyramid filtering: Jimenez, "Next Generation Post Processing", SIGGRAPH 2014.
 // Reconstruction: positive cubic B-spline, evaluated with four bilinear taps.
 
-float3 bloom_sample(float2 uv, bool prefilter, int2 offset = int2(0, 0))
+float3 bloom_validate(float3 color, bool prefilter)
 {
-    float3 color = tex.SampleLevel(samplers[sampler_bilinear_clamp], uv, 0, offset).rgb;
     if (prefilter)
     {
         // Both frame buffers are RGBA16F, so finite samples already fit the
@@ -25,23 +24,26 @@ float3 bloom_sample(float2 uv, bool prefilter, int2 offset = int2(0, 0))
     return color;
 }
 
+// a macro since wgsl only takes a literal offset, not one that went through a parameter
+#define bloom_sample(uv, prefilter, x, y) bloom_validate(tex.SampleLevel(samplers[sampler_bilinear_clamp], uv, 0, int2(x, y)).rgb, prefilter)
+
 float3 bloom_downsample(float2 uv, bool prefilter)
 {
     // Five overlapping boxes, 13 bilinear taps, sum of weights = 1.
     // Axial taps fill the sparse diagonal footprint of the old nine-tap kernel.
-    float3 center = bloom_sample(uv, prefilter);
-    float3 axial = bloom_sample(uv, prefilter, int2(-2, 0))
-                 + bloom_sample(uv, prefilter, int2( 2, 0))
-                 + bloom_sample(uv, prefilter, int2( 0,-2))
-                 + bloom_sample(uv, prefilter, int2( 0, 2));
-    float3 outer = bloom_sample(uv, prefilter, int2(-2,-2))
-                 + bloom_sample(uv, prefilter, int2( 2,-2))
-                 + bloom_sample(uv, prefilter, int2(-2, 2))
-                 + bloom_sample(uv, prefilter, int2( 2, 2));
-    float3 inner = bloom_sample(uv, prefilter, int2(-1,-1))
-                 + bloom_sample(uv, prefilter, int2( 1,-1))
-                 + bloom_sample(uv, prefilter, int2(-1, 1))
-                 + bloom_sample(uv, prefilter, int2( 1, 1));
+    float3 center = bloom_sample(uv, prefilter, 0, 0);
+    float3 axial = bloom_sample(uv, prefilter, -2, 0)
+                 + bloom_sample(uv, prefilter, 2, 0)
+                 + bloom_sample(uv, prefilter, 0, -2)
+                 + bloom_sample(uv, prefilter, 0, 2);
+    float3 outer = bloom_sample(uv, prefilter, -2, -2)
+                 + bloom_sample(uv, prefilter, 2, -2)
+                 + bloom_sample(uv, prefilter, -2, 2)
+                 + bloom_sample(uv, prefilter, 2, 2);
+    float3 inner = bloom_sample(uv, prefilter, -1, -1)
+                 + bloom_sample(uv, prefilter, 1, -1)
+                 + bloom_sample(uv, prefilter, -1, 1)
+                 + bloom_sample(uv, prefilter, 1, 1);
     return center * 0.125f + axial * 0.0625f + outer * 0.03125f + inner * 0.125f;
 }
 
@@ -63,10 +65,10 @@ float3 bloom_upsample(float2 uv)
     float2 p0 = (base - 0.5f + w1 / (6.0f - right)) / size;
     float2 p1 = (base + 1.5f + f3 / right) / size;
     float2 g1 = right / 6.0f;
-    float3 a = bloom_sample(p0, false);
-    float3 b = bloom_sample(float2(p1.x, p0.y), false);
-    float3 c = bloom_sample(float2(p0.x, p1.y), false);
-    float3 d = bloom_sample(p1, false);
+    float3 a = bloom_sample(p0, false, 0, 0);
+    float3 b = bloom_sample(float2(p1.x, p0.y), false, 0, 0);
+    float3 c = bloom_sample(float2(p0.x, p1.y), false, 0, 0);
+    float3 d = bloom_sample(p1, false, 0, 0);
     // Positive weights: no ringing, negative colors or bilinear cell boundaries.
     return lerp(lerp(a, b, g1.x), lerp(c, d, g1.x), g1.y);
 }

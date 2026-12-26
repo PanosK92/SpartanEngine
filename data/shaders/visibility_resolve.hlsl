@@ -17,16 +17,6 @@ Commercial use requires written permission and negotiated payment terms.
 // directly from the winning primitive's 3 vertices in the global geometry arena, then evaluates
 // the shared g_buffer.hlsl material pipeline once per visible pixel with zero 2x2 quad overshading.
 
-[[vk::image_format("unknown")]] RWTexture2D<float4> rw_gbuffer_albedo   : register(u80);
-[[vk::image_format("rg32ui")]]  RWTexture2D<uint2>  rw_gbuffer_normal   : register(u81);
-[[vk::image_format("r32ui")]]   RWTexture2D<uint>   rw_gbuffer_material : register(u82);
-[[vk::image_format("unknown")]] RWTexture2D<float4> rw_gbuffer_velocity : register(u83);
-[[vk::image_format("unknown")]] RWTexture2D<float4> rw_gbuffer_emissive : register(u84);
-
-StructuredBuffer<uint>              visibility_tiles   : register(t96);
-Texture2D<uint>                     tex_visibility     : register(t97);
-StructuredBuffer<SurvivingInstance> impostor_instances : register(t98);
-
 struct BarycentricDeriv
 {
     float3 lambda;

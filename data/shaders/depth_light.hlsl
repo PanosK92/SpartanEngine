@@ -20,11 +20,6 @@ struct shadow_vertex
     nointerpolation uint material_index : TEXCOORD2;
 };
 
-#if defined(SHADOW_GPU_DRIVEN)
-// written by shadow_cull.hlsl, firstInstance of every indirect draw points at its range
-StructuredBuffer<uint2> shadow_visible : register(t85); // draw data index, global instance
-#endif
-
 shadow_vertex main_vs(Vertex_PosUvNorTan_Cpu cpu_input, uint instance_id : SV_InstanceID
 #if defined(API_D3D12) && defined(SP_BASE_INSTANCE)
     , uint start_instance : SV_StartInstanceLocation

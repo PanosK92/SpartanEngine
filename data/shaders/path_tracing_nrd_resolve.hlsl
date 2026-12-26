@@ -5,10 +5,9 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+#define RESOURCES_PATH_TRACING_RESOLVE
 #include "common.hlsl"
 #include "nrd/NRD.hlsli"
-
-Texture2D<float4> pt_emission_srv : register(t76);
 
 // tex             = raw accumulated radiance (pt_history)
 // tex2            = guide view_z

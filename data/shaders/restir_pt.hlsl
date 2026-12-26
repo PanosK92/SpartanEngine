@@ -5,6 +5,8 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+#define RESOURCES_RESTIR
+#define RESOURCES_RESTIR_PRIMARY
 //= INCLUDES ===================
 #include "common.hlsl"
 #include "common_decals.hlsl"
@@ -12,9 +14,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "restir_reservoir.hlsl"
 #include "restir_surface.hlsl"
 //==============================
-
-[[vk::image_format("rgba32f")]] RWTexture2D<float4> restir_primary_hit_output : register(u71);
-[[vk::image_format("rgba32f")]] RWTexture2D<float4> restir_primary_surface_output : register(u72);
 
 [shader("raygeneration")]
 void ray_gen()

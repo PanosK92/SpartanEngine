@@ -15,6 +15,7 @@ Commercial use requires written permission and negotiated payment terms.
 // the bend a blade shares between its vertices, the wind, the resting arch and the slope limit, is computed once per
 // blade and frame instead of once per vertex, see grass_bend_compute in common_vertex_processing.hlsl
 
+#define RESOURCES_GRASS_MESH
 #include "grass_blade_state.hlsl"
 
 static const uint grass_mesh_threads = 32;

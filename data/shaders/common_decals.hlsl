@@ -9,7 +9,6 @@ Commercial use requires written permission and negotiated payment terms.
 #ifndef SPARTAN_DECALS
 #define SPARTAN_DECALS
 #include "terrain_deformation.hlsl"
-StructuredBuffer<DecalParameters> decals : register(t66);
 
 float decal_height(float2 p, float seed, float grass, uint kind)
 {

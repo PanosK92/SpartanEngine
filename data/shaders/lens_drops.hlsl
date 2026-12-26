@@ -16,11 +16,9 @@ Commercial use requires written permission and negotiated payment terms.
 // LIGHTS   finds the lights of the frame, what every drop focuses into a bright spot
 // a drop whose target flows on into another waits a step, so a chain never loses water
 
+#define RESOURCES_LENS_DROPS
 #include "common.hlsl"
 #include "common_water_drops.hlsl"
-
-RWStructuredBuffer<LensDrop> lens_drops : register(u93);
-RWStructuredBuffer<uint> lens_state     : register(u94);
 
 static const uint  lens_none          = 0xffffffffu;
 static const float lens_glass_margin  = 1.15f;   // the glass reaches past the frame, a drop there is not seen but can come back

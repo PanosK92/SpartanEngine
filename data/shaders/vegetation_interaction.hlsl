@@ -4,16 +4,8 @@
 // Commercial use requires written permission and negotiated payment terms.
 // Transient vegetation deflection. Every cell is a damped spring: interactors push it out of
 // their footprint and hand it their velocity, released cells swing back and settle.
+#define RESOURCES_VEGETATION_INTERACTION
 #include "common.hlsl"
-
-struct VegetationInteractor
-{
-    float4 center_radius; // xyz = centre, w = rounding radius
-    float4 right;         // xyz = horizontal unit axis, w = half extent
-    float4 forward;       // xyz = horizontal unit axis, w = half extent
-    float4 velocity;      // xyz = world velocity
-};
-RWStructuredBuffer<VegetationInteractor> vegetation_interactors : register(u57);
 
 static const float contact_margin   = 0.06f;
 static const float displacement_max = 1.6f;

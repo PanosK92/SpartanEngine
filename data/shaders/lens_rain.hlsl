@@ -14,13 +14,11 @@ Commercial use requires written permission and negotiated payment terms.
 // the camera is focused on the car metres away, every point of the glass reaches the sensor as a disc the size of the circle of confusion,
 // so the water is drawn in focus into a layer first, then that layer is spread over the circle (blur.hlsl) and laid over the frame (COMPOSITE)
 
+#define RESOURCES_LENS_DROPS
 //= INCLUDES =====================
 #include "common.hlsl"
 #include "common_water_drops.hlsl"
 //================================
-
-RWStructuredBuffer<LensDrop> lens_drops : register(u93);
-RWStructuredBuffer<uint> lens_state     : register(u94);
 
 static const uint  lens_group_size   = THREAD_GROUP_COUNT_X * THREAD_GROUP_COUNT_Y;
 static const float lens_water_index  = 1.33f;

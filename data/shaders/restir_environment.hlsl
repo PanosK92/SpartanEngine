@@ -12,8 +12,6 @@ Commercial use requires written permission and negotiated payment terms.
 static const uint RESTIR_ENV_WIDTH = 1024u;
 static const uint RESTIR_ENV_HEIGHT = 512u;
 static const uint RESTIR_ENV_CELLS = RESTIR_ENV_WIDTH * RESTIR_ENV_HEIGHT;
-// Cells: (mass, inclusive row CDF). Tail: (row mass, inclusive marginal CDF).
-RWStructuredBuffer<float2> restir_environment_cdf : register(u75);
 
 float restir_environment_cell_area(uint row)
 {

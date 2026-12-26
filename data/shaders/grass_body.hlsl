@@ -2,8 +2,6 @@
 // Matches GrassInteraction::Body: planes are in the rendered chassis frame.
 #define GRASS_BODY_HULLS 6
 #define GRASS_BODY_PLANES 48
-// Float4 elements keep the SRV stride within both APIs' structured-buffer limits.
-StructuredBuffer<float4> grass_bodies : register(t61);
 struct GrassBody
 {
     float4 center;

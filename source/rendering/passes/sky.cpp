@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../world/components/light.h"
 #include "../materials/surface_water.h"
 #include "../../rhi/command_list.h"
+#include "../../rhi/device.h"
 #include "../../rhi/shader.h"
 //=============================================
 
@@ -578,13 +579,34 @@ namespace spartan
                 return;
         }
 
+        // The steps must start together. A skipped clear leaves the free list empty for good, and
+        // a skipped insert leaves links that loop, which hangs the GPU in the neighbour search.
+        bool pipelines_ready = true;
+        for (RHI_Shader* shader : { clear, move, spawn, spatial, erode, deposit })
+        {
+            RHI_PipelineState pso;
+            pso.name = shader->GetObjectName().c_str();
+            pso.shaders[RHI_Shader_Type::Compute] = shader;
+            pso.Prepare();
+            RHI_Pipeline* pipeline = nullptr;
+            RHI_Device::GetOrCreatePipeline(pso, pipeline);
+            pipelines_ready &= pipeline != nullptr;
+        }
+        if (!pipelines_ready)
+            return;
+
         if (!state.particles)
         {
             // RainParticle, free stack and spatial hash, neighbour/merge lists, RainLoad.
             state.particles = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, 64, CAR_RAIN_CAPACITY, nullptr, false, "rain_particles");
             state.pool      = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, 4, 1u + CAR_RAIN_CAPACITY + CAR_RAIN_GRID_SIZE, nullptr, false, "rain_pool");
             state.links     = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, 16, CAR_RAIN_CAPACITY, nullptr, false, "rain_links");
-            state.loads     = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, 20, CAR_RAIN_CAPACITY, nullptr, false, "rain_loads");
+#if defined(API_GRAPHICS_WEBGPU)
+            constexpr uint32_t load_stride = 32; // wgsl pads a struct that starts with a float3 to 16 bytes
+#else
+            constexpr uint32_t load_stride = 20;
+#endif
+            state.loads     = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, load_stride, CAR_RAIN_CAPACITY, nullptr, false, "rain_loads");
         }
 
         state.reset        = water.reset;

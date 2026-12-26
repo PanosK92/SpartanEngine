@@ -22,6 +22,11 @@ struct MaterialTexture2D
     float4 Sample(SamplerState s, float2 uv)                                  { return material_texture_layers.Sample(s, float3(uv, layer)); }
     float4 SampleLevel(SamplerState s, float2 uv, float mip)                  { return material_texture_layers.SampleLevel(s, float3(uv, layer), mip); }
     float4 SampleGrad(SamplerState s, float2 uv, float2 ddx_uv, float2 ddy_uv) { return material_texture_layers.SampleGrad(s, float3(uv, layer), ddx_uv, ddy_uv); }
+    void GetDimensions(out uint width, out uint height)
+    {
+        uint elements;
+        material_texture_layers.GetDimensions(width, height, elements);
+    }
     void GetDimensions(uint mip, out uint width, out uint height, out uint levels)
     {
         uint elements;

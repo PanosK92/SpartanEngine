@@ -83,6 +83,41 @@ Texture3D<float>  tex_fog_sky_visibility : register(t40); // coarse grid, r = sk
 Texture2DArray<float4> tex_rt_shadows_local : register(t32);
 [[vk::image_format("unknown")]] RWTexture2DArray<float4> tex_uav_rt_shadows_local : register(u26);
 
+// radiance_cache is a spatial hash grid, see common_radiance_cache.hlsl
+// capacity * stride has to fit the buffer renderer_resources.cpp creates, 2^19 * 6 uints (~12 mb)
+RWStructuredBuffer<uint> radiance_cache : register(u70);
+
+StructuredBuffer<DecalParameters> decals : register(t66);
+
+// chassis planes that press the grass down, see grass_body.hlsl
+// Float4 elements keep the SRV stride within both APIs' structured-buffer limits.
+StructuredBuffer<float4> grass_bodies : register(t61);
+
+// rain, a height grid of the topmost static surface around the camera, see common_rain.hlsl
+StructuredBuffer<float> rain_occlusion : register(t68);
+
+// the occupied car's water, produced by car_rain.hlsl
+struct CarRainDrop
+{
+    float2 uv;     // atlas texel coordinates of the centre
+    float  radius; // metres, 0 for a free slot
+    float  seed;
+    float3 lean;   // car local, the force along the paint over the pinning force
+    float  speed;  // m/s
+};
+StructuredBuffer<CarRainDrop> car_rain_drops : register(t69);
+Texture2D<float> tex_car_rain_surface        : register(t70);
+Texture2D<float2> tex_car_rain_micro         : register(t71);
+Texture2D<uint> tex_car_rain_ids             : register(t72);
+
+// dirt on the car, see common_car_dirt.hlsl
+StructuredBuffer<float4> car_dirt_entries      : register(t80);
+Texture2D<uint> tex_car_dirt_color             : register(t90); // rgb sqrt encoded albedo and coverage, 8 bits each
+Texture2D<uint> tex_car_dirt_state             : register(t91); // drying deadline:24 | material:2 | coarseness:6
+Texture2D<uint> tex_car_dirt_wear              : register(t93); // paint cut depth | groove direction << 8 | strands << 16 | rust << 24
+Texture2DArray<float4> tex_car_dirt_albedo     : register(t94); // sRGB pigment, AO
+Texture2DArray<float4> tex_car_dirt_detail     : register(t95); // normal XY, roughness, height
+
 // ies profiles, square candela / peak tiles stacked vertically, see ies_profile.h
 Texture2D<float> tex_ies : register(t77);
 

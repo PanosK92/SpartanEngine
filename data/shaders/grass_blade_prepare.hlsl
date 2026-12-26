@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 // the per blade state of a grass mesh shader draw list, one thread per blade and frame, see grass_blade_state.hlsl
 // draw_index is the draw list, the args build wrote its blade count and where its blades start in the state buffer
 
+#define RESOURCES_GRASS_MESH
 #include "grass_blade_state.hlsl"
 
 [numthreads(64, 1, 1)]

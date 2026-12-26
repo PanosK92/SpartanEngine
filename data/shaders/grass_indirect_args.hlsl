@@ -5,6 +5,7 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+#define RESOURCES_GRASS_MESH
 //= INCLUDES =========
 #include "common.hlsl"
 #include "grass_mesh_layout.hlsl"

@@ -95,6 +95,10 @@ namespace spartan
             vector<Chunk> chunks;
             uint32_t chunk_index                 = 0;
 
+            // a copy within one buffer goes through here, webgpu doesn't allow it directly
+            WGPUBuffer copy_scratch              = nullptr;
+            uint64_t copy_scratch_size           = 0;
+
             // buffers whose cpu shadow has to reach the gpu before this list runs
             unordered_set<RHI_Buffer*> touched;
 
@@ -1138,6 +1142,10 @@ namespace spartan
             wgpuCommandEncoderRelease(state->encoder);
         }
         release_chunks(*state);
+        if (state->copy_scratch)
+        {
+            wgpuBufferRelease(state->copy_scratch);
+        }
         delete state;
         m_rhi_state    = nullptr;
         m_rhi_resource = nullptr;
@@ -2364,7 +2372,31 @@ namespace spartan
         State& state = get_state(m_rhi_state);
         state.touched.insert(source);
         end_compute(state);
-        wgpuCommandEncoderCopyBufferToBuffer(state.encoder, static_cast<WGPUBuffer>(source->GetRhiResource()), source_offset, static_cast<WGPUBuffer>(destination->GetRhiResource()), destination_offset, size & ~3ull);
+
+        size                   = size & ~3ull;
+        WGPUBuffer buffer_from = static_cast<WGPUBuffer>(source->GetRhiResource());
+        WGPUBuffer buffer_to   = static_cast<WGPUBuffer>(destination->GetRhiResource());
+        if (buffer_from == buffer_to && size != 0)
+        {
+            if (state.copy_scratch_size < size)
+            {
+                // the command buffer keeps the old one alive until it has run
+                if (state.copy_scratch)
+                {
+                    wgpuBufferRelease(state.copy_scratch);
+                }
+                WGPUBufferDescriptor descriptor = WGPU_BUFFER_DESCRIPTOR_INIT;
+                descriptor.label                = webgpu::label("copy_scratch");
+                descriptor.size                 = size;
+                descriptor.usage                = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst;
+                state.copy_scratch              = wgpuDeviceCreateBuffer(RHI_Context::device, &descriptor);
+                state.copy_scratch_size         = size;
+            }
+            wgpuCommandEncoderCopyBufferToBuffer(state.encoder, buffer_from, source_offset, state.copy_scratch, 0, size);
+            buffer_from   = state.copy_scratch;
+            source_offset = 0;
+        }
+        wgpuCommandEncoderCopyBufferToBuffer(state.encoder, buffer_from, source_offset, buffer_to, destination_offset, size);
         if (destination->GetType() == RHI_Buffer_Type::Readback)
         {
             state.readbacks.push_back(destination);

@@ -16,7 +16,7 @@
 
 Audio runs on SDL3. Playback is the [`AudioSource`](../source/world/components/audio_source.h) component:
 
-- Clip playback with streaming, looping, pitch and volume; 3D attenuation and Doppler.
+- Clip playback with looping, pitch and volume, mixed on the audio thread so a slow frame never interrupts it. 2D sources play in stereo, 3D sources fold to a point with attenuation, panning and Doppler.
 - **Synthesis mode**: a callback generates samples on the audio thread. Car engines, tire squeal and rain ([`rain_sound_synthesis.h`](../source/world/environment/rain_sound_synthesis.h)) are fully procedural.
 - Reverb with room size, decay and wet mix; a `Volume` component applies regional reverb.
 - Mixer groups ([`audio_mixer.h`](../source/audio/audio_mixer.h)): vehicle, ambience, SFX and music, each with gain, muffle and pitch, which the sequencer can animate.

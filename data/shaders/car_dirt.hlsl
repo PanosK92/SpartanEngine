@@ -78,16 +78,6 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
 
 #elif defined(CAR_DEPOSIT)
 
-// One group per vehicle-local command. See SurfaceDirtCommand in surface_water.h.
-struct DirtCommand
-{
-    float4 position;
-    float4 normal;
-    float4 velocity;
-    float4 color;
-};
-
-StructuredBuffer<DirtCommand> car_dirt_commands : register(t92);
 static const uint dirt_group_size = 128u;
 
 // Storage image atomics are unavailable on WebGPU.

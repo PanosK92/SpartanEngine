@@ -538,8 +538,253 @@ namespace spartan
             words.insert(words.begin() + insert_at, decorations.begin(), decorations.end());
         }
 
+        // the words of an instruction that name values, the rest are types, literals and labels
+        void value_operands(const vector<uint32_t>& instruction, const bool has_result, vector<uint32_t>& operands)
+        {
+            const uint32_t opcode = instruction[0] & 0xffff;
+            uint32_t first        = has_result ? 3 : 1;
+            uint32_t last         = static_cast<uint32_t>(instruction.size());
+            uint32_t literal      = 0;
+            switch (opcode)
+            {
+                case spv::OpLoad:
+                case spv::OpCompositeExtract:
+                case spv::OpArrayLength:                  last  = 4; break;
+                case spv::OpCompositeInsert:
+                case spv::OpVectorShuffle:                last  = 5; break;
+                case spv::OpStore:                        last  = 3; break;
+                case spv::OpBranchConditional:
+                case spv::OpSwitch:                       last  = 2; break;
+                case spv::OpExtInst:                      first = 5; break;
+                case spv::OpImageWrite:                   literal = 4; break;
+                case spv::OpImageSampleImplicitLod:
+                case spv::OpImageSampleExplicitLod:
+                case spv::OpImageSampleProjImplicitLod:
+                case spv::OpImageSampleProjExplicitLod:
+                case spv::OpImageFetch:
+                case spv::OpImageRead:                    literal = 5; break;
+                case spv::OpImageSampleDrefImplicitLod:
+                case spv::OpImageSampleDrefExplicitLod:
+                case spv::OpImageSampleProjDrefImplicitLod:
+                case spv::OpImageSampleProjDrefExplicitLod:
+                case spv::OpImageGather:
+                case spv::OpImageDrefGather:              literal = 6; break;
+                case spv::OpLabel:
+                case spv::OpVariable:
+                case spv::OpPhi:
+                case spv::OpBranch:
+                case spv::OpLoopMerge:
+                case spv::OpSelectionMerge:
+                case spv::OpLine:
+                case spv::OpNoLine:                       last  = 0; break;
+                default:                                  break;
+            }
+
+            operands.clear();
+            for (uint32_t i = first; i < min(last, static_cast<uint32_t>(instruction.size())); i++)
+            {
+                if (literal == 0 || i != literal)
+                {
+                    operands.push_back(i);
+                }
+            }
+        }
+
+        // tint loses track of a value that leaves nested blocks through an early exit and then rejects its own output,
+        // so every value used outside its block, phis included, goes through a function variable instead
+        void demote_crossing_values(vector<uint32_t>& words)
+        {
+            using instruction = vector<uint32_t>;
+            auto opcode_of    = [](const instruction& i) { return i[0] & 0xffff; };
+            auto make         = [](const uint32_t opcode, initializer_list<uint32_t> operands)
+            {
+                instruction result = { (static_cast<uint32_t>(operands.size() + 1) << 16) | opcode };
+                result.insert(result.end(), operands);
+                return result;
+            };
+
+            vector<instruction> instructions;
+            for (size_t i = 5; i < words.size();)
+            {
+                const uint32_t count = words[i] >> 16;
+                if (count == 0 || i + count > words.size())
+                    return;
+
+                instructions.emplace_back(words.begin() + i, words.begin() + i + count);
+                i += count;
+            }
+
+            uint32_t bound = words[3];
+            unordered_map<uint32_t, uint32_t> types;    // type id -> opcode
+            unordered_map<uint32_t, uint32_t> pointers; // type id -> function pointer to it
+            size_t first_function = 0;
+            for (; first_function < instructions.size() && opcode_of(instructions[first_function]) != spv::OpFunction; first_function++)
+            {
+                const instruction& i = instructions[first_function];
+                if (opcode_of(i) >= spv::OpTypeVoid && opcode_of(i) <= spv::OpTypeForwardPointer)
+                {
+                    types[i[1]] = opcode_of(i);
+                    if (opcode_of(i) == spv::OpTypePointer && i[2] == spv::StorageClassFunction)
+                    {
+                        pointers[i[3]] = i[1];
+                    }
+                }
+            }
+
+            auto has_result = [&types](const instruction& i) { return i.size() >= 3 && types.count(i[1]) != 0; };
+            auto storable   = [&types](const uint32_t type)
+            {
+                const uint32_t opcode = types[type];
+                return opcode != spv::OpTypeVoid && opcode != spv::OpTypeImage && opcode != spv::OpTypeSampler && opcode != spv::OpTypeSampledImage && opcode != spv::OpTypePointer;
+            };
+
+            vector<instruction> pointer_types;
+            vector<instruction> functions;
+            vector<uint32_t> operands;
+            for (size_t begin = first_function; begin < instructions.size();)
+            {
+                // everything up to the first label is the function and its parameters
+                vector<vector<instruction>> blocks;
+                for (; begin < instructions.size() && opcode_of(instructions[begin]) != spv::OpFunctionEnd; begin++)
+                {
+                    if (opcode_of(instructions[begin]) == spv::OpLabel)
+                    {
+                        blocks.emplace_back();
+                    }
+                    (blocks.empty() ? functions : blocks.back()).push_back(instructions[begin]);
+                }
+                begin++;
+
+                struct Value
+                {
+                    size_t block;
+                    uint32_t type;
+                    uint32_t variable;
+                };
+                unordered_map<uint32_t, Value> values;
+                unordered_map<uint32_t, size_t> labels;
+                for (size_t b = 0; b < blocks.size(); b++)
+                {
+                    labels[blocks[b][0][1]] = b;
+                    for (const instruction& i : blocks[b])
+                    {
+                        if (has_result(i) && opcode_of(i) != spv::OpVariable && storable(i[1]))
+                        {
+                            values[i[2]] = { b, i[1], 0 };
+                        }
+                    }
+                }
+
+                vector<instruction> variables;
+                auto add_variable = [&](const uint32_t type)
+                {
+                    uint32_t& pointer = pointers[type];
+                    if (pointer == 0)
+                    {
+                        pointer = bound++;
+                        pointer_types.push_back(make(spv::OpTypePointer, { pointer, static_cast<uint32_t>(spv::StorageClassFunction), type }));
+                    }
+                    variables.push_back(make(spv::OpVariable, { pointer, bound, static_cast<uint32_t>(spv::StorageClassFunction) }));
+                    return bound++;
+                };
+
+                // the id a block reads a value through, its own load if the value comes from elsewhere
+                vector<unordered_map<uint32_t, uint32_t>> loaded(blocks.size());
+                vector<vector<instruction>> loads(blocks.size());
+                vector<vector<instruction>> phi_stores(blocks.size());
+                auto local_id = [&](const size_t block, const uint32_t id)
+                {
+                    auto it = values.find(id);
+                    if (it == values.end() || it->second.block == block)
+                        return id;
+
+                    uint32_t& local = loaded[block][id];
+                    if (local == 0)
+                    {
+                        if (it->second.variable == 0)
+                        {
+                            it->second.variable = add_variable(it->second.type);
+                        }
+                        local = bound++;
+                        loads[block].push_back(make(spv::OpLoad, { it->second.type, local, it->second.variable }));
+                    }
+                    return local;
+                };
+
+                for (size_t b = 0; b < blocks.size(); b++)
+                {
+                    for (instruction& i : blocks[b])
+                    {
+                        if (opcode_of(i) == spv::OpPhi)
+                        {
+                            const uint32_t variable = add_variable(i[1]);
+                            for (size_t p = 3; p + 1 < i.size(); p += 2)
+                            {
+                                const size_t predecessor = labels[i[p + 1]];
+                                phi_stores[predecessor].push_back(make(spv::OpStore, { variable, local_id(predecessor, i[p]) }));
+                            }
+                            i = make(spv::OpLoad, { i[1], i[2], variable });
+                            continue;
+                        }
+
+                        value_operands(i, has_result(i), operands);
+                        for (const uint32_t operand : operands)
+                        {
+                            i[operand] = local_id(b, i[operand]);
+                        }
+                    }
+                }
+
+                for (size_t b = 0; b < blocks.size(); b++)
+                {
+                    const vector<instruction>& block = blocks[b];
+                    functions.push_back(block[0]);
+                    if (b == 0)
+                    {
+                        functions.insert(functions.end(), variables.begin(), variables.end());
+                    }
+                    functions.insert(functions.end(), loads[b].begin(), loads[b].end());
+
+                    // a merge has to stay right before the branch
+                    size_t tail = block.size() - 1;
+                    if (tail > 1 && (opcode_of(block[tail - 1]) == spv::OpLoopMerge || opcode_of(block[tail - 1]) == spv::OpSelectionMerge))
+                    {
+                        tail--;
+                    }
+                    for (size_t i = 1; i < block.size(); i++)
+                    {
+                        if (i == tail)
+                        {
+                            functions.insert(functions.end(), phi_stores[b].begin(), phi_stores[b].end());
+                        }
+                        functions.push_back(block[i]);
+                        if (has_result(block[i]))
+                        {
+                            auto it = values.find(block[i][2]);
+                            if (it != values.end() && it->second.variable != 0)
+                            {
+                                functions.push_back(make(spv::OpStore, { it->second.variable, block[i][2] }));
+                            }
+                        }
+                    }
+                }
+                functions.push_back(make(spv::OpFunctionEnd, {}));
+            }
+
+            words.resize(5);
+            words[3] = bound;
+            instructions.resize(first_function);
+            for (const vector<instruction>* section : { &instructions, &pointer_types, &functions })
+            {
+                for (const instruction& i : *section)
+                {
+                    words.insert(words.end(), i.begin(), i.end());
+                }
+            }
+        }
+
         // tint ships as an executable next to the engine, it compiles one module per run
-        string run_tint(const vector<uint32_t>& words, const string& name)
+        string run_tint(const vector<uint32_t>& words, const string& name, const bool report_failure)
         {
             static atomic<uint32_t> counter = 0;
             const filesystem::path directory = filesystem::temp_directory_path() / "spartan_webgpu";
@@ -594,7 +839,7 @@ namespace spartan
                 {
                     wgsl.assign(istreambuf_iterator<char>(file), istreambuf_iterator<char>());
                 }
-                else
+                else if (report_failure)
                 {
                     ifstream file_log(log, ios::binary);
                     string message((istreambuf_iterator<char>(file_log)), istreambuf_iterator<char>());
@@ -615,7 +860,7 @@ namespace spartan
                 CloseHandle(log_handle);
             }
             // a module tint rejects stays behind so it can be disassembled
-            if (wgsl.empty())
+            if (wgsl.empty() && report_failure)
             {
                 SP_LOG_INFO("tint input kept at %s", input.string().c_str());
             }
@@ -957,7 +1202,13 @@ namespace spartan
             {
                 make_buffers_read_only(remapped);
             }
-            wgsl = run_tint(remapped, m_object_name);
+            wgsl = run_tint(remapped, m_object_name, false);
+            if (wgsl.empty())
+            {
+                vector<uint32_t> demoted = remapped;
+                demote_crossing_values(demoted);
+                wgsl = run_tint(demoted, m_object_name, true);
+            }
             if (wgsl.empty())
                 return nullptr;
 

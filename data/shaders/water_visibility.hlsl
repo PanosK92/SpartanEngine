@@ -5,12 +5,10 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+#define RESOURCES_WATER_VISIBILITY
 //= INCLUDES =================
 #include "common.hlsl"
 //============================
-
-RWStructuredBuffer<uint>   water_visibility       : register(u89);
-StructuredBuffer<float4>   water_visibility_boxes : register(t99);
 
 bool aabb_hiz_visible(float3 bmin, float3 bmax, float3 cam_pos, float2 active_res, uint max_hiz_mip)
 {

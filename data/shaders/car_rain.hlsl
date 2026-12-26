@@ -11,23 +11,6 @@ Commercial use requires written permission and negotiated payment terms.
 // film before new impacts. No count, particle, or texel is read back.
 #include "car_rain_common.hlsl"
 
-// Same layout as the draw data read by common_rain.hlsl.
-struct CarRainDropData
-{
-    float2 uv;
-    float radius;
-    float seed;
-    float3 lean;
-    float speed;
-};
-
-[[vk::image_format("rg32f")]] RWTexture2D<float2> tex_car_rain_micro_uav : register(u73);
-[[vk::image_format("r32ui")]] RWTexture2D<uint> tex_car_rain_ids_uav     : register(u74);
-// Linear scratch permits atomic accumulation on backends without texture atomics.
-RWStructuredBuffer<uint> rain_film : register(u82);
-RWStructuredBuffer<CarRainDropData> rain_draw : register(u76);
-RWStructuredBuffer<uint4> rain_links : register(u79);
-
 static const float rain_glass_bead_mg = 0.24f;
 
 // First word is the number of slots in use, followed by the free stack,
@@ -82,7 +65,7 @@ bool rain_neighbour(uint2 cell, uint index, out float3 position, out float radiu
     uint id = tex_car_rain_ids_uav[cell] & 0x1ffffu;
     if (id == 0u || id == index + 1u)
         return false;
-    CarRainDropData d = rain_draw[id - 1u];
+    CarRainDrop d = rain_draw[id - 1u];
     if (any(uint2(d.uv) != cell))
         return false;
     uint face = rain_face(rain_normal(cell));
@@ -148,7 +131,7 @@ void rain_sweep(uint index, inout RainParticle d, uint2 cell, float3 direction, 
             uint id = tex_car_rain_ids_uav[t] & 0x1ffffu;
             if (id != 0u && id != index + 1u)
             {
-                CarRainDropData bead = rain_draw[id - 1u];
+                CarRainDrop bead = rain_draw[id - 1u];
                 float2 lateral = delta + frac(bead.uv) - 0.5f;
                 float contact = (bead.radius + radius) / pitch;
                 if (bead.speed < 0.01f && all(uint2(bead.uv) == t) && dot(lateral, lateral) <= contact * contact)
@@ -359,7 +342,12 @@ void rain_insert(uint3 tid)
         InterlockedExchange(rain_pool[rain_bucket(cell >> 1u)], i, next);
     }
     uint hit = (pass_uint(pass_car_rain::reset) & 1u) != 0u ? 0u : (rain_links[i].x & 0x1ffffu);
-    rain_links[i] = uint4(next, d.mass > 0.0f ? i : rain_none, rain_none, hit);
+    RainLink link;
+    link.x = next;
+    link.y = d.mass > 0.0f ? i : rain_none;
+    link.z = rain_none;
+    link.w = hit;
+    rain_links[i] = link;
 }
 
 // Rank by mass then id so links can never form a cycle. Search in atlas
@@ -425,7 +413,7 @@ void rain_target(uint3 tid)
 
 void rain_splat(uint i, RainParticle d)
 {
-    CarRainDropData g;
+    CarRainDrop g;
     g.uv     = buffer_frame.rain_car_faces[d.face].xy + rain_uv(d.face, d.position);
     g.radius = d.radius;
     g.seed   = d.seed;

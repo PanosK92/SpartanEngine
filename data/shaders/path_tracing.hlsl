@@ -7,6 +7,8 @@ Commercial use requires written permission and negotiated payment terms.
 
 // Camera rays and all subsequent surface bounces are traced against the scene.
 // No G-buffer, screen-space lighting, reservoir reuse or temporal reconstruction.
+#define RESOURCES_RESTIR
+#define RESOURCES_PATH_TRACING
 #include "common.hlsl"
 #include "brdf.hlsl"
 #include "common_ray_surface.hlsl"
@@ -16,11 +18,6 @@ Commercial use requires written permission and negotiated payment terms.
 
 #ifdef PATH_TRACING_GUIDES
 #include "nrd/NRD.hlsli"
-[[vk::image_format("rgba32f")]] RWTexture2D<float4> pt_diffuse_history  : register(u68);
-[[vk::image_format("rgba32f")]] RWTexture2D<float4> pt_specular_history : register(u71);
-[[vk::image_format("rgba16f")]] RWTexture2D<float4> pt_diffuse_factor   : register(u72);
-[[vk::image_format("rgba16f")]] RWTexture2D<float4> pt_specular_factor  : register(u73);
-[[vk::image_format("rgba16f")]] RWTexture2D<float4> pt_emission_history : register(u74);
 
 void pt_nrd_material_factors(RaySurface hit, MaterialParameters mat, float3 view_dir,
     out float3 diffuse_factor, out float3 specular_factor, out float nrd_roughness)
@@ -37,9 +34,6 @@ float pt_nrd_hit_distance(float3 direct, float3 indirect, float direct_dist, flo
     return total_lum > 1e-6f ? (direct_lum * direct_dist + indirect_lum * bounce_dist) / total_lum : bounce_dist;
 }
 #endif
-
-// This pass always binds an RGBA32F history, including for typed UAV loads.
-[[vk::image_format("rgba32f")]] RWTexture2D<float4> pt_history : register(u0);
 
 RaySurface pt_trace(RayDesc ray, float2 cone, uint instance_mask = 0xFF)
 {

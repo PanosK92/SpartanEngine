@@ -5,6 +5,7 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+#define RESOURCES_VISIBILITY_CLASSIFY
 //= INCLUDES =========
 #include "common.hlsl"
 //====================
@@ -14,16 +15,6 @@ Commercial use requires written permission and negotiated payment terms.
 //   - clears sky/empty g-buffer pixels when scatter did not clear the g-buffer
 //   - compacts tiles containing opaque, alpha-tested, or impostor pixels into indirect dispatch lists
 //   - splits opaque pixels by material, standard materials go to a resolve without the heavy g-buffer paths
-
-[[vk::image_format("unknown")]] RWTexture2D<float4> rw_gbuffer_albedo   : register(u80);
-[[vk::image_format("rg32ui")]]  RWTexture2D<uint2>  rw_gbuffer_normal   : register(u81);
-[[vk::image_format("r32ui")]]   RWTexture2D<uint>   rw_gbuffer_material : register(u82);
-[[vk::image_format("unknown")]] RWTexture2D<float4> rw_gbuffer_velocity : register(u83);
-[[vk::image_format("unknown")]] RWTexture2D<float4> rw_gbuffer_emissive : register(u84);
-[[vk::image_format("r32ui")]]   RWTexture2D<uint>   rw_visibility       : register(u85);
-
-RWStructuredBuffer<IndirectDispatchArgs> visibility_tile_args : register(u86);
-RWStructuredBuffer<uint>                 visibility_tiles     : register(u87);
 
 groupshared uint gs_category_mask;
 

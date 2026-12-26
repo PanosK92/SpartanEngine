@@ -10,6 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 // Keys wrap in C0 before shifting so parent grids stay aligned across zero.
 #ifndef SPARTAN_SPLIT_RC
 #define SPARTAN_SPLIT_RC
+#define RESOURCES_SPLIT_RC
 #include "common.hlsl"
 
 // Merge and gather exchange directional samples across one 32-lane wave.
@@ -54,49 +55,6 @@ static const uint split_rc_multibounce_sparse = 1;
 static const uint split_rc_multibounce_fine   = 3;
 static const uint split_rc_specular_preview   = 3;
 static const uint SPLIT_RC_FEEDBACK_OFFSET    = SPLIT_RC_MERGED_BINS;
-
-struct Receiver
-{
-    float3 position;
-    uint normal;
-};
-
-struct SavedHit
-{
-    uint instance;
-    uint primitive;
-    float2 bary;
-    uint vertex_offset;
-    uint index_offset;
-    uint material;
-    uint back_face;
-};
-
-// The RHI looks up structured buffers by slot. Keep these clear of the
-// decals, rain and dirt SRVs used when evaluating ray hits.
-RWStructuredBuffer<uint>         rc_keys           : register(u96);
-RWStructuredBuffer<uint>         rc_indices        : register(u67);
-RWStructuredBuffer<uint>         rc_probes         : register(u97);
-RWStructuredBuffer<uint>         rc_life           : register(u98);
-RWStructuredBuffer<uint>         rc_free_list      : register(u71);
-RWStructuredBuffer<uint>         rc_rays           : register(u72);
-RWStructuredBuffer<uint>         rc_totals         : register(u73);
-#if defined(RC_TRACE) || defined(RC_TRACE_SECONDARY)
-RWStructuredBuffer<uint4>        rc_fluence        : register(u74);
-RWStructuredBuffer<uint>         rc_counts         : register(u75);
-#else
-RWStructuredBuffer<float4>       rc_fluence        : register(u74);
-RWStructuredBuffer<float>        rc_counts         : register(u75);
-#endif
-RWStructuredBuffer<float>        rc_quality        : register(u76);
-RWStructuredBuffer<uint>         rc_votes          : register(u77);
-RWStructuredBuffer<uint2>        rc_merged         : register(u78);
-RWStructuredBuffer<Receiver>     rc_receivers      : register(u79);
-RWStructuredBuffer<float>        rc_depths         : register(u99);
-RWStructuredBuffer<SavedHit>     rc_hits           : register(u81);
-RWStructuredBuffer<uint>         rc_edges          : register(u85);
-RWStructuredBuffer<uint2>        rc_grid           : register(u86);
-RWStructuredBuffer<uint>         rc_args           : register(u87);
 
 // C1 and C2 occupy only 1/4 and 1/16 of their vote and quality strides.
 // Their unused upper halves hold one sky miss count per C0 probe, with the

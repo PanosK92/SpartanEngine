@@ -13,8 +13,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "restir_environment.hlsl"
 #include "restir_material_factors.hlsl"
 
-[[vk::image_format("unknown")]] RWTexture2D<float4> restir_specular_output : register(u68);
-
 // ReSTIR PT Enhanced (2026).
 static const uint RESTIR_MAX_PATH_LENGTH = 5;
 // Section 6.1: each 8x8 tracing block draws from one presampled light tile.
@@ -53,16 +51,6 @@ float restir_environment_source_pdf(float3 direction, float3 normal, uint vertex
 {
     return restir_light_kind_pmf_at_vertex(RESTIR_LIGHT_KIND_ENVIRONMENT, vertex) * sky_nee_pdf_at(direction, normal);
 }
-struct RestirLightTileEntry
-{
-    // Exactly one light kind per entry. x valid: analytic; z valid: emissive;
-    // both invalid: environment. y stores the full discrete selection PMF.
-    uint4 lights;
-    uint analytic_position;
-    float3 environment_direction;
-    float environment_pdf;
-};
-RWStructuredBuffer<RestirLightTileEntry> restir_light_tiles : register(u69);
 float2 restir_analytic_sample_position(RestirLightTileEntry entry)
 {
     return float2(entry.analytic_position & 65535u, entry.analytic_position >> 16u) / 65536.0f;

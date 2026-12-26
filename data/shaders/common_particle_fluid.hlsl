@@ -24,13 +24,7 @@ static const float fluid_fade_near  = 0.5f;
 static const float fluid_fade_far   = 3.5f;
 static const float fluid_fade_top   = 1.5f;
 
-Texture3D<float4> tex_fluid_velocity : register(t51); // xyz = metres per second, w = one inside a solid
-Texture3D<float4> tex_fluid_scalar   : register(t52); // r = total density, g = heat, b = density weighted age, a = density still on a tread
-Texture3D<float4> tex_fluid_color    : register(t55); // rgb = smoke and dust albedo, a = occupied
-
-// Rigid bodies are also rain occluders while the air grid is idle.
 #if defined(SIMULATE) || defined(FLUID_ADVECT) || defined(VOLUME_COMPOSITE)
-RWStructuredBuffer<ParticleFluidRecord> particle_fluid_scene : register(u81);
 static const uint fluid_body_offset = 0u; // shape and motion records per body
 #endif
 

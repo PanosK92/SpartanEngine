@@ -5,6 +5,7 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+#define RESOURCES_SHADOW_CULL
 //= INCLUDES =================
 #include "common_vertex_processing.hlsl"
 #include "common_culling.hlsl"
@@ -23,13 +24,6 @@ Commercial use requires written permission and negotiated payment terms.
 //   cull   (write = true) runs the exact same kernel again and writes (draw data index, global instance)
 //          into the range, the raster draws read it back through SV_InstanceID
 // both cull passes share one compiled kernel, so the survivors they find match bit for bit
-
-StructuredBuffer<ShadowCaster>       shadow_casters : register(t80);
-StructuredBuffer<uint2>              shadow_tasks   : register(t81); // caster index, first instance
-StructuredBuffer<uint4>              shadow_slices  : register(t82); // light index, array index, is directional, unused
-RWStructuredBuffer<uint>             shadow_counts  : register(u83);
-RWStructuredBuffer<IndirectDrawArgs> shadow_args    : register(u84);
-RWStructuredBuffer<uint2>            shadow_visible : register(u85);
 
 void get_light_frustum_planes(float4x4 vp, out float4 planes[6])
 {

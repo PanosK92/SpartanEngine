@@ -5,6 +5,7 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+#define RESOURCES_TESSELLATED_CULL
 //= INCLUDES =================
 #include "common.hlsl"
 #include "common_culling.hlsl"
@@ -14,9 +15,6 @@ Commercial use requires written permission and negotiated payment terms.
 // a culled draw keeps its args with zero instances, the depth prepass and the g-buffer draw the same args so they always agree
 // the early cull tests last frame's hi-z and writes [0, n), the late cull tests this frame's early depth hi-z and
 // writes [n, 2n) for the draws the early cull skipped, so every draw lands in at most one half
-
-StructuredBuffer<TessellatedDraw>    tessellated_draws : register(t80);
-RWStructuredBuffer<IndirectDrawArgs> tessellated_args  : register(u82);
 
 // displacement pushes the surface along its normal by at most terrain_displacement_scale
 static const float tessellated_displacement_padding = 1.0f;

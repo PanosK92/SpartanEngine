@@ -23,16 +23,10 @@ Commercial use requires written permission and negotiated payment terms.
 //   pressure    relaxes the pressure that undoes it, run several times
 //   project     removes the pressure gradient, which leaves a flow that goes around things
 
+#define RESOURCES_PARTICLE_FLUID
+#define RESOURCES_PARTICLE_FLUID_SOLVER
 #include "common.hlsl"
 #include "common_particle_fluid.hlsl"
-
-Texture3D<float4> tex_fluid_aux      : register(t53); // vorticity kernels: xyz = curl, w = its length, pressure kernels: r = divergence, g = wall mask
-Texture3D<float>  tex_fluid_pressure : register(t54);
-[[vk::image_format("unknown")]] RWTexture3D<float4> tex_fluid_velocity_uav : register(u77);
-[[vk::image_format("unknown")]] RWTexture3D<float4> tex_fluid_scalar_uav   : register(u78);
-[[vk::image_format("unknown")]] RWTexture3D<float4> tex_fluid_aux_uav      : register(u79);
-[[vk::image_format("unknown")]] RWTexture3D<float>  tex_fluid_pressure_uav : register(u80);
-[[vk::image_format("unknown")]] RWTexture3D<float4> tex_fluid_color_uav    : register(u82);
 
 // keep in sync with the record layout of particle_fluid in particle_fluid.h and Renderer::Pass_Particles_Fluid
 static const uint fluid_wheel_offset  = 16u;

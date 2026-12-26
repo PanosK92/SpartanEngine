@@ -11,9 +11,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "subsurface_scattering.hlsl"
 //====================================
 
-// last frame's opaque gbuffer normals, bound when the gi is last frame's async output
-Texture2D<uint2> tex_normal_previous : register(t87);
-
 // approx of multi-bounce (inter-reflection) for ao
 float3 gtao_multi_bounce(float visibility, float3 albedo)
 {

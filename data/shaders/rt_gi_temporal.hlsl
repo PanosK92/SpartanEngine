@@ -5,6 +5,7 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+#define RESOURCES_RT_GI
 //= INCLUDES ==================
 #include "common.hlsl"
 #include "rt_gi_common.hlsl"
@@ -15,8 +16,6 @@ Commercial use requires written permission and negotiated payment terms.
 // tex3                = gbuffer_depth_previous
 // tex_normal_previous = gbuffer_normal_previous (t87)
 // tex_uav             = rt_gi_history_curr
-
-Texture2D<uint2> tex_normal_previous : register(t87);
 
 static const float k_max_history_frames = 64.0f;
 

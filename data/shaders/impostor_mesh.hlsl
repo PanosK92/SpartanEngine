@@ -5,6 +5,7 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+#define RESOURCES_IMPOSTOR_MESH
 //= INCLUDES =========
 #include "common_vertex_processing.hlsl"
 //====================
@@ -16,8 +17,6 @@ Commercial use requires written permission and negotiated payment terms.
 #ifdef VISIBILITY_PASS
 #define DEPTH_ONLY
 #endif
-
-StructuredBuffer<SurvivingInstance> impostor_instances : register(t98);
 
 struct MeshPrimitive
 {

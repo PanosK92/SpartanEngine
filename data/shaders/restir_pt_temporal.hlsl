@@ -5,18 +5,12 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+#define RESOURCES_RESTIR
+#define RESOURCES_RESTIR_TEMPORAL
 //= INCLUDES ===================
 #include "common.hlsl"
 #include "restir_reservoir.hlsl"
 //==============================
-
-Texture2D<uint2> tex_normal_previous : register(t87);
-Texture2D<float4> restir_primary_hit_previous : register(t94);
-Texture2D<float4> restir_primary_surface_previous : register(t95);
-// current tlas slot of every instance the history was written against, see UpdateAccelerationStructures
-StructuredBuffer<uint> restir_instance_remap : register(t96);
-// current emissive pool index of every pool triangle the history was written against, see BuildEmissiveTriangleNeePool
-StructuredBuffer<uint> restir_pool_remap : register(t97);
 
 // the history caches tlas slots, streaming and culling compact the instance list under it, false when the instance left the tlas
 bool restir_remap_history_instance(inout uint slot)

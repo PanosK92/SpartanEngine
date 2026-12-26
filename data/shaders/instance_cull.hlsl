@@ -5,16 +5,11 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
+#define RESOURCES_INSTANCE_CULL
 //= INCLUDES =================
 #include "common_vertex_processing.hlsl"
 #include "common_culling.hlsl"
 //============================
-
-// one bit per task lane, the early cull writes whether it drew the instance and the late cull reads it back
-// a stored bit, not a replayed test, because the early cull rewrites the lod bounds the test would read
-RWStructuredBuffer<uint>              instance_visibility : register(u89);
-// direct phase-a impostor survivors bypass phase-b meshlet expansion and batch 16 quads per mesh shader group
-RWStructuredBuffer<SurvivingInstance> impostor_instances  : register(u95);
 
 groupshared uint gs_visibility[INSTANCE_CULL_BATCH_SIZE / 32u];
 groupshared uint gs_in_frustum[INSTANCE_CULL_BATCH_SIZE / 32u];

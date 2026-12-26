@@ -10,6 +10,8 @@ Commercial use requires written permission and negotiated payment terms.
 #define LIGHT_STANDARD
 #endif
 
+#define RESOURCES_LIGHT_TILES
+#define RESOURCES_PARTICLE_FLUID
 //= INCLUDES =================
 #include "common.hlsl"
 #include "brdf.hlsl"
@@ -897,8 +899,6 @@ uint light_tile_stride()
 }
 
 #if defined(LIGHT_CLASSIFY)
-RWStructuredBuffer<IndirectDispatchArgs> light_tile_args : register(u86);
-RWStructuredBuffer<uint>                 light_tiles     : register(u87);
 groupshared uint gs_tile_special;
 
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
@@ -937,7 +937,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
     }
 }
 #else
-StructuredBuffer<uint> light_tiles : register(t96);
 
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID, uint3 group_thread_id : SV_GroupThreadID)

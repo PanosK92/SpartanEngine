@@ -6,28 +6,12 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 //= includes =====================
-#include "shared_buffers.h"
+#include "common_resources_pass.hlsl"
+#include "common_resources_buffers.hlsl"
 #include "common_colorspace.hlsl"
 //================================
 
-Texture2D tex                                        : register(t7);
-StructuredBuffer<DrawData> draw_data                 : register(t19, space5);
-SamplerState samplers[]                              : register(s1, space7);
-cbuffer BufferFrame : register(b0) { FrameBufferData buffer_frame; };
-
-#if defined(API_D3D12) || defined(API_WEBGPU)
-cbuffer BufferPass : register(b1) { PassBufferData buffer_pass; };
-#else
-[[vk::push_constant]]
-PassBufferData buffer_pass;
-#endif
-
-static const uint sampler_point_clamp    = 0;
-static const uint sampler_bilinear_clamp = 3;
-
 float3 pack(float3 value)          { return value * 0.5f + 0.5f; }
-float  pass_float(uint slot)       { return buffer_pass.values[slot / 4][slot % 4]; }
-uint   pass_uint(uint slot)        { return asuint(pass_float(slot)); }
 
 struct Vertex_Pos2dUvColor
 {

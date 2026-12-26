@@ -12,12 +12,14 @@ static const uint THREAD_GROUP_COUNT_X = 8;
 static const uint THREAD_GROUP_COUNT_Y = 8;
 static const uint THREAD_GROUP_COUNT   = 64;
 
+// every resource of every shader is declared in these files, a shader never declares its own
 #include "shared_buffers.h"
 #include "common_resources_gbuffer.hlsl"
 #include "common_resources_pass.hlsl"
 #include "common_resources_world.hlsl"
 #include "common_resources_bindless.hlsl"
 #include "common_resources_gpu_driven.hlsl"
+#include "common_resources_features.hlsl"
 #include "common_resources_buffers.hlsl"
 
 #endif

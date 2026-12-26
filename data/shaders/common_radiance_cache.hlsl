@@ -21,9 +21,6 @@ Commercial use requires written permission and negotiated payment terms.
 // the buffer is zeroed at creation, keys are claimed with a compare exchange, the radiance itself is
 // written without atomics, a lost race only drops one sample of a moving average
 
-// capacity * stride has to fit the buffer renderer_resources.cpp creates, 2^19 * 6 uints (~12 mb)
-RWStructuredBuffer<uint> radiance_cache : register(u70);
-
 static const uint  radiance_cache_capacity  = 1u << 19;
 static const uint  radiance_cache_stride    = 2; // tag and age in the search table
 static const uint  radiance_cache_probes    = 8;
