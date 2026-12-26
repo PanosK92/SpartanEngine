@@ -20,6 +20,8 @@ namespace physx
     class PxRigidActor;
     struct PxContactPairHeader;
     struct PxContactPair;
+    class PxContactModifyCallback;
+    class PxCCDContactModifyCallback;
 }
 
 namespace spartan
@@ -39,6 +41,7 @@ namespace spartan
         bool suppress = false;
         bool report_contacts = false;
         bool report_velocity = false;
+        bool modify_static_contacts = false; // hand contacts with static geometry to the contact modifier
     };
 
     struct PhysicsRaycastHit
@@ -114,6 +117,8 @@ namespace spartan
         using CollisionFilter = PhysicsCollisionResponse (*)(uint32_t tag_a, uint32_t group_a, uint32_t tag_b, uint32_t group_b);
         // Install before creating actors; unchanged for the lifetime of a simulation.
         static void SetCollisionFilter(CollisionFilter filter);
+        // Edits contacts before they are solved, runs on physics workers. Both must outlive the scene.
+        static void SetContactModifier(physx::PxContactModifyCallback* modifier, physx::PxCCDContactModifyCallback* ccd_modifier);
 
 
         // force model hooks, invoked once per fixed simulation step before scene simulation

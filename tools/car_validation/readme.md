@@ -39,6 +39,8 @@ Use `--slide 0.12 1.05 0.05` to vary the exit pedal by five percentage points ei
 
 Use `--slide-grid` to check small changes in both controls. It writes 27 rows per car to `slide_grid.csv` for the standard stick settings on asphalt at 0.105, 0.120 and 0.135 rad, each with 60–100% pedal in five-point steps. Compare adjacent pedal positions at the same angle to see how much margin the driver has.
 
+Use `--obstacles` to drive each car into kerbs, 25° hills and walls at 10, 30, 60 and 100 km/h. It writes entry, lowest and exit speed, rise and pitch to `obstacles.csv`. Naming a single car also writes a trace per run. Add `--rigid` to turn off the contact give in `car_contact_give.h` and write `obstacles_rigid.csv` for comparison. Kerbs should cost little speed, and the 45 and 150 cm walls must still stop every car.
+
 ### Score a project's instrumented tests
 
 Run all three modes into the same fresh folder. Repeat with the earlier executable and unchanged catalogue for a paired comparison. The last directory argument is optional.

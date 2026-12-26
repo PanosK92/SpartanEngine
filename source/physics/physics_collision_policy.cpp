@@ -26,6 +26,7 @@ namespace spartan
             result.report_contacts = vehicle || destructible || a == physics_collision_pedestrian || b == physics_collision_pedestrian ||
                 a == physics_collision_ragdoll || b == physics_collision_ragdoll;
             result.report_velocity = vehicle || destructible;
+            result.modify_static_contacts = vehicle;
             return result;
         });
     }

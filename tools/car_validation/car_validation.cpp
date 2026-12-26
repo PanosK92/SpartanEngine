@@ -2922,6 +2922,121 @@ struct fixture
         return -1;
     }
 
+    // Drives into static obstacles that appear six metres ahead once the car is at speed.
+    // A kerb or a bumpy climb must cost a little speed, a wall must still stop the car.
+    void obstacles(const car::car_preset& preset, const std::string& id, std::ostream& out) const
+    {
+        struct piece { PxVec3 half, center; float pitch; }; // center.z is measured from the near edge line
+        struct layout { const char* name; std::vector<piece> pieces; bool mesh; };
+        std::vector<layout> layouts;
+        for (float height : {0.10f, 0.15f, 0.20f, 0.25f})
+        {
+            static const char* names[] = {"kerb_10", "kerb_15", "kerb_20", "kerb_25"};
+            const int index = static_cast<int>((height - 0.10f) / 0.05f + 0.5f);
+            layouts.push_back({names[index], {{PxVec3(6, height * 0.5f, 20), PxVec3(0, height * 0.5f, 20), 0}}, false});
+        }
+        layouts.push_back({"kerb_15_mesh", {{PxVec3(6, 0.075f, 20), PxVec3(0, 0.075f, 20), 0}}, true});
+        layouts.push_back({"rock_20", {{PxVec3(0.2f, 0.1f, 0.2f), PxVec3(0.1f, 0.1f, 0.2f), 0}}, false});
+        // slabs whose top edge starts at the ground line, 25 degrees with and without steps on it
+        const float grade = 25.0f * PxPi / 180.0f;
+        const piece ramp = {PxVec3(6, 1.0f, 5.0f), PxVec3(0, 5.0f * sinf(grade) - cosf(grade), 5.0f * cosf(grade) + sinf(grade)), -grade};
+        layouts.push_back({"hill_25deg", {ramp}, true});
+        layout lumpy = {"hill_25deg_lumpy", {ramp}, true};
+        for (float along : {2.0f, 4.0f, 6.0f})
+            lumpy.pieces.push_back({PxVec3(6, 0.15f, 0.3f), PxVec3(0, along * sinf(grade), along * cosf(grade)), -grade});
+        layouts.push_back(lumpy);
+        layouts.push_back({"wall_45", {{PxVec3(6, 0.225f, 2), PxVec3(0, 0.225f, 2), 0}}, false});
+        layouts.push_back({"wall_150", {{PxVec3(6, 0.75f, 2), PxVec3(0, 0.75f, 2), 0}}, true});
+
+        auto* surface = params.physics->createMaterial(0.8f, 0.7f, 0);
+        for (const layout& test : layouts)
+        {
+            for (float kmh : {10.0f, 30.0f, 60.0f, 100.0f})
+            {
+                car::Simulation vehicle;
+                initialize(vehicle, preset);
+                float speed = 0;
+                for (int i = 0; i * dt < 30 && speed * 3.6f < kmh; ++i)
+                {
+                    vehicle.set_throttle(kmh < 20 ? 0.25f : 0.8f);
+                    speed = step(vehicle);
+                }
+
+                const auto forward_speed = [&]() { return vehicle.get_body()->getLinearVelocity().z; };
+                const float line = vehicle.get_body()->getGlobalPose().p.z + origin.offset.z + preset.length * 0.5f + 6.0f;
+                auto* actor = params.physics->createRigidStatic(PxTransform(PxVec3(0, 0, line - origin.offset.z)));
+                for (const piece& p : test.pieces)
+                {
+                    PxShape* shape = nullptr;
+                    PxTriangleMesh* mesh = nullptr;
+                    if (test.mesh)
+                    {
+                        PxVec3 points[8];
+                        for (int i = 0; i < 8; ++i) points[i] = PxVec3(i & 1 ? p.half.x : -p.half.x, i & 2 ? p.half.y : -p.half.y, i & 4 ? p.half.z : -p.half.z);
+                        const PxU32 indices[36] = {0,2,1, 1,2,3, 4,5,6, 5,7,6, 0,1,4, 1,5,4, 2,6,3, 3,6,7, 0,4,2, 2,4,6, 1,3,5, 3,7,5};
+                        PxTriangleMeshDesc mesh_desc;
+                        mesh_desc.points.count = 8; mesh_desc.points.stride = sizeof(PxVec3); mesh_desc.points.data = points;
+                        mesh_desc.triangles.count = 12; mesh_desc.triangles.stride = 3 * sizeof(PxU32); mesh_desc.triangles.data = indices;
+                        mesh = PxCreateTriangleMesh(PxCookingParams(params.physics->getTolerancesScale()), mesh_desc, params.physics->getPhysicsInsertionCallback());
+                        if (!mesh) throw std::runtime_error("Obstacle mesh cooking failed");
+                        shape = params.physics->createShape(PxTriangleMeshGeometry(mesh), *surface, true);
+                        mesh->release();
+                    }
+                    else shape = params.physics->createShape(PxBoxGeometry(p.half), *surface, true);
+                    shape->setLocalPose(PxTransform(p.center, PxQuat(p.pitch, PxVec3(1, 0, 0))));
+                    actor->attachShape(*shape);
+                    shape->release();
+                }
+                params.scene->addActor(*actor);
+
+                // hold the pedal a driver would keep, stop the clock two seconds after the nose arrives
+                const float entry = forward_speed();
+                float lowest = entry, worst_step = 0, highest = 0, climb = 0, pitch = 0, after = -1, last = entry;
+                const float rest = vehicle.get_body()->getGlobalPose().p.y;
+                int contact_steps = 0;
+                std::ofstream trace;
+                if (!traces.empty())
+                {
+                    trace.open(traces / ("obstacle_" + std::string(test.name) + "_" + std::to_string(int(kmh)) + ".csv"));
+                    trace << "t,nose_m,y,vy,vz,pitch_deg,fl_load,rl_load,fl_y,rl_y,fl_vy,rl_vy\n";
+                }
+                for (int i = 0; i * dt < 12 && contact_steps * dt < 2; ++i)
+                {
+                    vehicle.set_throttle(kmh < 20 ? 0.35f : 0.5f);
+                    step(vehicle);
+                    const PxTransform pose = vehicle.get_body()->getGlobalPose();
+                    const float now = forward_speed();
+                    if (pose.p.z + origin.offset.z + preset.length * 0.5f > line - 0.3f) ++contact_steps;
+                    if (contact_steps)
+                    {
+                        lowest = PxMin(lowest, now);
+                        worst_step = PxMax(worst_step, last - now);
+                        highest = PxMax(highest, pose.p.y - rest);
+                        climb = PxMax(climb, vehicle.get_body()->getLinearVelocity().y);
+                        pitch = PxMax(pitch, fabsf(asinf(PxClamp(pose.q.getBasisVector2().y, -1.0f, 1.0f))));
+                        if (after < 0 && contact_steps * dt >= 0.5f) after = now;
+                    }
+                    last = now;
+                    if (trace.is_open() && contact_steps)
+                    {
+                        const auto& corners = vehicle.get_multibody_state().corners;
+                        const auto* front = corners[0].wheel_body;
+                        const auto* rear = corners[2].wheel_body;
+                        trace << contact_steps * dt << ',' << pose.p.z + origin.offset.z + preset.length * 0.5f - line << ',' << pose.p.y << ',' << vehicle.get_body()->getLinearVelocity().y << ',' << now
+                              << ',' << asinf(PxClamp(pose.q.getBasisVector2().y, -1.0f, 1.0f)) * 180 / PxPi << ',' << vehicle.get_wheel_state(0).tire_load << ',' << vehicle.get_wheel_state(2).tire_load
+                              << ',' << front->getGlobalPose().p.y << ',' << rear->getGlobalPose().p.y << ',' << front->getLinearVelocity().y << ',' << rear->getLinearVelocity().y << '\n';
+                    }
+                }
+                const float travel = vehicle.get_body()->getGlobalPose().p.z + origin.offset.z + preset.length * 0.5f - line;
+                out << id << ',' << test.name << ',' << kmh << ',' << entry * 3.6f << ',' << lowest * 3.6f << ',' << after * 3.6f << ','
+                    << forward_speed() * 3.6f << ',' << worst_step * 3.6f << ',' << highest << ',' << climb << ',' << pitch * 180 / PxPi << ',' << travel << '\n';
+                params.scene->removeActor(*actor);
+                actor->release();
+            }
+        }
+        surface->release();
+    }
+
     // Each level gets a fresh assembly and identical pedal inputs. The lead-in
     // runs without assists so tire temperature and entry speed are comparable.
     void assists(const car::car_preset& preset, const std::string& id, std::ostream& out) const
@@ -3299,6 +3414,8 @@ try
         if (std::string(argv[5]) == "-") throw std::runtime_error("Chassis exports require a single car");
         argc -= 2;
     }
+    const bool rigid = argc >= 7 && std::string(argv[argc - 1]) == "--rigid"; // obstacles without the contact give
+    if (rigid) --argc;
     // Only physical inputs enter the rig. Timings and distance targets stay in the scorer.
     struct test_setup { float mass_kg, front_kpa, rear_kpa; };
     std::map<std::string, test_setup> setups;
@@ -3342,12 +3459,13 @@ try
     const bool slide = slide_grid || (argc >= 6 && std::string(argv[argc - 1]) == "--slide");
     const bool rotation = argc >= 6 && std::string(argv[argc - 1]) == "--rotation";
     const bool assists = argc >= 6 && std::string(argv[argc - 1]) == "--assists";
-    const bool subset = road_load_only || launch_grid || straight || slide || rotation || assists;
+    const bool obstacles = argc >= 6 && std::string(argv[argc - 1]) == "--obstacles";
+    const bool subset = road_load_only || launch_grid || straight || slide || rotation || assists || obstacles;
     if (subset) --argc;
     const bool replay = !subset && argc == 8 && std::string(argv[6]) == "--replay" && std::string(argv[5]) != "-";
     const bool turn = !subset && argc == 10 && std::string(argv[6]) == "--turn" && std::string(argv[5]) != "-";
     if (!replay && !turn && argc != 5 && argc != 6 && argc != 12)
-        throw std::runtime_error("Expected catalogue, output directory, Hz, tire C, [car or - [air C, road C, Pa, wind X Y Z in m/s]] [--road-load | --launch-grid | --straight | --speed | --brakes | --dirt | --slide [TURN_RAD GAIN [PEDAL_SWING]] | --slide-grid | --rotation | --assists | --turn CSV KMH GEAR [--suspension FRONT_HZ REAR_HZ FRONT_ARB_N_M REAR_ARB_N_M]] [--setup FILE] [--hulls CSV]");
+        throw std::runtime_error("Expected catalogue, output directory, Hz, tire C, [car or - [air C, road C, Pa, wind X Y Z in m/s]] [--road-load | --launch-grid | --straight | --speed | --brakes | --dirt | --slide [TURN_RAD GAIN [PEDAL_SWING]] | --slide-grid | --rotation | --assists | --obstacles [--rigid] | --turn CSV KMH GEAR [--suspension FRONT_HZ REAR_HZ FRONT_ARB_N_M REAR_ARB_N_M]] [--setup FILE] [--hulls CSV]");
     if (suspension && !turn) throw std::runtime_error("Suspension overrides require a steering trace");
     if (replay && !setups.empty()) throw std::runtime_error("Replay requires the original vehicle setup");
     const bool single = argc > 5 && std::string(argv[5]) != "-";
@@ -3370,9 +3488,15 @@ try
     {
         // The production wheel guards overlap the fallback hull by design.
         if (a.word3 && a.word3 == b.word3) return PxFilterFlag::eSUPPRESS;
-        flags = PxPairFlag::eCONTACT_DEFAULT | PxPairFlag::eDETECT_CCD_CONTACT;
+        flags = PxPairFlag::eCONTACT_DEFAULT | PxPairFlag::eDETECT_CCD_CONTACT | PxPairFlag::eMODIFY_CONTACTS;
         return PxFilterFlag::eDEFAULT;
     };
+    car::contact_give_callback contact_give;
+    if (!rigid)
+    {
+        desc.contactModifyCallback = &contact_give;
+        desc.ccdContactModifyCallback = &contact_give;
+    }
     auto* scene = physics->createScene(desc);
     if (!scene) throw std::runtime_error("PhysX scene creation failed");
     auto* material = physics->createMaterial(0.8f, 0.7f, 0);
@@ -3400,7 +3524,7 @@ try
             throw std::runtime_error("Invalid air or road temperature, pressure or wind");
     }
     std::ofstream output, coast, engine_map;
-    if (!turn && !replay && !launch_grid && !straight && !slide && !rotation && !assists && (road_load_only || single))
+    if (!turn && !replay && !launch_grid && !straight && !slide && !rotation && !assists && !obstacles && (road_load_only || single))
     {
         coast.exceptions(std::ios::badbit | std::ios::failbit);
         coast.open(fs::path(argv[2]) / "road_load.csv");
@@ -3430,6 +3554,12 @@ try
                   "mean_tc_cut,peak_tc_cut,distance_m,abs_duty,fl_near_lock_s,fr_near_lock_s,rl_near_lock_s,rr_near_lock_s,"
                   "esc_active_s,peak_slip_deg,peak_yaw_rad_s,residual_1s,residual_1_75s,"
                   "steering_active_s,peak_rack_fraction,split_s,toggle_s\n";
+    }
+    else if (obstacles)
+    {
+        output.exceptions(std::ios::badbit | std::ios::failbit);
+        output.open(fs::path(argv[2]) / (rigid ? "obstacles_rigid.csv" : "obstacles.csv"));
+        output << "car,obstacle,target_kmh,entry_kmh,lowest_kmh,after_half_s_kmh,exit_kmh,worst_step_loss_kmh,rise_m,climb_ms,pitch_deg,travel_m\n";
     }
     else if (launch_grid)
     {
@@ -3560,6 +3690,8 @@ try
             }
             else if (assists)
                 rig.assists(preset, id, output);
+            else if (obstacles)
+                rig.obstacles(preset, id, output);
             else if (brakes)
             {
                 output << id << ',' << preset.mass << ',' << hz;

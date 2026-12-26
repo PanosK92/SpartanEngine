@@ -567,6 +567,8 @@ namespace spartan
                 pair_flags |= PxPairFlag::eDETECT_CCD_CONTACT;
                 if (response.report_contacts)
                     pair_flags |= PxPairFlag::eNOTIFY_TOUCH_FOUND | PxPairFlag::eNOTIFY_TOUCH_PERSISTS | PxPairFlag::eNOTIFY_CONTACT_POINTS;
+                if (response.modify_static_contacts && (PxGetFilterObjectType(attributes0) == PxFilterObjectType::eRIGID_STATIC || PxGetFilterObjectType(attributes1) == PxFilterObjectType::eRIGID_STATIC))
+                    pair_flags |= PxPairFlag::eMODIFY_CONTACTS;
                 if (response.report_velocity)
                     pair_flags |= PxPairFlag::ePRE_SOLVER_VELOCITY | PxPairFlag::eCONTACT_EVENT_POSE | PxPairFlag::eNOTIFY_TOUCH_CCD;
             }
@@ -1101,6 +1103,16 @@ namespace spartan
     {
         lock_guard<recursive_mutex> lock(physx_mutex);
         collision_filter = filter;
+    }
+
+    void PhysicsWorld::SetContactModifier(PxContactModifyCallback* modifier, PxCCDContactModifyCallback* ccd_modifier)
+    {
+        lock_guard<recursive_mutex> lock(GetMutex());
+        if (scene && (scene->getContactModifyCallback() != modifier || scene->getCCDContactModifyCallback() != ccd_modifier))
+        {
+            scene->setContactModifyCallback(modifier);
+            scene->setCCDContactModifyCallback(ccd_modifier);
+        }
     }
 
     void PhysicsWorld::SetContactObserver(ContactObserver observer)

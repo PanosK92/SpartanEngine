@@ -2122,6 +2122,7 @@ namespace car
             rim->setFlag(PxShapeFlag::eSCENE_QUERY_SHAPE, false);
             rim->setSimulationFilterData(PxFilterData(0, 0, 2, multibody_collision_group()));
             rim->setContactOffset(0.005f);
+            rim->userData = &give;
             corner.wheel_body->attachShape(*rim); rim->release();
             if (!attach_brake_shapes(wheel_index)) return false;
 
@@ -6596,7 +6597,11 @@ namespace car
             body->setAngularDamping(spec.angular_damping);
 
             PxShape* chassis_shapes[16]; PxU32 shape_count = body->getShapes(chassis_shapes, 16);
-            for (PxU32 i = 0; i < shape_count; ++i) chassis_shapes[i]->setSimulationFilterData(PxFilterData(0, 0, 2, multibody_collision_group()));
+            for (PxU32 i = 0; i < shape_count; ++i)
+            {
+                chassis_shapes[i]->setSimulationFilterData(PxFilterData(0, 0, 2, multibody_collision_group()));
+                chassis_shapes[i]->userData = &give;
+            }
             params.scene->addActor(*body);
 
             if (!params.vertices.empty())
@@ -6651,6 +6656,7 @@ namespace car
                 }
                 shape->setFlag(PxShapeFlag::eVISUALIZATION, true);
                 shape->setSimulationFilterData(PxFilterData(0, 0, 2, multibody_collision_group()));
+                shape->userData = &give;
                 attached.push_back(shape);
                 shape->release();
             }
@@ -6722,6 +6728,7 @@ namespace car
         auto* chassis = physics.createShape(PxBoxGeometry(cfg.width * 0.5f, cfg.height * 0.5f, cfg.length * 0.5f), *material, true);
         if (!chassis) return false;
         chassis->setSimulationFilterData(PxFilterData(0, 0, 2, multibody_collision_group()));
+        chassis->userData = &give;
         const bool attached = body->attachShape(*chassis);
         chassis->release();
         if (!attached) return false;
@@ -7595,6 +7602,47 @@ namespace car
         return false;
     }
 
+    void Simulation::update_contact_give(float dt)
+    {
+        const PxTransform pose = body->getGlobalPose();
+        if (!pose.isFinite())
+        {
+            give.active = false;
+            return;
+        }
+        const float radius = PxMin(cfg.front_wheel_radius, cfg.rear_wheel_radius);
+        give.forward       = pose.q.getBasisVector2();
+        give.body.normal   = pose.q.getBasisVector1();
+        give.body.offset   = give.body.normal.dot(pose.transform(PxVec3(0.0f, aero_road_y, 0.0f)));
+        for (int axle = 0; axle < 2; axle++)
+        {
+            // tires in the air say nothing about the ground, the body plane stands in
+            give.axle[axle] = give.body;
+            PxVec3 normal   = PxVec3(0.0f);
+            PxVec3 point    = PxVec3(0.0f);
+            int grounded    = 0;
+            for (int i = axle * 2; i < axle * 2 + 2; i++)
+            {
+                if (wheels[i].grounded && is_finite_vec(wheels[i].contact_normal) && is_finite_vec(wheels[i].contact_point))
+                {
+                    normal += wheels[i].contact_normal;
+                    point  += wheels[i].contact_point;
+                    grounded++;
+                }
+            }
+            if (grounded > 0 && normal.normalize() > 0.5f)
+            {
+                give.axle[axle].normal = normal;
+                give.axle[axle].offset = normal.dot(point / static_cast<float>(grounded));
+            }
+        }
+        const float clearance = -(cfg.suspension_height + 0.18f) - aero_road_y; // the floor of the chassis hulls
+        give.step_height   = PxClamp(PxMax(radius * contact_give_tuning::step_radius_ratio, clearance + contact_give_tuning::nose_rise), contact_give_tuning::step_height_min, contact_give_tuning::step_height_max);
+        give.lift_force    = cfg.mass * 9.81f * contact_give_tuning::lift_g;
+        give.dt            = dt;
+        give.active        = true;
+    }
+
     void Simulation::tick(float dt)
     {
 #ifdef SPARTAN_VALIDATION_SHAFT_WORK
@@ -7614,6 +7662,7 @@ namespace car
                 return;
             }
 
+            update_contact_give(dt);
             PxVec3 position = body->getGlobalPose().p;
             if (position_valid && position.isFinite())
             {

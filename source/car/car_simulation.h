@@ -16,6 +16,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "car_calibration.h"
 #include "car_multibody.h"
 #include "car_dyno.h"
+#include "car_contact_give.h"
 #include <functional>
 //=====================
 
@@ -270,6 +271,8 @@ namespace car
         PxVec3           debug_suspension_bottom[wheel_count] = {PxVec3(0), PxVec3(0), PxVec3(0), PxVec3(0)};
         SelfFilterCallback self_filter;
         multibody_state multibody;
+        contact_give give; // read by the contact callback while the scene steps
+        void update_contact_give(float dt);
         bool simulation_enabled = true;
         bool mechanism_simulation_enabled = true;
         PxTransform assembly_anchor = PxTransform(PxIdentity);

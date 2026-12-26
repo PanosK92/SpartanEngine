@@ -172,6 +172,8 @@ namespace spartan
 
     void RegisterVehicleContacts()
     {
+        static ::car::contact_give_callback contact_give; // stateless
+        PhysicsWorld::SetContactModifier(&contact_give, &contact_give);
         PhysicsWorld::SetContactObserver([](const PxContactPairHeader& header, const PxContactPair* pairs, uint32_t pair_count) {
             Entity* entities[] = {
                 header.actors[0] ? static_cast<Entity*>(header.actors[0]->userData) : nullptr,
