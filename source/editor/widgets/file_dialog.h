@@ -10,6 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "file_system/file_system.h"
 #include "../imgui/imgui_extension.h"
 #include <vector>
+#include <deque>
 #include <memory>
 #include <string>
 #include <functional>
@@ -94,6 +95,7 @@ public:
     const auto& GetLabel() const { return m_label; }
     uint32_t GetId() const { return m_id; }
     const spartan::Icon& GetIcon() const { return m_icon; }
+    const std::shared_ptr<spartan::RHI_Texture>& GetThumbnail() const { return m_thumbnail; }
     auto IsDirectory() const { return m_is_directory; }
     FileDialog_Kind GetKind() const { return m_kind; }
     const std::string& GetExtension() const { return m_extension; }
@@ -203,6 +205,8 @@ private:
 
     // misc
     void DialogUpdateFromDirectory(const std::string& path);
+    // runs on a worker until no image is waiting
+    void LoadPendingThumbnails();
     void EmptyAreaContextMenu();
     void HandleKeyboardNavigation();
     void ShowOverwriteDialog(std::string* directory, std::string* file_path);
@@ -234,6 +238,10 @@ private:
     std::vector<FileDialogItem> m_items;
     // the previous listing, its thumbnails can still be referenced by this frame's ui draw data
     std::vector<FileDialogItem> m_items_retired;
+    // guarded by m_mutex_items, like the items
+    std::deque<std::string> m_thumbnails_pending;
+    uint32_t m_thumbnail_workers = 0;
+    uint64_t m_items_generation  = 0;
     spartan::math::Vector2 m_item_size;
     ImGuiTextFilter m_search_filter;
     std::string m_current_path;

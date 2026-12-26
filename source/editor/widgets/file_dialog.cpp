@@ -10,6 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "resource/project_paths.h"
 #include <chrono>
 #include <filesystem>
+#include <unordered_map>
 #include "file_dialog.h"
 #include "../imgui/source/imgui_internal.h"
 #include "../imgui/source/imgui_stdlib.h"
@@ -52,16 +53,139 @@ namespace
             extension == ".WEBP";
     }
 
+    // cards are at most 200 px, an 8k source uploaded as is costs over 300 mb of vram and as much again in staging
+    constexpr uint32_t thumbnail_max_dimension = 256;
+    // a decoded 8k image is hundreds of megabytes of system memory, so only a few are ever open at once
+    constexpr uint32_t thumbnail_max_workers   = 2;
+
+    float read_channel(const std::byte* pixel, const uint32_t channel, const uint32_t bits_per_channel)
+    {
+        if (bits_per_channel == 32)
+        {
+            float value = 0.0f;
+            memcpy(&value, pixel + channel * sizeof(float), sizeof(float));
+            // written so that nan ends up as zero
+            return value > 0.0f ? min(value, 1.0f) : 0.0f;
+        }
+        if (bits_per_channel == 16)
+        {
+            uint16_t value = 0;
+            memcpy(&value, pixel + channel * sizeof(uint16_t), sizeof(uint16_t));
+            return value / 65535.0f;
+        }
+        return to_integer<uint8_t>(pixel[channel]) / 255.0f;
+    }
+
+    // averages the source down to a small rgba8 image, whatever the source format is
+    vector<std::byte> downscale_to_rgba8(RHI_Texture& source, const uint32_t width, const uint32_t height)
+    {
+        const vector<std::byte>& input = source.GetMip(0, 0)->bytes;
+        const uint32_t source_width    = source.GetWidth();
+        const uint32_t source_height   = source.GetHeight();
+        const uint32_t channels        = source.GetChannelCount();
+        const uint32_t bits            = source.GetBitsPerChannel();
+        const size_t pixel_size        = static_cast<size_t>(channels) * (bits / 8);
+        // the importer can pad rows
+        const size_t row_pitch         = input.size() / source_height;
+        if (pixel_size == 0 || row_pitch < pixel_size * source_width)
+        {
+            return {};
+        }
+
+        vector<std::byte> output(static_cast<size_t>(width) * height * 4);
+        for (uint32_t y = 0; y < height; y++)
+        {
+            const uint32_t y_begin = static_cast<uint32_t>(static_cast<uint64_t>(y) * source_height / height);
+            const uint32_t y_end   = max(y_begin + 1, static_cast<uint32_t>(static_cast<uint64_t>(y + 1) * source_height / height));
+            for (uint32_t x = 0; x < width; x++)
+            {
+                const uint32_t x_begin = static_cast<uint32_t>(static_cast<uint64_t>(x) * source_width / width);
+                const uint32_t x_end   = max(x_begin + 1, static_cast<uint32_t>(static_cast<uint64_t>(x + 1) * source_width / width));
+
+                float sum[4] = {};
+                for (uint32_t source_y = y_begin; source_y < y_end; source_y++)
+                {
+                    const std::byte* row = input.data() + source_y * row_pitch;
+                    for (uint32_t source_x = x_begin; source_x < x_end; source_x++)
+                    {
+                        for (uint32_t c = 0; c < min(channels, 4u); c++)
+                        {
+                            sum[c] += read_channel(row + source_x * pixel_size, c, bits);
+                        }
+                    }
+                }
+
+                const float count = static_cast<float>((y_end - y_begin) * (x_end - x_begin));
+                float color[4]    = { sum[0] / count, sum[1] / count, sum[2] / count, channels >= 4 ? sum[3] / count : 1.0f };
+                if (channels == 1)
+                {
+                    color[1] = color[0];
+                    color[2] = color[0];
+                }
+                std::byte* pixel = output.data() + (static_cast<size_t>(y) * width + x) * 4;
+                for (uint32_t c = 0; c < 4; c++)
+                {
+                    pixel[c] = static_cast<std::byte>(static_cast<uint8_t>(color[c] * 255.0f + 0.5f));
+                }
+            }
+        }
+        return output;
+    }
+
     // not taken from the resource cache, a material using the same file can release or repack that texture mid upload
     shared_ptr<RHI_Texture> load_thumbnail(const string& path)
     {
-        shared_ptr<RHI_Texture> texture = make_shared<RHI_Texture>();
-        texture->LoadFromFile(path);
-        if (texture->GetWidth() == 0 || texture->GetHeight() == 0)
+        // only the small copy may reach the gpu, the full size source stays on the cpu and is freed on return
+        RHI_Texture source;
+        source.SetFlag(RHI_Texture_DeferUpload);
+        if (!source.LoadFromFile(path) || !source.HasData())
         {
             return nullptr;
         }
-        texture->PrepareForGpu();
+
+        const uint32_t flags = RHI_Texture_Srv | (source.GetFlags() & (RHI_Texture_Greyscale | RHI_Texture_Transparent | RHI_Texture_Srgb));
+        const string name    = FileSystem::GetFileNameFromFilePath(path);
+        uint32_t width       = source.GetWidth();
+        uint32_t height      = source.GetHeight();
+        uint32_t mip_count   = 1;
+        RHI_Format format    = RHI_Format::R8G8B8A8_Unorm;
+        vector<RHI_Texture_Slice> slices(1);
+
+        if (source.IsCompressedFormat())
+        {
+            // block compressed files bring their own mips, start from the first small one that is still whole blocks
+            vector<RHI_Texture_Mip>& mips = source.GetSlice(0)->mips;
+            uint32_t first_mip            = 0;
+            while (first_mip + 1 < mips.size() && max(width, height) > thumbnail_max_dimension && (width / 2) % 4 == 0 && (height / 2) % 4 == 0)
+            {
+                width  /= 2;
+                height /= 2;
+                first_mip++;
+            }
+            slices[0].mips.assign(make_move_iterator(mips.begin() + first_mip), make_move_iterator(mips.end()));
+            mip_count = static_cast<uint32_t>(slices[0].mips.size());
+            format    = source.GetFormat();
+        }
+        else
+        {
+            const uint32_t largest = max(width, height);
+            if (largest > thumbnail_max_dimension)
+            {
+                width  = max(1u, static_cast<uint32_t>(static_cast<uint64_t>(width) * thumbnail_max_dimension / largest));
+                height = max(1u, static_cast<uint32_t>(static_cast<uint64_t>(height) * thumbnail_max_dimension / largest));
+            }
+            slices[0].mips.resize(1);
+            slices[0].mips[0].bytes = downscale_to_rgba8(source, width, height);
+            if (slices[0].mips[0].bytes.empty())
+            {
+                return nullptr;
+            }
+        }
+        source.ClearData();
+
+        // the constructor uploads it
+        shared_ptr<RHI_Texture> texture = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, mip_count, format, flags, name.c_str(), move(slices));
+        texture->SetResourceFilePath(path);
         return texture;
     }
 
@@ -375,6 +499,8 @@ FileDialog::FileDialog(const bool standalone_window, const FileDialog_Type type,
                 lock_guard<mutex> lock(m_mutex_items);
                 m_items_retired = move(m_items);
                 m_items.clear();
+                m_thumbnails_pending.clear();
+                m_items_generation++;
                 m_is_dirty = true;
             }
         )
@@ -2107,6 +2233,8 @@ void FileDialog::DialogUpdateFromDirectory(const string& file_path)
     lock_guard<mutex> lock(m_mutex_items);
     m_items_retired = move(m_items);
     m_items.clear();
+    m_thumbnails_pending.clear();
+    m_items_generation++;
     m_selected_item_id      = UINT32_MAX;
     m_is_renaming           = false;
     m_rename_request_focus  = false;
@@ -2126,6 +2254,30 @@ void FileDialog::DialogUpdateFromDirectory(const string& file_path)
         m_items.emplace_back(directory, spartan::ResourceCache::GetIcon(spartan::IconType::Folder));
     }
 
+    // a refresh keeps the thumbnails of files that did not change, any save into an open folder triggers one
+    unordered_map<string, const FileDialogItem*> previous_thumbnails;
+    for (const FileDialogItem& item : m_items_retired)
+    {
+        if (item.GetThumbnail())
+        {
+            previous_thumbnails[item.GetPath()] = &item;
+        }
+    }
+    const auto add_image = [this, &previous_thumbnails](const string& path)
+    {
+        const auto it = previous_thumbnails.find(path);
+        if (it != previous_thumbnails.end())
+        {
+            FileDialogItem item(path, it->second->GetThumbnail());
+            if (item.GetModified() == it->second->GetModified() && item.GetSizeBytes() == it->second->GetSizeBytes())
+            {
+                m_items.push_back(move(item));
+                return;
+            }
+        }
+        m_thumbnails_pending.push_back(path);
+    };
+
     // then files based on filter
     vector<string> paths_anything = content_only ? vector<string>{} : FileSystem::GetFilesInDirectory(file_path);
 
@@ -2135,13 +2287,7 @@ void FileDialog::DialogUpdateFromDirectory(const string& file_path)
         {
             if (FileSystem::IsSupportedImageFile(path))
             {
-                // load the thumbnail off the main thread so the folder opens instantly
-                ThreadPool::AddTask([this, path]()
-                {
-                    shared_ptr<RHI_Texture> texture = load_thumbnail(path);
-                    lock_guard<mutex> lock(m_mutex_items);
-                    m_items.emplace_back(path, move(texture));
-                });
+                add_image(path);
             }
             else if (FileSystem::IsSupportedAudioFile(path))
             {
@@ -2214,13 +2360,18 @@ void FileDialog::DialogUpdateFromDirectory(const string& file_path)
                 continue;
             }
 
-            ThreadPool::AddTask([this, path]()
-            {
-                shared_ptr<RHI_Texture> texture = load_thumbnail(path);
-                lock_guard<mutex> lock(m_mutex_items);
-                m_items.emplace_back(path, move(texture));
-            });
+            add_image(path);
         }
+    }
+
+    // load thumbnails off the main thread so the folder opens instantly, workers still busy pick up the new list themselves
+    while (m_thumbnail_workers < min(thumbnail_max_workers, static_cast<uint32_t>(m_thumbnails_pending.size())))
+    {
+        m_thumbnail_workers++;
+        ThreadPool::AddTask([this]()
+        {
+            LoadPendingThumbnails();
+        });
     }
 
     // sort items
@@ -2346,6 +2497,43 @@ void FileDialog::RenameItemInline(FileDialogItem* item, float width)
     {
         try_commit();
         m_is_renaming = false;
+    }
+}
+
+void FileDialog::LoadPendingThumbnails()
+{
+    while (true)
+    {
+        string path;
+        uint64_t generation = 0;
+        {
+            lock_guard<mutex> lock(m_mutex_items);
+            if (m_thumbnails_pending.empty())
+            {
+                m_thumbnail_workers--;
+                return;
+            }
+            path = move(m_thumbnails_pending.front());
+            m_thumbnails_pending.pop_front();
+            generation = m_items_generation;
+        }
+
+        shared_ptr<RHI_Texture> texture;
+        try
+        {
+            texture = load_thumbnail(path);
+        }
+        catch (const exception& error)
+        {
+            SP_LOG_WARNING("Failed to load the thumbnail of %s: %s", path.c_str(), error.what());
+        }
+
+        // the listing changed while this loaded, the new one asked for its own
+        lock_guard<mutex> lock(m_mutex_items);
+        if (generation == m_items_generation)
+        {
+            m_items.emplace_back(path, move(texture));
+        }
     }
 }
 
