@@ -1479,6 +1479,16 @@ namespace spartan
             {
                 world_progress.SetStep("Uploading world geometry");
                 Render::UpdateInstanceStreams(GetRenderSceneData(), GetCamera());
+                {
+                    SP_PROFILE_CPU_START("ready_stream_meshes");
+                    // the published view is only rebuilt once preparation is over
+                    vector<const RenderSceneData*> scene;
+                    scene.reserve(entities.size());
+                    for (Entity* entity : entities)
+                        if (Render* render = entity ? entity->GetComponent<Render>() : nullptr) scene.push_back(&render->GetSceneData());
+                    Mesh::StreamLoadedWorld(scene, GetCamera() ? GetCamera()->GetEntity()->GetPosition() : Vector3::Zero);
+                    SP_PROFILE_CPU_END();
+                }
                 GeometryBuffer::SaveWorldLoadCapacity(GetResourceDirectory());
                 io.geometry_upload_bytes = max<uint64_t>(GeometryBuffer::GetPendingUploadBytes(), 1);
             #if defined(__EMSCRIPTEN__)
@@ -1494,15 +1504,21 @@ namespace spartan
             }
             io.geometry_upload_bytes = 0;
             SP_LOG_INFO("World preparation complete: %.2f ms", io.preparation.ElapsedMs());
+            SP_PROFILE_CPU_START("ready_release_geometry");
             log_geometry_release(release_uploaded_cpu_geometry(0, entities.size()));
+            SP_PROFILE_CPU_END();
+            SP_PROFILE_CPU_START("ready_collect");
             // Leave room for GPU-addressable geometry by returning the load jobs'
             // unused pages before play starts allocating vehicles and pedestrians.
             if (GpuMemory::GetLocalBudget().limit_mib)
                 Allocator::Collect();
+            SP_PROFILE_CPU_END();
+            SP_PROFILE_CPU_START("ready_logs");
             log_gpu_geometry("world ready");
             memory_steady_log_pending = true;
             for (const string& line : generated_cache::GetStatistics()) SP_LOG_INFO("Bake cache %s", line.c_str());
             log_cpu_memory("world ready");
+            SP_PROFILE_CPU_END();
             if (GetCamera() && Engine::IsFlagSet(EngineMode::EditorVisible) && !Engine::IsHeadless())
             {
                 ProcessPendingAdditions();
@@ -3232,6 +3248,7 @@ namespace spartan
         }
         io.pending_path = file_path_;
         io.load_timer.Start();
+        if (Engine::HasArgument("--record-load") && !Profiler::IsRecording()) Profiler::StartRecording();
         io.pending_progress = ProgressTracker::Begin(ProgressType::World,
             FileSystem::GetFileNameFromFilePath(file_path_), "Finishing previous world work");
         io.pending_frame = Renderer::GetFrameNumber();

@@ -19,6 +19,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../rhi/acceleration_structure.h"
 #include "../world/entity.h"
 #include "../core/thread_pool.h"
+#include "../profiling/profiler.h"
 #include "../resource/import/model_importer.h"
 #include "../resource/import/image_importer.h"
 #include "../rendering/resources/geometry_buffer.h"
@@ -500,6 +501,9 @@ namespace spartan
     namespace
     {
         thread_local bool defer_gpu_buffers_on_thread = false;
+        thread_local bool stream_uploads              = false; // this thread uploads on behalf of the streamer
+
+        TConsoleVar<float> cvar_geometry_streaming("r.geometry_streaming", 1.0f, "Keep only meshes within their draw distance in VRAM, the rest loads in the background on approach.");
     }
 
     void Mesh::SetDeferGpuBuffersOnCurrentThread(bool defer)
@@ -914,7 +918,9 @@ namespace spartan
     bool Mesh::ReleaseCpuGeometry()
     {
         lock_guard lock(m_mutex);
-        if (m_cpu_geometry_released || !m_cpu_geometry_source || m_dynamic || IsSkinned() || !m_ready_for_blas.load(memory_order_acquire))
+        // a mesh that is out of range has no use for either copy
+        const bool idle = m_ready_for_blas.load(memory_order_acquire) || (IsStreamedOut() && !m_stream_loading.load(memory_order_acquire));
+        if (m_cpu_geometry_released || !m_cpu_geometry_source || m_dynamic || IsSkinned() || !idle)
         {
             return false;
         }
@@ -1923,11 +1929,11 @@ namespace spartan
         return true;
     }
 
-    static uint32_t upload_meshlet_remaps(const uint32_t* remaps, uint32_t count)
+    static shared_ptr<GeometryAllocation> upload_meshlet_remaps(const uint32_t* remaps, uint32_t count)
     {
         vector<uint32_t> packed;
         const bool compact = pack_meshlet_remaps(remaps, count, packed);
-        return GeometryBuffer::AppendMeshletVertices(remaps, count, compact ? packed.data() : nullptr);
+        return GeometryBuffer::AllocateMeshletVertices(remaps, count, compact ? packed.data() : nullptr);
     }
 
     bool Mesh::UpdateGeometry(
@@ -2063,6 +2069,7 @@ namespace spartan
 
     bool Mesh::UpdateVertices(const vector<RHI_Vertex_PosTexNorTan>& vertices, const bool invalidate_blas)
     {
+        PinGpuGeometry();
         lock_guard lock(m_mutex);
         restore_cpu_geometry_locked();
         if (vertices.empty() || vertices.size() != m_vertices.size() ||
@@ -2125,6 +2132,7 @@ namespace spartan
 
     void Mesh::UploadVertexRange(uint32_t vertex_offset, uint32_t vertex_count)
     {
+        PinGpuGeometry();
         RestoreCpuGeometry();
         if (vertex_count == 0 || vertex_offset + vertex_count > m_vertices.size())
         {
@@ -2141,6 +2149,7 @@ namespace spartan
     bool Mesh::EditClusterPages(uint32_t sub_mesh_index, const BoundingBox& region,
         const function<bool(RHI_Vertex_PosTexNorTan&)>& edit)
     {
+        PinGpuGeometry();
         lock_guard lock(m_mutex);
         auto& sub = m_sub_meshes[sub_mesh_index];
         vector<GeometryCluster*> affected;
@@ -2236,6 +2245,7 @@ namespace spartan
             return;
         }
 
+        PinGpuGeometry();
         lock_guard lock(m_mutex);
         restore_cpu_geometry_locked();
         SubMesh& sub_mesh = m_sub_meshes[sub_mesh_index];
@@ -2489,6 +2499,9 @@ namespace spartan
         instance->m_global_vertex_capacity = static_cast<uint32_t>(m_vertices.size());
         instance->m_vertex_slice           = GeometryBuffer::AllocateVertices(m_vertices.data(), instance->m_global_vertex_capacity);
         instance->m_index_slice            = m_index_slice;
+        instance->m_meshlet_slice          = m_meshlet_slice;
+        instance->m_remap_slice            = m_remap_slice;
+        instance->m_micro_slice            = m_micro_slice;
         instance->m_global_vertex_offset   = instance->m_vertex_slice->offset;
         instance->m_object_size = instance->GetMemoryUsage();
         instance->m_ready_for_blas.store(true, memory_order_release);
@@ -2601,7 +2614,25 @@ namespace spartan
                 canopy_sub = UINT32_MAX;
             }
         }
-        auto upload = [](GeometryParentPage& proxy, const vector<RHI_Vertex_PosTexNorTan>& surface, vector<uint32_t>& topology)
+        // the counts are set, claim the space and copy
+        auto place = [](GeometryParentPage& proxy, const RHI_Vertex_PosTexNorTan* surface, const uint32_t* topology, const Sb_MeshletBounds* meshlets,
+            const uint32_t* remaps, uint32_t remap_count, const uint32_t* micro, uint32_t micro_count)
+        {
+            proxy.remap_slice   = upload_meshlet_remaps(remaps, remap_count);
+            proxy.micro_slice   = GeometryBuffer::AllocateMeshletMicroIndices(micro, micro_count);
+            proxy.meshlet_slice = GeometryBuffer::AllocateMeshletBounds(meshlets, proxy.meshlet_count);
+            proxy.remaps        = proxy.remap_slice->base;
+            proxy.micro         = proxy.micro_slice->base;
+            proxy.meshlet       = proxy.meshlet_slice->base;
+            if (!proxy.uses_root_vertices && proxy.vertex_count)
+            {
+                proxy.vertex_slice = GeometryBuffer::AllocateVertices(surface, proxy.vertex_count);
+                proxy.vertices     = proxy.vertex_slice->base;
+            }
+            proxy.index_slice = GeometryBuffer::AllocateIndices(topology, proxy.index_count);
+            proxy.indices     = proxy.index_slice->base;
+        };
+        auto upload = [&place](GeometryParentPage& proxy, const vector<RHI_Vertex_PosTexNorTan>& surface, vector<uint32_t>& topology)
         {
             vector<uint32_t> remaps, micro;
             vector<Sb_MeshletBounds> meshlets;
@@ -2610,18 +2641,9 @@ namespace spartan
             proxy.vertex_count = static_cast<uint32_t>(surface.size());
             proxy.index_count = static_cast<uint32_t>(topology.size());
             proxy.meshlet_count = static_cast<uint32_t>(meshlets.size());
-            proxy.remaps = upload_meshlet_remaps(remaps.data(), static_cast<uint32_t>(remaps.size()));
-            proxy.micro = GeometryBuffer::AppendMeshletMicroIndices(micro.data(), static_cast<uint32_t>(micro.size()));
-            proxy.meshlet = GeometryBuffer::AppendMeshletBounds(meshlets.data(), proxy.meshlet_count);
-            if (!proxy.uses_root_vertices)
-            {
-                proxy.vertices     = GeometryBuffer::AppendVertices(surface.data(), proxy.vertex_count);
-                proxy.vertex_slice = GeometryBuffer::Adopt(GeometryAllocation::Stream::Vertices, proxy.vertices, proxy.vertex_count);
-            }
-            proxy.indices     = GeometryBuffer::AppendIndices(topology.data(), proxy.index_count);
-            proxy.index_slice = GeometryBuffer::Adopt(GeometryAllocation::Stream::Indices, proxy.indices, proxy.index_count);
+            place(proxy, surface.data(), topology.data(), meshlets.data(), remaps.data(), static_cast<uint32_t>(remaps.size()), micro.data(), static_cast<uint32_t>(micro.size()));
         };
-        auto upload_precomputed = [](GeometryParentPage& proxy,
+        auto upload_precomputed = [&place](GeometryParentPage& proxy,
             const RHI_Vertex_PosTexNorTan* surface, uint32_t vertex_count,
             const uint32_t* topology, uint32_t index_count,
             const Sb_MeshletBounds* meshlets, uint32_t meshlet_count,
@@ -2631,16 +2653,7 @@ namespace spartan
             proxy.vertex_count  = vertex_count;
             proxy.index_count   = index_count;
             proxy.meshlet_count = meshlet_count;
-            proxy.remaps        = upload_meshlet_remaps(remaps, remap_count);
-            proxy.micro         = GeometryBuffer::AppendMeshletMicroIndices(micro, micro_count);
-            proxy.meshlet       = GeometryBuffer::AppendMeshletBounds(meshlets, meshlet_count);
-            if (!proxy.uses_root_vertices && vertex_count)
-            {
-                proxy.vertices     = GeometryBuffer::AppendVertices(surface, vertex_count);
-                proxy.vertex_slice = GeometryBuffer::Adopt(GeometryAllocation::Stream::Vertices, proxy.vertices, vertex_count);
-            }
-            proxy.indices     = GeometryBuffer::AppendIndices(topology, index_count);
-            proxy.index_slice = GeometryBuffer::Adopt(GeometryAllocation::Stream::Indices, proxy.indices, index_count);
+            place(proxy, surface, topology, meshlets, remaps, remap_count, micro, micro_count);
         };
         if (!tree)
         {
@@ -3223,8 +3236,16 @@ namespace spartan
 
     void Mesh::CreateGpuBuffers()
     {
+        lock_guard gpu_lock(m_gpu_mutex);
         if (m_ready_for_blas.load(memory_order_acquire))
         {
+            return;
+        }
+        // Where a mesh ends up is not known while its world is still being put together. StreamLoadedWorld uploads what turns out to be in range.
+        if (!stream_uploads && cvar_geometry_streaming.GetValueAs<bool>() && World::IsLoadingFromFile() && !World::IsWarmingUp() && CanStream())
+        {
+            m_object_size = GetMemoryUsage();
+            m_streamed_out.store(true, memory_order_release);
             return;
         }
         RestoreCpuGeometry();
@@ -3288,26 +3309,16 @@ namespace spartan
             meshlet_vertices.resize(m_global_meshlet_vertex_capacity);
             meshlet_micros.resize(m_global_meshlet_micro_capacity);
 
-            m_global_meshlet_vertex_offset = GeometryBuffer::AppendMeshletVertices(
-                meshlet_vertices.data(),
-                m_global_meshlet_vertex_capacity
-            );
-            m_global_meshlet_micro_offset = GeometryBuffer::AppendMeshletMicroIndices(
-                meshlet_micros.data(),
-                m_global_meshlet_micro_capacity
-            );
+            m_remap_slice = GeometryBuffer::AllocateMeshletVertices(meshlet_vertices.data(), m_global_meshlet_vertex_capacity);
+            m_micro_slice = GeometryBuffer::AllocateMeshletMicroIndices(meshlet_micros.data(), m_global_meshlet_micro_capacity);
         }
         else
         {
-            m_global_meshlet_vertex_offset = upload_meshlet_remaps(
-                m_meshlet_vertices.data(),
-                m_global_meshlet_vertex_capacity
-            );
-            m_global_meshlet_micro_offset = GeometryBuffer::AppendMeshletMicroIndices(
-                m_meshlet_micro_indices.data(),
-                m_global_meshlet_micro_capacity
-            );
+            m_remap_slice = upload_meshlet_remaps(m_meshlet_vertices.data(), m_global_meshlet_vertex_capacity);
+            m_micro_slice = GeometryBuffer::AllocateMeshletMicroIndices(m_meshlet_micro_indices.data(), m_global_meshlet_micro_capacity);
         }
+        m_global_meshlet_vertex_offset = m_remap_slice->base;
+        m_global_meshlet_micro_offset  = m_micro_slice->base;
 
         // DrawData supplies 32-bit global bases; do not pack them into 25-bit mesh-local ranges.
         vector<Sb_MeshletBounds> gpu_meshlets = m_meshlets;
@@ -3324,11 +3335,6 @@ namespace spartan
             m_index_slice  = GeometryBuffer::AllocateIndices(indices.data(), m_global_index_capacity);
             m_global_vertex_offset = m_vertex_slice->offset;
             m_global_index_offset  = m_index_slice->offset;
-            m_global_meshlet_offset =
-                GeometryBuffer::AppendMeshletBounds(
-                    gpu_meshlets.data(),
-                    m_global_meshlet_capacity
-                );
         }
         else
         {
@@ -3336,12 +3342,9 @@ namespace spartan
             m_index_slice  = GeometryBuffer::AllocateIndices(m_indices.data(), m_global_index_capacity);
             m_global_vertex_offset = m_vertex_slice->offset;
             m_global_index_offset  = m_index_slice->offset;
-            m_global_meshlet_offset =
-                GeometryBuffer::AppendMeshletBounds(
-                    gpu_meshlets.data(),
-                    m_global_meshlet_capacity
-                );
         }
+        m_meshlet_slice         = GeometryBuffer::AllocateMeshletBounds(gpu_meshlets.data(), m_global_meshlet_capacity);
+        m_global_meshlet_offset = m_meshlet_slice->base;
 
         // normalize scale
         if (m_flags & static_cast<uint32_t>(MeshFlags::PostProcessNormalizeScale))
@@ -3359,6 +3362,267 @@ namespace spartan
         // release ordering pairs with the acquire load in BuildAccelerationStructure
         m_object_size = GetMemoryUsage();
         m_ready_for_blas.store(true, std::memory_order_release);
+        m_streamed_out.store(false, memory_order_release);
+    }
+
+    bool Mesh::CanStream() const
+    {
+        // Animated, deforming and imported meshes are tied to an entity or share their slices with others.
+        // Tree impostors are shared by a whole forest, which is always in range.
+        return !m_dynamic && !m_skeleton && !m_crowd_clip && !m_root_entity && !m_stream_pinned.load(memory_order_relaxed) &&
+            m_impostor_sub_mesh == UINT32_MAX && !(m_flags & static_cast<uint32_t>(MeshFlags::FoliageCardClusters));
+    }
+
+    void Mesh::ReleaseGpuGeometry()
+    {
+        m_ready_for_blas.store(false, memory_order_release);
+        InvalidateAllBlas();
+        for (SubMesh& sub : m_sub_meshes) sub.parent_page.reset();
+        for (auto* slice : { &m_vertex_slice, &m_index_slice, &m_meshlet_slice, &m_remap_slice, &m_micro_slice }) slice->reset();
+        m_global_vertex_capacity = m_global_index_capacity = m_global_meshlet_capacity = 0;
+        m_global_meshlet_vertex_capacity = m_global_meshlet_micro_capacity = 0;
+    }
+
+    void Mesh::PinGpuGeometry()
+    {
+        if (m_stream_pinned.exchange(true, memory_order_acq_rel)) return;
+        if (!IsStreamedOut()) return;
+        lock_guard gpu_lock(m_gpu_mutex);
+        if (m_ready_for_blas.load(memory_order_acquire)) m_streamed_out.store(false, memory_order_release); // on its way out
+        else CreateGpuBuffers();
+    }
+
+    namespace
+    {
+        struct MeshStreaming
+        {
+            struct Request
+            {
+                float distance; // to the edge of the range, negative inside it
+                weak_ptr<IResource> mesh;
+            };
+            struct Release
+            {
+                uint64_t frame;
+                weak_ptr<IResource> mesh;
+            };
+            vector<Request> waiting;
+            deque<Release> releases;
+            size_t cursor = 0;
+            uint32_t pass = 0;
+            Vector3 last_viewer;
+            Vector3 velocity;
+            double last_time = 0.0;
+        };
+        MeshStreaming streaming;
+        atomic<uint32_t> streaming_loads_running{0};
+        atomic<uint64_t> streaming_loads{0}, streaming_unloads{0};
+
+        // Frames that can still refer to a mesh after it stops being drawn, the ray tracing scene is rebuilt without it in between.
+        constexpr uint64_t stream_release_frames = 6;
+        // Ray tracing keeps objects this far beyond their draw distance for shadows and reflections of things off screen.
+        constexpr float stream_ray_margin = 40.0f;
+
+        // squared distance beyond which a viewer gets nothing from this object
+        float stream_range(const RenderSceneData& data, float margin)
+        {
+            const float range = max(data.max_distance_render, data.max_distance_shadow);
+            return range < 1.0e6f ? (range + margin) * (range + margin) : numeric_limits<float>::max();
+        }
+
+        float viewer_distance(const RenderSceneData& data, span<const Vector3> viewers)
+        {
+            float nearest = numeric_limits<float>::max();
+            for (const Vector3& viewer : viewers)
+                nearest = min(nearest, Vector3::DistanceSquared(viewer, data.bounding_box.GetClosestPoint(viewer)));
+            return nearest;
+        }
+    }
+
+    Mesh::StreamingStatistics Mesh::GetStreamingStatistics()
+    {
+        StreamingStatistics result;
+        ForEachLive([&](const Mesh& mesh) { result.streamed_out += mesh.IsStreamedOut(); });
+        result.loading = streaming_loads_running.load(memory_order_relaxed);
+        result.waiting = static_cast<uint32_t>(streaming.waiting.size());
+        result.loads   = streaming_loads.load(memory_order_relaxed);
+        result.unloads = streaming_unloads.load(memory_order_relaxed);
+        return result;
+    }
+
+    void Mesh::StreamLoadedWorld(const vector<const RenderSceneData*>& entries, const Vector3& viewer)
+    {
+        const Stopwatch timer;
+        // a mesh that outlives its world must not stay marked as on its way
+        for (const auto& request : streaming.waiting)
+            if (auto mesh = static_pointer_cast<Mesh>(request.mesh.lock())) mesh->m_stream_loading.store(false, memory_order_release);
+        for (const auto& release : streaming.releases)
+        {
+            auto mesh = static_pointer_cast<Mesh>(release.mesh.lock());
+            if (!mesh || !mesh->m_stream_releasing) continue;
+            mesh->m_stream_releasing = false;
+            mesh->m_streamed_out.store(false, memory_order_release);
+        }
+        streaming.waiting.clear();
+        streaming.releases.clear();
+        streaming.cursor      = 0;
+        streaming.last_viewer = viewer;
+        streaming.velocity    = Vector3::Zero;
+
+        // one decision per mesh, any object in range is enough
+        unordered_map<Mesh*, bool> wanted;
+        vector<uint8_t> in_range(entries.size(), 0);
+        ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
+        {
+            for (size_t i = entries.size() * begin / 64; i < entries.size() * end / 64; ++i)
+            {
+                const RenderSceneData& data = *entries[i];
+                if (!data.mesh || !data.mesh->IsStreamedOut()) continue;
+                data.render->UpdateAabb();
+                in_range[i] = viewer_distance(data, span(&viewer, 1)) <= stream_range(data, stream_ray_margin + 60.0f);
+            }
+        }, 64);
+        for (size_t i = 0; i < entries.size(); ++i)
+            if (entries[i]->mesh && entries[i]->mesh->IsStreamedOut()) wanted[entries[i]->mesh] |= in_range[i] != 0;
+        const float decide_ms = timer.GetElapsedTimeMs();
+
+        // Meshes without an object are templates and may be drawn directly, they load like before.
+        vector<shared_ptr<Mesh>> uploads;
+        uint32_t skipped = 0;
+        ForEachLive([&](const Mesh& mesh)
+        {
+            if (!mesh.IsStreamedOut()) return;
+            const auto found = wanted.find(const_cast<Mesh*>(&mesh));
+            if (found != wanted.end() && !found->second)
+            {
+                skipped++;
+                return;
+            }
+            if (auto owner = const_cast<Mesh&>(mesh).weak_from_this().lock()) uploads.push_back(static_pointer_cast<Mesh>(owner));
+        });
+        // hand finished batches to the gpu while the next one is prepared from disk, instead of piling all of them up
+        const uint32_t count = static_cast<uint32_t>(uploads.size());
+        constexpr uint32_t batch = 1024;
+        for (uint32_t first = 0; first < count; first += batch)
+        {
+            const uint32_t end = min(count, first + batch);
+            atomic<uint32_t> next{first};
+            ThreadPool::ParallelLoop([&](uint32_t, uint32_t)
+            {
+                stream_uploads = true;
+                for (uint32_t i = next.fetch_add(1); i < end; i = next.fetch_add(1)) uploads[i]->CreateGpuBuffers();
+                stream_uploads = false;
+            }, min(end - first, max(ThreadPool::GetThreadCount(), 1u)));
+            if (GeometryBuffer::GetPendingUploadBytes() >= 128ull * 1024 * 1024) GeometryBuffer::BuildIfDirty();
+        }
+        SP_LOG_INFO("Geometry streaming: uploaded %u meshes in range, left out %u, %.1f ms (deciding %.1f ms)", count, skipped, timer.GetElapsedTimeMs(), decide_ms);
+    }
+
+    void Mesh::TickStreaming(span<const Vector3> viewers, bool everything)
+    {
+        SP_PROFILE_CPU();
+        const auto& entries = World::GetRenderSceneData();
+        if (viewers.empty() || entries.empty()) return;
+        everything |= !cvar_geometry_streaming.GetValueAs<bool>();
+        const uint64_t frame = Renderer::GetFrameNumber();
+
+        // Look ahead to where the camera is going instead of around it, what it leaves behind goes at once. A jump cut is not a speed.
+        const double now     = Timer::GetTimeMs();
+        const float seconds  = static_cast<float>(clamp((now - streaming.last_time) * 0.001, 0.001, 0.25));
+        const Vector3 moved  = viewers.front() - streaming.last_viewer;
+        const Vector3 latest = moved.Length() < 100.0f ? moved / seconds : Vector3::Zero;
+        streaming.velocity   = streaming.velocity + (latest - streaming.velocity) * min(1.0f, seconds * 6.0f);
+        const float speed    = streaming.velocity.Length();
+        if (speed > 250.0f) streaming.velocity = streaming.velocity * (250.0f / speed);
+        streaming.last_viewer = viewers.front();
+        streaming.last_time   = now;
+        const float load_margin = stream_ray_margin + 40.0f + 0.25f * min(speed, 250.0f);
+        const float keep_margin = load_margin + 40.0f;
+        array<Vector3, 8> eyes;
+        uint32_t eye_count = 0;
+        for (const Vector3& viewer : viewers)
+            if (eye_count + 2 < eyes.size()) eyes[eye_count++] = viewer;
+        if (speed > 5.0f)
+        {
+            eyes[eye_count++] = viewers.front() + streaming.velocity * 0.6f;
+            eyes[eye_count++] = viewers.front() + streaming.velocity * 1.2f;
+        }
+        const span<const Vector3> positions(eyes.data(), eye_count);
+
+        // visit a slice of the world each frame
+        const size_t slice = min(entries.size(), max<size_t>(4096, entries.size() / 12));
+        for (size_t i = 0; i < slice; ++i)
+        {
+            if (streaming.cursor >= entries.size())
+            {
+                streaming.cursor = 0;
+                streaming.pass++;
+            }
+            if (streaming.cursor + 8 < entries.size()) _mm_prefetch(reinterpret_cast<const char*>(entries[streaming.cursor + 8]), _MM_HINT_T0);
+            const RenderSceneData& data = *entries[streaming.cursor++];
+            Mesh* mesh = data.mesh;
+            if (!mesh || mesh->m_dynamic) continue;
+
+            const float distance = everything ? 0.0f : viewer_distance(data, positions);
+            if (distance <= stream_range(data, keep_margin)) mesh->m_stream_kept = streaming.pass;
+            if (mesh->IsStreamedOut())
+            {
+                if (distance > stream_range(data, load_margin)) continue;
+                if (mesh->m_stream_releasing)
+                {
+                    // nothing was given back yet
+                    mesh->m_stream_releasing = false;
+                    mesh->m_streamed_out.store(false, memory_order_release);
+                }
+                else if (!mesh->m_stream_loading.exchange(true, memory_order_acq_rel))
+                {
+                    streaming.waiting.push_back({ sqrtf(distance) - sqrtf(stream_range(data, 0.0f)), mesh->weak_from_this() });
+                }
+                continue;
+            }
+            if (mesh->m_stream_kept == UINT32_MAX) mesh->m_stream_kept = streaming.pass;
+            // a whole pass went by without a single object in range
+            if (streaming.pass - mesh->m_stream_kept < 2 || !mesh->m_ready_for_blas.load(memory_order_acquire) || !mesh->CanStream() || mesh->weak_from_this().expired()) continue;
+            mesh->m_streamed_out.store(true, memory_order_release);
+            mesh->m_stream_releasing = true;
+            streaming.releases.push_back({ frame, mesh->weak_from_this() });
+        }
+
+        for (uint32_t released = 0; released < 64 && !streaming.releases.empty() && streaming.releases.front().frame + stream_release_frames < frame;)
+        {
+            auto mesh = static_pointer_cast<Mesh>(streaming.releases.front().mesh.lock());
+            streaming.releases.pop_front();
+            if (!mesh || !mesh->m_stream_releasing) continue;
+            mesh->m_stream_releasing = false;
+            if (!mesh->IsStreamedOut()) continue; // pinned meanwhile
+            mesh->ReleaseGpuGeometry();
+            streaming_unloads.fetch_add(1, memory_order_relaxed);
+            ++released;
+        }
+
+        if (streaming.waiting.empty()) return;
+        // what is deepest inside its range is needed first
+        sort(streaming.waiting.begin(), streaming.waiting.end(), [](const auto& a, const auto& b) { return a.distance > b.distance; });
+        constexpr uint32_t loads_in_flight = 16;
+        constexpr uint64_t bytes_per_frame = 8ull * 1024 * 1024;
+        uint64_t bytes = 0;
+        while (!streaming.waiting.empty() && bytes < bytes_per_frame && streaming_loads_running.load(memory_order_relaxed) < loads_in_flight)
+        {
+            auto mesh = static_pointer_cast<Mesh>(streaming.waiting.back().mesh.lock());
+            streaming.waiting.pop_back();
+            if (!mesh) continue;
+            bytes += static_cast<uint64_t>(mesh->GetVertexCount()) * sizeof(RHI_Vertex_PosTexNorTan) + static_cast<uint64_t>(mesh->GetIndexCount()) * sizeof(uint32_t);
+            streaming_loads_running.fetch_add(1, memory_order_relaxed);
+            ThreadPool::AddTask([mesh]()
+            {
+                stream_uploads = true;
+                mesh->CreateGpuBuffers();
+                stream_uploads = false;
+                mesh->m_stream_loading.store(false, memory_order_release);
+                streaming_loads.fetch_add(1, memory_order_relaxed);
+                streaming_loads_running.fetch_sub(1, memory_order_relaxed);
+            });
+        }
     }
 
     void Mesh::ReuploadGpuBuffers()
@@ -3370,6 +3634,8 @@ namespace spartan
         }
 
         InvalidateAllBlas();
+        // the coarser levels point into the buffer that is gone as well
+        if (!m_dynamic) for (SubMesh& sub : m_sub_meshes) sub.parent_page.reset();
         CreateGpuBuffers();
     }
 
@@ -3743,7 +4009,10 @@ namespace spartan
 
     bool Mesh::IsGpuResident() const
     {
-        return (!m_vertex_slice || m_vertex_slice->IsResident()) && (!m_index_slice || m_index_slice->IsResident()) &&
+        if (IsStreamedOut()) return false;
+        for (const auto* slice : { &m_vertex_slice, &m_index_slice, &m_meshlet_slice, &m_remap_slice, &m_micro_slice })
+            if (*slice && !(*slice)->IsResident()) return false;
+        return
             GeometryBuffer::IsResident(m_global_vertex_offset + m_global_vertex_capacity, m_global_index_offset + m_global_index_capacity);
     }
 

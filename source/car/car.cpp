@@ -821,6 +821,16 @@ namespace spartan
         set_entity_tree_transient(entity, true);
     }
 
+    void Car::HideModelTemplate(Mesh* mesh)
+    {
+        // cars are clones of it, the original would stand at the world origin and end up in the world file
+        if (Entity* root = mesh ? mesh->GetRootEntity() : nullptr)
+        {
+            root->SetActive(false);
+            set_entity_tree_transient(root, true);
+        }
+    }
+
     void Car::ClearBodyRenderStates(bool restore)
     {
         if (restore)
@@ -2717,7 +2727,7 @@ namespace spartan
                 if (!known)
                 {
                     // the source's own emissive would shine through a lamp that is switched off, the albedo emission is the lamp
-                    material->SetProperty(MaterialProperty::EmissiveIntensity, 0.0f);
+                    material->SetPropertyRuntime(MaterialProperty::EmissiveIntensity, 0.0f);
                     lamps.push_back({ material, material->GetProperty(MaterialProperty::EmissiveFromAlbedo), stop_only });
                 }
             };
@@ -2969,7 +2979,7 @@ namespace spartan
                     }
                 }
                 if (Material* material = render->GetMaterial())
-                    material->SetProperty(MaterialProperty::MotionBlurRadial, rotates ? 1.0f : 0.0f);
+                    material->SetPropertyRuntime(MaterialProperty::MotionBlurRadial, rotates ? 1.0f : 0.0f);
             }
         }
 
@@ -2995,7 +3005,7 @@ namespace spartan
             {
                 material->SetTexture(MaterialTextureType::Roughness, m_definition->wheel_roughness);
             }
-            material->SetProperty(MaterialProperty::MotionBlurRadial, 1.0f);
+            material->SetPropertyRuntime(MaterialProperty::MotionBlurRadial, 1.0f);
         }
 
         return wheel_base;

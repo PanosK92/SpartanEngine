@@ -16,6 +16,7 @@
 #include "../../core/thread_pool.h"
 #include "../../core/engine.h"
 #include "../../core/stopwatch.h"
+#include "../../profiling/profiler.h"
 #include "../../rhi/vertex.h"
 #include <algorithm>
 #include <array>
@@ -207,7 +208,15 @@ namespace spartan::street_fit
 
     inline Streets CollectStreets()
     {
-        Streets streets;
+        // the roads are measured in parallel and put together in their own order
+        struct Road
+        {
+            Spline* spline = nullptr;
+            Matrix matrix;
+            std::vector<Lane> lanes;
+            std::vector<Edge> edges;
+        };
+        std::vector<Road> roads;
         for (Entity* entity : World::GetEntities())
         {
             Spline* spline = entity->GetComponent<Spline>();
@@ -215,9 +224,14 @@ namespace spartan::street_fit
             {
                 continue;
             }
+            roads.push_back({spline, entity->GetMatrix()});
+        }
 
-            const auto& frames  = spline->GetRoadFrames();
-            const Matrix matrix = entity->GetMatrix();
+        auto measure = [](Road& road)
+        {
+            Spline* spline       = road.spline;
+            const auto& frames   = spline->GetRoadFrames();
+            const Matrix& matrix = road.matrix;
             auto edge_at = [&](const SplineFrame& frame, float side)
             {
                 const float width    = spline->GetRoadWidth() + (spline->GetRoadWidthEnd() - spline->GetRoadWidth()) * frame.t;
@@ -229,7 +243,7 @@ namespace spartan::street_fit
             for (size_t i = 1; i < frames.size(); i++)
             {
                 const Vector3 center = matrix * frames[i].position;
-                streets.AddLane(matrix * frames[i - 1].position, center, (edge_at(frames[i], 1.0f) - center).Length());
+                road.lanes.push_back({matrix * frames[i - 1].position, center, (edge_at(frames[i], 1.0f) - center).Length()});
                 // the junction patch draws this stretch with its own border
                 if (spline->IsJunctionSegment(i - 1))
                 {
@@ -237,7 +251,7 @@ namespace spartan::street_fit
                 }
                 for (float side : {-1.0f, 1.0f})
                 {
-                    streets.Add(edge_at(frames[i - 1], side), edge_at(frames[i], side), !spline->GetSidewalkEnabled() || spline->GetSidewalkWidthAt(frames[i].t) < 0.3f);
+                    road.edges.push_back({edge_at(frames[i - 1], side), edge_at(frames[i], side), !spline->GetSidewalkEnabled() || spline->GetSidewalkWidthAt(frames[i].t) < 0.3f});
                 }
             }
             for (const auto& patch : spline->GetJunctionPatches())
@@ -247,11 +261,51 @@ namespace spartan::street_fit
                     const Vector3 across = patch.sidewalk_quads[i + 1] - patch.sidewalk_quads[i];
                     if (across.x * across.x + across.z * across.z > 0.01f)
                     {
-                        streets.Add(matrix * patch.sidewalk_quads[i + 1], matrix * patch.sidewalk_quads[i + 3]);
+                        road.edges.push_back({matrix * patch.sidewalk_quads[i + 1], matrix * patch.sidewalk_quads[i + 3], false});
                     }
                 }
             }
+        };
+        if (!roads.empty())
+        {
+            ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
+            {
+                for (uint32_t i = begin; i < end; i++)
+                {
+                    measure(roads[i]);
+                }
+            }, static_cast<uint32_t>(roads.size()));
         }
+
+        Streets streets;
+        auto collect = [&](uint32_t kind)
+        {
+            for (const Road& road : roads)
+            {
+                if (kind == 0)
+                {
+                    for (const Lane& lane : road.lanes)
+                    {
+                        streets.AddLane(lane.a, lane.b, lane.half);
+                    }
+                }
+                else
+                {
+                    for (const Edge& edge : road.edges)
+                    {
+                        streets.Add(edge.a, edge.b, edge.bare);
+                    }
+                }
+            }
+        };
+        // carriageways and sidewalks share nothing
+        ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
+        {
+            for (uint32_t kind = begin; kind < end; kind++)
+            {
+                collect(kind);
+            }
+        }, 2);
         return streets;
     }
 
@@ -1489,6 +1543,7 @@ namespace spartan::street_fit
     inline uint64_t paving_roads    = UINT64_MAX;
     inline uint64_t paving_root     = 0;
     inline float paving_wait        = 0.0f;
+    inline std::array<uint64_t, 3> paving_state = {};
 
     inline void Clear()
     {
@@ -1497,6 +1552,7 @@ namespace spartan::street_fit
         paving_roads    = UINT64_MAX;
         paving_root     = 0;
         paving_wait     = 0.0f;
+        paving_state    = {};
         fronts          = {};
         footprints.clear();
         footprint_keys.clear();
@@ -1515,10 +1571,23 @@ namespace spartan::street_fit
         return paving_streets;
     }
 
-    inline Entity* PublishPaving(Entity* root, const Vector3& origin, Surface& surface)
+    // the expensive part, runs on the workers
+    inline std::shared_ptr<Mesh> MeshPaving(Surface& surface)
+    {
+        if (surface.indices.empty())
+        {
+            return nullptr;
+        }
+        auto mesh = std::make_shared<Mesh>();
+        mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PreserveSourceGeometry) | static_cast<uint32_t>(MeshFlags::PostProcessSkipCache));
+        mesh->AddGeometry(surface.vertices, surface.indices);
+        return mesh;
+    }
+
+    inline Entity* PublishPaving(Entity* root, const Vector3& origin, const std::shared_ptr<Mesh>& mesh)
     {
         const std::shared_ptr<Material> material = ResourceCache::GetByName<Material>("spline_concrete_pavers");
-        if (surface.indices.empty() || !material)
+        if (!mesh || !material)
         {
             return nullptr;
         }
@@ -1528,10 +1597,7 @@ namespace spartan::street_fit
         entity->AddTag("terrain_no_scatter");
         entity->SetParent(root);
         entity->SetPosition(origin);
-        auto mesh = std::make_shared<Mesh>();
-        mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PreserveSourceGeometry) | static_cast<uint32_t>(MeshFlags::PostProcessSkipCache));
         mesh->SetObjectName("street_paving_" + std::to_string(entity->GetObjectId()));
-        mesh->AddGeometry(surface.vertices, surface.indices);
         mesh->CreateGpuBuffers();
         Render* render = entity->AddComponent<Render>();
         render->SetOwnedMesh(mesh);
@@ -1548,7 +1614,6 @@ namespace spartan::street_fit
     }
 
     // rebuilds the paving of every block whose buildings or streets changed
-    inline std::array<uint64_t, 3> paving_state = {};
 
     inline void UpdatePaving()
     {
@@ -1556,15 +1621,19 @@ namespace spartan::street_fit
         {
             return;
         }
+        SP_PROFILE_CPU_START("paving_lots");
         const Lots all = StreetLots();
         UpdateFronts(all);
+        SP_PROFILE_CPU_END();
         if (all.lots.empty() && paving.empty())
         {
             return;
         }
 
         const uint64_t roads = Spline::GetRoadNetworkRevision();
+        SP_PROFILE_CPU_START("paving_streets");
         CurrentStreets();
+        SP_PROFILE_CPU_END();
 
         std::unordered_map<uint64_t, std::vector<uint32_t>> blocks;
         std::unordered_map<uint64_t, uint64_t> signatures;
@@ -1602,6 +1671,7 @@ namespace spartan::street_fit
             uint64_t key = 0;
             Vector3 origin;
             Surface surface;
+            std::shared_ptr<Mesh> mesh;
         };
         std::vector<Job> jobs;
         for (const auto& [key, signature] : signatures)
@@ -1630,6 +1700,7 @@ namespace spartan::street_fit
         }
 
         const Stopwatch timer;
+        SP_PROFILE_CPU_START("paving_surfaces");
         ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
         {
             for (uint32_t i = begin; i < end; i++)
@@ -1638,16 +1709,20 @@ namespace spartan::street_fit
                 {
                     PaveLot(paving_streets, all, index, jobs[i].origin, jobs[i].surface);
                 }
+                jobs[i].mesh = MeshPaving(jobs[i].surface);
             }
         }, static_cast<uint32_t>(jobs.size()));
+        SP_PROFILE_CPU_END();
 
+        SP_PROFILE_CPU_START("paving_publish");
         size_t triangles = 0;
         for (Job& job : jobs)
         {
             triangles += job.surface.indices.size() / 3;
-            Entity* entity     = PublishPaving(root, job.origin, job.surface);
+            Entity* entity     = PublishPaving(root, job.origin, job.mesh);
             paving[job.key]    = {signatures[job.key], entity ? entity->GetObjectId() : 0};
         }
+        SP_PROFILE_CPU_END();
         // grass and plants stay off the new paving
         if (Terrain* terrain = Terrain::FindActive())
         {

@@ -19,6 +19,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <wrl/client.h>
 #include <unordered_map>
 #include <mutex>
+#include <future>
 #include <algorithm>
 #include "cluster_blas.h"
 //================================
@@ -218,6 +219,10 @@ namespace spartan
         namespace blas_pool
         {
             constexpr uint64_t page_size_default = 32ull * 1024ull * 1024ull;
+            // One small page stays for the few meshes that stream in while playing. Creating a page can take
+            // twenty milliseconds, which the first build after a quiet moment would otherwise pay each time.
+            constexpr uint64_t page_size_retained = 8ull * 1024ull * 1024ull;
+            constexpr uint64_t spare_threshold    = 6ull * 1024ull * 1024ull;
 
             struct Range
             {
@@ -253,12 +258,39 @@ namespace spartan
             vector<unique_ptr<Page>> pages_compacted;
             unordered_map<const RHI_AccelerationStructure*, Slice> slices;
             vector<DeferredFree> deferred_frees;
+            future<ID3D12Resource*> spare_compacted; // created by a worker before the last page is full
+
+            void prepare_spare_page()
+            {
+                if (spare_compacted.valid() || pages_compacted.empty())
+                {
+                    return;
+                }
+                uint64_t free_bytes = 0;
+                for (const unique_ptr<Page>& page : pages_compacted)
+                {
+                    free_bytes += page->capacity - min(page->capacity, page->allocated_bytes);
+                }
+                if (free_bytes >= spare_threshold)
+                {
+                    return;
+                }
+                auto task = make_shared<packaged_task<ID3D12Resource*()>>([]() { return create_buffer(page_size_default, true, "blas_pool_compacted"); });
+                spare_compacted = task->get_future();
+                ThreadPool::AddTask([task]() { (*task)(); });
+            }
 
             void release_empty_pages(vector<unique_ptr<Page>>& pages)
             {
+                bool retained = &pages != &pages_uncompacted;
                 for (size_t i = 0; i < pages.size();)
                 {
-                    if (pages[i]->allocated_bytes == 0)
+                    if (pages[i]->allocated_bytes == 0 && !retained && pages[i]->capacity <= page_size_retained)
+                    {
+                        retained = true;
+                        i++;
+                    }
+                    else if (pages[i]->allocated_bytes == 0)
                     {
                         if (pages[i]->resource)
                         {
@@ -370,8 +402,17 @@ namespace spartan
                     }
                 }
 
-                const uint64_t page_bytes = max(page_size_default, align_up(size, 65536ull));
-                ID3D12Resource* resource  = create_buffer(page_bytes, true, compacted ? "blas_pool_compacted" : "blas_pool_uncompacted");
+                const uint64_t page_size  = !compacted && pages.empty() ? page_size_retained : page_size_default;
+                const uint64_t page_bytes = max(page_size, align_up(size, 65536ull));
+                ID3D12Resource* resource  = nullptr;
+                if (compacted && page_bytes == page_size_default && spare_compacted.valid())
+                {
+                    resource = spare_compacted.get();
+                }
+                if (!resource)
+                {
+                    resource = create_buffer(page_bytes, true, compacted ? "blas_pool_compacted" : "blas_pool_uncompacted");
+                }
                 if (!resource)
                 {
                     return {};
@@ -396,7 +437,12 @@ namespace spartan
             Slice allocate(uint64_t raw_size, bool compacted)
             {
                 drain_deferred_frees(false);
-                return allocate_no_drain(raw_size, compacted);
+                const Slice slice = allocate_no_drain(raw_size, compacted);
+                if (compacted)
+                {
+                    prepare_spare_page();
+                }
+                return slice;
             }
 
             void free_deferred(const Slice& slice)
@@ -412,6 +458,15 @@ namespace spartan
             {
                 drain_deferred_frees(true);
                 slices.clear();
+                if (spare_compacted.valid())
+                {
+                    if (ID3D12Resource* spare = spare_compacted.get())
+                    {
+                        d3d12_state::RemoveState(spare);
+                        GpuMemory::Unregister(spare);
+                        spare->Release();
+                    }
+                }
 
                 auto destroy_vec = [](vector<unique_ptr<Page>>& pages)
                 {

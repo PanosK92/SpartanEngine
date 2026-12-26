@@ -34,6 +34,7 @@ namespace car
 namespace spartan
 {
     class Entity;
+    class Mesh;
     class Physics;
     class CarSurfaceEffects;
     class AiDriver;
@@ -91,6 +92,7 @@ namespace spartan
 
         // factory method - creates a car and adds it to the registry
         static Car* Create(const Config& config);
+        static void HideModelTemplate(Mesh* mesh); // for whoever loads a car model ahead of the car
 
         // create car from prefab xml node (for world loading)
         static Entity* CreatePrefab(pugi::xml_node& node, Entity* parent);

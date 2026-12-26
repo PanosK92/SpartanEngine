@@ -10,7 +10,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
 #include <sstream>
+#include <string>
 
 namespace spartan
 {
@@ -37,5 +39,29 @@ namespace spartan
         if ((read(values) && ...)) return true;
         std::istringstream stream(text);
         return !(stream >> ... >> values).fail();
+    }
+
+    // The shortest text that reads back as the same floats. With fewer digits a save moves everything
+    // that stands far from the origin by a few centimetres, and whatever was baked for it is stale.
+    template<typename... Values>
+    std::string write_transform(const Values&... values)
+    {
+        std::string text;
+        auto write = [&](float value)
+        {
+            char buffer[32];
+            if (!text.empty()) text += ' ';
+            if constexpr (requires { std::to_chars(buffer, buffer + sizeof(buffer), value); })
+            {
+                text.append(buffer, std::to_chars(buffer, buffer + sizeof(buffer), value).ptr);
+            }
+            else
+            {
+                std::snprintf(buffer, sizeof(buffer), "%.9g", value);
+                text += buffer;
+            }
+        };
+        (write(values), ...);
+        return text;
     }
 }

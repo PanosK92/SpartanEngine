@@ -31,7 +31,7 @@ namespace spartan
     // and every frame that could still read it has finished.
     struct GeometryAllocation
     {
-        enum class Stream : uint8_t { Vertices, Indices };
+        enum class Stream : uint8_t { Vertices, Indices, MeshletBounds, MeshletVertices, MeshletMicro, Count };
 
         GeometryAllocation() = default;
         ~GeometryAllocation();
@@ -41,6 +41,7 @@ namespace spartan
         Stream stream   = Stream::Vertices;
         uint32_t offset = 0;
         uint32_t count  = 0;
+        uint32_t base   = 0; // what shaders address the slice with, differs from the offset for packed meshlet remaps
         uint32_t epoch  = 0; // allocations outlived by the buffers they point into free nothing
         bool reused     = false;
         uint64_t upload = 0; // a reused slice still shows its previous contents until this upload has run
@@ -55,6 +56,9 @@ namespace spartan
         // fills a free slice when one fits and appends otherwise, the slice lives as long as the returned owner
         static std::shared_ptr<GeometryAllocation> AllocateVertices(const RHI_Vertex_PosTexNorTan* data, uint32_t count);
         static std::shared_ptr<GeometryAllocation> AllocateIndices(const uint32_t* data, uint32_t count);
+        static std::shared_ptr<GeometryAllocation> AllocateMeshletBounds(const Sb_MeshletBounds* data, uint32_t count);
+        static std::shared_ptr<GeometryAllocation> AllocateMeshletVertices(const uint32_t* data, uint32_t count, const uint32_t* packed = nullptr);
+        static std::shared_ptr<GeometryAllocation> AllocateMeshletMicroIndices(const uint32_t* data, uint32_t count);
         // takes ownership of a slice that was appended directly
         static std::shared_ptr<GeometryAllocation> Adopt(GeometryAllocation::Stream stream, uint32_t offset, uint32_t count);
 

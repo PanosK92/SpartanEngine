@@ -120,6 +120,9 @@ namespace spartan
         // committed vertex and index counts mirrored for lock free residency checks from draw preparation threads
         atomic<uint32_t> resident_vertices{0};
         atomic<uint32_t> resident_indices{0};
+        atomic<uint32_t> resident_meshlet_bounds{0};
+        atomic<uint32_t> resident_meshlet_vertices{0};
+        atomic<uint32_t> resident_meshlet_micro{0};
 
         // hard-cap learned from previous oom failures, prevents retrying ever-larger allocations every frame
         // once set, AppendInstances drops new instances and BuildIfDirty stops attempting to grow past it
@@ -532,7 +535,8 @@ namespace spartan
                 total = 0;
             }
         };
-        FreeSlices free_vertices, free_indices;
+        array<FreeSlices, static_cast<size_t>(GeometryAllocation::Stream::Count)> free_slices;
+        FreeSlices& free_of(GeometryAllocation::Stream stream) { return free_slices[static_cast<size_t>(stream)]; }
 
         // Frames in flight, acceleration structure builds and ray hits kept from earlier frames can still read a slice.
         constexpr uint64_t retire_frames = 8;
@@ -552,15 +556,16 @@ namespace spartan
             while (!retired.empty() && retired.front().frame + retire_frames < frame)
             {
                 const RetiredSlice& slice = retired.front();
-                (slice.stream == GeometryAllocation::Stream::Vertices ? free_vertices : free_indices).insert(slice.offset, slice.count);
+                free_of(slice.stream).insert(slice.offset, slice.count);
                 retired.pop_front();
             }
         }
 
         template<typename T>
-        shared_ptr<GeometryAllocation> allocate(GeometryAllocation::Stream type, Stream<T>& stream, FreeSlices& slices,
+        shared_ptr<GeometryAllocation> allocate(GeometryAllocation::Stream type, Stream<T>& stream,
             StagedWrites<T>& staged, RHI_Buffer* buffer, const T* data, uint32_t count)
         {
+            FreeSlices& slices = free_of(type);
             auto result    = make_shared<GeometryAllocation>();
             result->stream = type;
             result->count  = count;
@@ -577,6 +582,7 @@ namespace spartan
                 result->offset = stream.size();
                 stream.tail.insert(stream.tail.end(), data, data + count);
             }
+            result->base = result->offset;
             dirty = true;
             return result;
         }
@@ -613,20 +619,51 @@ namespace spartan
 
     bool GeometryAllocation::IsResident() const
     {
-        const uint32_t committed = (stream == Stream::Vertices ? resident_vertices : resident_indices).load(memory_order_acquire);
+        static const array<const atomic<uint32_t>*, static_cast<size_t>(Stream::Count)> resident = {
+            &resident_vertices, &resident_indices, &resident_meshlet_bounds, &resident_meshlet_vertices, &resident_meshlet_micro };
+        const uint32_t committed = resident[static_cast<size_t>(stream)]->load(memory_order_acquire);
         return offset + count <= committed && (!reused || upload_generation.load(memory_order_acquire) > upload);
     }
 
     shared_ptr<GeometryAllocation> GeometryBuffer::AllocateVertices(const RHI_Vertex_PosTexNorTan* data, uint32_t count)
     {
         lock_guard<mutex> lock(buffer_mutex);
-        return allocate(GeometryAllocation::Stream::Vertices, vertices, free_vertices, vertex_writes, vertex_buffer.get(), data, count);
+        return allocate(GeometryAllocation::Stream::Vertices, vertices, vertex_writes, vertex_buffer.get(), data, count);
     }
 
     shared_ptr<GeometryAllocation> GeometryBuffer::AllocateIndices(const uint32_t* data, uint32_t count)
     {
         lock_guard<mutex> lock(buffer_mutex);
-        return allocate(GeometryAllocation::Stream::Indices, indices, free_indices, index_writes, index_buffer.get(), data, count);
+        return allocate(GeometryAllocation::Stream::Indices, indices, index_writes, index_buffer.get(), data, count);
+    }
+
+    shared_ptr<GeometryAllocation> GeometryBuffer::AllocateMeshletBounds(const Sb_MeshletBounds* data, uint32_t count)
+    {
+        lock_guard<mutex> lock(buffer_mutex);
+        return allocate(GeometryAllocation::Stream::MeshletBounds, meshlet_bounds, meshlet_bounds_writes, meshlet_bounds_buffer.get(), data, count);
+    }
+
+    shared_ptr<GeometryAllocation> GeometryBuffer::AllocateMeshletVertices(const uint32_t* data, uint32_t count, const uint32_t* packed)
+    {
+        lock_guard<mutex> lock(buffer_mutex);
+        // A reused slice can only start earlier than an appended one, so the end of the stream bounds both.
+        const bool compact = packed && uint64_t(meshlet_vertices.size()) * 2 + count <= packed_remap_bit;
+        if (!compact && uint64_t(meshlet_vertices.size()) + count > packed_remap_bit)
+            throw overflow_error("Meshlet vertex buffer exceeds the 31-bit remap address space");
+        auto result = allocate(GeometryAllocation::Stream::MeshletVertices, meshlet_vertices, meshlet_vertex_writes, meshlet_vertex_buffer.get(),
+            compact ? packed : data, compact ? (count + 1) / 2 : count);
+        if (compact) result->base = packed_remap_bit | (result->offset * 2);
+        return result;
+    }
+
+    shared_ptr<GeometryAllocation> GeometryBuffer::AllocateMeshletMicroIndices(const uint32_t* data, uint32_t count)
+    {
+        // whole uints only, so every slice and every remainder of a split slice stays aligned
+        vector<uint8_t> bytes(static_cast<size_t>(packed_micro_count(count)) * micro_indices_per_uint, 0u);
+        for (uint32_t i = 0; i < count; ++i) bytes[i] = static_cast<uint8_t>(data[i]);
+        lock_guard<mutex> lock(buffer_mutex);
+        return allocate(GeometryAllocation::Stream::MeshletMicro, meshlet_micro_indices, meshlet_micro_writes, meshlet_micro_index_buffer.get(),
+            bytes.data(), static_cast<uint32_t>(bytes.size()));
     }
 
     shared_ptr<GeometryAllocation> GeometryBuffer::Adopt(GeometryAllocation::Stream stream, uint32_t offset, uint32_t count)
@@ -634,6 +671,7 @@ namespace spartan
         auto result    = make_shared<GeometryAllocation>();
         result->stream = stream;
         result->offset = offset;
+        result->base   = offset;
         result->count  = count;
         result->epoch  = allocation_epoch.load(memory_order_acquire);
         return result;
@@ -1211,7 +1249,7 @@ namespace spartan
         }
 
         // Version 2 counts shared scatter transforms once per range.
-        constexpr uint64_t capacity_cache_key = 4; // freed slices are reused and distant meshes keep no ray tracing copy
+        constexpr uint64_t capacity_cache_key = 5; // meshes beyond their draw distance are not resident
 
         void save_capacity(const string& resources, const vector<uint32_t>& counts)
         {
@@ -1902,6 +1940,9 @@ namespace spartan
         if (!finished) return false;
         resident_vertices.store(vertices.committed, memory_order_release);
         resident_indices.store(indices.committed, memory_order_release);
+        resident_meshlet_bounds.store(meshlet_bounds.committed, memory_order_release);
+        resident_meshlet_vertices.store(meshlet_vertices.committed, memory_order_release);
+        resident_meshlet_micro.store(meshlet_micro_indices.committed, memory_order_release);
         cached_resident_vertices = vertices.committed;
         cached_resident_indices  = indices.committed;
 
@@ -1944,8 +1985,8 @@ namespace spartan
         usage.vertices      = vertices.size() - usage.page_vertices;
         usage.indices       = indices.size() - usage.page_indices;
         collect_retired();
-        usage.free_vertices = free_vertices.total;
-        usage.free_indices  = free_indices.total;
+        usage.free_vertices = free_of(GeometryAllocation::Stream::Vertices).total;
+        usage.free_indices  = free_of(GeometryAllocation::Stream::Indices).total;
         return usage;
     }
 
@@ -1982,10 +2023,9 @@ namespace spartan
             if (minimum == Capacity{}) return;
             counts.assign(minimum.begin(), minimum.end());
         }
-        // A packaged world has no learned capacity on first launch. Include late-arriving
-        // meshes (e.g. a race grid) without letting a smaller subsequent session lose that floor.
-        for (size_t i = 0; i < counts.size(); ++i)
-            counts[i] = max(counts[i], minimum[i]);
+        // The authored minimum only serves a packaged world's first launch, which has nothing learned yet.
+        // Instances do not stream, so late arrivals (e.g. a race grid) keep their floor.
+        counts.back() = max(counts.back(), minimum.back());
         const size_t budget = world_page_budget > 0.0f ? effective_page_budget(world_page_budget) : effective_page_budget();
         const uint32_t reserve_slots = page_pool_reserve_slots(budget);
         const uint32_t pool_corners = reserve_slots * GeometryPage::max_corners;
@@ -2036,8 +2076,7 @@ namespace spartan
         // meshes that outlive the buffers must not free slices of the next ones
         allocation_epoch.fetch_add(1, memory_order_acq_rel);
         retired.clear();
-        free_vertices.clear();
-        free_indices.clear();
+        for (auto& slices : free_slices) slices.clear();
         page_requests.clear();
         page_statistics = {};
         for (auto& slot : page_slots)
@@ -2071,6 +2110,9 @@ namespace spartan
         indices.reset();
         resident_vertices.store(0, memory_order_release);
         resident_indices.store(0, memory_order_release);
+        resident_meshlet_bounds.store(0, memory_order_release);
+        resident_meshlet_vertices.store(0, memory_order_release);
+        resident_meshlet_micro.store(0, memory_order_release);
         cached_resident_vertices = 0;
         cached_resident_indices  = 0;
         meshlet_bounds.reset();

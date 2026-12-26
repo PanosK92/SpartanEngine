@@ -1162,6 +1162,8 @@ namespace spartan
                     if (!active && (!(data.flags & RenderFlags::ClusteredRayTracing) ||
                         !data.render->IsInstanceStream() || !data.mesh || !data.material || !data.entity->GetActive())) continue;
                     if (!show_text_3d && (data.flags & RenderFlags::IsText3D)) continue;
+                    // out of range and on its way out of vram, the scene has to be free of it before its memory is
+                    if (data.mesh && data.mesh->IsStreamedOut()) continue;
                     Render* render = data.render;
                     // the fft ocean mesh is flat in object space and displaced on the gpu; raster-primary
                     // rt reflections and restir pt expect it absent from the tlas so wave troughs below sea
@@ -2081,6 +2083,21 @@ namespace spartan
             TickUpdateHiZSuppressionState();
 
             SP_PROFILE_CPU_START("geometry_stream_upload");
+            {
+                // An inspected object can be far from the player, its camera counts as a viewer while the panel is open.
+                static Vector3 secondary_position;
+                static uint32_t secondary_frames = 0;
+                if (secondary_camera_request)
+                {
+                    secondary_position = secondary_camera_request->GetPosition();
+                    secondary_frames   = 240;
+                }
+                Camera* camera = World::GetCamera();
+                const array<Vector3, 2> viewers = { camera ? camera->GetEntity()->GetPosition() : secondary_position, secondary_position };
+                const size_t viewer_count = secondary_frames ? 2u : camera ? 1u : 0u;
+                if (secondary_frames) secondary_frames--;
+                Mesh::TickStreaming(span(viewers.data(), viewer_count), IsPathTracingActive() || cvar_restir_pt.GetValueAs<bool>());
+            }
             GeometryBuffer::UploadReadyPages();
             GeometryBuffer::BuildIfDirty();
             SP_PROFILE_CPU_END();
@@ -4928,6 +4945,7 @@ namespace spartan
         }
 
         PassState::GpuScatterSlot& state = m_pass_state.gpu_scatter[slot];
+        if (mesh) mesh->PinGpuGeometry(); // drawn without a render component, from offsets baked below
 
         // every required input must be present, otherwise the populate compute will read garbage
         // from a freed heightmap, the indirect args would point past the global geometry buffer, etc
@@ -7149,7 +7167,6 @@ namespace spartan
         // buffer on every frame even when very few meshlets survive culling.
         if (!secondary_render_root_active && expected_instances_worst_case)
         {
-            static const bool trace = Engine::HasArgument("--trace-culling");
             auto& frame = m_frame_resources[m_frame_resource_index];
             const double now = Timer::GetTimeSec();
             const bool sample = now >= state().next_geometry_sample_sec;
@@ -7159,7 +7176,7 @@ namespace spartan
                     frame.geometry_candidates = static_cast<uint32_t>(expected_instances_worst_case);
                 state().next_geometry_sample_sec = now + 0.25;
             }
-            if (sample || trace)
+            // read back every frame, the list grows from these counts
             {
                 const uint32_t capacity = GetBuffer(Renderer_Buffer::MeshletInstances)->GetElementCount();
                 if (expected_survivors_worst_case >= capacity / 2)

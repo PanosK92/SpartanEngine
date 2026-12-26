@@ -508,9 +508,15 @@ namespace spartan
                     car::load_car_directory(FileSystem::GetDirectoryFromFilePath(car_path));
                     const uint32_t mesh_flags = Mesh::GetDefaultFlags() & ~static_cast<uint32_t>(MeshFlags::PostProcessOptimize);
                     const uint32_t body_flags = mesh_flags | static_cast<uint32_t>(MeshFlags::PreserveSourceGeometry);
-                    const bool body_loaded    = definition->body_model.empty() || ResourceCache::Load<Mesh>(definition->body_model, body_flags) != nullptr;
-                    const bool wheel_loaded   = definition->wheel_model.empty() || ResourceCache::Load<Mesh>(definition->wheel_model, mesh_flags) != nullptr;
-                    succeeded                 = body_loaded && wheel_loaded;
+                    auto load = [](const string& model, uint32_t flags)
+                    {
+                        const shared_ptr<Mesh> mesh = model.empty() ? nullptr : ResourceCache::Load<Mesh>(model, flags);
+                        Car::HideModelTemplate(mesh.get());
+                        return model.empty() || mesh;
+                    };
+                    const bool body_loaded  = load(definition->body_model, body_flags);
+                    const bool wheel_loaded = load(definition->wheel_model, mesh_flags);
+                    succeeded               = body_loaded && wheel_loaded;
                 }
             }
             state->succeeded.store(succeeded, memory_order_release);

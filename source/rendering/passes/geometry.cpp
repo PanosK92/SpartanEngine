@@ -2945,7 +2945,14 @@ namespace spartan
 
         Terrain* road_terrain = Terrain::FindActive();
         if (!road_terrain) return;
-        RHI_Buffer* road_exclusions = road_terrain->GetRoadExclusionBuffer();
+        float scatter_radius = 0.0f;
+        for (const PassState::GpuScatterSlot& slot : m_pass_state.gpu_scatter)
+        {
+            if (!gpu_scatter_ready(slot)) continue;
+            for (uint32_t ring = 0; ring < renderer_max_gpu_scatter_lods; ring++)
+                scatter_radius = max(scatter_radius, gpu_scatter_ring_radius(slot, ring) + 2.0f * slot.params.cell_size_m[ring]);
+        }
+        RHI_Buffer* road_exclusions = road_terrain->GetRoadExclusionBuffer(Renderer::view().frame.camera_position, scatter_radius);
 
         static_assert(renderer_max_gpu_scatter_args == 12 && renderer_max_gpu_scatter_slots == 4);
         // Per-slot solid flag, sink, habitat and sea level, followed by the protected vehicle region and cell windows.

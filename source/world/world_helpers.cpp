@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ===============================
 #include "pch.h"
 #include "world_helpers.h"
+#include "../profiling/profiler.h"
 #include "world.h"
 #include "entity.h"
 #include "prefab.h"
@@ -1333,6 +1334,7 @@ namespace spartan
 
         const TerrainGridMapping mapping = terrain->GetGridMapping();
         const Vector3 origin             = terrain->GetEntity()->GetPosition();
+        terrain->GetEntity()->GetMatrix(); // settles the transform before the workers read it
         const float cells_x              = static_cast<float>(terrain->GetDenseWidth() - 1);
         const float cells_z              = static_cast<float>(terrain->GetDenseHeight() - 1);
         uint32_t total                   = 0;
@@ -1397,21 +1399,52 @@ namespace spartan
             vector<ScatterPart> parts(tiles.size() * variants);
             const bool in_bed  = scatter.zone == "bed";
             const bool on_bank = scatter.zone == "bank";
+
+            // Every candidate takes the same eight random numbers. They are drawn in order here, so placing
+            // the candidates on every core gives the same river as placing them one after the other.
+            struct Candidate
+            {
+                const RiverNetwork::River* river;
+                float along, pick, reach, size, yaw, lean, side;
+                uint32_t variant;
+            };
+            struct Placed
+            {
+                Instance instance;
+                float scale;
+                uint32_t part;
+            };
+            vector<Candidate> candidates;
             for (const RiverNetwork::River& river : network->GetRivers())
             {
-                const auto& points   = river.points;
-                const float length   = points.back().distance;
+                const float length   = river.points.back().distance;
                 const uint32_t count = static_cast<uint32_t>(length * scatter.density * 0.01f);
+                candidates.reserve(candidates.size() + count);
                 for (uint32_t i = 0; i < count; ++i)
                 {
-                    const float along = unit(generator) * length;
-                    const float pick  = unit(generator);
-                    const float reach = unit(generator);
-                    const float size  = unit(generator);
-                    const float yaw   = unit(generator) * pi_2;
-                    const float lean  = (unit(generator) * 2.0f - 1.0f) * scatter.tilt * deg_to_rad;
-                    const float side  = unit(generator) < 0.5f ? -1.0f : 1.0f;
-                    const uint32_t variant = min(static_cast<uint32_t>(unit(generator) * static_cast<float>(variants)), variants - 1);
+                    Candidate& candidate = candidates.emplace_back();
+                    candidate.river      = &river;
+                    candidate.along      = unit(generator) * length;
+                    candidate.pick       = unit(generator);
+                    candidate.reach      = unit(generator);
+                    candidate.size       = unit(generator);
+                    candidate.yaw        = unit(generator) * pi_2;
+                    candidate.lean       = (unit(generator) * 2.0f - 1.0f) * scatter.tilt * deg_to_rad;
+                    candidate.side       = unit(generator) < 0.5f ? -1.0f : 1.0f;
+                    candidate.variant    = min(static_cast<uint32_t>(unit(generator) * static_cast<float>(variants)), variants - 1);
+                }
+            }
+
+            SP_PROFILE_CPU_START("river_place");
+            constexpr size_t batch_size = 2048;
+            vector<vector<Placed>> batches((candidates.size() + batch_size - 1) / batch_size);
+            auto place_batch = [&](size_t batch)
+            {
+                const size_t batch_end = min((batch + 1) * batch_size, candidates.size());
+                for (size_t i = batch * batch_size; i < batch_end; ++i)
+                {
+                    const auto& [river, along, pick, reach, size, yaw, lean, side, variant] = candidates[i];
+                    const auto& points = river->points;
 
                     const auto upper = lower_bound(points.begin() + 1, points.end() - 1, along, [](const RiverNetwork::Point& point, float value) { return point.distance < value; });
                     const RiverNetwork::Point& b = *upper;
@@ -1475,12 +1508,29 @@ namespace spartan
                     const Vector3 place(x - offset.x, y - bounds.GetMin().y * scale - scatter.sink * height - offset.y, z - offset.z);
                     Instance instance;
                     instance.SetMatrix(Matrix(place, rotation, Vector3(scale, scale, scale)));
-                    ScatterPart& part = parts[static_cast<size_t>(tile) * variants + variant];
-                    part.packed.push_back(instance);
-                    part.scale_sum += scale;
+                    batches[batch].push_back({ instance, scale, tile * variants + variant });
+                }
+            };
+            if (!batches.empty())
+            {
+                atomic<size_t> next_batch{ 0 };
+                ThreadPool::ParallelLoop([&](uint32_t, uint32_t)
+                {
+                    for (size_t batch = next_batch.fetch_add(1); batch < batches.size(); batch = next_batch.fetch_add(1))
+                        place_batch(batch);
+                }, static_cast<uint32_t>(batches.size()));
+            }
+            for (const vector<Placed>& batch : batches)
+            {
+                for (const Placed& placed : batch)
+                {
+                    ScatterPart& part = parts[placed.part];
+                    part.packed.push_back(placed.instance);
+                    part.scale_sum += placed.scale;
                     ++total;
                 }
             }
+            SP_PROFILE_CPU_END();
 
             TerrainScatterLayer layer;
             layer.name            = scatter.name;
@@ -1498,7 +1548,9 @@ namespace spartan
             }
             vector<uint32_t> order(tiles.size());
             iota(order.begin(), order.end(), 0u);
+            SP_PROFILE_CPU_START("river_attach");
             attach_scatter_layer(palette, layer, tiles, parts, order, 0, static_cast<uint32_t>(order.size()), terrain->GetBlendHeight());
+            SP_PROFILE_CPU_END();
 
             // the biome pass strips its props from rivers and roads, these belong here
             for (Entity* tile : tiles)

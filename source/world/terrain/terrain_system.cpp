@@ -3591,6 +3591,18 @@ namespace spartan
 
     bool TerrainSculptLayer::SaveToFile(const string& path) const
     {
+        // the tiles have no order, so the same terrain would be a new 10 MB file with every save
+        if (TerrainSculptLayer current; current.LoadFromFile(path) && current.m_origin_x == m_origin_x && current.m_origin_z == m_origin_z &&
+            current.m_cell_x == m_cell_x && current.m_cell_z == m_cell_z && current.m_tiles.size() == m_tiles.size() &&
+            all_of(m_tiles.begin(), m_tiles.end(), [&current](const auto& entry)
+            {
+                const auto found = current.m_tiles.find(entry.first);
+                return found != current.m_tiles.end() && found->second.delta == entry.second.delta;
+            }))
+        {
+            return true;
+        }
+
         ofstream file(path, ios::binary | ios::trunc);
         if (!file.is_open())
         {

@@ -25,6 +25,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/terrain/terrain_deformation.h"
 #include "../world/environment/ocean_wake.h"
 #include <initializer_list>
+#include <future>
 #include <unordered_map>
 #include <type_traits>
 #include <tuple>
@@ -104,6 +105,7 @@ namespace spartan
             std::shared_ptr<RHI_Buffer> instance_dispatch_args;
             std::shared_ptr<RHI_Buffer> geometry_readback;
             std::shared_ptr<RHI_Texture> retired_taau_history;
+            std::shared_future<std::shared_ptr<RHI_Buffer>> indirect_draw_data_next; // the larger one, prepared before it is needed
             uint32_t geometry_candidates = 0;
             uint32_t meshlet_limit = 0;
             bool geometry_pending = false;
@@ -638,6 +640,7 @@ namespace spartan
             GeometryStats geometry_stats;
             double last_geometry_result_sec = 0.0;
             double next_geometry_sample_sec = 0.0;
+            uint32_t meshlet_region_capacity = 1024 * 1024; // follows what the culls really emit, the worst case is over ten times that
             uint32_t m_frame_resource_index;
             uint32_t m_cpu_indirect_draw_arg_count;
             std::array<Sb_DrawData, renderer_max_draw_calls> m_draw_data_cpu;

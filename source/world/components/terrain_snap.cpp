@@ -3102,7 +3102,7 @@ namespace spartan
                 float ground_max = 0.0f;
                 if (street_lot && SampleSeedRange(moved.center_x, moved.center_z, moved.half_x, moved.half_z, moved.yaw, ground_min, ground_max))
                 {
-                    stamped.back().margin = pad_bank_margin(moved.margin, moved.height, ground_min, ground_max);
+                    stamped.back().margin = pad_bank_margin(moved.base_margin >= 0.0f ? moved.base_margin : moved.margin, moved.height, ground_min, ground_max);
                 }
             }
             else
@@ -3266,6 +3266,7 @@ namespace spartan
         wanted.yaw       = desc.yaw;
         wanted.height    = desc.height + sink;
         wanted.margin    = pad_bank_margin(desc.margin, wanted.height, seed_min, seed_max);
+        wanted.base_margin = desc.margin;
         wanted.min_x     = desc.min_x;
         wanted.min_z     = desc.min_z;
         wanted.max_x     = desc.max_x;
@@ -3678,7 +3679,7 @@ namespace spartan
             float ground_max = 0.0f;
             if (pad.half_x > 0.05f && pad.half_z > 0.05f && SampleSeedRange(pad.center_x, pad.center_z, pad.half_x, pad.half_z, pad.yaw, ground_min, ground_max))
             {
-                pad.margin = pad_bank_margin(pad.margin, pad.height, ground_min, ground_max);
+                pad.margin = pad_bank_margin(pad.base_margin >= 0.0f ? pad.base_margin : pad.margin, pad.height, ground_min, ground_max);
             }
         }
 
@@ -3803,6 +3804,7 @@ namespace spartan
         platform.yaw       = desc.yaw;
         platform.height    = desc.height;
         platform.margin    = desc.margin;
+        platform.base_margin = desc.margin;
         RememberPlatform(platform);
 
         const float span      = max(desc.half_x, desc.half_z) * 2.0f;

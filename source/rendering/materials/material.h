@@ -259,6 +259,7 @@ namespace spartan
 
         void SetPropertyInternal(MaterialProperty property_type, float value, bool save);
         void SetColorInternal(const Color& color, bool save);
+        void SaveEdit();
         void ResetPresetProperties(bool save);
         bool IsPackableTextureType(MaterialTextureType type) const;
         void bump_revision()

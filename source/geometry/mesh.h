@@ -59,6 +59,7 @@ namespace spartan
     };
 
     struct GeometryAllocation;
+    struct RenderSceneData;
 
     struct GeometryRange
     {
@@ -118,7 +119,7 @@ namespace spartan
         bool baked_rgba = false;
         std::vector<uint32_t> skin_indices;
         std::shared_ptr<GeometryParentPage> coarser;
-        std::shared_ptr<GeometryAllocation> vertex_slice, index_slice;
+        std::shared_ptr<GeometryAllocation> vertex_slice, index_slice, meshlet_slice, remap_slice, micro_slice;
         uint32_t vertex_count = 0, index_count = 0, meshlet_count = 0;
         math::BoundingBox bounds;
         math::Vector2 uv_min, uv_scale;
@@ -222,6 +223,20 @@ namespace spartan
         // gpu buffers
         void CreateGpuBuffers();
         static void SetDeferGpuBuffersOnCurrentThread(bool defer);
+        // Streaming. A mesh that nothing can draw gives all of its gpu memory back and loads again before it comes into range.
+        // Called at the frame boundary, while no frame is being recorded.
+        static void TickStreaming(std::span<const math::Vector3> viewers, bool everything);
+        // Uploads what is in range once a world has been prepared, the rest has never been uploaded.
+        static void StreamLoadedWorld(const std::vector<const RenderSceneData*>& entries, const math::Vector3& viewer);
+        // For geometry that is edited or drawn without a render component, it is resident on return and stays that way.
+        void PinGpuGeometry();
+        bool IsStreamedOut() const { return m_streamed_out.load(std::memory_order_acquire); }
+        struct StreamingStatistics
+        {
+            uint32_t streamed_out = 0, loading = 0, waiting = 0;
+            uint64_t loads = 0, unloads = 0;
+        };
+        static StreamingStatistics GetStreamingStatistics();
         // the global geometry buffer was emptied, upload again so the offsets point into the new one
         void ReuploadGpuBuffers();
         void BuildAccelerationStructure(uint32_t sub_mesh_index, bool allow_update = false, bool finest = false);
@@ -340,6 +355,8 @@ namespace spartan
 
     private:
         void BuildParentPages();
+        bool CanStream() const;
+        void ReleaseGpuGeometry();
         bool CookFromHighestDetail(Mesh& source, bool tree = false);
         void AdoptGeometry(Mesh& source);
 
@@ -372,7 +389,7 @@ namespace spartan
         uint32_t m_previous_pose_offset = 0;
         uint64_t m_pose_changed_frame = UINT64_MAX;
         // skinned instances share the index slice of their source mesh
-        std::shared_ptr<GeometryAllocation> m_vertex_slice, m_index_slice;
+        std::shared_ptr<GeometryAllocation> m_vertex_slice, m_index_slice, m_meshlet_slice, m_remap_slice, m_micro_slice;
         uint32_t m_global_vertex_offset         = 0;
         uint32_t m_global_index_offset          = 0;
         uint32_t m_global_meshlet_offset        = 0;
@@ -420,6 +437,14 @@ namespace spartan
         // set once createGpuBuffers has run and the global buffer offsets are finalized,
         // gates blas building so the renderer never observes a mesh whose sub-meshes are still being filled in by a loader thread
         std::atomic<bool> m_ready_for_blas = false;
+
+        // streaming, everything but the flags the loader and the renderer read belongs to the main thread
+        std::atomic<bool> m_streamed_out   = false; // not drawn and not traced, the memory follows a few frames later
+        std::atomic<bool> m_stream_pinned  = false;
+        std::atomic<bool> m_stream_loading = false; // queued or running
+        bool m_stream_releasing            = false;
+        uint32_t m_stream_kept             = UINT32_MAX; // last pass over the world that found it in range
+        std::recursive_mutex m_gpu_mutex;                // one upload at a time
 
         // misc
         std::mutex m_mutex;

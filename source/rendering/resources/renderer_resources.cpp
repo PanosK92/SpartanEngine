@@ -196,13 +196,35 @@ namespace spartan
         // avoiding four consecutive mapped buffer allocations on the render path.
         if (!reduced && instances >= renderer_max_instance_cull_entries / 2u)
             draws = max(draws, 32u * 1024u);
-        if (draws > frame.indirect_draw_data->GetElementCount())
+        // Creating one takes about twenty milliseconds, so a worker prepares the next size while the current one still fits.
+        auto create = [index = m_frame_resource_index](uint32_t capacity)
         {
-            uint32_t capacity = frame.indirect_draw_data->GetElementCount();
-            while (capacity < draws) capacity *= 2;
-            frame.indirect_draw_data = make_shared<RHI_Buffer>(RHI_Buffer_Type::Instance, sizeof(Sb_DrawData), capacity,
-                nullptr, true, (string("indirect_draw_data_") + to_string(m_frame_resource_index)).c_str());
+            return make_shared<RHI_Buffer>(RHI_Buffer_Type::Instance, sizeof(Sb_DrawData), capacity,
+                nullptr, true, (string("indirect_draw_data_") + to_string(index)).c_str());
+        };
+        auto adopt = [&](shared_ptr<RHI_Buffer> buffer)
+        {
+            frame.indirect_draw_data = move(buffer);
             BindFrameResource(m_frame_resource_index);
+        };
+        if (frame.indirect_draw_data_next.valid() && (draws > frame.indirect_draw_data->GetElementCount() ||
+            frame.indirect_draw_data_next.wait_for(chrono::seconds(0)) == future_status::ready))
+        {
+            adopt(frame.indirect_draw_data_next.get());
+            frame.indirect_draw_data_next = {};
+        }
+        const uint32_t current = frame.indirect_draw_data->GetElementCount();
+        if (draws > current)
+        {
+            uint32_t capacity = current;
+            while (capacity < draws) capacity *= 2;
+            adopt(create(capacity));
+        }
+        else if (!reduced && !frame.indirect_draw_data_next.valid() && draws > current / 4 * 3 && current < renderer_max_indirect_draws)
+        {
+            auto task = make_shared<packaged_task<shared_ptr<RHI_Buffer>()>>([create, capacity = min(current + current / 2, renderer_max_indirect_draws)]() { return create(capacity); });
+            frame.indirect_draw_data_next = task->get_future().share();
+            ThreadPool::AddTask([task]() { (*task)(); });
         }
 
         // Both culls, visibility, material resolve and the debug draw run on the graphics queue.
@@ -210,7 +232,7 @@ namespace spartan
         // Async scatter and lighting never access them, so only the CPU uploads and readbacks rotate.
         const uint32_t survivors = static_cast<uint32_t>(min<uint64_t>(instances, max_instances));
         const uint32_t proxies = static_cast<uint32_t>(min<uint64_t>(impostors, max_instances));
-        const uint32_t per_region = static_cast<uint32_t>(min<uint64_t>(meshlets, max_meshlets));
+        const uint32_t per_region = static_cast<uint32_t>(min<uint64_t>({ meshlets, max_meshlets, state().meshlet_region_capacity }));
         const uint32_t wind = static_cast<uint32_t>(min<uint64_t>(instances, TREE_WIND_CACHE_CAPACITY));
         EnsureBufferCapacity(Renderer_Buffer::SurvivingInstances, sizeof(Sb_SurvivingInstance), survivors, "surviving_instances");
         EnsureBufferCapacity(Renderer_Buffer::ImpostorInstances, sizeof(Sb_SurvivingInstance), proxies, "impostor_instances");
@@ -2539,6 +2561,9 @@ namespace spartan
                 if (counts && fr.meshlet_limit)
                 {
                     const uint32_t used = max(counts[0].group_count_x, counts[1].group_count_x);
+                    // grow well before the list is full, a dense view builds up over many frames
+                    uint32_t& region = state().meshlet_region_capacity;
+                    while (used > region / 8 * 5 && region < renderer_max_meshlet_instances) region *= 2;
                     static bool warned = false;
                     if (used >= fr.meshlet_limit && !warned)
                     {

@@ -466,6 +466,7 @@ namespace spartan::street_snap
         full_wait      = full_interval;
 
         const Stopwatch timer;
+        SP_PROFILE_CPU();
         const Streets& streets = CurrentStreets();
         Lots all;
         for (Entity* entity : BuildingCandidates())
@@ -547,6 +548,7 @@ namespace spartan::street_snap
         }
 
         // most of a world that just loaded stays as it is, only what fits better somewhere goes through in order
+        SP_PROFILE_CPU_START("street_snap_trial");
         std::vector<Result> trial(due.size());
         ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
         {
@@ -555,6 +557,7 @@ namespace spartan::street_snap
                 trial[i] = FitBest(streets, all, due[i], seen.at(all.lots[due[i]].entity->GetObjectId()).placed);
             }
         }, static_cast<uint32_t>(due.size()));
+        SP_PROFILE_CPU_END();
 
         std::vector<uint32_t> order;
         for (uint32_t i = 0; i < due.size(); i++)
@@ -617,7 +620,9 @@ namespace spartan::street_snap
             state.view    = Look(streets, all.lots[index], pose);
             lot.entity->WatchTransform();
         }
+        SP_PROFILE_CPU_START("street_snap_carry");
         Carry(moves, all, plants, props);
+        SP_PROFILE_CPU_END();
         if (!grounded.empty())
         {
             Terrain::RequestConform(grounded);

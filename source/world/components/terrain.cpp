@@ -55,6 +55,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../math/ray.h"
 #include "../../math/bounding_box.h"
 #include "../world_helpers.h"
+#include "../roads/street_fit.h"
 SP_WARNINGS_OFF
 #include "../../../third_party/pugixml/pugixml.hpp"
 SP_WARNINGS_ON
@@ -887,7 +888,6 @@ namespace spartan
     using RoadPair = array<uint32_t, 2>;
     static constexpr uint32_t road_grid_size = 1024;
     static bool valid_road_exclusions(const vector<Vector4>& cached);
-    static vector<RoadPair> pack_road_exclusions(const vector<Vector4>& source);
 
     // Read the last load's tiles and exclusion grid while the rest of the
     // scene loads. No world or terrain pointers escape to the worker. Actual
@@ -913,7 +913,6 @@ namespace spartan
             vector<uint64_t> keys;
             vector<shared_ptr<Mesh>> tiles;
             vector<Vector4> exclusions;
-            vector<RoadPair> packed;
         };
         Header previous, current;
         uint64_t id;
@@ -921,10 +920,8 @@ namespace spartan
         shared_ptr<Reads> reads = make_shared<Reads>();
         vector<uint64_t> keys;
         future<void> ready;
-        bool pack_for_gpu;
 
-        Preload(const string& resources, uint64_t recipe, uint32_t tile_count, bool gpu_scatter)
-            : pack_for_gpu(gpu_scatter)
+        Preload(const string& resources, uint64_t recipe, uint32_t tile_count)
         {
             generated_cache::Hash hash;
             hash.Add(uint32_t(1)); // preload and shoreline policy
@@ -938,7 +935,7 @@ namespace spartan
                 return;
             }
             previous = headers.front();
-            ready = ThreadPool::AddTask([data = reads, resources, tile_count, exclusion = previous.exclusions.key, gpu_scatter]
+            ready = ThreadPool::AddTask([data = reads, resources, tile_count, exclusion = previous.exclusions.key]
             {
                 data->tiles.resize(tile_count);
                 atomic<uint32_t> next = 0;
@@ -952,7 +949,6 @@ namespace spartan
                                 exclusion, data->exclusions))
                             {
                                 if (!valid_road_exclusions(data->exclusions)) data->exclusions.clear();
-                                else if (gpu_scatter) data->packed = pack_road_exclusions(data->exclusions);
                             }
                         }
                         else
@@ -1000,6 +996,8 @@ namespace spartan
 
     Terrain::~Terrain()
     {
+        FinishRoadWindow();
+
         // a regenerate on the thread pool holds a raw pointer to this, tearing the arrays down under
         // it is a crash, wait it out
         while (m_worker_busy.load(memory_order_acquire) > 0)
@@ -1039,6 +1037,7 @@ namespace spartan
         // the surface material carries no layer textures, it only marks the draw as terrain and
         // holds the uv scale, everything visible comes from the layer materials
         m_material->SetResourceName(string("terrain") + EXTENSION_MATERIAL);
+        m_material->SetPersistent(false); // always built here, saving it only leaves a copy behind per save
         m_material->SetProperty(MaterialProperty::IsTerrain, 1.0f);
         // texture repeats per meter, the shader maps planar world xz, a 4k albedo over 7 meters still
         // leaves close to 600 texels per meter, so the density costs nothing and the repeat halves
@@ -1524,7 +1523,7 @@ namespace spartan
             pad.append_attribute("half_z")    = platform.half_z;
             pad.append_attribute("yaw")       = platform.yaw;
             pad.append_attribute("height")    = platform.height;
-            pad.append_attribute("margin")    = platform.margin;
+            pad.append_attribute("margin")    = platform.base_margin >= 0.0f ? platform.base_margin : platform.margin;
             if (platform.anchored)
             {
                 pad.append_attribute("anchor_x")  = platform.anchor_position.x;
@@ -1689,6 +1688,7 @@ namespace spartan
                 platform.yaw       = pad.attribute("yaw").as_float(0.0f);
                 platform.height    = pad.attribute("height").as_float(0.0f);
                 platform.margin    = min(pad.attribute("margin").as_float(0.0f), 6.0f);
+                platform.base_margin = platform.margin;
                 if (pad.attribute("anchor_qw"))
                 {
                     platform.anchored        = true;
@@ -2360,7 +2360,7 @@ namespace spartan
                     {
                         return IsScatterActive(layer) && (layer.kind == TerrainScatterKind::Grass || layer.kind == TerrainScatterKind::Detail);
                     });
-                m_preload = make_unique<Preload>(World::GetResourceDirectory(), ComputeCacheHash(), m_tile_count * m_tile_count, gpu_scatter);
+                m_preload = make_unique<Preload>(World::GetResourceDirectory(), ComputeCacheHash(), m_tile_count * m_tile_count);
             }
 
             if (!m_positions.empty())
@@ -2906,6 +2906,13 @@ namespace spartan
         }
         if (!m_props_population_step)
         {
+            // Plants stay off the paving, so it has to lie there before they are placed. Laid afterwards,
+            // the whole exclusion mask was baked a second time with every load.
+            if (World::IsPreparing())
+            {
+                street_fit::UpdatePaving();
+                World::ProcessPendingAdditions();
+            }
             // Placement must see the finished ground and road exclusions, including on the first load.
             if (m_road_carve_dirty) RefreshSplineHeightCarves();
             if (m_spline_carve_dirty)
@@ -5137,11 +5144,11 @@ namespace spartan
             if (m_preload->ready.valid()) m_preload->ready.get();
             cached = move(m_preload->reads->exclusions);
         }
+        // a window packed in the background reads the list that is about to be replaced
+        unique_lock<mutex> window_lock(m_road_window_mutex);
+        FinishRoadWindow();
         bool hit = !cached.empty();
-        m_road_exclusions_pending.clear();
-        if (hit)
-            m_road_exclusions_pending = move(m_preload->reads->packed);
-        else
+        if (!hit)
             hit = generated_cache::Load(cache_path, hash.value, cached) && valid_road_exclusions(cached);
         hit = hit && cached[0] == mapping;
         if (hit)
@@ -5150,7 +5157,6 @@ namespace spartan
         }
         else
         {
-            m_road_exclusions_pending.clear();
             vector<vector<Vector4>> cells(grid_size * grid_size);
             auto cell_x = [&](float x) { return clamp(static_cast<int>((x - mapping.x) * mapping.z * grid_size), 0, static_cast<int>(grid_size) - 1); };
             auto cell_z = [&](float z) { return clamp(static_cast<int>((z - mapping.y) * mapping.w * grid_size), 0, static_cast<int>(grid_size) - 1); };
@@ -5257,15 +5263,12 @@ namespace spartan
             build_road_masks(m_road_exclusions, mapping, grid_size);
             generated_cache::Save(cache_path, hash.value, m_road_exclusions);
         }
-        // The renderer still owns the upload. Avoid packing the entire road
-        // network during its first visible grass pass, even on a cache miss.
-        if (m_preload && m_preload->pack_for_gpu && m_road_exclusions_pending.empty())
-            m_road_exclusions_pending = pack_road_exclusions(m_road_exclusions);
         m_road_exclusions_hash = hash.value;
         SP_LOG_INFO("Road exclusion bake: %s, %.2f ms", hit ? "hit" : "miss (missing/stale/invalid)", timer.GetElapsedTimeMs());
         m_road_exclusion_buffer_dirty = true;
         // Seeds retain the original instances, so removing/narrowing a road restores
         // nearby vegetation instead of making each rebuild progressively emptier.
+        window_lock.unlock();
         ApplySplineCarveToProps(mapping.x, mapping.y, mapping.x + 1.0f / mapping.z, mapping.y + 1.0f / mapping.w);
     }
 
@@ -5693,25 +5696,31 @@ namespace spartan
         }
     }
 
-    static vector<RoadPair> pack_road_exclusions(const vector<Vector4>& source)
+    // Packs a rectangle of cells as a grid of its own, scatter only ever looks around the camera.
+    static vector<RoadPair> pack_road_exclusions(const vector<Vector4>& source, const array<uint32_t, 4>& window)
     {
-        if (source.empty()) return vector<RoadPair>(3);
+        if (source.size() < 2 || !window[2] || !window[3]) return vector<RoadPair>(3);
 
         // grass_placement.hlsl: mapping, grid dimensions, one offset per cell.
-        const uint32_t width  = static_cast<uint32_t>(source[1].x);
-        const uint32_t height = static_cast<uint32_t>(source[1].y);
+        const uint32_t grid_width  = static_cast<uint32_t>(source[1].x);
+        const uint32_t grid_height = static_cast<uint32_t>(source[1].y);
+        const uint32_t width  = window[2];
+        const uint32_t height = window[3];
+        const auto source_cell = [&](uint32_t cell) { return (window[1] + cell / width) * grid_width + window[0] + cell % width; };
+        const Vector4 mapping(
+            source[0].x + window[0] / (source[0].z * grid_width), source[0].y + window[1] / (source[0].w * grid_height),
+            source[0].z * grid_width / width, source[0].w * grid_height / height);
         vector<RoadPair> output;
-        output.reserve(source.size());
         output.resize(3 + (width * height + 1) / 2);
         static_assert(sizeof(Vector4) == 2 * sizeof(RoadPair));
-        memcpy(output.data(), source.data(), sizeof(Vector4));
+        memcpy(output.data(), &mapping, sizeof(Vector4));
         output[2] = {width, height};
 
         // The cells are independent and a paved one takes milliseconds.
         vector<uint32_t> dense_cells;
         for (uint32_t cell = 0; cell < width * height; ++cell)
         {
-            const Vector4& range = source[2 + cell];
+            const Vector4& range = source[2 + source_cell(cell)];
             if (range.y > road_dense_count && range.z != 0) dense_cells.push_back(cell);
         }
         vector<DenseRoadTiles> dense_tiles(dense_cells.size());
@@ -5721,7 +5730,7 @@ namespace spartan
             ThreadPool::ParallelLoop([&](uint32_t, uint32_t)
             {
                 for (uint32_t i = next.fetch_add(1); i < dense_cells.size(); i = next.fetch_add(1))
-                    dense_tiles[i] = build_dense_road_tiles(source, dense_cells[i]);
+                    dense_tiles[i] = build_dense_road_tiles(source, source_cell(dense_cells[i]));
             }, static_cast<uint32_t>(dense_cells.size()));
         }
         size_t dense_cursor = 0;
@@ -5731,14 +5740,14 @@ namespace spartan
         vector<uint16_t> indices;
         for (uint32_t cell = 0; cell < width * height; ++cell)
         {
-            const Vector4& range = source[2 + cell];
+            const Vector4& range = source[2 + source_cell(cell)];
             const uint32_t count = static_cast<uint32_t>(range.y);
             if (!count) continue;
 
             const uint32_t header = static_cast<uint32_t>(output.size());
             output[3 + cell / 2][cell % 2] = header;
             output.resize(header + 2);
-            if (dense_cursor < dense_cells.size() && dense_cells[dense_cursor] == cell && pack_dense_road_tiles(output, source, dense_tiles[dense_cursor++], cell, header))
+            if (dense_cursor < dense_cells.size() && dense_cells[dense_cursor] == cell && pack_dense_road_tiles(output, source, dense_tiles[dense_cursor++], source_cell(cell), header))
                 continue;
             const Vector4* triangles = source.data() + static_cast<uint32_t>(range.x);
 
@@ -5798,7 +5807,7 @@ namespace spartan
                 output[header + 1][0] = start;
                 if (count > 64 && count <= 512)
                 {
-                    pack_road_pairs(output, source, cell);
+                    pack_road_pairs(output, source, source_cell(cell));
                     continue;
                 }
                 output.resize(start + 2 * road_mask_records(count));
@@ -5808,20 +5817,119 @@ namespace spartan
         return output;
     }
 
-    RHI_Buffer* Terrain::GetRoadExclusionBuffer()
+    void Terrain::FinishRoadWindow()
     {
-        if (m_road_exclusion_buffer_dirty || !m_road_exclusion_buffer)
+        if (m_road_window_build.valid()) m_road_window_build.wait();
+        m_road_window_build = {};
+        m_road_window_data.reset();
+    }
+
+    RHI_Buffer* Terrain::GetRoadExclusionBuffer(const Vector3& eye, float radius)
+    {
+        // The whole network takes hundreds of megabytes and scatter reads a few hundred metres of it. A window follows
+        // the camera, the next one is packed by a worker and uploaded in slices before the camera reaches the edge.
+        constexpr float window_margin     = 200.0f;
+        constexpr float window_prefetch   = 130.0f;
+        constexpr size_t upload_per_frame = 2 * 1024 * 1024 / sizeof(RoadPair);
+        constexpr uint64_t busy_frames    = 8; // frames in flight may still read a window
+
+        lock_guard<mutex> lock(m_road_window_mutex);
+        const uint64_t frame = Renderer::GetFrameNumber();
+        if (m_road_exclusion_buffer_dirty)
         {
-            const vector<RoadPair> packed = m_road_exclusions_pending.empty()
-                ? pack_road_exclusions(m_road_exclusions) : move(m_road_exclusions_pending);
-            m_road_exclusion_buffer = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, sizeof(RoadPair),
-                static_cast<uint32_t>(packed.size()),
-                nullptr, false, "terrain_road_exclusions");
-            RHI_CommandList::UpdateBuffer(m_road_exclusion_buffer.get(), 0,
-                packed.size() * sizeof(RoadPair), packed.data(), false);
+            FinishRoadWindow();
+            for (RoadWindow& window : m_road_windows) window.ready = false;
             m_road_exclusion_buffer_dirty = false;
         }
-        return m_road_exclusion_buffer.get();
+
+        // cells within reach of the eye, clamped to the grid
+        const bool empty      = m_road_exclusions.size() < 2;
+        const Vector4 mapping = empty ? Vector4(0.0f, 0.0f, 1.0f, 1.0f) : m_road_exclusions[0];
+        const int grid_x      = empty ? 1 : static_cast<int>(m_road_exclusions[1].x);
+        const int grid_z      = empty ? 1 : static_cast<int>(m_road_exclusions[1].y);
+        auto reach = [&](float margin)
+        {
+            const float r = radius + margin;
+            auto cell = [](float position, float origin, float scale, int size) { return clamp(static_cast<int>(floorf((position - origin) * scale * size)), 0, size - 1); };
+            const int x0 = cell(eye.x - r, mapping.x, mapping.z, grid_x), x1 = cell(eye.x + r, mapping.x, mapping.z, grid_x);
+            const int z0 = cell(eye.z - r, mapping.y, mapping.w, grid_z), z1 = cell(eye.z + r, mapping.y, mapping.w, grid_z);
+            return array<uint32_t, 4>{ static_cast<uint32_t>(x0), static_cast<uint32_t>(z0), static_cast<uint32_t>(x1 - x0 + 1), static_cast<uint32_t>(z1 - z0 + 1) };
+        };
+        auto covers = [](const array<uint32_t, 4>& window, const array<uint32_t, 4>& cells)
+        {
+            return cells[0] >= window[0] && cells[1] >= window[1] && cells[0] + cells[2] <= window[0] + window[2] && cells[1] + cells[3] <= window[1] + window[3];
+        };
+        auto find = [&](const array<uint32_t, 4>& cells) -> RoadWindow*
+        {
+            for (RoadWindow& window : m_road_windows)
+                if (window.ready && covers(window.cells, cells)) return &window;
+            return nullptr;
+        };
+        // the slot nobody has read for the longest time, its buffer is replaced when it is too small or still in use
+        auto claim = [&](size_t count) -> RoadWindow&
+        {
+            RoadWindow& window = *min_element(m_road_windows.begin(), m_road_windows.end(), [](const RoadWindow& a, const RoadWindow& b) { return a.last_used < b.last_used; });
+            window.ready = false;
+            if (!window.buffer || window.buffer->GetElementCount() < count || window.last_used + busy_frames > frame)
+            {
+                window.buffer = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, sizeof(RoadPair),
+                    static_cast<uint32_t>(count + count / 4), nullptr, false, "terrain_road_exclusions");
+            }
+            return window;
+        };
+
+        // continue the window that is on its way
+        if (m_road_window_build.valid() && m_road_window_build.wait_for(chrono::seconds(0)) == future_status::ready)
+        {
+            const vector<RoadPair>& data = *m_road_window_data;
+            if (m_road_window_uploaded == 0)
+            {
+                RoadWindow& window  = claim(data.size());
+                window.cells        = m_road_window_cells;
+                window.last_used    = frame; // not up for grabs while it fills
+                m_road_window_index = static_cast<uint32_t>(&window - m_road_windows.data());
+            }
+            RoadWindow& window = m_road_windows[m_road_window_index];
+            const size_t count = min(upload_per_frame, data.size() - m_road_window_uploaded);
+            RHI_CommandList::UpdateBuffer(window.buffer.get(), m_road_window_uploaded * sizeof(RoadPair), count * sizeof(RoadPair), data.data() + m_road_window_uploaded, false);
+            m_road_window_uploaded += count;
+            window.last_used = frame;
+            if (m_road_window_uploaded == data.size())
+            {
+                window.ready = true;
+                FinishRoadWindow();
+            }
+        }
+
+        RoadWindow* current = find(reach(window_prefetch));
+        if (!current)
+        {
+            if (!m_road_window_build.valid())
+            {
+                m_road_window_cells    = reach(window_margin);
+                m_road_window_uploaded = 0;
+                m_road_window_data     = make_shared<vector<RoadPair>>();
+                m_road_window_build    = ThreadPool::AddTask([this, data = m_road_window_data, cells = m_road_window_cells]()
+                {
+                    *data = pack_road_exclusions(m_road_exclusions, cells);
+                });
+            }
+            current = find(reach(0.0f));
+        }
+        if (!current)
+        {
+            // the first frame and jumps across the map can not wait
+            FinishRoadWindow();
+            const array<uint32_t, 4> cells = reach(window_margin);
+            const vector<RoadPair> data    = pack_road_exclusions(m_road_exclusions, cells);
+            RoadWindow& window = claim(data.size());
+            RHI_CommandList::UpdateBuffer(window.buffer.get(), 0, data.size() * sizeof(RoadPair), data.data(), false);
+            window.cells = cells;
+            window.ready = true;
+            current      = &window;
+        }
+        current->last_used = frame;
+        return current->buffer.get();
     }
 
     void Terrain::ApplySplineCarveToProps(float min_x, float min_z, float max_x, float max_z)

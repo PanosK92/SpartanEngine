@@ -414,8 +414,53 @@ namespace spartan::mcp_diagnostics
                 (root ? needed : parent ? coarse : out_of_range) += bytes;
             });
 
+            // placed copies, by how far beyond their own draw distance they are, shared lists count once
+            struct Placed
+            {
+                uint64_t count = 0;
+                float beyond   = FLT_MAX;
+                float range    = 0.0f;
+                std::string name;
+            };
+            std::unordered_map<uint32_t, Placed> placed;
+            for (Entity* entity : World::GetEntities())
+            {
+                Render* render = entity ? entity->GetComponent<Render>() : nullptr;
+                if (!render || !render->HasInstancing()) continue;
+                Placed& list      = placed[render->GetGlobalInstanceOffset()];
+                const float range = std::max(render->GetSceneData().max_distance_render, render->GetSceneData().max_distance_shadow);
+                list.count        = render->GetInstanceCount();
+                list.range        = std::max(list.range, range);
+                list.beyond       = std::min(list.beyond, math::Vector3::Distance(position, render->GetBoundingBox().GetClosestPoint(position)) - range);
+                if (list.name.empty() && render->GetMesh()) list.name = render->GetMesh()->GetObjectName();
+            }
+            uint64_t placed_total = 0, placed_drawn = 0, placed_near = 0, placed_flight = 0, placed_unlimited = 0;
+            std::map<std::string, std::array<uint64_t, 2>> placed_names;
+            for (const auto& [offset, list] : placed)
+            {
+                const uint64_t bytes = list.count * sizeof(Instance);
+                placed_total += bytes;
+                if (list.beyond <= 0.0f) placed_drawn += bytes;
+                if (list.beyond <= 100.0f) placed_near += bytes;
+                if (list.beyond <= 340.0f) placed_flight += bytes;
+                if (list.range > 1.0e6f) placed_unlimited += bytes;
+                placed_names[list.name][0] += bytes;
+                if (list.beyond <= 100.0f) placed_names[list.name][1] += bytes;
+            }
+            std::vector<std::pair<uint64_t, std::string>> placed_top;
+            for (const auto& [name, bytes] : placed_names) placed_top.emplace_back(bytes[0], name);
+            std::sort(placed_top.rbegin(), placed_top.rend());
+
             auto to_mb = [](uint64_t bytes) { return json_number(static_cast<double>(bytes) / (1024.0 * 1024.0)); };
-            return "\"streaming_estimate\":{\"root_needed_mb\":" + to_mb(needed) + ",\"coarse_is_enough_mb\":" + to_mb(coarse) + ",\"beyond_draw_distance_mb\":" + to_mb(out_of_range) +
+            std::string placed_json = "\"instances\":{\"total_mb\":" + to_mb(placed_total) + ",\"drawn_mb\":" + to_mb(placed_drawn) + ",\"within_100m_mb\":" + to_mb(placed_near) +
+                ",\"within_340m_mb\":" + to_mb(placed_flight) + ",\"no_draw_limit_mb\":" + to_mb(placed_unlimited) + ",\"top\":[";
+            for (size_t i = 0; i < std::min<size_t>(placed_top.size(), 16); ++i)
+                placed_json += (i ? ",[" : "[") + json_string(placed_top[i].second) + "," + to_mb(placed_top[i].first) + "," + to_mb(placed_names[placed_top[i].second][1]) + "]";
+            placed_json += "]},";
+            const Mesh::StreamingStatistics streaming = Mesh::GetStreamingStatistics();
+            return placed_json + "\"streaming\":{\"meshes_streamed_out\":" + std::to_string(streaming.streamed_out) + ",\"loading\":" + std::to_string(streaming.loading) +
+                ",\"waiting\":" + std::to_string(streaming.waiting) + ",\"loads\":" + std::to_string(streaming.loads) + ",\"unloads\":" + std::to_string(streaming.unloads) + "},"
+                "\"streaming_estimate\":{\"root_needed_mb\":" + to_mb(needed) + ",\"coarse_is_enough_mb\":" + to_mb(coarse) + ",\"beyond_draw_distance_mb\":" + to_mb(out_of_range) +
                 ",\"unused_mb\":" + to_mb(unused) + ",\"needed_only_because_no_coarse_level_mb\":{\"50m\":" + to_mb(no_parent[0]) + ",\"150m\":" + to_mb(no_parent[1]) +
                 ",\"400m\":" + to_mb(no_parent[2]) + ",\"1000m\":" + to_mb(no_parent[3]) + ",\"farther\":" + to_mb(no_parent[4]) + "}},";
         }

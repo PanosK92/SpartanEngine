@@ -141,6 +141,43 @@ namespace spartan
             }
         }
 
+        // A world save goes through every material it uses. A file that already says the same is left alone,
+        // the mesh dimensions are derived and depend on whatever used the material last.
+        bool is_same_on_disk(const string& file_path, const pugi::xml_document& doc, const array<float, static_cast<uint32_t>(MaterialProperty::Max)>& defaults)
+        {
+            pugi::xml_document current;
+            if (!current.load_file(file_path.c_str())) return false;
+            const pugi::xml_node ours   = doc.child("Material");
+            const pugi::xml_node theirs = current.child("Material");
+            for (uint32_t i = 0; i < static_cast<uint32_t>(MaterialProperty::Max); ++i)
+            {
+                const MaterialProperty property = static_cast<MaterialProperty>(i);
+                if (property == MaterialProperty::WorldWidth || property == MaterialProperty::WorldHeight) continue;
+                const char* name          = material_property_to_char_ptr(property);
+                const float value         = ours.child(name).text().as_float();
+                const pugi::xml_node node = theirs.child(name);
+                float saved = node ? node.text().as_float() : defaults[i];
+                if (!node && property == MaterialProperty::ThinWalled)
+                {
+                    // what loading a file without it assumes
+                    saved = theirs.child(material_property_to_char_ptr(MaterialProperty::Thickness)).text().as_float() < 0.05f ? 1.0f : 0.0f;
+                }
+                if (value != saved) return false;
+            }
+            const pugi::xml_node our_textures   = ours.child("textures");
+            const pugi::xml_node their_textures = theirs.child("textures");
+            for (pugi::xml_node texture : our_textures.children())
+            {
+                const pugi::xml_node other = their_textures.child(texture.name());
+                // a packed texture is made from the others, one that was not needed this session is still good
+                if (texture.attribute("texture_type").as_uint() == static_cast<uint32_t>(MaterialTextureType::Packed) &&
+                    !*texture.attribute("texture_path").as_string()) continue;
+                if (string_view(texture.attribute("texture_path").as_string()) != other.attribute("texture_path").as_string() ||
+                    string_view(texture.attribute("texture_name").as_string()) != other.attribute("texture_name").as_string()) return false;
+            }
+            return true;
+        }
+
         // per path mutex map, serializes concurrent saves so the tmp file and rename are not raced
         mutex& save_mutex_for(const string& file_path)
         {
@@ -997,7 +1034,7 @@ namespace spartan
 
         if (save)
         {
-            SaveToFile(GetResourceFilePath());
+            SaveEdit();
         }
     }
 
@@ -1150,7 +1187,7 @@ namespace spartan
 
         if (save)
         {
-            SaveToFile(GetResourceFilePath());
+            SaveEdit();
         }
     }
 
@@ -1419,6 +1456,17 @@ namespace spartan
         if (save) m_material.SaveToFile(m_material.GetResourceFilePath());
     }
 
+    void Material::SaveEdit()
+    {
+        // A load sets up shared materials for whatever uses them, that is not an edit of the asset. The importer writes
+        // through ScopedEdit, and a material without a file still gets one.
+        {
+            lock_guard<recursive_mutex> lock(m_mutex);
+            if (m_save_defer_count == 0 && World::IsLoadingFromFile() && FileSystem::Exists(GetResourceFilePath())) return;
+        }
+        SaveToFile(GetResourceFilePath());
+    }
+
     void Material::SaveToFile(const string& file_path)
     {
         {
@@ -1487,10 +1535,12 @@ namespace spartan
             }
         }
 
+        static const auto defaults = Material().m_properties;
         return [file_path, document]
         {
             lock_guard<mutex> file_lock(save_mutex_for(file_path));
             auto& doc = *document;
+            if (is_same_on_disk(file_path, doc, defaults)) return;
             // atomic write so a reader on another thread never observes a truncated file
             const string tmp_path = file_path + ".tmp";
             if (!doc.save_file(tmp_path.c_str()))
@@ -1590,7 +1640,7 @@ namespace spartan
         // this additional save (loading keeps auto_adjust_multiplier false).
         if (auto_adjust_multiplier && texture_changed)
         {
-            SaveToFile(GetResourceFilePath());
+            SaveEdit();
         }
     }
 
@@ -1974,7 +2024,7 @@ namespace spartan
         // save on change
         if (save)
         {
-            SaveToFile(GetResourceFilePath());
+            SaveEdit();
         }
     }
 
@@ -1987,7 +2037,7 @@ namespace spartan
 
         if (save)
         {
-            SaveToFile(GetResourceFilePath());
+            SaveEdit();
         }
     }
 
@@ -2034,7 +2084,7 @@ namespace spartan
 
         if (save)
         {
-            SaveToFile(GetResourceFilePath());
+            SaveEdit();
         }
     }
 

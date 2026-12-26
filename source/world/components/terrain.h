@@ -14,6 +14,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include <atomic>
 #include <algorithm>
 #include <array>
+#include <future>
+#include <mutex>
 #include <deque>
 #include <functional>
 #include <shared_mutex>
@@ -96,6 +98,7 @@ namespace spartan
         float yaw          = 0.0f;
         float height       = 0.0f;
         float margin       = 0.0f;
+        float base_margin  = -1.0f; // as authored and saved, margin grows from it with the height of the bank
 
         // owner world transform the pad was stamped for, when the owner is found elsewhere the pad
         // is carried along with it instead of staying behind as a mound under nothing
@@ -243,7 +246,7 @@ namespace spartan
         // true where nothing wild may stand, a road or a river that lowered the ground
         bool IsOnRoad(float world_x, float world_z, float clearance = 0.0f) const;
         bool IsUnderPavement(float world_x, float world_z, float clearance = 0.0f) const;
-        RHI_Buffer* GetRoadExclusionBuffer();
+        RHI_Buffer* GetRoadExclusionBuffer(const math::Vector3& eye, float radius);
         RHI_Texture* GetPropMask() const        { return m_prop_mask.get(); }
         // Includes in-place height and biome patches, which keep the same texture handles.
         uint64_t GetSurfaceRevision() const { return m_surface_revision; }
@@ -704,10 +707,24 @@ namespace spartan
         std::vector<uint8_t> m_prop_mask_pixels; // r=grass g=trees b=rocks
         std::vector<uint8_t> m_prop_mask_seed;
         std::vector<math::Vector4> m_road_exclusions; // header, grid ranges, then projected triangle pairs
-        std::vector<std::array<uint32_t, 2>> m_road_exclusions_pending;
         uint64_t m_road_exclusions_hash = 0;
-        std::shared_ptr<RHI_Buffer> m_road_exclusion_buffer;
         bool m_road_exclusion_buffer_dirty = true;
+        // the part of the road exclusions around a camera, one per view plus the one being filled
+        struct RoadWindow
+        {
+            std::shared_ptr<RHI_Buffer> buffer;
+            std::array<uint32_t, 4> cells = {}; // first cell, then cell counts
+            uint64_t last_used = 0;
+            bool ready         = false;
+        };
+        std::array<RoadWindow, 3> m_road_windows;
+        std::mutex m_road_window_mutex;
+        std::future<void> m_road_window_build;
+        std::shared_ptr<std::vector<std::array<uint32_t, 2>>> m_road_window_data;
+        std::array<uint32_t, 4> m_road_window_cells = {};
+        size_t m_road_window_uploaded = 0;
+        uint32_t m_road_window_index  = 0;
+        void FinishRoadWindow();
         bool m_spline_carve_dirty = false;
         // height the roads added to the dense grid, subtracting it gives the untouched ground back
         std::vector<float> m_road_carve_delta;
