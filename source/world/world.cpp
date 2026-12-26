@@ -290,9 +290,12 @@ namespace spartan
         mutex tag_query_mutex;
         atomic<bool> have_tag_queries = false;
         atomic<uint64_t> tree_tag_revision{1};
+        atomic<uint64_t> authored_revision{1};
 
+        // every publication and removal passes through here
         void invalidate_entity_tags(const Entity* entity)
         {
+            if (!entity->IsTransient()) authored_revision.fetch_add(1, memory_order_relaxed);
             for (const auto& tag : entity->GetTags()) World::NotifyTagChanged(tag);
         }
 
@@ -403,6 +406,44 @@ namespace spartan
 
         void update_controller_interest(bool playing);
 
+        // Reads baked collision well before the camera needs it. The box leads the camera,
+        // so a fast flight gets the same warning time as a slow walk.
+        void prefetch_collision(const Vector3& position)
+        {
+            constexpr float radius     = 400.0f;
+            constexpr float step       = 25.0f;
+            constexpr float lead_limit = 600.0f;
+            constexpr float lead_time  = 2.0f;
+            static Vector3 last_position;
+            static Vector3 query_position;
+            static bool had_position = false;
+            const float dt           = static_cast<float>(Timer::GetDeltaTimeSec());
+            Vector3 lead             = had_position && dt > 0.0f ? (position - last_position) * (lead_time / dt) : Vector3::Zero;
+            last_position            = position;
+            // a teleport is not a speed
+            if (!lead.IsFinite() || lead.LengthSquared() > 4000.0f * 4000.0f) lead = Vector3::Zero;
+            if (const float length = lead.Length(); length > lead_limit) lead = lead * (lead_limit / length);
+            const Vector3 centre = position + lead;
+            if (had_position && Vector3::DistanceSquared(centre, query_position) < step * step) return;
+            had_position   = true;
+            query_position = centre;
+
+            SP_PROFILE_CPU_START("collision_prefetch");
+            static CollisionQueue found;
+            static vector<BoundingBox> queries;
+            found.entities.clear();
+            queries.clear();
+            const Vector3 extent(radius);
+            queries.emplace_back(centre - extent, centre + extent);
+            collision_grid.Query(queries, found.entities);
+            for (Entity* entity : found.entities)
+            {
+                if (!collision_grid.Contains(entity) || !entity->GetActive()) continue;
+                if (Physics* physics = entity->GetComponent<Physics>()) physics->PrefetchCollision();
+            }
+            SP_PROFILE_CPU_END();
+        }
+
         // Only the owner thread touches the grid. Worker notifications contain
         // pointer identities only and are checked against live membership first.
         void update_collision_streaming()
@@ -434,6 +475,7 @@ namespace spartan
             Camera* camera = World::GetCamera();
             const Vector3 position = camera ? camera->GetEntity()->GetPosition() : Vector3::Zero;
             const bool playing = Engine::IsFlagSet(EngineMode::Playing);
+            if (camera) prefetch_collision(position);
             update_controller_interest(playing);
             const uint64_t revision = PhysicsWorld::GetCollisionInterestRevision();
             // Play and Stop leave the same static actors in the same grid.
@@ -1144,6 +1186,7 @@ namespace spartan
                 lock_guard tag_lock(tag_query_mutex);
                 have_tag_queries.store(false, memory_order_relaxed);
                 tree_tag_revision.fetch_add(1, memory_order_relaxed);
+                authored_revision.fetch_add(1, memory_order_relaxed);
                 tag_queries = {};
                 next_tag_query = 0;
             }
@@ -4549,11 +4592,23 @@ namespace spartan
         return tree_tag_revision.load(memory_order_relaxed);
     }
 
+    uint64_t World::GetAuthoredRevision()
+    {
+        return authored_revision.load(memory_order_relaxed);
+    }
+
+    void World::NotifyAuthoredChanged()
+    {
+        authored_revision.fetch_add(1, memory_order_relaxed);
+    }
+
     void World::NotifyTagChanged(const string& tag)
     {
         // Track publication and removal as well as edits, even before the first cached query.
         if (tag == "terrain_tree" || tag == "breakable_tree")
             tree_tag_revision.fetch_add(1, memory_order_relaxed);
+        if (tag.starts_with("building_") || tag.starts_with("street_") || tag == "world_layer")
+            authored_revision.fetch_add(1, memory_order_relaxed);
 
         // Worker-built entities can acquire tags before publication. Only the
         // owner accesses result vectors, workers may invalidate metadata.

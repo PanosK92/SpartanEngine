@@ -642,6 +642,7 @@ namespace spartan
     void Entity::SetPrefabFilePath(const string& path)
     {
         m_prefab_file_path = path;
+        if (!m_transient) World::NotifyAuthoredChanged();
     }
 
     void Entity::ClearPrefabData()
@@ -777,6 +778,12 @@ namespace spartan
         const bool active = m_is_active.load() && (!m_parent || m_parent->GetActive());
         if (m_effective_active.exchange(active) == active) return;
         NotifyTransformWatch();
+        // Showing or hiding a road, a building or a group of them is an edit the street tools follow.
+        const auto is_street_tag = [](const string& tag) { return tag.starts_with("building_") || tag.starts_with("street_"); };
+        if (!IsTransient() && (HasChildren() || GetComponent<Spline>() || any_of(GetTags().begin(), GetTags().end(), is_street_tag)))
+        {
+            World::NotifyAuthoredChanged();
+        }
         if (m_pretick_gate) m_pretick_gate->active = active;
         if (Render* render = GetComponent<Render>())
         {

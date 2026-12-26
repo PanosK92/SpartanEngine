@@ -125,6 +125,15 @@ namespace spartan
         return false;
     }
 
+    // refits already synchronize one by one here
+    RHI_AccelerationStructure::RefitBatch::RefitBatch()
+    {
+    }
+
+    RHI_AccelerationStructure::RefitBatch::~RefitBatch()
+    {
+    }
+
     void RHI_AccelerationStructure::DestroyCompactionResources()
     {
     }

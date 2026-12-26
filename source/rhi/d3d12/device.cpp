@@ -1179,6 +1179,11 @@ namespace spartan
         return d3d12_caps::GetComputeQueueListType() == D3D12_COMMAND_LIST_TYPE_COMPUTE;
     }
 
+    bool RHI_Device::CanOverlapCompute()
+    {
+        return IsAsyncComputeConcurrent();
+    }
+
     RHI_Queue* RHI_Device::GetQueue(const RHI_Queue_Type type)
     {
         if (type == RHI_Queue_Type::Graphics)

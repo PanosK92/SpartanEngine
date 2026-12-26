@@ -1166,6 +1166,8 @@ namespace spartan
         m_caps.ray_tracing          = false;
         m_caps.mesh_shaders         = false;
         m_caps.tessellation         = false;
+        m_caps.max_storage_textures = 8;
+        m_caps.max_depth_target_dimension = 4096; // keeps the shadow atlas within a browser's memory budget
         m_caps.vrs                  = false;
         m_caps.shader_base_instance = false;
         m_caps.bc_compression       = webgpu::has_feature(WGPUFeatureName_TextureCompressionBC);
@@ -1253,6 +1255,11 @@ namespace spartan
     }
 
     bool RHI_Device::IsAsyncComputeConcurrent()
+    {
+        return false;
+    }
+
+    bool RHI_Device::CanOverlapCompute()
     {
         return false;
     }

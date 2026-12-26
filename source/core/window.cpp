@@ -1049,6 +1049,29 @@ namespace spartan
         }
     }
 
+    void Window::GetDefaultRenderSize(uint32_t& width, uint32_t& height)
+    {
+        // lower than the output so taau works well
+        width  = 1920;
+        height = 1080;
+        #if defined(__EMSCRIPTEN__)
+        // match the canvas instead, within the same pixel budget
+        const uint32_t canvas_width  = GetWidthInPixels();
+        const uint32_t canvas_height = GetHeightInPixels();
+        const float scale            = min(1.0f, sqrt(static_cast<float>(width * height) / static_cast<float>(max(canvas_width * canvas_height, 1u))));
+        width                        = max(static_cast<uint32_t>(static_cast<float>(canvas_width) * scale) & ~1u, 64u);
+        height                       = max(static_cast<uint32_t>(static_cast<float>(canvas_height) * scale) & ~1u, 64u);
+        #endif
+    }
+
+    void Window::DeliverSentMessages()
+    {
+        #ifdef _WIN32
+        MSG message;
+        PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+        #endif
+    }
+
     void Window::PumpEvents()
     {
         SDL_PumpEvents();

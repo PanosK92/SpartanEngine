@@ -9,11 +9,10 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "render_thread.h"
 #include "renderer.h"
+#include "../core/thread_pool.h"
+#include "../core/window.h"
 #include "../profiling/profiler.h"
-#if defined(_WIN32)
-#include <windows.h>
 #include <SDL3/SDL_init.h>
-#endif
 //================================
 
 //= NAMESPACES ===============
@@ -45,16 +44,9 @@ namespace spartan
         chrono::steady_clock::time_point rt_submit_time;
         chrono::steady_clock::time_point rt_finish_time;
 
-        void set_render_thread_name()
-        {
-#if defined(_WIN32)
-            SetThreadDescription(GetCurrentThread(), L"spartan_render_thread");
-#endif
-        }
-
         void worker_loop()
         {
-            set_render_thread_name();
+            ThreadPool::SetCurrentThreadName("spartan_render_thread");
             rt_thread_id = this_thread::get_id();
             Profiler::SetRenderThreadId(rt_thread_id);
             rt_ready.store(true, memory_order_release);
@@ -193,22 +185,19 @@ namespace spartan
         {
             unique_lock<mutex> lock(rt_mutex);
             auto idle = []() { return !rt_busy.load(memory_order_acquire); };
-#if defined(_WIN32)
-            // DXGI Present can send a synchronous message to the window owner.
-            // Let Windows deliver sent messages during long joins without
-            // consuming queued input or holding the render mutex in a window proc.
+            // Presenting can send a synchronous message to the window owner.
+            // Deliver those during long joins without consuming queued input
+            // or holding the render mutex while the window handles them.
             if (SDL_IsMainThread())
             {
                 while (!rt_cv_done.wait_for(lock, chrono::milliseconds(2), idle))
                 {
                     lock.unlock();
-                    MSG message;
-                    PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+                    Window::DeliverSentMessages();
                     lock.lock();
                 }
             }
             else
-#endif
             {
                 rt_cv_done.wait(lock, idle);
             }

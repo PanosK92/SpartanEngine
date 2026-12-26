@@ -3115,12 +3115,25 @@ namespace spartan
 
     void Terrain::ReplacePlatforms(const vector<TerrainPlatform>& retired, const vector<TerrainPlatform>& stamped, const char* reason)
     {
+        const Stopwatch timer;
+        // Refitting the plants pad by pad re-uploads the same tiles over and over. A batch, such as
+        // the buildings that find their street after a load, refilters all of them once at the end.
+        constexpr size_t batch_threshold = 8;
+        const bool batch = retired.size() + stamped.size() > batch_threshold;
+        BoundingBox batch_bounds(Vector3::Infinity, Vector3::InfinityNeg);
+        auto grow = [&](const TerrainPlatform& pad)
+        {
+            const float reach = max(pad.margin, 0.0f) + 2.0f * max(max(GetGridMapping().scale_x, GetGridMapping().scale_z), 1.0f);
+            batch_bounds.Merge(BoundingBox(Vector3(pad.min_x - reach, 0.0f, pad.min_z - reach), Vector3(pad.max_x + reach, 0.0f, pad.max_z + reach)));
+        };
+
         for (const TerrainPlatform& previous : retired)
         {
             PaintPadFromSeed(previous.center_x, previous.center_z, previous.half_x, previous.half_z, previous.yaw, previous.height, previous.margin, true);
             DestroyPadRefine(previous.entity_id);
             ForgetPlatform(previous.entity_id);
-            RestampPropsForPad(previous, true);
+            RestampPropsForPad(previous, true, !batch);
+            grow(previous);
         }
 
         // restoring goes back to the seed, so neighbours overlapping a vacated footprint are stamped again
@@ -3147,8 +3160,18 @@ namespace spartan
         {
             PaintPadFromSeed(pad.center_x, pad.center_z, pad.half_x, pad.half_z, pad.yaw, pad.height, pad.margin, false);
             RememberPlatform(pad);
-            RestampPropsForPad(pad, false);
-            SP_LOG_INFO("terrain pad of entity %llu %s, %.1f, %.1f at %.2f", static_cast<unsigned long long>(pad.entity_id), reason, pad.center_x, pad.center_z, pad.height);
+            RestampPropsForPad(pad, false, !batch);
+            grow(pad);
+            if (!batch)
+            {
+                SP_LOG_INFO("terrain pad of entity %llu %s, %.1f, %.1f at %.2f", static_cast<unsigned long long>(pad.entity_id), reason, pad.center_x, pad.center_z, pad.height);
+            }
+        }
+        if (batch)
+        {
+            const float paint_ms = timer.GetElapsedTimeMs();
+            ApplySplineCarveToProps(batch_bounds.GetMin().x, batch_bounds.GetMin().z, batch_bounds.GetMax().x, batch_bounds.GetMax().z);
+            SP_LOG_INFO("%zu terrain pads %s, ground %.2f ms, plants %.2f ms", stamped.size(), reason, paint_ms, timer.GetElapsedTimeMs() - paint_ms);
         }
 
         FlushHeightEdits(true);

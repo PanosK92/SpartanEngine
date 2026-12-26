@@ -653,13 +653,13 @@ namespace spartan
         {
             const uint64_t engine_frame = profiled_frame_number();
             const string api =
-                Renderer::GetRhiApiType() ==
+                RHI_Device::GetApiType() ==
                     RHI_Api_Type::Vulkan ?
                         "vulkan" :
-                    Renderer::GetRhiApiType() ==
+                    RHI_Device::GetApiType() ==
                     RHI_Api_Type::Metal ?
                         "metal" :
-                    Renderer::GetRhiApiType() ==
+                    RHI_Device::GetApiType() ==
                     RHI_Api_Type::WebGpu ?
                         "webgpu" :
                         "d3d12";

@@ -536,6 +536,38 @@ namespace spartan::street_fit
         const float depth      = print.back - print.front;
         return print.valid != 0.0f && print.height > 2.5f && std::min(width, depth) > 4.0f && std::max(width, depth) < 60.0f;
     }
+
+    // Everything IsBuilding could accept, in world order. A walk over the whole island costs tens of
+    // milliseconds, so it happens only when authored content changes, never because grass streamed in.
+    // The footprint is left out, a mesh that is still loading becomes a building later on.
+    inline std::vector<uint64_t> building_ids;
+    inline uint64_t building_revision = 0;
+    inline const std::vector<Entity*>& BuildingCandidates()
+    {
+        static std::vector<Entity*> candidates;
+        const uint64_t revision = World::GetAuthoredRevision();
+        if (revision != building_revision)
+        {
+            building_revision = revision;
+            building_ids.clear();
+            for (Entity* entity : World::GetEntities())
+            {
+                if (!entity || entity->IsTransient())
+                {
+                    continue;
+                }
+                const auto& tags  = entity->GetTags();
+                const bool tagged = std::any_of(tags.begin(), tags.end(), [](const std::string& tag) { return tag == lot_tag || tag.starts_with("building_"); });
+                if (tagged || entity->GetPrefabFilePath().find("buildings/") != std::string::npos)
+                {
+                    building_ids.push_back(entity->GetObjectId());
+                }
+            }
+        }
+        World::GetEntitiesById(building_ids, candidates);
+        return candidates;
+    }
+
     struct Pose
     {
         Vector3 position;
@@ -1436,10 +1468,10 @@ namespace spartan::street_fit
     inline Lots StreetLots()
     {
         Lots all;
-        for (Entity* entity : World::GetEntities())
+        for (Entity* entity : World::GetEntitiesWithTag(lot_tag))
         {
             Lot lot;
-            if (entity->HasTag(lot_tag) && MakeLot(entity, lot))
+            if (MakeLot(entity, lot))
             {
                 all.Add(lot);
             }
@@ -1468,6 +1500,8 @@ namespace spartan::street_fit
         fronts          = {};
         footprints.clear();
         footprint_keys.clear();
+        building_ids.clear();
+        building_revision = 0;
     }
 
     inline const Streets& CurrentStreets()
@@ -1514,6 +1548,8 @@ namespace spartan::street_fit
     }
 
     // rebuilds the paving of every block whose buildings or streets changed
+    inline std::array<uint64_t, 3> paving_state = {};
+
     inline void UpdatePaving()
     {
         if (Spline::HasPendingRoadWork())
@@ -1630,7 +1666,13 @@ namespace spartan::street_fit
         if (paving_wait <= 0.0f)
         {
             paving_wait = 1.0f;
-            UpdatePaving();
+            // read before the update, whatever changes during it is seen next time
+            const std::array<uint64_t, 3> state = {Entity::GetWatchedTransformRevision(), Spline::GetRoadNetworkRevision(), World::GetAuthoredRevision()};
+            if (state != paving_state && !Spline::HasPendingRoadWork())
+            {
+                paving_state = state;
+                UpdatePaving();
+            }
         }
     }
 }

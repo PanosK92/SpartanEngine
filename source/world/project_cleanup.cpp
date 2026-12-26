@@ -28,7 +28,7 @@ namespace spartan::project_health::detail
         // Restrict cleanup to world packs and hashed files one directory below a world cache.
         const std::filesystem::path generated = "cache/generated";
         const auto parent = relative.parent_path();
-        if (parent.parent_path() == generated) return relative.filename() == "world.pack";
+        if (parent.parent_path() == generated) return relative.extension() == ".pack" || relative.filename() == "usage.bin";
         const auto stem = relative.stem().generic_string();
         return parent.parent_path().parent_path() == generated &&
                (relative.extension() == ".bin" || relative.extension() == ".mesh") &&

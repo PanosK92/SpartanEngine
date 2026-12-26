@@ -15,6 +15,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include <deque>
 #include <chrono>
 #include "../math/intrinsics.h"
+#ifdef _WIN32
+#include <Windows.h>
+#endif
 //============================
 
 //= NAMESPACES =====
@@ -437,5 +440,12 @@ namespace spartan
     bool ThreadPool::AreTasksRunning()
     {
         return pending_count.load(memory_order_relaxed) > 0;
+    }
+
+    void ThreadPool::SetCurrentThreadName(const char* name)
+    {
+        #ifdef _WIN32
+        SetThreadDescription(GetCurrentThread(), wstring(name, name + strlen(name)).c_str());
+        #endif
     }
 }

@@ -9,7 +9,10 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "../rendering/resources/geometry_buffer.h"
 #include "../rendering/renderer_internal.h"
+#include "../rendering/render_thread.h"
+#include "../world/entity.h"
 #include "../world/components/render.h"
+#include "../world/components/camera.h"
 #include "../geometry/mesh.h"
 #include "mcp_commands.h"
 #include "mcp_commands_common.h"
@@ -330,6 +333,227 @@ namespace spartan::mcp_diagnostics
                 ",\"meshlet_capacity_per_category\":" + std::to_string(meshlet_list->GetElementCount() / 2u) + "}";
         }
 
+        // How much of the resident surface the renderer would replace with a coarser level from where the camera is now.
+        std::string geometry_streaming_json()
+        {
+            struct Need
+            {
+                float nearest = FLT_MAX;
+                bool root     = false; // no coarser level is accurate enough, or none exists
+                bool parent   = false;
+            };
+            Camera* camera = Renderer::GetViewCamera();
+            if (!camera) return "";
+            const math::Vector3 position = camera->GetEntity()->GetPosition();
+            const float pixels           = std::max(Renderer::GetResolutionRender().y, Renderer::GetResolutionOutput().y);
+            const float focal            = std::abs(camera->GetProjectionMatrix().m11) * pixels * 0.5f;
+            constexpr float error_pixels = 2.5f;
+
+            std::unordered_map<const Mesh*, std::vector<Need>> needs;
+            for (Entity* entity : World::GetEntities())
+            {
+                Render* render   = entity ? entity->GetComponent<Render>() : nullptr;
+                const Mesh* mesh = render ? render->GetMesh() : nullptr;
+                if (!mesh || render->GetSubMeshIndex() >= mesh->GetSubMeshCount()) continue;
+                auto& list = needs[mesh];
+                list.resize(mesh->GetSubMeshCount());
+                Need& need = list[render->GetSubMeshIndex()];
+
+                float distance = FLT_MAX;
+                if (render->HasInstancing() && !render->GetInstanceBoundsGroups().empty())
+                {
+                    for (const auto& group : render->GetInstanceBoundsGroups())
+                    {
+                        distance = std::min(distance, math::Vector3::Distance(position, group.bounds.GetClosestPoint(position)));
+                    }
+                }
+                else
+                {
+                    distance = math::Vector3::Distance(position, render->GetBoundingBox().GetClosestPoint(position));
+                }
+                need.nearest = std::min(need.nearest, distance);
+                if (distance > std::max(render->GetSceneData().max_distance_render, render->GetSceneData().max_distance_shadow)) continue;
+
+                const math::Vector3 scale = entity->GetScale();
+                const float instance      = render->HasInstancing() ? render->GetInstanceScaleBound() : 1.0f;
+                const float density       = std::max({scale.x, scale.y, scale.z}) * instance * focal / std::max(distance, 0.1f);
+                bool covered = false;
+                for (const GeometryParentPage* page = mesh->GetSubMesh(render->GetSubMeshIndex()).parent_page.get(); page; page = page->coarser.get())
+                {
+                    covered |= page->error * density <= error_pixels;
+                }
+                (covered ? need.parent : need.root) = true;
+            }
+
+            uint64_t needed = 0, coarse = 0, out_of_range = 0, unused = 0;
+            std::array<uint64_t, 5> no_parent = {}; // by distance of the nearest user
+            constexpr std::array<float, 5> limits = { 50.0f, 150.0f, 400.0f, 1000.0f, FLT_MAX };
+            Mesh::ForEachLive([&](const Mesh& mesh)
+            {
+                const uint64_t bytes = mesh.GetGpuGeometry().root;
+                const auto found     = needs.find(&mesh);
+                if (found == needs.end())
+                {
+                    unused += bytes;
+                    return;
+                }
+                bool root = false, parent = false, has_parents = true;
+                float nearest = FLT_MAX;
+                for (uint32_t i = 0; i < found->second.size(); i++)
+                {
+                    const Need& need = found->second[i];
+                    root    |= need.root;
+                    parent  |= need.parent;
+                    nearest  = std::min(nearest, need.nearest);
+                    if (need.root && !mesh.GetSubMesh(i).parent_page) has_parents = false;
+                }
+                if (root && !has_parents)
+                {
+                    no_parent[std::find_if(limits.begin(), limits.end(), [nearest](float limit) { return nearest <= limit; }) - limits.begin()] += bytes;
+                }
+                (root ? needed : parent ? coarse : out_of_range) += bytes;
+            });
+
+            auto to_mb = [](uint64_t bytes) { return json_number(static_cast<double>(bytes) / (1024.0 * 1024.0)); };
+            return "\"streaming_estimate\":{\"root_needed_mb\":" + to_mb(needed) + ",\"coarse_is_enough_mb\":" + to_mb(coarse) + ",\"beyond_draw_distance_mb\":" + to_mb(out_of_range) +
+                ",\"unused_mb\":" + to_mb(unused) + ",\"needed_only_because_no_coarse_level_mb\":{\"50m\":" + to_mb(no_parent[0]) + ",\"150m\":" + to_mb(no_parent[1]) +
+                ",\"400m\":" + to_mb(no_parent[2]) + ",\"1000m\":" + to_mb(no_parent[3]) + ",\"farther\":" + to_mb(no_parent[4]) + "}},";
+        }
+
+        // The global geometry buffers show up as single allocations, so attribute their contents to the meshes in the world.
+        std::string geometry_memory_json(uint32_t top)
+        {
+            struct geometry_group
+            {
+                std::string name;
+                uint32_t meshes  = 0;
+                uint32_t renders = 0;
+                Mesh::GpuGeometry bytes;
+            };
+
+            // the render thread adds ray tracing copies while it builds acceleration structures
+            RenderThread::WaitForIdle();
+
+            std::unordered_map<const Mesh*, uint32_t> meshes;
+            for (Entity* entity : World::GetEntities())
+            {
+                Render* render = entity ? entity->GetComponent<Render>() : nullptr;
+                if (const Mesh* mesh = render ? render->GetMesh() : nullptr)
+                {
+                    meshes[mesh]++;
+                }
+            }
+
+            std::unordered_map<std::string, geometry_group> by_mesh, by_folder;
+            geometry_group total, unused;
+            auto add = [](geometry_group& group, const Mesh::GpuGeometry& bytes, uint32_t renders)
+            {
+                group.meshes++;
+                group.renders         += renders;
+                group.bytes.root      += bytes.root;
+                group.bytes.parents   += bytes.parents;
+                group.bytes.reference += bytes.reference;
+            };
+            Mesh::ForEachLive([&](const Mesh& mesh)
+            {
+                const auto used               = meshes.find(&mesh);
+                const uint32_t renders        = used == meshes.end() ? 0 : used->second;
+                const Mesh::GpuGeometry bytes = mesh.GetGpuGeometry();
+                const std::string& path       = mesh.GetResourceFilePath();
+                std::string generated         = mesh.GetObjectName();
+                while (!generated.empty() && (generated.back() == '_' || (generated.back() >= '0' && generated.back() <= '9'))) generated.pop_back();
+                const std::string name        = path.empty() ? "(generated) " + generated : path;
+                const size_t slash            = path.find_last_of("/\\");
+                const std::string folder      = path.empty() ? name : slash == std::string::npos ? "." : path.substr(0, slash);
+                by_mesh[name].name     = name;
+                by_folder[folder].name = folder;
+                add(by_mesh[name], bytes, renders);
+                add(by_folder[folder], bytes, renders);
+                add(total, bytes, renders);
+                total.bytes.vertices += bytes.vertices;
+                total.bytes.indices  += bytes.indices;
+                if (!renders) add(unused, bytes, 0);
+            });
+
+            // how far the resident surface is from the full detail one, and what each band of that error costs
+            struct error_band
+            {
+                float limit         = 0.0f;
+                uint32_t sub_meshes = 0;
+                uint64_t root       = 0;
+                uint64_t copy       = 0;
+            };
+            std::array<error_band, 9> bands = {{ {0.0f}, {0.001f}, {0.002f}, {0.005f}, {0.01f}, {0.02f}, {0.05f}, {0.2f}, {1e30f} }};
+            Mesh::ForEachLive([&](const Mesh& mesh)
+            {
+                for (uint32_t i = 0; i < mesh.GetSubMeshCount(); i++)
+                {
+                    const SubMesh& sub = mesh.GetSubMesh(i);
+                    const float error  = sub.has_refinements ? sub.max_refinement_error : 0.0f;
+                    auto band          = std::find_if(bands.begin(), bands.end(), [error](const error_band& entry) { return error <= entry.limit; });
+                    if (band == bands.end()) continue;
+                    auto range_bytes = [](const GeometryRange& range) { return range.vertex_count * sizeof(RHI_Vertex_PosTexNorTan) + range.index_count * sizeof(uint32_t); };
+                    band->sub_meshes++;
+                    band->root += range_bytes(sub.root);
+                    if (sub.has_refinements && mesh.HasBlas(i, true)) band->copy += range_bytes(mesh.GetBlasRange(i));
+                }
+            });
+
+            // whatever the buffers hold beyond the live meshes and the page pool belonged to a mesh that is gone
+            const GeometryBuffer::Usage usage = GeometryBuffer::GetUsage();
+            const uint64_t held_vertices = total.bytes.vertices + usage.free_vertices;
+            const uint64_t held_indices  = total.bytes.indices + usage.free_indices;
+            const uint64_t dead_vertices = usage.vertices > held_vertices ? usage.vertices - held_vertices : 0;
+            const uint64_t dead_indices  = usage.indices > held_indices ? usage.indices - held_indices : 0;
+
+            auto to_mb = [](uint64_t bytes) { return json_number(static_cast<double>(bytes) / (1024.0 * 1024.0)); };
+            auto write = [&](const geometry_group& group)
+            {
+                std::string json = "{\"name\":" + json_string(group.name);
+                json += ",\"meshes\":" + std::to_string(group.meshes);
+                json += ",\"renders\":" + std::to_string(group.renders);
+                json += ",\"mb\":" + to_mb(group.bytes.Total());
+                json += ",\"root_mb\":" + to_mb(group.bytes.root);
+                json += ",\"parents_mb\":" + to_mb(group.bytes.parents);
+                json += ",\"ray_tracing_copy_mb\":" + to_mb(group.bytes.reference) + "}";
+                return json;
+            };
+            auto write_sorted = [&](const std::unordered_map<std::string, geometry_group>& groups)
+            {
+                std::vector<const geometry_group*> sorted;
+                sorted.reserve(groups.size());
+                for (const auto& [key, group] : groups)
+                {
+                    sorted.push_back(&group);
+                }
+                std::sort(sorted.begin(), sorted.end(), [](const geometry_group* a, const geometry_group* b) { return a->bytes.Total() > b->bytes.Total(); });
+                std::string json = "[";
+                for (size_t i = 0; i < sorted.size() && i < top; i++)
+                {
+                    json += i == 0 ? "" : ",";
+                    json += write(*sorted[i]);
+                }
+                return json + "]";
+            };
+
+            total.name  = "total";
+            unused.name = "live, not in the world";
+            const std::string buffers = "{\"live_vertices\":" + std::to_string(total.bytes.vertices) + ",\"used_vertices\":" + std::to_string(usage.vertices) +
+                ",\"live_indices\":" + std::to_string(total.bytes.indices) + ",\"used_indices\":" + std::to_string(usage.indices) +
+                ",\"dead_mb\":" + to_mb(dead_vertices * sizeof(RHI_Vertex_PosTexNorTan) + dead_indices * sizeof(uint32_t)) +
+                ",\"free_mb\":" + to_mb(usage.free_vertices * sizeof(RHI_Vertex_PosTexNorTan) + usage.free_indices * sizeof(uint32_t)) +
+                ",\"page_pool_mb\":" + to_mb(usage.page_vertices * sizeof(RHI_Vertex_PosTexNorTan) + usage.page_indices * sizeof(uint32_t)) + "}";
+            std::string error_json = "[";
+            for (const error_band& band : bands)
+            {
+                error_json += error_json.size() > 1 ? "," : "";
+                error_json += "{\"error_up_to_m\":" + json_number(band.limit) + ",\"sub_meshes\":" + std::to_string(band.sub_meshes);
+                error_json += ",\"root_mb\":" + to_mb(band.root) + ",\"ray_tracing_copy_mb\":" + to_mb(band.copy) + "}";
+            }
+            error_json += "]";
+            return ",\"geometry\":{" + geometry_streaming_json() + "\"refinement_error\":" + error_json + ",\"buffers\":" + buffers + ",\"unused\":" + write(unused) + ",\"total\":" + write(total) + ",\"by_folder\":" + write_sorted(by_folder) + ",\"by_mesh\":" + write_sorted(by_mesh) + "}";
+        }
+
         std::string command_gpu_memory_snapshot(const McpRequest& request)
         {
             uint32_t top = 40;
@@ -477,7 +701,9 @@ namespace spartan::mcp_diagnostics
                 }
                 json += "}";
             }
-            json += "]}";
+            json += "]";
+            json += geometry_memory_json(top);
+            json += "}";
             return json;
         }
 

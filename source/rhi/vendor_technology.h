@@ -21,13 +21,13 @@ namespace spartan
     enum class Renderer_AntiAliasing_Upsampling : uint32_t;
     enum class Renderer_Shader : uint8_t;
 
-    // easy nrd entry points, each maps to a tuned denoiser
-    enum class Nrd_Preset : uint32_t
+    // What a caller wants denoised. The implementation is chosen behind RHI_VendorTechnology::Denoise.
+    enum class Denoise_Signal : uint32_t
     {
-        Gi,          // reblur diffuse, restir gi
-        Reflections, // reblur specular, rt reflections
-        Reference,   // spatial reblur of accumulated reference radiance
-        Shadows      // sigma, directional rt shadows
+        Gi,          // restir diffuse and specular
+        Reflections, // ray traced reflections
+        Reference,   // accumulated reference path tracing
+        Shadows      // ray traced sun and local shadows
     };
 
     // the vendor sdk glue, xess/dlss upscaling, nrd denoising and the rest, kept behind one facade
@@ -72,7 +72,45 @@ namespace spartan
             std::shared_ptr<ReflectionHistory> history;
         };
         static void Reflections_Prepare(ReflectionFilter& filter, RHI_Texture* output, bool checkerboard, bool half_resolution);
-        static void Reflections_Dispatch(ReflectionFilter& filter, RHI_Texture* output, uint32_t eye_layer);
+
+        // Fill in the common fields and the ones of the signal, the rest is ignored.
+        struct DenoiseRequest
+        {
+            Denoise_Signal signal = Denoise_Signal::Gi;
+            RHI_Texture* input    = nullptr;
+            RHI_Texture* output   = nullptr; // may be the input
+
+            // reflections, the input is the one Reflections_Prepare selected
+            ReflectionFilter* reflections = nullptr;
+            uint32_t eye_layer            = rhi_all_mips;
+
+            // shadows
+            RHI_Texture* shadows_local     = nullptr;
+            RHI_Texture* shadow_history    = nullptr;
+            bool shadow_history_valid      = false;
+            uint32_t shadow_slot           = 0; // 0 is the sun, 1-4 are local lights
+            uint32_t light_index           = 0;
+            float tan_light_angular_radius = 0.0f;
+            math::Vector3 light_direction  = math::Vector3::Zero;
+
+            // reference
+            RHI_Texture* motion           = nullptr;
+            RHI_Texture* normal_roughness = nullptr;
+            RHI_Texture* view_z           = nullptr;
+            RHI_Texture* specular_input   = nullptr;
+            RHI_Texture* specular_output  = nullptr;
+            uint32_t samples              = 1;
+        };
+
+        // The only denoising entry point. Picks the implementation from the user's selection and
+        // the platform. False means the output was not denoised and the caller should fall back.
+        static bool Denoise(const DenoiseRequest& request);
+
+        // False when no real filter exists for the signal, so guides are not worth rendering.
+        static bool Denoise_IsSupported(Denoise_Signal signal);
+
+        // Release ReSTIR's denoiser after the queues using its history have finished.
+        static void Denoise_ReleaseGi();
 
         // FSR SDK selects FSR 4 on supported hardware and FSR 3.1 otherwise.
         static bool FSR_IsAvailable();
@@ -121,15 +159,19 @@ namespace spartan
             RHI_Texture* tex_output
         );
 
-        // Release ReSTIR's denoiser after the queues using its history have finished.
-        static void NRD_ReleaseGi();
+    private:
+        static bool Denoise_Gi(const DenoiseRequest& request);
+        static bool Denoise_Shadows(const DenoiseRequest& request);
+        static bool Denoise_Reflections(const DenoiseRequest& request);
+        static bool Denoise_ReflectionsNrd(ReflectionFilter& filter, RHI_Texture* reflections, uint32_t eye_layer);
+        static bool Denoise_ReflectionsFidelityFx(ReflectionFilter& filter, RHI_Texture* reflections, uint32_t eye_layer);
 
         // nrd, guides + signal in/out, light_direction only for shadows
         // shadow_denoiser_index 0 is the sun, 1-4 are local sigma instances
         // checkerboard means the reflections signal holds one pixel of each horizontal pair, packed into the left half
         // tex_translucency is the sigma translucency input, required by the shadows preset
         static bool NRD_Dispatch(
-            Nrd_Preset preset,
+            Denoise_Signal preset,
             RHI_Texture* tex_mv,
             RHI_Texture* tex_normal_roughness,
             RHI_Texture* tex_view_z,

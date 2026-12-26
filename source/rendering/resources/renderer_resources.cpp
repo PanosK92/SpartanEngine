@@ -156,7 +156,7 @@ namespace spartan
         );
 
         // Draw records and instance tasks are shader inputs only. Mapped
-        // instance buffers avoid a staging copy for both streams on D3D12.
+        // instance buffers avoid a staging copy for both streams.
         fr.indirect_draw_data = make_shared<RHI_Buffer>(
             RHI_Buffer_Type::Instance, static_cast<uint32_t>(sizeof(Sb_DrawData)),
             indirect_draw_capacity, nullptr, true,
@@ -190,8 +190,7 @@ namespace spartan
         FrameResource& frame = m_frame_resources[m_frame_resource_index];
         const bool reduced = cvar_debug_renderdoc.GetValue() || m_frame_resource_index >= renderer_draw_data_buffer_count;
         const uint32_t max_instances = reduced ? 2 * 1024 * 1024 : renderer_max_instance_cull_entries;
-        const uint32_t max_meshlets = reduced ? 1024 * 1024 :
-            (RHI_Device::Caps().mesh_shaders ? renderer_max_meshlet_instances : 4u * 1024u * 1024u);
+        const uint32_t max_meshlets = reduced ? 1024 * 1024 : renderer_max_meshlet_instances;
         // Dense scatter can double the draw list when the first nearby clusters
         // refine. Reserve that headroom before driving reaches those clusters,
         // avoiding four consecutive mapped buffer allocations on the render path.
@@ -275,8 +274,8 @@ namespace spartan
                 RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(uint32_t)), LENS_STATE_SIZE, nullptr, false, "lens_state");
             at(buffers, Renderer_Buffer::LensState)->UploadSubRegion(lens_state.data(), 0, lens_state.size() * sizeof(uint32_t));
         }
-        // D3D12 snapshots bindless descriptors per submission, so the preview ring can be added on first use.
-        create_draw_buffers(RHI_Device::GetApiType() == RHI_Api_Type::D3d12 ? renderer_draw_data_buffer_count : renderer_frame_resource_count);
+        // The preview ring is added on first use.
+        create_draw_buffers(renderer_draw_data_buffer_count);
 
         BindFrameResource(0);
 
@@ -802,7 +801,7 @@ namespace spartan
                 at(buffers, Renderer_Buffer::RestirPoolRemap).reset();
                 m_pass_state.restir.Reset();
                 ReleaseRestirCpuResources();
-                RHI_VendorTechnology::NRD_ReleaseGi();
+                RHI_VendorTechnology::Denoise_ReleaseGi();
             }
 
             if (!need_rt_gi)
@@ -1262,11 +1261,7 @@ namespace spartan
             // gbuffer, concurrent sharing so async compute (ssao, sss) can read while graphics writes;
             // uav lets the visibility material resolve compute pass populate the g-buffer directly
             uint32_t flags = RHI_Texture_Rtv | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing;
-            #ifndef __EMSCRIPTEN__
-            uint32_t gbuffer_color_flags = flags | RHI_Texture_Uav;
-            #else
-            uint32_t gbuffer_color_flags = flags;
-            #endif
+            uint32_t gbuffer_color_flags = flags | RHI_Texture_Uav | RHI_Texture_ExactFormat;
             at(view_targets(), Renderer_RenderTarget::gbuffer_color)    = make_shared<RHI_Texture>(rt_type, width_render, height_render, rt_layers, 1, RHI_Format::R8G8B8A8_Unorm,     gbuffer_color_flags, "gbuffer_color");
             // normal and material are bit packed, see gbuffer_pack_normal and gbuffer_pack_material in common.hlsl
             at(view_targets(), Renderer_RenderTarget::gbuffer_normal)   = make_shared<RHI_Texture>(rt_type, width_render, height_render, rt_layers, 1, RHI_Format::R32G32_Uint,           gbuffer_color_flags, "gbuffer_normal");
@@ -1631,14 +1626,12 @@ namespace spartan
     // Start compiling while the initial set of bottom-level structures is built.
     void Renderer::RequestDistantShadowShaders()
     {
-#if defined(API_GRAPHICS_D3D12)
         if (GetShader(distant_shadow_shaders[0].id))
             return;
 
         const string dir = ResourceCache::GetResourceDirectory(ResourceDirectory::Shaders) + "/";
         for (const auto& e : distant_shadow_shaders)
             compile_shader(e.id, e.stage, dir + e.file, true, RHI_Vertex_Type::Max, "RT_DISTANT_SHADOWS", true);
-#endif
     }
 
     void Renderer::CreateShaders()
@@ -1990,10 +1983,8 @@ namespace spartan
                 e.id == Renderer_Shader::transparent_p;
             compile_shader(e.id, e.stage, sd + e.file, e.async, e.vtype, e.define, rt && needs_ray_tracing_define, e.define2);
         }
-#if defined(API_GRAPHICS_D3D12)
-        if (rt && Engine::HasArgument("--bake-shaders"))
+        if (RHI_Device::Caps().inline_ray_tracing && Engine::HasArgument("--bake-shaders"))
             RequestDistantShadowShaders();
-#endif
     }
 
     void Renderer::CreateFonts()

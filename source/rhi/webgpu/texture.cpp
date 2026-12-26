@@ -227,7 +227,7 @@ namespace spartan
                 return WGPUTextureFormat_RGBA16Float;
         }
 
-        if (!texture->IsUav())
+        if (!texture->IsUav() || (texture->GetFlags() & RHI_Texture_ExactFormat))
             return format;
 
         // only four channel formats can be read and written in one dispatch, the two channel and packed ones widen,

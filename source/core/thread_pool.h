@@ -53,5 +53,8 @@ namespace spartan
         static uint32_t GetWorkingThreadCount();
         static uint32_t GetIdleThreadCount();
         static bool AreTasksRunning();
+
+        // name shown by debuggers and profilers, where the platform supports it
+        static void SetCurrentThreadName(const char* name);
     };
 }

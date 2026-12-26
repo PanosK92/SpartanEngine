@@ -879,6 +879,7 @@ namespace spartan
             auto tile = make_shared<Mesh>();
             if (!tile->LoadNativeCpu(path.string()) || tile->GetSubMeshCount() != 1 || tile->GetSubMesh(0).clusters.empty())
                 return {};
+            generated_cache::Touch(path);
             return tile;
         }
     }
@@ -2613,6 +2614,7 @@ namespace spartan
                     {
                         filesystem::create_directories(path.parent_path());
                         tile->SaveToFile(path.string());
+                        generated_cache::Touch(path);
                     }
                     tiles[i] = move(tile);
                 }

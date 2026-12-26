@@ -89,7 +89,7 @@ namespace spartan
             uint32_t rect_width_prev,
             uint32_t rect_height_prev,
             bool reset_history,
-            Nrd_Preset preset,
+            Denoise_Signal preset,
             uint32_t eye,
             view_history& history
         )
@@ -132,7 +132,7 @@ namespace spartan
             world_to_view_prev.m32 = camera_delta.x * world_to_view_prev.m02 + camera_delta.y * world_to_view_prev.m12 + camera_delta.z * world_to_view_prev.m22;
 
             math::Vector2 grid_x(1.0f, 0.0f), grid_y(1.0f, 0.0f), grid_x_prev(1.0f, 0.0f), grid_y_prev(1.0f, 0.0f);
-            if (preset == Nrd_Preset::Gi || width < static_cast<uint32_t>(cb_frame->resolution_render.x) || height < static_cast<uint32_t>(cb_frame->resolution_render.y))
+            if (preset == Denoise_Signal::Gi || width < static_cast<uint32_t>(cb_frame->resolution_render.x) || height < static_cast<uint32_t>(cb_frame->resolution_render.y))
             {
                 grid_x = get_gi_grid_axis(width, rect_width, cb_frame->resolution_render.x, cb_frame->resolution_scale);
                 grid_y = get_gi_grid_axis(height, rect_height, cb_frame->resolution_render.y, cb_frame->resolution_scale);
@@ -151,7 +151,7 @@ namespace spartan
             settings.motionVectorScale[1] = 1.0f;
             // ReSTIR GI, RT reflections, and RT shadows all supply previous-minus-current view depth as well as UV motion
             // so moving objects (e.g. cars) never lose SIGMA/REBLUR history along view Z.
-            settings.motionVectorScale[2] = (preset == Nrd_Preset::Gi || preset == Nrd_Preset::Reflections || preset == Nrd_Preset::Shadows) ? 1.0f : 0.0f;
+            settings.motionVectorScale[2] = (preset == Denoise_Signal::Gi || preset == Denoise_Signal::Reflections || preset == Denoise_Signal::Shadows) ? 1.0f : 0.0f;
 
             // NRD wants the sample offset in pixels, opposite to the projected geometry displacement.
             // Convert NDC to the denoising grid, including reduced-resolution denoisers.
@@ -165,7 +165,7 @@ namespace spartan
                 return (std::max)(-0.5f, (std::min)(value, 0.5f));
             };
 
-            if (preset == Nrd_Preset::Reference)
+            if (preset == Denoise_Signal::Reference)
             {
                 // Reference path-tracing guides are traced through pixel centers without TAA jitter.
                 settings.cameraJitter[0]     = 0.0f;
@@ -195,13 +195,13 @@ namespace spartan
 
             settings.timeDeltaBetweenFrames             = cb_frame->delta_time * 1000.0f;
             settings.denoisingRange                     = (std::max)(cb_frame->camera_far * 0.99f, 1.0f);
-            settings.disocclusionThreshold              = (preset == Nrd_Preset::Reflections) ? 0.04f : ((preset == Nrd_Preset::Shadows) ? 0.02f : 0.01f);
-            settings.cameraAttachedReflectionMaterialID = (preset == Nrd_Preset::Reflections) ? 1.0f : 999.0f;
+            settings.disocclusionThreshold              = (preset == Denoise_Signal::Reflections) ? 0.04f : ((preset == Denoise_Signal::Shadows) ? 0.02f : 0.01f);
+            settings.cameraAttachedReflectionMaterialID = (preset == Denoise_Signal::Reflections) ? 1.0f : 999.0f;
             // Each reference dispatch filters the accumulated FP32 mean spatially without clearing internal pools every frame.
-            settings.frameIndex                 = preset == Nrd_Preset::Reference ? 0 : cb_frame->frame;
+            settings.frameIndex                 = preset == Denoise_Signal::Reference ? 0 : cb_frame->frame;
             settings.accumulationMode           = reset_history
                 ? nrd::AccumulationMode::CLEAR_AND_RESTART
-                : (preset == Nrd_Preset::Reference ? nrd::AccumulationMode::RESTART : nrd::AccumulationMode::CONTINUE);
+                : (preset == Denoise_Signal::Reference ? nrd::AccumulationMode::RESTART : nrd::AccumulationMode::CONTINUE);
             settings.isMotionVectorInWorldSpace = false;
         }
 

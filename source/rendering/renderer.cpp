@@ -62,9 +62,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../error_handling/breadcrumbs.h"
 #include "../memory/frame_allocator.h"
 #include "../xr/xr.h"
-#ifdef _WIN32
 #include "../video/video.h"
-#endif
 //==============================================
 
 //= NAMESPACES ===============
@@ -74,9 +72,7 @@ using namespace spartan::math;
 
 namespace spartan
 {
-#ifdef _WIN32
     static void record_video_frame(uint32_t index, RHI_Texture* composited);
-#endif
 
     Renderer::State::~State() = default;
 
@@ -841,7 +837,6 @@ namespace spartan
         screenshot_request secondary_capture;
         shared_ptr<RHI_Texture> screenshot_ui_target;
         shared_ptr<RHI_Texture> screenshot_ui_hdr_target;
-#ifdef _WIN32
         atomic<bool> video_ready = false;
 
         struct VideoReadback
@@ -886,7 +881,6 @@ namespace spartan
                 RHI_CommandList::PrepareColorBlit(RHI_Format::B8R8G8A8_Unorm) &&
                 Video::RequestFrame(slot.request);
         }
-#endif
         uint32_t screenshot_index = 0;
         atomic<uint32_t> screenshot_saves_in_flight = 0;
         atomic<uint32_t> screenshot_save_failures   = 0;
@@ -1067,12 +1061,41 @@ namespace spartan
         TConsoleVar<float> cvar_rt_resident_scenery("r.rt_resident_scenery", 0.0f,
             "Trace resident terrain and roadside meshes in real time. Path tracing always uses full detail.");
 
+        TConsoleVar<float> cvar_rt_detail_range("r.rt_detail_range", 250.0f,
+            "Real time rays use full detail geometry within this many times a mesh's simplification error, up to 150 m. Farther meshes trace the resident surface and hold no second copy in VRAM. 0 keeps full detail everywhere.");
+        constexpr uint32_t ray_detail_hold_frames = 240; // keeps a mesh from switching back and forth at the edge of the range
+
+        // Several objects can share a mesh, the nearest one decides.
+        void request_ray_detail(const Render* render, const BoundingBox& bounds, const Vector3& camera_position)
+        {
+            const Mesh* mesh        = render->GetMesh();
+            const uint32_t sub_mesh = render->GetSubMeshIndex();
+            if (!mesh || sub_mesh >= mesh->GetSubMeshCount()) return;
+            const SubMesh& sub = mesh->GetSubMesh(sub_mesh);
+            if (!sub.has_refinements) return;
+            const float range = clamp(sub.max_refinement_error * cvar_rt_detail_range.GetValue(), 8.0f, 150.0f);
+            if (Vector3::DistanceSquared(camera_position, bounds.GetClosestPoint(camera_position)) <= range * range)
+                atomic_ref<uint32_t>(sub.ray_detail_frame).store(max(1u, static_cast<uint32_t>(Renderer::GetFrameNumber())), memory_order_relaxed);
+        }
+
+        bool wants_ray_detail(const Render* render)
+        {
+            if (cvar_rt_detail_range.GetValue() <= 0.0f) return true;
+            const Mesh* mesh        = render->GetMesh();
+            const uint32_t sub_mesh = render->GetSubMeshIndex();
+            if (!mesh || sub_mesh >= mesh->GetSubMeshCount()) return true;
+            const uint32_t last = atomic_ref<uint32_t>(mesh->GetSubMesh(sub_mesh).ray_detail_frame).load(memory_order_relaxed);
+            return last != 0 && static_cast<uint32_t>(Renderer::GetFrameNumber()) - last < ray_detail_hold_frames;
+        }
+
         bool needs_finest_blas(bool reference, const Render* render)
         {
             // A detailed raster receiver inside its coarse ray proxy shadows itself.
             // ReSTIR PT and screen-probe RT GI trace bounces and visibility from the detailed raster G-buffer,
             // so clustered opaque meshes (e.g. concave arches/vaults) need their finest BLAS too.
             if (reference || cvar_restir_pt.GetValueAs<bool>() || render->HasFlag(RenderFlags::ClusteredRayTracing)) return true;
+            // Far away the raster draws a coarse level as well, so both agree without full detail.
+            if (!wants_ray_detail(render)) return false;
             return (Renderer::WantsSplitRc() || (cvar_ray_traced_gi.GetValue() == 1.0f)) &&
                 !(render->HasFlag(RenderFlags::ResidentRayProxy) && cvar_rt_resident_scenery.GetValueAs<bool>());
         }
@@ -1090,11 +1113,7 @@ namespace spartan
             ray_tracing_pending_blas = false;
             const bool reference = Renderer::IsPathTracingActive();
             const bool full_transport = reference || (cvar_restir_pt.GetValueAs<bool>() && !Renderer::IsStereoView());
-#if defined(API_GRAPHICS_D3D12)
-            const bool distant_enabled = !full_transport && !Renderer::IsStereoView() && cvar_ray_traced_sun_shadows.GetValueAs<bool>();
-#else
-            constexpr bool distant_enabled = false;
-#endif
+            const bool distant_enabled = RHI_Device::Caps().inline_ray_tracing && !full_transport && !Renderer::IsStereoView() && cvar_ray_traced_sun_shadows.GetValueAs<bool>();
             const bool show_text_3d = cvar_text_3d.GetValueAs<bool>();
             const Entity* ocean_entity = Renderer::m_pass_state.ocean ? Renderer::m_pass_state.ocean->GetEntity() : nullptr;
             Camera* camera = Renderer::GetViewCamera();
@@ -1156,9 +1175,13 @@ namespace spartan
                     // Prepare resident geometry independently of TLAS visibility. Otherwise
                     // travelling across a culling boundary starts another BLAS burst and
                     // temporarily disables ray-traced lighting for the whole frame.
-                    const bool missing = !render->HasAccelerationStructure(needs_finest_blas(reference, render));
-                    batch.missing |= missing;
-                    if (missing) batch.builds.push_back(render);
+                    if (active && !full_transport) request_ray_detail(render, data.bounding_box, camera_position);
+                    const bool finest  = needs_finest_blas(reference, render);
+                    const bool missing = !render->HasAccelerationStructure(finest);
+                    const bool release = !finest && render->GetMesh() && render->GetMesh()->HasReferenceGeometry(render->GetSubMeshIndex());
+                    // a mesh waiting for more detail is still traced with what it has
+                    batch.missing |= missing && (reference || !render->HasAccelerationStructure(false));
+                    if (missing || release) batch.builds.push_back(render);
                     if (!active) continue;
                     if (distant)
                     {
@@ -1625,9 +1648,9 @@ namespace spartan
             {
                 const auto align_up = [](float pixels, uint32_t alignment) { return (static_cast<uint32_t>(ceilf(pixels)) + alignment - 1) & ~(alignment - 1); };
                 const float target = max(limit, out_h * 0.5f);
-                // Keep full eight-pixel rows in half-width DXR passes too. Rounding
+                // Keep full eight-pixel rows in half-width ray traced passes too. Rounding
                 // up preserves the input detail and avoids a partial group at 1080p.
-                const bool half_rt = RHI_Device::GetApiType() == RHI_Api_Type::D3d12 && RHI_Device::Caps().ray_tracing && cvar_rt_half_res.GetValue() > 0.5f;
+                const bool half_rt = RHI_Device::Caps().ray_tracing && cvar_rt_half_res.GetValue() > 0.5f;
                 const uint32_t w = align_up(target * out_aspect, half_rt ? 16u : 8u);
                 const uint32_t h = align_up(half_rt ? max(target, w / out_aspect) : target, 8u);
                 if (w < new_w && h < new_h && abs(static_cast<float>(w) / h / out_aspect - 1.0f) <= aspect_epsilon)
@@ -1706,15 +1729,10 @@ namespace spartan
             uint32_t width  = Window::GetWidthInPixels();
             uint32_t height = Window::GetHeightInPixels();
             SetResolutionOutput(width, height, false);
-            #if defined(__EMSCRIPTEN__)
-            const float pixel_budget = static_cast<float>(1920 * 1080);
-            const float scale_cap    = min(1.0f, sqrt(pixel_budget / static_cast<float>(max(width * height, 1u))));
-            const uint32_t render_w  = max(static_cast<uint32_t>(static_cast<float>(width) * scale_cap) & ~1u, 64u);
-            const uint32_t render_h  = max(static_cast<uint32_t>(static_cast<float>(height) * scale_cap) & ~1u, 64u);
-            SetResolutionRender(render_w, render_h, false);
-            #else
-            SetResolutionRender(1920, 1080, false); // lower than output so taau works well
-            #endif
+            uint32_t render_width  = 0;
+            uint32_t render_height = 0;
+            Window::GetDefaultRenderSize(render_width, render_height);
+            SetResolutionRender(render_width, render_height, false);
             SetViewport(static_cast<float>(width), static_cast<float>(height));
         }
 
@@ -1853,10 +1871,8 @@ namespace spartan
             secondary_root_id = 0;
             screenshot_ui_target.reset();
             screenshot_ui_hdr_target.reset();
-#ifdef _WIN32
             video = {};
             video_ready = false;
-#endif
             secondary_camera_request = nullptr;
             secondary_render_root_request = nullptr;
             secondary_render_root_active = nullptr;
@@ -2009,9 +2025,7 @@ namespace spartan
         if (can_render)
         {
             RotateFrameBuffers();
-#ifdef _WIN32
             prepare_video_frame(m_frame_resource_index, render_world);
-#endif
         }
         else if (m_frame_num > 0)
         {
@@ -2024,11 +2038,10 @@ namespace spartan
             bindless_textures_dirty = true;
         }
         SP_PROFILE_CPU_END();
-        // Drain preparation batches before opening the frame list. D3D12 can
-        // then recycle 16 MiB staging buffers while the next roads and props
+        // Drain preparation batches before opening the frame list. The RHI can
+        // then recycle its staging buffers while the next roads and props
         // are generated, instead of retaining the whole island's CPU tail.
-        if (World::IsPreparing() && RHI_Device::GetApiType() == RHI_Api_Type::D3d12 &&
-            GeometryBuffer::GetPendingUploadBytes() >= 128ull * 1024 * 1024)
+        if (World::IsPreparing() && GeometryBuffer::GetPendingUploadBytes() >= 128ull * 1024 * 1024)
             GeometryBuffer::BuildIfDirty();
 
         RHI_Device::BeginFrame(can_render);
@@ -2140,8 +2153,7 @@ namespace spartan
 
             // This slot has retired and UpdateDrawCalls has finished sizing its buffers.
             // Copy only the mapped bytes while the main thread prepares lights and the TLAS.
-            const bool overlap_uploads = RHI_Device::GetApiType() == RHI_Api_Type::D3d12 &&
-                RenderThread::IsEnabled() && ThreadPool::GetThreadCount() >= 4 &&
+            const bool overlap_uploads = RenderThread::IsEnabled() && ThreadPool::GetThreadCount() >= 4 &&
                 !Xr::IsSessionRunning() && !IsPathTracingActive() && !secondary_render_root_active;
             if (m_indirect_draw_count && overlap_uploads)
             {
@@ -2156,6 +2168,7 @@ namespace spartan
                     {
                         memcpy(destination, source, bytes);
                     });
+                    buffer->MarkDirty(0, bytes);
                 }
             }
 
@@ -2331,7 +2344,6 @@ namespace spartan
         if (render_world)
         {
             ProduceFrame();
-#ifdef _WIN32
             // A cold start can clear the output to black until the first scene
             // pipelines finish. Later background compiles need not interrupt a clip.
             if (!video_ready && m_frame_packet.scene_recorded && !m_pass_state.skip_rt_trace && RHI_Device::GetPipelineCompilingCount() == 0)
@@ -2340,7 +2352,6 @@ namespace spartan
             // Nothing draws a UI when the renderer presents by itself. Otherwise CaptureUi records the frame.
             if (video.requested && m_present_in_renderer)
                 record_video_frame(m_frame_resource_index, nullptr);
-#endif
 
             // lighting through post is recorded, hand it to the gpu now, otherwise it waits for the
             // editor ui and the swapchain acquire, the final list only blits, draws the ui and presents
@@ -3076,8 +3087,8 @@ namespace spartan
                 char* destination = static_cast<char*>(mapped) + frame_byte_offset;
                 if (draw_upload && upload_size >= 1024u * 1024u)
                 {
-                    // D3D12 persistent maps need no dirty tracking. Only the
-                    // finalized scene prefix is copied, overlays append after it.
+                    // Only the finalized scene prefix is copied, overlays append
+                    // after it. The copy is joined before culling is recorded.
                     *draw_upload = ThreadPool::AddTask([destination, source = m_draw_data_cpu.data(), upload_size]()
                     {
                         memcpy(destination, source, upload_size);
@@ -3086,8 +3097,8 @@ namespace spartan
                 else
                 {
                     ThreadPool::ParallelCopy(destination, m_draw_data_cpu.data(), upload_size);
-                    buffer->MarkDirty(frame_byte_offset, upload_size);
                 }
+                buffer->MarkDirty(frame_byte_offset, upload_size);
             }
             else
             {
@@ -5422,11 +5433,6 @@ namespace spartan
         Xr::EndFrame();
     }
 
-    RHI_Api_Type Renderer::GetRhiApiType()
-    {
-        return RHI_Device::GetApiType();
-    }
-
     uint64_t Renderer::GetFrameNumber()
     {
         return m_frame_num;
@@ -7291,11 +7297,8 @@ namespace spartan
         geometry_info.index_offset   = range.index_offset;
         geometry_info.padding_rt     = range.index_count / 3u; // saved ray hit validation
         geometry_info.material_index = instance.instance_custom_index;
-#if defined(API_GRAPHICS_WEBGPU)
-        static_assert(sizeof(Sb_GeometryInfo) == 160, "RT geometry buffer layout must match HLSL"); // std430 aligns the float4 rows to 16
-#else
-        static_assert(sizeof(Sb_GeometryInfo) == 152, "RT geometry buffer layout must match HLSL");
-#endif
+        // Backends with std430 layouts align the float4 rows to 16.
+        static_assert(sizeof(Sb_GeometryInfo) == (alignof(Sb_GeometryInfo) == 16 ? 160 : 152), "RT geometry buffer layout must match HLSL");
         fill_uv_draw_fields_from_render(geometry_info, render);
     }
 
@@ -7342,7 +7345,6 @@ namespace spartan
         set_tlas_transform(world, instance, geometry_info);
     }
 
-#if defined(API_GRAPHICS_D3D12)
     static void update_distant_shadows()
     {
         auto& cache = Renderer::state().distant_shadows;
@@ -7397,7 +7399,7 @@ namespace spartan
         cache.start = start == numeric_limits<float>::max() ? 0.0f : start;
         if (rebuild)
         {
-            // DXR InstanceID selects the shared hit record. Only the TLAS needs
+            // The custom instance index selects the shared hit record. Only the TLAS needs
             // the individual transforms for the alpha-tested shadow query.
             vector<RHI_AccelerationStructureInstance> instances;
             instances.reserve(static_cast<size_t>(count));
@@ -7443,7 +7445,6 @@ namespace spartan
             cache.buffer->Update(cache.geometry.data(), static_cast<uint32_t>(groups * sizeof(Sb_GeometryInfo)));
         }
     }
-#endif
 
     // instanced renders (terrain scatter) enter the tlas one instance each, culled around the
     // camera so a forest does not become hundreds of thousands of tlas entries. the culled set
@@ -7504,18 +7505,15 @@ namespace spartan
         // must force a fresh layout next frame even in a stationary scene.
         buffer->ResetOffset();
         const uint64_t bytes = tlas_geometry_infos.size() * sizeof(Sb_GeometryInfo);
-#if defined(API_GRAPHICS_D3D12)
         if (!buffer->GetMappedData())
         {
             const RHI_CommandList::BufferUpdate region{0, bytes, tlas_geometry_infos.data()};
             return RHI_CommandList::UpdateBufferRegions(buffer, &region, 1);
         }
-#endif
         buffer->Update(tlas_geometry_infos.data(), static_cast<uint32_t>(bytes));
         return true;
     }
 
-#if defined(API_GRAPHICS_D3D12)
     static bool upload_sparse_tlas_geometry(RHI_Buffer* buffer, vector<uint32_t>& slots)
     {
         // Moving vehicles can dirty hundreds of slots in a few contiguous runs.
@@ -7550,7 +7548,6 @@ namespace spartan
         }
         return RHI_CommandList::UpdateBufferRegions(buffer, regions.data(), count);
     }
-#endif
 
 
     // scatter beyond its shadow distance casts nothing in either path, the margin lets the
@@ -7820,8 +7817,9 @@ namespace spartan
 
             for (Render* render : ray_tracing_build_work)
             {
-                const bool finest = needs_finest_blas(reference, render);
-                if (!render->HasAccelerationStructure(finest))
+                const bool finest  = needs_finest_blas(reference, render);
+                const bool release = !finest && render->GetMesh() && render->GetMesh()->HasReferenceGeometry(render->GetSubMeshIndex());
+                if (release || !render->HasAccelerationStructure(finest))
                 {
                     if (vb_address != 0 && ib_address != 0)
                     {
@@ -7832,6 +7830,8 @@ namespace spartan
                         if ((!finest || attempts < blas_builds_per_frame) && (batch_items.empty() || (batch_items.size() < blas_builds_per_frame &&
                             blas_triangles + triangles <= blas_triangles_per_frame && elapsed_ms < blas_cpu_budget_ms)))
                         {
+                            // the replacement is built in this same batch, so the mesh is never absent from a frame
+                            if (release) render->GetMesh()->ReleaseReferenceGeometry(render->GetSubMeshIndex());
                             RHI_BlasBuildItem item = {};
                             bool used_detail       = false;
                             if (render->PrepareBlasBuild(finest, vb_address, vb_stride, ib_address, item, used_detail))
@@ -7879,9 +7879,7 @@ namespace spartan
 
             // refit blas for deformable meshes (cloth, skinned, etc.)
             {
-#if defined(API_GRAPHICS_D3D12)
                 RHI_AccelerationStructure::RefitBatch batch;
-#endif
                 for (Render* render : ray_tracing_build_work)
                 {
                     if (!deferred_mesh && render->NeedsBlasRefit() && render->HasAccelerationStructure())
@@ -7970,17 +7968,15 @@ namespace spartan
 
         // every path below rebuilds or drops the tlas, so it never keeps pointing at pre-compaction storage
         RHI_CommandList::BeginMarker("blas_compact");
-        // A D3D12 compaction changes BLAS addresses and forces a full TLAS build.
+        // A compaction changes BLAS addresses and forces a full TLAS build.
         // Group small streaming bursts, still draining retired memory every frame.
-        const bool defer_compact = RHI_Device::GetApiType() == RHI_Api_Type::D3d12 && m_tlas &&
+        const bool defer_compact = m_tlas &&
             !World::IsWarmingUp() && frame_blas_remaining && RHI_AccelerationStructure::GetCompactionPendingCount() < 128u;
         const bool blas_compacted = RHI_AccelerationStructure::CompactBottomLevels(defer_compact ? 0u : compact_budget);
         RHI_CommandList::EndMarker();
         publish_blas_status();
 
-#if defined(API_GRAPHICS_D3D12)
         if (mode == TlasMode::Hybrid) update_distant_shadows();
-#endif
 
         RHI_Buffer* geometry_info_buffer = GetBuffer(Renderer_Buffer::GeometryInfo);
         // Collect against the mode limit before sizing the GPU table so the old allocation cannot truncate the count.
@@ -8372,31 +8368,7 @@ namespace spartan
                                 );
                             }
                         }
-#if defined(API_GRAPHICS_D3D12)
                         else if (!upload_sparse_tlas_geometry(geometry_info_buffer, dirty_geometry_slots))
-#else
-                        else if (dirty_geometry_slots.size() <= 128)
-                        {
-                            // default-heap storage buffer: coalesce contiguous dirty slots and upload only what changed
-                            // instead of staging the entire ~4 MB table every frame
-                            sort(dirty_geometry_slots.begin(), dirty_geometry_slots.end());
-                            size_t k = 0;
-                            while (k < dirty_geometry_slots.size())
-                            {
-                                const uint32_t run_start = dirty_geometry_slots[k];
-                                uint32_t run_end         = run_start;
-                                while (k + 1 < dirty_geometry_slots.size() && dirty_geometry_slots[k + 1] == run_end + 1)
-                                {
-                                    run_end = dirty_geometry_slots[++k];
-                                }
-                                const uint64_t byte_offset = static_cast<uint64_t>(run_start) * sizeof(Sb_GeometryInfo);
-                                const uint64_t byte_size   = static_cast<uint64_t>(run_end - run_start + 1) * sizeof(Sb_GeometryInfo);
-                                RHI_CommandList::UpdateBuffer(geometry_info_buffer, byte_offset, byte_size, &tlas_geometry_infos[run_start], false);
-                                ++k;
-                            }
-                        }
-                        else
-#endif
                         {
                             tlas_layout_valid = upload_tlas_geometry(geometry_info_buffer);
                         }
@@ -8905,11 +8877,7 @@ namespace spartan
         }
 
         // Keep the original per-view resolution for every raster shadow, including the fallback while RT is unavailable.
-        #if defined(__EMSCRIPTEN__)
-        const uint32_t base_atlas_resolution = renderer_resolution_shadow_atlas / 2;
-        #else
-        const uint32_t base_atlas_resolution = renderer_resolution_shadow_atlas;
-        #endif
+        const uint32_t base_atlas_resolution = min(renderer_resolution_shadow_atlas, RHI_Device::Caps().max_depth_target_dimension);
         const uint32_t resolution_atlas = m_shadow_slices.empty() ? 1u : min(IsSecondaryViewActive() ? base_atlas_resolution / 2 : base_atlas_resolution, RHI_Device::Caps().max_texture_2d_dimension);
         GetRenderTarget(Renderer_RenderTarget::shadow_atlas)->ResizeRenderTarget(resolution_atlas, resolution_atlas);
         if (m_shadow_slices.empty())
@@ -9097,7 +9065,6 @@ namespace spartan
         return target->GetRhiResource() != nullptr;
     }
 
-#ifdef _WIN32
     bool Renderer::CanRecordVideo()
     {
         return video_ready && !World::IsLoadingFromFile() && !Xr::IsSessionRunning();
@@ -9124,11 +9091,9 @@ namespace spartan
         RHI_CommandList::CopyTextureToBuffer(video.output.get(), slot.buffer.get());
         slot.pending = true;
     }
-#endif
 
     void Renderer::CaptureUi(uint32_t width, uint32_t height, const math::Rectangle& frame_rect, const UiReplay& replay)
     {
-#ifdef _WIN32
         if (video.requested)
         {
             // The 3D view and the game's UI at their size on screen, never the editor's panels. Keep the plain scene
@@ -9144,7 +9109,6 @@ namespace spartan
             }
             record_video_frame(m_frame_resource_index, composited);
         }
-#endif
         // Ultra HDR needs the HUD in both images or the gain map will undo it on HDR displays.
         if (RHI_Texture* window = GetUiScreenshotTarget(width, height))
         {
@@ -9176,13 +9140,11 @@ namespace spartan
 
     void Renderer::CaptureWithoutUi()
     {
-#ifdef _WIN32
         if (video.requested && RHI_Device::IsRecording(RHI_Frame_List::Graphics))
         {
             RHI_Device::Bind(RHI_Frame_List::Graphics);
             record_video_frame(m_frame_resource_index, nullptr);
         }
-#endif
     }
 
     RHI_Texture* Renderer::GetUiScreenshotTarget(uint32_t width, uint32_t height)
@@ -9308,13 +9270,9 @@ namespace spartan
             ui_capture = screenshot.ui;
             capture_screenshot = screenshot.pending && !screenshot.ready && (!ui_capture || hdr);
         }
-#ifdef _WIN32
         // An SDR display already has the correct frame. HDR recording shares the
         // screenshot's SDR tonemap, before the desktop's PQ or scRGB encoding.
         const bool capture_video = video.requested && hdr;
-#else
-        constexpr bool capture_video = false;
-#endif
         if (!capture_screenshot && !capture_video)
             return;
 
@@ -9359,10 +9317,8 @@ namespace spartan
         }
         RHI_CommandList::EndMarker();
 
-#ifdef _WIN32
         if (capture_video)
             video.sdr_frame = tex_sdr;
-#endif
         if (!capture_screenshot)
             return;
 
@@ -9390,10 +9346,8 @@ namespace spartan
 
     RHI_Texture* Renderer::GetScreenshotSdrFrame()
     {
-#ifdef _WIN32
         if (video.requested && video.sdr_frame)
             return video.sdr_frame;
-#endif
         // the tonemap is only needed in place of an hdr frame, an sdr frame is shown as it is
         lock_guard<mutex> lock(screenshot_mutex);
         if (!screenshot.sdr_frame_rendered || screenshot.hdr_white_nits <= 0.0f)
@@ -9940,7 +9894,7 @@ namespace spartan
             {
                 // Keep SIGMA on one queue across camera moves. Switching queues
                 // forces NRD to drain both queues and recreate its history.
-                denoise_on_graphics = RHI_Device::GetApiType() == RHI_Api_Type::D3d12 && RHI_Device::IsAsyncComputeConcurrent();
+                denoise_on_graphics = RHI_Device::CanOverlapCompute();
                 if (!denoise_on_graphics)
                     Pass_Denoise_RayTracedShadows();
             }
@@ -10319,11 +10273,8 @@ namespace spartan
         RHI_Shader* guided_shader = GetShader(Renderer_Shader::path_tracing_guided_c);
         RHI_Shader* resolve_shader = GetShader(Renderer_Shader::path_tracing_nrd_resolve_c);
         constexpr uint32_t denoise_converged_samples = 512;
-        bool guided = false;
-#ifdef _WIN32
-        guided = has_scene && cvar_path_tracing_denoise.GetValueAs<bool>() &&
+        const bool guided = has_scene && cvar_path_tracing_denoise.GetValueAs<bool>() && RHI_VendorTechnology::Denoise_IsSupported(Denoise_Signal::Reference) &&
             guided_shader && guided_shader->IsCompiled() && resolve_shader && resolve_shader->IsCompiled();
-#endif
         const bool use_denoiser = guided && denoiser.samples < denoise_converged_samples;
         auto texture = [&](RHI_Format format, const char* name, uint32_t flags = 0)
         {
@@ -10463,26 +10414,21 @@ namespace spartan
                     {
                         denoiser.guides_valid = true;
                     }
-                    const bool run_nrd = denoiser.guides_valid && (denoiser.samples <= 32 || (denoiser.samples % 4) == 0);
-                    if (run_nrd)
+                    const bool run_denoiser = denoiser.guides_valid && (denoiser.samples <= 32 || (denoiser.samples % 4) == 0);
+                    if (run_denoiser)
                     {
-                        RenderPass pass("reference_nrd");
-                        denoiser.preview_valid = RHI_VendorTechnology::NRD_Dispatch(
-                            Nrd_Preset::Reference,
-                            denoiser.motion.get(),
-                            denoiser.normal.get(),
-                            denoiser.depth.get(),
-                            denoiser.input.get(),
-                            denoiser.output.get(),
-                            nullptr,
-                            0,
-                            0,
-                            denoiser.spec_input.get(),
-                            denoiser.spec_output.get(),
-                            false,
-                            nullptr,
-                            denoiser.samples
-                        );
+                        RenderPass pass("reference_denoise");
+                        RHI_VendorTechnology::DenoiseRequest request;
+                        request.signal           = Denoise_Signal::Reference;
+                        request.input            = denoiser.input.get();
+                        request.output           = denoiser.output.get();
+                        request.motion           = denoiser.motion.get();
+                        request.normal_roughness = denoiser.normal.get();
+                        request.view_z           = denoiser.depth.get();
+                        request.specular_input   = denoiser.spec_input.get();
+                        request.specular_output  = denoiser.spec_output.get();
+                        request.samples          = denoiser.samples;
+                        denoiser.preview_valid   = RHI_VendorTechnology::Denoise(request);
                         if (denoiser.preview_valid)
                         {
                             pass.Shader(resolve_shader);
@@ -10682,8 +10628,7 @@ namespace spartan
             // waits on. Both queues can sample the old exposure for lighting.
             RHI_Device::Bind(RHI_Frame_List::Graphics);
             RHI_CommandList::ClearTexture(tex_exposure_previous, Color::standard_black);
-            if (RHI_Device::GetApiType() == RHI_Api_Type::D3d12 && RHI_Device::IsAsyncComputeConcurrent())
-                RHI_CommandList::PrepareTextureForCompute(tex_exposure_previous);
+            RHI_CommandList::PrepareTextureForCompute(tex_exposure_previous);
         }
 
         if (IsPathTracingActive())
@@ -10817,7 +10762,7 @@ namespace spartan
         // no screen-space inputs, so it can share the sky submission during culling.
         // On a meter reset, fog must wait for the graphics queue to clear the previous exposure.
         const bool fog_with_sky = update_skysphere && fog_prepared_async && !water_visible && !exposure.history_reset &&
-            !IsRestirActive() && RHI_Device::GetApiType() == RHI_Api_Type::D3d12 && RHI_Device::IsAsyncComputeConcurrent();
+            !IsRestirActive() && RHI_Device::CanOverlapCompute();
         RHI_CommandList* sky_commands = nullptr;
         RHI_Work sky_work;
         if (update_skysphere)
@@ -10877,7 +10822,7 @@ namespace spartan
         // The surface fence covers ocean wake writes and prior graphics.
         const bool fog_after_scatter = water_visible && ocean_prepared_async && !secondary_render_root_active &&
             !IsRestirActive() && !IsStereoView() && !exposure.history_reset && surface.timeline &&
-            RHI_Device::GetApiType() == RHI_Api_Type::D3d12 && RHI_Device::IsAsyncComputeConcurrent();
+            RHI_Device::CanOverlapCompute();
         RHI_Work ocean_fog;
         if (fog_after_scatter)
         {
@@ -10923,14 +10868,10 @@ namespace spartan
             // Both graphics and ComputeB read these surfaces after phase 1.
             // Transition on the producer so neither reader relies on the other
             // queue having executed its first SRV bind.
-            const bool concurrent_d3d12 = RHI_Device::GetApiType() == RHI_Api_Type::D3d12 && RHI_Device::IsAsyncComputeConcurrent();
-            if (concurrent_d3d12)
-            {
-                for (Renderer_RenderTarget target : { Renderer_RenderTarget::gbuffer_color, Renderer_RenderTarget::gbuffer_normal,
-                    Renderer_RenderTarget::gbuffer_material, Renderer_RenderTarget::gbuffer_velocity, Renderer_RenderTarget::gbuffer_emissive,
-                    Renderer_RenderTarget::gbuffer_depth })
-                    RHI_CommandList::PrepareTextureForCompute(GetRenderTarget(target));
-            }
+            for (Renderer_RenderTarget target : { Renderer_RenderTarget::gbuffer_color, Renderer_RenderTarget::gbuffer_normal,
+                Renderer_RenderTarget::gbuffer_material, Renderer_RenderTarget::gbuffer_velocity, Renderer_RenderTarget::gbuffer_emissive,
+                Renderer_RenderTarget::gbuffer_depth })
+                RHI_CommandList::PrepareTextureForCompute(GetRenderTarget(target));
 
             RHI_Work phase1 = RHI_Device::Submit(RHI_Frame_List::Graphics, nullptr, false,
                 nullptr, scatter_work.timeline.get(), scatter_work.value);
@@ -10964,7 +10905,7 @@ namespace spartan
                 (cvar_ray_traced_reflections.GetValue() == 1.0f);
             // With water in view the reflections wait for refraction. The
             // independent shadow rays can still run alongside opaque GI.
-            const bool trace_shadows_on_graphics = concurrent_d3d12 && rt_gi_async && fog_prepared_async &&
+            const bool trace_shadows_on_graphics = RHI_Device::CanOverlapCompute() && rt_gi_async && fog_prepared_async &&
                 (gi_after_reflections || water_visible);
 
             // Keep ComputeB from binding ocean textures while Graphics runs Pass_Ocean concurrently with it.
@@ -10985,7 +10926,7 @@ namespace spartan
             {
                 denoise_shadows = Pass_ComputeBatchB(!restir_async, trace_shadows_on_graphics);
             }
-            if (!overlap_probes && concurrent_d3d12 && WantsSsao() && !IsRestirActive() && !xr_stereo)
+            if (!overlap_probes && WantsSsao() && !IsRestirActive() && !xr_stereo)
                 RHI_CommandList::PrepareTextureForCompute(GetRenderTarget(Renderer_RenderTarget::ssao));
             RHI_Work batch_b = RHI_Device::Submit(
                 RHI_Frame_List::ComputeB,
@@ -11200,8 +11141,7 @@ namespace spartan
                 );
                 // Next frame both queues read the exposure. Finish the copy's
                 // layout transition here, before either reader can bind it.
-                if (concurrent_d3d12)
-                    RHI_CommandList::PrepareTextureForCompute(tex_exposure_previous);
+                RHI_CommandList::PrepareTextureForCompute(tex_exposure_previous);
             }
 
             m_pcb_pass_cpu.eye_index = 0;

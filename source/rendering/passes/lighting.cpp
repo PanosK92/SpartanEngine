@@ -425,7 +425,13 @@ namespace spartan
         auto& filter = m_pass_state.reflection_filter;
         if (filter.input)
         {
-            RHI_VendorTechnology::Reflections_Dispatch(filter, GetRenderTarget(Renderer_RenderTarget::reflections), eye_layer);
+            RHI_VendorTechnology::DenoiseRequest request;
+            request.signal      = Denoise_Signal::Reflections;
+            request.input       = filter.input;
+            request.output      = GetRenderTarget(Renderer_RenderTarget::reflections);
+            request.reflections = &filter;
+            request.eye_layer   = eye_layer;
+            RHI_VendorTechnology::Denoise(request);
         }
     }
 
@@ -485,7 +491,6 @@ namespace spartan
         
         RHI_Shader* shader_rgen = GetShader(Renderer_Shader::shadows_ray_generation_r);
         Renderer_Shader fill_id = Renderer_Shader::ray_traced_shadows_fill_c;
-#if defined(API_GRAPHICS_D3D12)
         // Keep local shadows running while the distant variant compiles.
         const auto& distant = state().distant_shadows;
         RHI_Shader* distant_rgen = distant.tlas && distant.buffer ? GetShader(Renderer_Shader::shadows_ray_generation_distant_r) : nullptr;
@@ -495,7 +500,6 @@ namespace spartan
             shader_rgen = distant_rgen;
             fill_id     = Renderer_Shader::ray_traced_shadows_fill_distant_c;
         }
-#endif
         RHI_Shader* shader_miss = GetShader(Renderer_Shader::ray_miss_r);
         RHI_Shader* shader_hit  = GetShader(Renderer_Shader::ray_hit_r);
         if (!shader_rgen || !shader_miss || !shader_hit)
@@ -523,14 +527,12 @@ namespace spartan
         {
             pass.Bind(Renderer_BindingsSrv::tlas, tlas);
             pass.Bind(Renderer_BindingsUav::geometry_info, Renderer_Buffer::GeometryInfo);
-#if defined(API_GRAPHICS_D3D12)
             if (trace_distant)
             {
                 pass.Bind(Renderer_BindingsSrv::distant_shadow_tlas, distant.tlas.get());
                 pass.Bind(Renderer_BindingsUav::distant_shadow_geometry, distant.buffer.get());
                 pass.Set(pass_ray_traced_shadows::distant_start, distant.start);
             }
-#endif
         };
         bool checkerboard = false;
         RHI_CommandList::BeginMarker("trace");
@@ -623,15 +625,8 @@ namespace spartan
 
         RHI_Texture* tex_shadows       = GetRenderTarget(Renderer_RenderTarget::ray_traced_shadows);
         RHI_Texture* tex_shadows_local = GetRenderTarget(Renderer_RenderTarget::ray_traced_shadows_local);
-        RHI_Texture* tex_mv            = GetRenderTarget(Renderer_RenderTarget::nrd_screen_mv);
-        RHI_Texture* tex_normal        = GetRenderTarget(Renderer_RenderTarget::nrd_screen_normal_roughness);
-        RHI_Texture* tex_view_z        = GetRenderTarget(Renderer_RenderTarget::nrd_screen_viewz);
-        RHI_Texture* tex_in            = GetRenderTarget(Renderer_RenderTarget::nrd_in_penumbra);
-        RHI_Texture* tex_out           = GetRenderTarget(Renderer_RenderTarget::nrd_out_shadow);
         RHI_Texture* sun_history       = GetRenderTarget(Renderer_RenderTarget::sun_shadow_history);
-        // SIGMA borrows the reflection denoiser's input until the shadow pass ends.
-        RHI_Texture* tex_translucency  = GetRenderTarget(Renderer_RenderTarget::nrd_in_spec_radiance);
-        if (!sun_history || !tex_shadows || !tex_mv || !tex_normal || !tex_view_z || !tex_in || !tex_out || !tex_translucency)
+        if (!sun_history || !tex_shadows)
         {
             return;
         }
@@ -642,73 +637,14 @@ namespace spartan
             return;
         }
 
-        RHI_Shader* shader_pack   = GetShader(Renderer_Shader::nrd_pack_shadows_c);
-        RHI_Shader* shader_unpack = GetShader(Renderer_Shader::nrd_unpack_shadows_c);
-        if (!shader_pack || !shader_unpack || !shader_pack->IsCompiled() || !shader_unpack->IsCompiled())
-        {
-            return;
-        }
+        RHI_VendorTechnology::DenoiseRequest request;
+        request.signal         = Denoise_Signal::Shadows;
+        request.input          = tex_shadows;
+        request.output         = tex_shadows;
+        request.shadows_local  = tex_shadows_local;
+        request.shadow_history = sun_history;
 
-        auto denoise_sigma = [&](float tan_radius, uint32_t slice, bool is_local, uint32_t light_index, const Vector3& direction, uint32_t denoiser_index)
-        {
-            // SIGMA reads last frame's sun output during stabilization. All spatial-only
-            // local light passes can reuse a separate scratch texture.
-            RHI_Texture* output = is_local ? GetRenderTarget(Renderer_RenderTarget::nrd_out_shadow_local) : tex_out;
-            // Keep the pack and unpack stages inside the denoiser time block.
-            {
-                RenderPass pass(is_local ? "nrd_pack_shadows_local" : "nrd_pack_shadows", shader_pack, false);
-                pass.CommonTextures();
-                pass.Set(pass_nrd_shadows::tan_light_angular_radius, tan_radius);
-                pass.Set(pass_nrd_shadows::local_slice, slice);
-                pass.Set(pass_nrd_shadows::is_local, is_local);
-                pass.Set(pass_nrd_shadows::light_index, light_index);
-                pass.Bind(Renderer_BindingsSrv::tex, tex_shadows);
-                if (tex_shadows_local)
-                {
-                    pass.Bind(Renderer_BindingsSrv::rt_shadows_local, tex_shadows_local);
-                }
-                pass.Bind(Renderer_BindingsUav::tex, tex_mv);
-                pass.Bind(Renderer_BindingsUav::tex2, tex_normal);
-                pass.Bind(Renderer_BindingsUav::tex3, tex_view_z);
-                pass.Bind(Renderer_BindingsUav::tex4, tex_in);
-                pass.Bind(Renderer_BindingsUav::tex5, tex_translucency);
-                pass.Dispatch(tex_shadows, GetResolutionScale());
-            }
-
-            if (!RHI_VendorTechnology::NRD_Dispatch(Nrd_Preset::Shadows, tex_mv, tex_normal, tex_view_z, tex_in, output, &direction, denoiser_index, 0, nullptr, nullptr, false, tex_translucency))
-            {
-                return false;
-            }
-
-            {
-                // A zero depth rejects every history sample after a cut, resize or skipped resolve.
-                if (!is_local && (m_pass_state.sun_history_frame + 1 != GetFrameNumber() || m_pass_state.sun_history_id != sun_history->GetObjectId()))
-                {
-                    RHI_CommandList::ClearTexture(sun_history, Color::standard_transparent);
-                }
-
-                RenderPass pass(is_local ? "nrd_unpack_shadows_local" : "nrd_unpack_shadows", shader_unpack, false);
-                pass.CommonTextures();
-                pass.Set(pass_nrd_shadows::local_slice, slice);
-                pass.Set(pass_nrd_shadows::is_local, is_local);
-                pass.Bind(Renderer_BindingsSrv::tex2, sun_history);
-                pass.Bind(Renderer_BindingsSrv::tex, output);
-                pass.Bind(Renderer_BindingsUav::tex, tex_shadows);
-                if (tex_shadows_local)
-                {
-                    pass.Bind(Renderer_BindingsUav::rt_shadows_local, tex_shadows_local);
-                }
-                pass.Dispatch(tex_shadows, GetResolutionScale());
-                if (!is_local && pass.Ready())
-                {
-                    m_pass_state.sun_history_frame = GetFrameNumber();
-                    m_pass_state.sun_history_id    = tex_shadows->GetObjectId();
-                }
-            }
-            return true;
-        };
-
-        // sigma must use the same solar angular radius as the shadow rays
+        // the denoiser must use the same solar angular radius as the shadow rays
         Vector3 light_direction = Vector3::Down;
         const float tan_light_angular_radius = tanf(0.00465f);
         if (m_frame_packet.valid)
@@ -732,17 +668,26 @@ namespace spartan
         const bool sun_casts     = (sun_flags & (1u << 0)) != 0 && (sun_flags & (1u << 3)) != 0 && m_bindless_lights[0].intensity > 0.0f;
         if (sun_casts)
         {
-            RHI_CommandList::BeginMarker("nrd_sun");
+            RHI_CommandList::BeginMarker("denoise_sun");
             {
-                denoise_sigma(tan_light_angular_radius, 0, false, 0, light_direction, 0);
+                request.tan_light_angular_radius = tan_light_angular_radius;
+                request.light_direction          = light_direction;
+                request.shadow_history_valid     = m_pass_state.sun_history_frame + 1 == GetFrameNumber() && m_pass_state.sun_history_id == sun_history->GetObjectId();
+                if (RHI_VendorTechnology::Denoise(request))
+                {
+                    m_pass_state.sun_history_frame = GetFrameNumber();
+                    m_pass_state.sun_history_id    = tex_shadows->GetObjectId();
+                }
             }
             RHI_CommandList::EndMarker();
         }
 
-        // nrd needs lightDirection only for the sun, local lights pass zero.
-        // Cap full-res local SIGMA passes (sun already dominates daylight; secondary local lights use checkerboard_fill).
-        const Vector3 local_direction = Vector3::Zero;
-        Camera* view_camera           = GetViewCamera();
+        // only the sun has a direction and an angular radius, local lights pass zero.
+        request.tan_light_angular_radius = 0.0f;
+        request.light_direction          = Vector3::Zero;
+
+        // Cap full-res local denoising (sun already dominates daylight; secondary local lights use checkerboard_fill).
+        Camera* view_camera            = GetViewCamera();
         const uint32_t max_local_sigma = sun_casts ? 1u : 2u;
         uint32_t local_sigma_count     = 0u;
         for (uint32_t i = 1; i < m_count_shading_lights; i++)
@@ -784,9 +729,11 @@ namespace spartan
             }
             ++local_sigma_count;
 
-            RHI_CommandList::BeginMarker("nrd_local");
+            RHI_CommandList::BeginMarker("denoise_local");
             {
-                denoise_sigma(0.0f, slot - 1, true, i, local_direction, slot);
+                request.shadow_slot = slot;
+                request.light_index = i;
+                RHI_VendorTechnology::Denoise(request);
             }
             RHI_CommandList::EndMarker();
         }
@@ -1551,7 +1498,7 @@ namespace spartan
 
     void Renderer::Pass_ReSTIR_Denoising()
     {
-        // a secondary view composes without gi, and feeding its camera to nrd would make the
+        // a secondary view composes without gi, and feeding its camera to the denoiser would make the
         // denoiser see the primary jump away and back, which discards the primary's gi history
         if (Window::IsMinimized() || IsSecondaryViewActive())
         {
@@ -1566,74 +1513,19 @@ namespace spartan
                 Pass_BlitRestirFallback(tex_gi_raw, tex_gi_denoised);
             return;
         }
-        RHI_Texture* tex_mv          = GetRenderTarget(Renderer_RenderTarget::nrd_in_mv);
-        RHI_Texture* tex_normal      = GetRenderTarget(Renderer_RenderTarget::nrd_in_normal_roughness);
-        RHI_Texture* tex_view_z      = GetRenderTarget(Renderer_RenderTarget::nrd_in_viewz);
-        RHI_Texture* tex_in          = GetRenderTarget(Renderer_RenderTarget::nrd_in_diff_radiance);
-        RHI_Texture* tex_out         = GetRenderTarget(Renderer_RenderTarget::nrd_out_diff_radiance);
-        if (!tex_gi_raw || !tex_gi_denoised || !tex_mv || !tex_normal || !tex_view_z || !tex_in || !tex_out)
+        if (!tex_gi_raw || !tex_gi_denoised)
         {
-            if (tex_gi_raw && tex_gi_denoised)
-            {
-                Pass_BlitRestirFallback(tex_gi_raw, tex_gi_denoised);
-            }
             return;
         }
 
-        const uint32_t min_rt_dimension = 64;
-        if (tex_gi_raw->GetWidth() < min_rt_dimension || tex_gi_raw->GetHeight() < min_rt_dimension)
+        RHI_VendorTechnology::DenoiseRequest request;
+        request.signal = Denoise_Signal::Gi;
+        request.input  = tex_gi_raw;
+        request.output = tex_gi_denoised;
+        if (!RHI_VendorTechnology::Denoise(request))
         {
             Pass_BlitRestirFallback(tex_gi_raw, tex_gi_denoised);
             return;
-        }
-
-        RHI_Shader* shader_pack   = GetShader(Renderer_Shader::restir_pt_nrd_pack_c);
-        RHI_Shader* shader_unpack = GetShader(Renderer_Shader::restir_pt_nrd_unpack_c);
-        if (!shader_pack || !shader_unpack || !shader_pack->IsCompiled() || !shader_unpack->IsCompiled())
-        {
-            Pass_BlitRestirFallback(tex_gi_raw, tex_gi_denoised);
-            return;
-        }
-
-        {
-            RenderPass pass("restir_pt_denoise");
-
-            RHI_CommandList::BeginMarker("nrd_pack");
-            {
-                pass.CommonTextures();
-                pass.Shader(shader_pack, "restir_pt_nrd_pack");
-                pass.Bind(Renderer_BindingsSrv::tex2, Renderer_RenderTarget::restir_specular_output);
-                pass.Bind("restir_specular_input", Renderer_RenderTarget::restir_specular_nrd_in);
-                pass.Bind(Renderer_BindingsSrv::tex, tex_gi_raw);
-                pass.Bind(Renderer_BindingsUav::tex, tex_mv);
-                pass.Bind(Renderer_BindingsUav::tex2, tex_normal);
-                pass.Bind(Renderer_BindingsUav::tex3, tex_view_z);
-                pass.Bind(Renderer_BindingsUav::tex4, tex_in);
-                pass.Dispatch(tex_gi_raw);
-            }
-            RHI_CommandList::EndMarker();
-
-            RHI_CommandList::BeginMarker("nrd_dispatch");
-            {
-                if (!RHI_VendorTechnology::NRD_Dispatch(Nrd_Preset::Gi, tex_mv, tex_normal, tex_view_z, tex_in, tex_out, nullptr, 0, 0,
-                    GetRenderTarget(Renderer_RenderTarget::restir_specular_nrd_in), GetRenderTarget(Renderer_RenderTarget::restir_specular_nrd_out)))
-                {
-                    Pass_BlitRestirFallback(tex_gi_raw, tex_gi_denoised);
-                    RHI_CommandList::EndMarker();
-                    return;
-                }
-            }
-            RHI_CommandList::EndMarker();
-
-            RHI_CommandList::BeginMarker("nrd_unpack");
-            {
-                pass.Shader(shader_unpack, "restir_pt_nrd_unpack");
-                pass.Bind(Renderer_BindingsSrv::tex4, Renderer_RenderTarget::restir_specular_nrd_out);
-                pass.Bind(Renderer_BindingsSrv::tex, tex_out);
-                pass.Bind(Renderer_BindingsUav::tex, tex_gi_denoised);
-                pass.Dispatch(tex_gi_denoised);
-            }
-            RHI_CommandList::EndMarker();
         }
 
         RHI_Shader* shader_repair = GetShader(Renderer_Shader::restir_pt_repair_c);

@@ -24,7 +24,7 @@ namespace spartan::street_snap
     inline TConsoleVar<float> cvar_snap("world.street_snap", 1.0f, "buildings fit themselves to the sidewalk when placed, moved or when a road changes, 0 turns it off");
 
     inline constexpr float scan_interval = 0.2f;
-    inline constexpr float full_interval = 5.0f;    // tags and visibility change without a trace
+    inline constexpr float full_interval = 5.0f;    // a parent can hide a building without a trace, looked for while the camera rests
     inline constexpr double settle_ms    = 400.0;
     inline constexpr float plot_margin   = 0.5f;    // lamps and awnings hang outside the walls
 
@@ -62,7 +62,8 @@ namespace spartan::street_snap
     inline float full_wait         = 0.0f;
     inline uint64_t seen_transform = 0;
     inline uint64_t seen_roads     = 0;
-    inline size_t seen_count       = 0;
+    inline uint64_t seen_authored  = 0;
+    inline Vector3 seen_camera;
 
     inline void Clear()
     {
@@ -75,7 +76,7 @@ namespace spartan::street_snap
         full_wait      = 0.0f;
         seen_transform = 0;
         seen_roads     = 0;
-        seen_count     = 0;
+        seen_authored  = 0;
     }
 
     inline bool SamePose(const Pose& a, const Pose& b)
@@ -453,21 +454,21 @@ namespace spartan::street_snap
         // read before the scan, whatever moves during it is seen next time
         const uint64_t transform = Entity::GetWatchedTransformRevision();
         const uint64_t roads     = Spline::GetRoadNetworkRevision();
-        const size_t count       = World::GetEntities().size();
+        const uint64_t authored  = World::GetAuthoredRevision();
         const bool roads_changed = roads != seen_roads;
-        if (!waiting && !roads_changed && transform == seen_transform && count == seen_count && full_wait > 0.0f)
+        if (!waiting && !roads_changed && transform == seen_transform && authored == seen_authored && full_wait > 0.0f)
         {
             return;
         }
         seen_transform = transform;
         seen_roads     = roads;
-        seen_count     = count;
+        seen_authored  = authored;
         full_wait      = full_interval;
 
         const Stopwatch timer;
         const Streets& streets = CurrentStreets();
         Lots all;
-        for (Entity* entity : World::GetEntities())
+        for (Entity* entity : BuildingCandidates())
         {
             Lot lot;
             if (IsBuilding(entity) && MakeLot(entity, lot) && !Afloat(lot))
@@ -640,6 +641,16 @@ namespace spartan::street_snap
             return;
         }
         wait = scan_interval;
+        if (const Camera* camera = World::GetCamera())
+        {
+            // the scan visits every building, a flight must not pay for it
+            const Vector3 position = camera->GetEntity()->GetPosition();
+            if ((position - seen_camera).LengthSquared() > 0.01f)
+            {
+                full_wait = std::max(full_wait, 1.0f);
+            }
+            seen_camera = position;
+        }
         Update();
     }
 }

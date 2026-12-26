@@ -324,14 +324,41 @@ namespace spartan
         }
     }
 
+    namespace
+    {
+        // never destroyed, meshes held by statics can outlive it otherwise
+        struct LiveMeshes
+        {
+            mutex lock;
+            unordered_set<const Mesh*> meshes;
+        };
+        LiveMeshes& live_meshes()
+        {
+            static LiveMeshes* live = new LiveMeshes();
+            return *live;
+        }
+    }
+
     Mesh::Mesh() : IResource(ResourceType::Mesh)
     {
         m_flags = GetDefaultFlags();
+        LiveMeshes& live = live_meshes();
+        lock_guard guard(live.lock);
+        live.meshes.insert(this);
     }
 
     Mesh::~Mesh()
     {
+        LiveMeshes& live = live_meshes();
+        lock_guard guard(live.lock);
+        live.meshes.erase(this);
+    }
 
+    void Mesh::ForEachLive(const function<void(const Mesh&)>& visit)
+    {
+        LiveMeshes& live = live_meshes();
+        lock_guard guard(live.lock);
+        for (const Mesh* mesh : live.meshes) visit(*mesh);
     }
 
     void Mesh::Clear()
@@ -2373,6 +2400,7 @@ namespace spartan
             if (poses.size() == static_cast<size_t>(cache->vertex_count) * cache->frame_count)
             {
                 cache->first_vertex = GeometryBuffer::AppendVertices(poses.data(), static_cast<uint32_t>(poses.size()));
+                cache->vertex_slice = GeometryBuffer::Adopt(GeometryAllocation::Stream::Vertices, cache->first_vertex, static_cast<uint32_t>(poses.size()));
                 crowd->m_crowd_clip = move(cache);
             }
             break;
@@ -2459,10 +2487,9 @@ namespace spartan
         // skinning writes the same count every frame, padding to the next pow2 uploaded 16k dummy
         // verts per pedestrian and hitching the geometry buffer
         instance->m_global_vertex_capacity = static_cast<uint32_t>(m_vertices.size());
-        instance->m_global_vertex_offset   = GeometryBuffer::AppendVertices(
-            m_vertices.data(),
-            instance->m_global_vertex_capacity
-        );
+        instance->m_vertex_slice           = GeometryBuffer::AllocateVertices(m_vertices.data(), instance->m_global_vertex_capacity);
+        instance->m_index_slice            = m_index_slice;
+        instance->m_global_vertex_offset   = instance->m_vertex_slice->offset;
         instance->m_object_size = instance->GetMemoryUsage();
         instance->m_ready_for_blas.store(true, memory_order_release);
 
@@ -2587,8 +2614,12 @@ namespace spartan
             proxy.micro = GeometryBuffer::AppendMeshletMicroIndices(micro.data(), static_cast<uint32_t>(micro.size()));
             proxy.meshlet = GeometryBuffer::AppendMeshletBounds(meshlets.data(), proxy.meshlet_count);
             if (!proxy.uses_root_vertices)
-                proxy.vertices = GeometryBuffer::AppendVertices(surface.data(), proxy.vertex_count);
-            proxy.indices = GeometryBuffer::AppendIndices(topology.data(), proxy.index_count);
+            {
+                proxy.vertices     = GeometryBuffer::AppendVertices(surface.data(), proxy.vertex_count);
+                proxy.vertex_slice = GeometryBuffer::Adopt(GeometryAllocation::Stream::Vertices, proxy.vertices, proxy.vertex_count);
+            }
+            proxy.indices     = GeometryBuffer::AppendIndices(topology.data(), proxy.index_count);
+            proxy.index_slice = GeometryBuffer::Adopt(GeometryAllocation::Stream::Indices, proxy.indices, proxy.index_count);
         };
         auto upload_precomputed = [](GeometryParentPage& proxy,
             const RHI_Vertex_PosTexNorTan* surface, uint32_t vertex_count,
@@ -2604,8 +2635,12 @@ namespace spartan
             proxy.micro         = GeometryBuffer::AppendMeshletMicroIndices(micro, micro_count);
             proxy.meshlet       = GeometryBuffer::AppendMeshletBounds(meshlets, meshlet_count);
             if (!proxy.uses_root_vertices && vertex_count)
-                proxy.vertices = GeometryBuffer::AppendVertices(surface, vertex_count);
-            proxy.indices = GeometryBuffer::AppendIndices(topology, index_count);
+            {
+                proxy.vertices     = GeometryBuffer::AppendVertices(surface, vertex_count);
+                proxy.vertex_slice = GeometryBuffer::Adopt(GeometryAllocation::Stream::Vertices, proxy.vertices, vertex_count);
+            }
+            proxy.indices     = GeometryBuffer::AppendIndices(topology, index_count);
+            proxy.index_slice = GeometryBuffer::Adopt(GeometryAllocation::Stream::Indices, proxy.indices, index_count);
         };
         if (!tree)
         {
@@ -3285,14 +3320,10 @@ namespace spartan
             indices.resize(m_global_index_capacity);
             gpu_meshlets.resize(m_global_meshlet_capacity);
 
-            m_global_vertex_offset = GeometryBuffer::AppendVertices(
-                vertices.data(),
-                m_global_vertex_capacity
-            );
-            m_global_index_offset = GeometryBuffer::AppendIndices(
-                indices.data(),
-                m_global_index_capacity
-            );
+            m_vertex_slice = GeometryBuffer::AllocateVertices(vertices.data(), m_global_vertex_capacity);
+            m_index_slice  = GeometryBuffer::AllocateIndices(indices.data(), m_global_index_capacity);
+            m_global_vertex_offset = m_vertex_slice->offset;
+            m_global_index_offset  = m_index_slice->offset;
             m_global_meshlet_offset =
                 GeometryBuffer::AppendMeshletBounds(
                     gpu_meshlets.data(),
@@ -3301,14 +3332,10 @@ namespace spartan
         }
         else
         {
-            m_global_vertex_offset = GeometryBuffer::AppendVertices(
-                m_vertices.data(),
-                m_global_vertex_capacity
-            );
-            m_global_index_offset = GeometryBuffer::AppendIndices(
-                m_indices.data(),
-                m_global_index_capacity
-            );
+            m_vertex_slice = GeometryBuffer::AllocateVertices(m_vertices.data(), m_global_vertex_capacity);
+            m_index_slice  = GeometryBuffer::AllocateIndices(m_indices.data(), m_global_index_capacity);
+            m_global_vertex_offset = m_vertex_slice->offset;
+            m_global_index_offset  = m_index_slice->offset;
             m_global_meshlet_offset =
                 GeometryBuffer::AppendMeshletBounds(
                     gpu_meshlets.data(),
@@ -3354,6 +3381,38 @@ namespace spartan
     RHI_Buffer* Mesh::GetIndexBuffer()
     {
         return GeometryBuffer::GetIndexBuffer();
+    }
+
+    Mesh::GpuGeometry Mesh::GetGpuGeometry() const
+    {
+        auto bytes = [](uint64_t vertices, uint64_t indices, uint64_t meshlets)
+        {
+            return vertices * sizeof(RHI_Vertex_PosTexNorTan) + indices * sizeof(uint32_t) + meshlets * sizeof(Sb_MeshletBounds);
+        };
+
+        GpuGeometry result;
+        if (!m_ready_for_blas.load(memory_order_acquire)) return result;
+        result.root = bytes(m_global_vertex_capacity, m_global_index_capacity, m_global_meshlet_capacity) +
+            (static_cast<uint64_t>(m_global_meshlet_vertex_capacity) + m_global_meshlet_micro_capacity / 4) * sizeof(uint32_t);
+        for (const SubMesh& sub : m_sub_meshes)
+        {
+            for (const GeometryParentPage* page = sub.parent_page.get(); page; page = page->coarser.get())
+            {
+                const uint32_t own_vertices = page->uses_root_vertices ? 0 : page->vertex_count;
+                result.parents  += bytes(own_vertices, page->index_count, page->meshlet_count);
+                result.vertices += own_vertices;
+                result.indices  += page->index_count;
+            }
+        }
+        for (const ReferenceGeometry& detail : m_reference_geometry)
+        {
+            result.reference += bytes(detail.range.vertex_count, detail.range.index_count, 0);
+            result.vertices  += detail.range.vertex_count;
+            result.indices   += detail.range.index_count;
+        }
+        result.vertices += m_global_vertex_capacity;
+        result.indices  += m_global_index_capacity;
+        return result;
     }
 
     bool Mesh::NeedsReferenceGeometry(uint32_t index) const
@@ -3417,8 +3476,7 @@ namespace spartan
         auto& detail = m_reference_geometry[index];
         if (detail.failed) return false;
         if (detail.range.index_count != 0)
-            return GeometryBuffer::IsResident(detail.range.vertex_offset + detail.range.vertex_count,
-                detail.range.index_offset + detail.range.index_count);
+            return detail.vertex_slice->IsResident() && detail.index_slice->IsResident();
 
         // Starting a read and publishing its result both return false, so neither
         // counts towards the renderer's successful BLAS builds. Pace them here
@@ -3477,8 +3535,10 @@ namespace spartan
         bytes_appended += result.vertices.size() * sizeof(RHI_Vertex_PosTexNorTan) + result.indices.size() * sizeof(uint32_t);
         range.vertex_count = static_cast<uint32_t>(result.vertices.size());
         range.index_count = static_cast<uint32_t>(result.indices.size());
-        range.vertex_offset = GeometryBuffer::AppendVertices(result.vertices.data(), range.vertex_count);
-        range.index_offset = GeometryBuffer::AppendIndices(result.indices.data(), range.index_count);
+        detail.vertex_slice = GeometryBuffer::AllocateVertices(result.vertices.data(), range.vertex_count);
+        detail.index_slice  = GeometryBuffer::AllocateIndices(result.indices.data(), range.index_count);
+        range.vertex_offset = detail.vertex_slice->offset;
+        range.index_offset  = detail.index_slice->offset;
         return false; // BuildIfDirty publishes the new ranges before the next build attempt.
     }
 
@@ -3549,7 +3609,7 @@ namespace spartan
 
             // a loader thread can publish a mesh after this frame's geometry upload, its range may lie past the
             // end of the current gpu buffer, so the build waits until the range is resident and retries next frame
-            if (!GeometryBuffer::IsResident(global_vertex_offset + range.vertex_count, global_index_offset + range.index_count))
+            if (!IsGpuResident() || !GeometryBuffer::IsResident(global_vertex_offset + range.vertex_count, global_index_offset + range.index_count))
             {
                 return;
             }
@@ -3632,7 +3692,7 @@ namespace spartan
 
         const uint32_t global_vertex_offset = range.vertex_offset;
         const uint32_t global_index_offset  = range.index_offset;
-        if (!GeometryBuffer::IsResident(global_vertex_offset + range.vertex_count, global_index_offset + range.index_count))
+        if (!IsGpuResident() || !GeometryBuffer::IsResident(global_vertex_offset + range.vertex_count, global_index_offset + range.index_count))
         {
             return false;
         }
@@ -3683,7 +3743,8 @@ namespace spartan
 
     bool Mesh::IsGpuResident() const
     {
-        return GeometryBuffer::IsResident(m_global_vertex_offset + m_global_vertex_capacity, m_global_index_offset + m_global_index_capacity);
+        return (!m_vertex_slice || m_vertex_slice->IsResident()) && (!m_index_slice || m_index_slice->IsResident()) &&
+            GeometryBuffer::IsResident(m_global_vertex_offset + m_global_vertex_capacity, m_global_index_offset + m_global_index_capacity);
     }
 
     void Mesh::InvalidateBlas(uint32_t sub_mesh_index)
@@ -3735,7 +3796,7 @@ namespace spartan
         const GeometryRange range = GetBlasRange(sub_mesh_index);
         uint32_t global_vertex_offset = range.vertex_offset;
         uint32_t global_index_offset  = range.index_offset;
-        if (!GeometryBuffer::IsResident(global_vertex_offset + range.vertex_count, global_index_offset + range.index_count))
+        if (!IsGpuResident() || !GeometryBuffer::IsResident(global_vertex_offset + range.vertex_count, global_index_offset + range.index_count))
         {
             return;
         }

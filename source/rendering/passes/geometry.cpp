@@ -1684,10 +1684,8 @@ namespace spartan
             pass.Set(pass_instance_cull::collect_stats, frame.geometry_candidates != 0);
 
             uint32_t groups = m_cull_task_count;
-        #if defined(API_GRAPHICS_D3D12)
             if (late)
                 groups = (groups + INSTANCE_CULL_LATE_TASKS - 1u) / INSTANCE_CULL_LATE_TASKS;
-        #endif
             const uint32_t groups_x = min(groups, INSTANCE_CULL_DISPATCH_WIDTH);
             const uint32_t groups_y = (groups + INSTANCE_CULL_DISPATCH_WIDTH - 1u) / INSTANCE_CULL_DISPATCH_WIDTH;
             pass.Dispatch(groups_x, groups_y, 1);

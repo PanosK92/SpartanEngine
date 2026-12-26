@@ -324,6 +324,11 @@ namespace spartan
         return false;
     }
 
+    bool RHI_Device::CanOverlapCompute()
+    {
+        return false;
+    }
+
     RHI_Queue* RHI_Device::GetQueue(const RHI_Queue_Type type)
     {
         return queues::regular[static_cast<uint32_t>(type)].get();

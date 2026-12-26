@@ -1510,6 +1510,17 @@ namespace spartan
             // storage
             array<VkDescriptorSet, static_cast<uint32_t>(RHI_Device_Bindless_Resource::Max)> sets          = {};
             array<VkDescriptorSetLayout, static_cast<uint32_t>(RHI_Device_Bindless_Resource::Max)> layouts = {};
+            array<void*, static_cast<uint32_t>(RHI_Device_Bindless_Resource::Max)> buffers                 = {};
+
+            // submitted work reads these sets directly, so a different buffer can only be written once it is done
+            void wait_before_replacing(RHI_Device_Bindless_Resource type, RHI_Buffer* buffer)
+            {
+                void* current = buffers[static_cast<uint32_t>(type)];
+                if (current && current != buffer->GetRhiResource())
+                {
+                    RHI_Device::QueueWaitAll();
+                }
+            }
 
             // material textures, one set per frame slot, all guarded by descriptor_pipeline_mutex
             struct TextureSet
@@ -1749,6 +1760,7 @@ namespace spartan
             void update_buffer(RHI_Device_Bindless_Resource type, RHI_Buffer* buffer)
             {
                 const uint32_t index = static_cast<uint32_t>(type);
+                buffers[index]        = buffer->GetRhiResource();
 
                 VkDescriptorBufferInfo buffer_info = {};
                 buffer_info.buffer = static_cast<VkBuffer>(buffer->GetRhiResource());
@@ -1785,6 +1797,7 @@ namespace spartan
                 }
             }
             bindless::sets.fill(nullptr);
+            bindless::buffers.fill(nullptr);
             bindless::layouts.fill(nullptr);
             for (bindless::TextureSet& texture_set : bindless::texture_sets)
             {
@@ -2701,6 +2714,12 @@ namespace spartan
         return queues::index_compute != queues::index_graphics;
     }
 
+    bool RHI_Device::CanOverlapCompute()
+    {
+        // textures belong to one queue family at a time, so the queues take turns
+        return false;
+    }
+
     RHI_Queue* RHI_Device::GetQueue(const RHI_Queue_Type type)
     {
         if (type == RHI_Queue_Type::Graphics)
@@ -2972,6 +2991,7 @@ namespace spartan
     {
         if (buffer)
         {
+            descriptors::bindless::wait_before_replacing(RHI_Device_Bindless_Resource::Aabbs, buffer);
             lock_guard<mutex> lock(descriptors::descriptor_pipeline_mutex);
             descriptors::bindless::update_buffer(RHI_Device_Bindless_Resource::Aabbs, buffer);
         }
@@ -2981,6 +3001,7 @@ namespace spartan
     {
         if (buffer)
         {
+            descriptors::bindless::wait_before_replacing(RHI_Device_Bindless_Resource::DrawData, buffer);
             lock_guard<mutex> lock(descriptors::descriptor_pipeline_mutex);
             descriptors::bindless::update_buffer(RHI_Device_Bindless_Resource::DrawData, buffer);
         }

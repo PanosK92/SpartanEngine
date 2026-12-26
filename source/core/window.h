@@ -39,6 +39,8 @@ namespace spartan
         static uint32_t GetHeight();
         static uint32_t GetWidthInPixels();
         static uint32_t GetHeightInPixels();
+        // resolution to render at until the user picks one
+        static void GetDefaultRenderSize(uint32_t& width, uint32_t& height);
         static float GetDpiScale();
 
         // misc
@@ -57,6 +59,8 @@ namespace spartan
         static void SetTitleBarInteractiveSpans(const std::vector<std::pair<float, float>>& spans);
         static void SetTitleBarHovered(bool hovered);
         static void PumpEvents();
+        // lets other threads finish messages they sent to the window, without consuming input
+        static void DeliverSentMessages();
 
         // splash screen
         static bool IsSplashScreenVisible();

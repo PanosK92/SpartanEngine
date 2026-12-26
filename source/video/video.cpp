@@ -6,9 +6,9 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 #include "pch.h"
+#include "video.h"
 
 #if defined(_WIN32)
-#include "video.h"
 #include "video_media.h"
 #include "video_edit.h"
 #include "../core/window.h"
@@ -1015,5 +1015,13 @@ namespace spartan::Video
         player.preview.reset();
         ShutdownLibrary();
     }
+}
+#else
+namespace spartan::Video
+{
+    // Recording needs Media Foundation. Elsewhere it never starts, so the renderer is never asked for a frame.
+    bool IsRecording()                                   { return false; }
+    bool RequestFrame(FrameRequest&)                     { return false; }
+    void SubmitFrame(const uint8_t*, const FrameRequest&) {}
 }
 #endif

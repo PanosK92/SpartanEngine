@@ -57,7 +57,9 @@ namespace spartan
         RHI_Texture_PackedMetalness   = 1U << 19,
         RHI_Texture_PackedHeight      = 1U << 20,
         // The material has a source recipe and owns the packed mip cache entry.
-        RHI_Texture_PackedCache       = 1U << 21
+        RHI_Texture_PackedCache       = 1U << 21,
+        // never widen the format to make it writable from compute, the target is packed to a byte budget
+        RHI_Texture_ExactFormat       = 1U << 22
     };
 
     struct RHI_Texture_Mip

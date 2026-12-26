@@ -40,6 +40,7 @@
 /recording_*.mp4
 /recording_*.mp4.notes.xml
 /recordings/
+/profiler.csv
 /sequencer_renders/
 /temporal_captures/
 /project.7z

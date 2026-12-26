@@ -101,8 +101,11 @@ namespace spartan
         void Rebuild()
         {
             m_needs_creation = false;
+            ForgetCollisionBake();
             Create();
         }
+        // Reads a distant static body's baked collision on a worker. The owner adopts it once it is in range.
+        void PrefetchCollision();
         // an inactive entity takes its rigid actors out of the scene, streamed static actors come back through distance activation
         void SetEntityActive(bool active);
         // Patch terrain detail holes without recooking the unchanged height samples.
@@ -335,7 +338,15 @@ namespace spartan
         void Create();
         bool CreateController();
         bool CreateConvexCompound();
-        void* BuildCollisionMesh(bool& out_is_convex, CollisionPrewarm* cache = nullptr);
+        // locate_only remembers where an existing bake is instead of reading it, and still cooks a missing one
+        void* BuildCollisionMesh(bool& out_is_convex, CollisionPrewarm* cache = nullptr, bool locate_only = false);
+        bool IsCollisionBakeCurrent() const;
+        bool AdoptPrefetchedCollision();
+        void ForgetCollisionBake()
+        {
+            m_collision_bake = 0;
+            m_collision_request.reset();
+        }
         bool CreateShapes();
         void CreateBodies();
         void CreateBodyRange(uint32_t first, uint32_t end, bool defer_distant);
@@ -390,6 +401,16 @@ namespace spartan
         void* m_precooked_convex_mesh    = nullptr;
         void* m_precooked_mesh           = nullptr;
         bool  m_precooked_mesh_is_convex = false;
+        // The scale a static mesh was cooked at. Copies of one model at slightly different sizes share a cook
+        // and the shape makes up the difference. 0 when it was cooked at the exact scale of the entity.
+        float m_cook_scale = 0.0f;
+        // a distant body holds the key of its bake, not the cooked mesh, with the inputs that key was made from
+        uint64_t m_collision_bake             = 0;
+        bool m_collision_bake_is_convex       = false;
+        const Mesh* m_collision_bake_mesh     = nullptr;
+        uint32_t m_collision_bake_sub_mesh    = 0;
+        math::Vector3 m_collision_bake_scale  = math::Vector3::Zero;
+        std::shared_ptr<struct CollisionRequest> m_collision_request;
         std::vector<void*> m_actors      = { nullptr };
         std::vector<bool> m_actors_active; // tracks which actors are currently in the scene (for distance-based activation)
         std::vector<math::Vector3> m_static_instance_positions; // world space, independent of the PhysX scene origin

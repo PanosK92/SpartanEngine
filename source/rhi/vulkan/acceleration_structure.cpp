@@ -808,6 +808,15 @@ namespace spartan
         return true;
     }
 
+    // refits already synchronize one by one here
+    RHI_AccelerationStructure::RefitBatch::RefitBatch()
+    {
+    }
+
+    RHI_AccelerationStructure::RefitBatch::~RefitBatch()
+    {
+    }
+
     void RHI_AccelerationStructure::DestroyCompactionResources()
     {
         lock_guard lock(compaction::mutex);

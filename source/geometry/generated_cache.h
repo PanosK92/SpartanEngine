@@ -116,10 +116,16 @@ namespace spartan::generated_cache
     // The byte codec also accepts the original uncompressed cache format.
     bool ReadPayload(const std::filesystem::path& path, uint64_t key, std::vector<uint8_t>& bytes);
     void WritePayload(const std::filesystem::path& path, uint64_t key, const std::vector<uint8_t>& bytes);
-    struct MaintenanceResult { uint64_t removed = 0, bytes_removed = 0; };
-    // Evict unused history, retaining this session's working set even if it
-    // exceeds the soft budget. Otherwise large worlds rebuild on every load.
-    MaintenanceResult Maintain(const std::string& world_resources, uint64_t budget = 4ull * 1024 * 1024 * 1024);
+    // Finds an entry without reading it, and keeps it alive like a read does.
+    bool Contains(const std::filesystem::path& path, uint64_t key);
+    // Keeps a file alive that is read without going through Load, like the terrain tiles.
+    void Touch(const std::filesystem::path& path);
+    struct MaintenanceResult { uint64_t removed = 0, bytes_removed = 0, bytes_written = 0, live_bytes = 0; double milliseconds = 0; };
+    inline constexpr uint64_t default_budget = 6ull * 1024 * 1024 * 1024;
+    // Drops what has not been needed for a while, then the least recently used until the rest fits.
+    // This session's working set always stays, otherwise a large world would rebuild on every load.
+    // Only a closing session compacts packs, a save just stores what is new.
+    MaintenanceResult Maintain(const std::string& world_resources, uint64_t budget = default_budget, bool closing = false);
 
     template<typename... Vectors> bool Decode(std::span<const uint8_t> bytes, Vectors&... output) try
     {

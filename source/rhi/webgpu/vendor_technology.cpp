@@ -111,10 +111,10 @@ namespace spartan
         return false;
     }
 
-    void RHI_VendorTechnology::NRD_ReleaseGi() {}
+    void RHI_VendorTechnology::Denoise_ReleaseGi() {}
 
     bool RHI_VendorTechnology::NRD_Dispatch(
-        Nrd_Preset preset, RHI_Texture* tex_mv, RHI_Texture* tex_normal_roughness, RHI_Texture* tex_view_z, RHI_Texture* tex_signal_in, RHI_Texture* tex_signal_out,
+        Denoise_Signal preset, RHI_Texture* tex_mv, RHI_Texture* tex_normal_roughness, RHI_Texture* tex_view_z, RHI_Texture* tex_signal_in, RHI_Texture* tex_signal_out,
         const Vector3* light_direction, uint32_t shadow_denoiser_index, uint32_t eye, RHI_Texture* tex_specular_in, RHI_Texture* tex_specular_out, bool checkerboard, RHI_Texture* tex_translucency, uint32_t reference_samples)
     {
         // a copied checkerboard signal stays packed, the renderer expands it itself when this fails
@@ -124,7 +124,7 @@ namespace spartan
         // nrd has no webgpu backend, reblur signals go through unfiltered, pack and unpack are exact inverses so the
         // renderer's unpack still remodulates them and averages a still camera into a converged image
         // sigma shadows use another encoding, they take the renderer's own fallback
-        if (preset == Nrd_Preset::Shadows || !tex_signal_in || !tex_signal_out)
+        if (preset == Denoise_Signal::Shadows || !tex_signal_in || !tex_signal_out)
             return false;
 
         RHI_CommandList::Copy(tex_signal_in, tex_signal_out, false);

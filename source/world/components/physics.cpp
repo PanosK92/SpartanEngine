@@ -615,6 +615,32 @@ namespace spartan
                 return;
             }
 
+            // The bake is read on a worker. Only a body that is about to be touched waits for the disk.
+            if (m_collision_bake && !m_precooked_mesh)
+            {
+                PrefetchCollision();
+                if (m_collision_bake && !AdoptPrefetchedCollision() && m_collision_bake)
+                {
+                    bool urgent = false;
+                    Camera* camera = World::GetCamera();
+                    Render* render = GetEntity()->GetComponent<Render>();
+                    if (is_playing && render)
+                    {
+                        const BoundingBox& bounds = render->GetBoundingBox();
+                        urgent = PhysicsWorld::IsCollisionRelevant(bounds, 0.0f);
+                        if (camera && !urgent)
+                        {
+                            const Vector3 position = camera->GetEntity()->GetPosition();
+                            urgent = Vector3::DistanceSquared(position, bounds.GetClosestPoint(position)) <= 18.0f * 18.0f;
+                        }
+                    }
+                    if (!urgent)
+                    {
+                        return;
+                    }
+                }
+            }
+
             const Stopwatch creation_timer;
             m_needs_creation = false;
             CountWorldWork(WorldWork::physics_created);
@@ -2066,6 +2092,7 @@ namespace spartan
             (ProgressTracker::IsLoading() || (m_distance_streaming && outside_collision_prepare_range(GetEntity()))))
         {
             Remove();
+            ForgetCollisionBake();
             m_needs_creation = true;
             World::NotifyCollisionChanged(GetEntity());
             GetEntity()->RefreshPreTickGate();
@@ -3149,8 +3176,87 @@ namespace spartan
         }
     }
 
+    // One background read, shared by every body with the same bake. It owns bytes and a
+    // PhysX reference only, never a scene object, so it can outlive the body that asked.
+    struct CollisionRequest
+    {
+        enum class State : uint8_t { Pending, Ready, Failed };
+        atomic<State> state{State::Pending};
+        PxRefCounted* mesh = nullptr;
+        ~CollisionRequest() { if (mesh) mesh->release(); }
+    };
+
+    namespace
+    {
+        // owner thread only
+        unordered_map<uint64_t, weak_ptr<CollisionRequest>> collision_requests;
+
+        PxRefCounted* read_collision_bake(const string& resources, uint64_t key, bool is_convex)
+        {
+            vector<uint8_t> cooked;
+            if (!generated_cache::Load(generated_cache::Path(resources, "collision", key), key, cooked) || cooked.empty()) return nullptr;
+            PxDefaultMemoryInputData input(cooked.data(), static_cast<PxU32>(cooked.size()));
+            auto* px = static_cast<PxPhysics*>(PhysicsWorld::GetPhysics());
+            if (is_convex) return px->createConvexMesh(input);
+            return px->createTriangleMesh(input);
+        }
+
+        void* collision_handle(PxRefCounted* mesh, bool is_convex)
+        {
+            return is_convex ? static_cast<void*>(static_cast<PxConvexMesh*>(mesh)) : static_cast<void*>(static_cast<PxTriangleMesh*>(mesh));
+        }
+    }
+
+    bool Physics::IsCollisionBakeCurrent() const
+    {
+        Render* render = GetEntity()->GetComponent<Render>();
+        return m_collision_bake && render && render->GetMesh() == m_collision_bake_mesh &&
+            render->GetSubMeshIndex() == m_collision_bake_sub_mesh && GetEntity()->GetScale() == m_collision_bake_scale &&
+            m_collision_bake_is_convex == (m_use_convex_hull || !(IsStatic() || IsKinematic()));
+    }
+
+    void Physics::PrefetchCollision()
+    {
+        if (!m_collision_bake || m_collision_request || !m_needs_creation) return;
+        if (!IsCollisionBakeCurrent())
+        {
+            ForgetCollisionBake();
+            return;
+        }
+        auto& shared = collision_requests[m_collision_bake];
+        m_collision_request = shared.lock();
+        if (m_collision_request) return;
+        m_collision_request = make_shared<CollisionRequest>();
+        shared = m_collision_request;
+        ThreadPool::AddTask([request = weak_ptr<CollisionRequest>(m_collision_request), resources = World::GetResourceDirectory(),
+            key = m_collision_bake, is_convex = m_collision_bake_is_convex]()
+        {
+            auto job = request.lock();
+            if (!job) return;
+            job->mesh = read_collision_bake(resources, key, is_convex);
+            job->state.store(job->mesh ? CollisionRequest::State::Ready : CollisionRequest::State::Failed, memory_order_release);
+        });
+    }
+
+    bool Physics::AdoptPrefetchedCollision()
+    {
+        if (!m_collision_request) return false;
+        const auto state = m_collision_request->state.load(memory_order_acquire);
+        if (state == CollisionRequest::State::Pending) return false;
+        if (state == CollisionRequest::State::Ready && IsCollisionBakeCurrent())
+        {
+            m_collision_request->mesh->acquireReference();
+            m_precooked_mesh           = collision_handle(m_collision_request->mesh, m_collision_bake_is_convex);
+            m_precooked_mesh_is_convex = m_collision_bake_is_convex;
+        }
+        // a failed or outdated bake falls back to a normal cook
+        ForgetCollisionBake();
+        return m_precooked_mesh != nullptr;
+    }
+
     void Physics::ClearSharedCollisionMeshes()
     {
+        collision_requests.clear();
         std::lock_guard<std::mutex> lock(shared_transient_convex_mutex);
         for (auto& [key, mesh] : shared_transient_convex_meshes)
         {
@@ -3342,11 +3448,25 @@ namespace spartan
         return pending;
     }
 
-    void* Physics::BuildCollisionMesh(bool& out_is_convex, CollisionPrewarm* cache)
+    void* Physics::BuildCollisionMesh(bool& out_is_convex, CollisionPrewarm* cache, bool locate_only)
     {
+        // needed before its background read finished
+        if (!cache && m_collision_bake)
+        {
+            PxRefCounted* baked  = IsCollisionBakeCurrent() ? read_collision_bake(World::GetResourceDirectory(), m_collision_bake, m_collision_bake_is_convex) : nullptr;
+            const bool is_convex = m_collision_bake_is_convex;
+            ForgetCollisionBake();
+            if (baked)
+            {
+                out_is_convex = is_convex;
+                return collision_handle(baked, is_convex);
+            }
+        }
+
         const bool cook_convex  = m_use_convex_hull || !(IsStatic() || IsKinematic());
         const bool is_transient = GetEntity() && GetEntity()->IsTransient();
         out_is_convex           = cook_convex;
+        m_cook_scale            = 0.0f;
 
         Render* render = GetEntity() ? GetEntity()->GetComponent<Render>() : nullptr;
         if (!render)
@@ -3380,6 +3500,18 @@ namespace spartan
         const float weld_tolerance = preserve_geometry ? 0.001f : 0.01f;
         const float volume_factor = clamp(render->GetBoundingBox().GetVolume() / 100000.0f, 0.0f, 1.0f);
         const bool is_terrain_detail = GetEntity()->GetObjectName().rfind("terrain_detail_", 0) == 0;
+        // A thousand houses are a handful of models at a thousand sizes. Cook a model once per
+        // power of two of its size, near enough to keep the tolerances in metres meaningful.
+        Vector3 cook_scale     = GetEntity()->GetScale();
+        float simplify_factor  = volume_factor;
+        const float model_size = cbrtf(fabsf(cook_scale.x * cook_scale.y * cook_scale.z));
+        if (!cook_convex && !is_terrain_detail && isfinite(model_size) && model_size > 1e-4f)
+        {
+            m_cook_scale       = exp2f(roundf(log2f(model_size)));
+            cook_scale         = Vector3(m_cook_scale);
+            const Vector3 size = render->GetBoundingBoxMesh().GetSize() * m_cook_scale;
+            simplify_factor    = clamp(size.x * size.y * size.z / 100000.0f, 0.0f, 1.0f);
+        }
         // Road shoulders, sidewalks and barriers are generated entities, but
         // their triangles are stable between loads. Only persist these during
         // world preparation. Live terrain chunks and transient hulls stay local.
@@ -3388,11 +3520,11 @@ namespace spartan
         // Both keys cover the same cooking policy. The fast key uses the volume
         // factor since the exact post-weld index count isn't available until decode.
         generated_cache::Hash recipe;
-        recipe.Add(uint32_t{1}); // bump when simplification or cooking settings change
+        recipe.Add(uint32_t{2}); // bump when simplification or cooking settings change
         recipe.Add(uint32_t{PX_PHYSICS_VERSION});
         auto add_settings = [&](generated_cache::Hash& hash, auto simplification)
         {
-            hash.Add(GetEntity()->GetScale());
+            hash.Add(cook_scale);
             hash.Add(PhysicsWorld::GetGravity());
             hash.Add(simplification);
             hash.Add(preserve_geometry);
@@ -3431,7 +3563,7 @@ namespace spartan
                 auto source = recipe;
                 source.Add(geometry);
                 source.Add(is_terrain_detail);
-                add_settings(source, volume_factor);
+                add_settings(source, simplify_factor);
                 entry = &cache->Find(source.value);
                 cook_lock = unique_lock(entry->cook_mutex);
                 if (entry->mesh)
@@ -3439,6 +3571,16 @@ namespace spartan
                     entry->mesh->acquireReference();
                     return cook_convex ? static_cast<void*>(static_cast<PxConvexMesh*>(entry->mesh))
                                        : static_cast<void*>(static_cast<PxTriangleMesh*>(entry->mesh));
+                }
+                if (locate_only && entry->hint && generated_cache::Contains(generated_cache::Path(cache->resources, "collision", entry->hint), entry->hint))
+                {
+                    entry->key                 = entry->hint;
+                    m_collision_bake           = entry->hint;
+                    m_collision_bake_is_convex = cook_convex;
+                    m_collision_bake_mesh      = render->GetMesh();
+                    m_collision_bake_sub_mesh  = render->GetSubMeshIndex();
+                    m_collision_bake_scale     = GetEntity()->GetScale();
+                    return nullptr;
                 }
                 // Reuse the existing bake only after its key, payload and PhysX decode validate.
                 if (entry->hint && generated_cache::Load(generated_cache::Path(cache->resources, "collision", entry->hint), entry->hint, cooked))
@@ -3508,7 +3650,7 @@ namespace spartan
 
         const size_t min_index_count    = min<size_t>(indices.size(), 256);
         const size_t max_index_count    = 16'000;
-        const size_t target_index_count = clamp<size_t>(static_cast<size_t>(indices.size() * volume_factor), min_index_count, max_index_count);
+        const size_t target_index_count = clamp<size_t>(static_cast<size_t>(indices.size() * simplify_factor), min_index_count, max_index_count);
         filesystem::path collision_path;
         void* mesh = nullptr;
         if (use_disk_cache)
@@ -3533,7 +3675,7 @@ namespace spartan
             }
 
             vector<PxVec3> px_vertices;
-            prepare_collision_geometry(vertices, GetEntity()->GetScale(), indices, px_vertices);
+            prepare_collision_geometry(vertices, cook_scale, indices, px_vertices);
 
             if (indices.empty())
             {
@@ -3632,7 +3774,14 @@ namespace spartan
 
     void Physics::PrewarmMeshes(const vector<Physics*>& bodies, shared_ptr<CollisionPrewarm>& cache)
     {
-        vector<Physics*> eligible;
+        // Load time must not grow with the island. Only bodies near the camera read their
+        // collision here, the rest remember their bake and stream it in on approach.
+        struct Job
+        {
+            Physics* body;
+            bool distant;
+        };
+        vector<Job> eligible;
         eligible.reserve(bodies.size());
         for (Physics* body : bodies)
         {
@@ -3648,10 +3797,11 @@ namespace spartan
             Render* render = entity ? entity->GetComponent<Render>() : nullptr;
             if (!render) continue;
             // Cook individual structures, roads and rivers in parallel while
-            // their CPU geometry is resident. Keep large scatter batches lazy.
-            if (render->HasInstancing() && body->m_is_static && body->m_distance_streaming && outside_collision_prepare_range(entity))
+            // their CPU geometry is resident. Keep generated scatter batches lazy.
+            const bool distant = body->m_is_static && body->m_distance_streaming && outside_collision_prepare_range(entity);
+            if (render->HasInstancing() && distant && entity->IsTransient())
                 continue;
-            eligible.push_back(body);
+            eligible.push_back({body, distant});
         }
 
         // A sliced prewarm can leave one eligible body in a batch. ParallelLoop
@@ -3673,9 +3823,9 @@ namespace spartan
                 {
                     break;
                 }
-                Physics* body = eligible[idx];
+                Physics* body = eligible[idx].body;
                 bool is_convex = false;
-                if (void* mesh = body->BuildCollisionMesh(is_convex, cache.get()))
+                if (void* mesh = body->BuildCollisionMesh(is_convex, cache.get(), eligible[idx].distant))
                 {
                     body->m_precooked_mesh           = mesh;
                     body->m_precooked_mesh_is_convex = is_convex;
@@ -3697,6 +3847,7 @@ namespace spartan
                 m_mesh                  = m_precooked_convex_mesh;
                 m_precooked_convex_mesh = nullptr;
                 m_mesh_is_convex        = true;
+                m_cook_scale            = 0.0f;
                 CreateBodies();
                 m_scale_previous = GetEntity()->GetScale();
                 return true;
@@ -4336,7 +4487,7 @@ namespace spartan
 
                         // per instance scale, a scattered prop varies size per copy and without this
                         // every instance collides at the size of the source mesh
-                        const Vector3& scale = inst_scale;
+                        const Vector3 scale = m_cook_scale > 0.0f ? inst_scale * GetEntity()->GetScale() / m_cook_scale : inst_scale;
                         PxMeshScale mesh_scale(PxVec3(scale.x, scale.y, scale.z)); // runtime transform, cheap for statics but not reflected in the baked shape (raycasts etc)
 
                         if (is_convex)

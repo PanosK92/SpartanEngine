@@ -64,6 +64,10 @@ namespace spartan
         // whether a vertex shader can recover firstInstance from an indirect draw
         bool     shader_base_instance                     = false;
         bool     bc_compression                           = true;
+        // storage textures a compute shader can bind
+        uint32_t max_storage_textures                     = UINT32_MAX;
+        // largest depth target worth allocating
+        uint32_t max_depth_target_dimension               = UINT32_MAX;
     };
 
     class RHI_Device
@@ -118,6 +122,8 @@ namespace spartan
         static uint32_t GetQueueIndex(const RHI_Queue_Type type);
         // true when compute work actually runs alongside graphics instead of being time sliced with it
         static bool IsAsyncComputeConcurrent();
+        // true when concurrent compute can also read what graphics is reading
+        static bool CanOverlapCompute();
         static RHI_Queue* GetQueue(const RHI_Queue_Type type);
         static void* GetQueueRhiResource(const RHI_Queue_Type type);
 

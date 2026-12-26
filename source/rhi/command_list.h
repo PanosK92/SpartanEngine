@@ -344,7 +344,6 @@ namespace spartan
         static void EndMarker();
         static void WriteGpuBreadcrumb(RHI_Buffer* buffer, uint32_t slot, uint32_t value);
         static void UpdateBuffer(RHI_Buffer* buffer, const uint64_t offset, const uint64_t size, const void* data, const bool use_mapped_memory = true);
-#if defined(API_GRAPHICS_D3D12)
         // Sorted, disjoint byte ranges in one device-local buffer.
         struct BufferUpdate
         {
@@ -356,6 +355,7 @@ namespace spartan
         // Pose evaluation completes before the frame list is available. Write
         // its ranges directly into an upload allocation, then record them in
         // normal geometry order after the previous pose has been preserved.
+        // It stays unmapped when the backend has no such path, use UpdateBufferRegions then.
         struct BufferUpload
         {
             explicit BufferUpload(uint64_t bytes);
@@ -368,7 +368,6 @@ namespace spartan
             uint64_t size;
         };
         static void UploadBufferRegions(RHI_Buffer* buffer, const BufferUpdate* regions, uint32_t count, BufferUpload& upload, uint64_t start);
-#endif
         static void RenderPassEnd();
         static void RestoreAfterExternalPass();
         static void CopyTextureToBuffer(RHI_Texture* source, RHI_Buffer* destination);

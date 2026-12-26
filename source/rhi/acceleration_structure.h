@@ -75,7 +75,6 @@ namespace spartan
         RHI_AccelerationStructure(const RHI_AccelerationStructureType type, const char* name);
         ~RHI_AccelerationStructure();
 
-#if defined(API_GRAPHICS_D3D12)
         // One synchronization point after a run of independent in-place refits.
         class RefitBatch
         {
@@ -85,7 +84,6 @@ namespace spartan
             RefitBatch(const RefitBatch&) = delete;
             RefitBatch& operator=(const RefitBatch&) = delete;
         };
-#endif
 
         static bool InitializeClusters();
 

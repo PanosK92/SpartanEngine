@@ -348,7 +348,6 @@ namespace spartan
         bool HaveLightsChanged();
         bool HavePathTracingLightsChanged();
         uint64_t GetFrameNumber();
-        RHI_Api_Type GetRhiApiType();
         bool Screenshot();
         bool Screenshot(const std::string& file_path);
         bool ScreenshotRestirRadiance(const std::string& file_path, bool specular);
@@ -393,9 +392,7 @@ namespace spartan
         void CaptureUi(uint32_t width, uint32_t height, const math::Rectangle& frame_rect, const UiReplay& replay);
         // records the plain scene when a video frame is due and the ui was not drawn, such as in a minimized window
         void CaptureWithoutUi();
-#ifdef _WIN32
         bool CanRecordVideo();
-#endif
 
         // returns the entry index, or uint32_max when the frame budget is full, a null render writes an identity uv transform
         // is_ui grants access to reserved entries so scene/outline draws cannot starve presentation

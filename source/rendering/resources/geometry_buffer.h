@@ -12,6 +12,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "buffers.h"
 #include "instance.h"
 #include <array>
+#include <memory>
 #include <span>
 #include <string>
 //================================
@@ -26,10 +27,37 @@ namespace spartan
         uint32_t vertices, indices, meshlets, remaps, micro, meshlet_count, index_count, vertex_count;
     };
 
+    // Owns a slice of the global vertex or index buffer. The space is reused once the last owner is gone
+    // and every frame that could still read it has finished.
+    struct GeometryAllocation
+    {
+        enum class Stream : uint8_t { Vertices, Indices };
+
+        GeometryAllocation() = default;
+        ~GeometryAllocation();
+        GeometryAllocation(const GeometryAllocation&) = delete;
+        GeometryAllocation& operator=(const GeometryAllocation&) = delete;
+
+        Stream stream   = Stream::Vertices;
+        uint32_t offset = 0;
+        uint32_t count  = 0;
+        uint32_t epoch  = 0; // allocations outlived by the buffers they point into free nothing
+        bool reused     = false;
+        uint64_t upload = 0; // a reused slice still shows its previous contents until this upload has run
+
+        bool IsResident() const;
+    };
+
     // one global vertex and index buffer for all world geometry, meshes append during loading and receive base offsets
     class GeometryBuffer
     {
     public:
+        // fills a free slice when one fits and appends otherwise, the slice lives as long as the returned owner
+        static std::shared_ptr<GeometryAllocation> AllocateVertices(const RHI_Vertex_PosTexNorTan* data, uint32_t count);
+        static std::shared_ptr<GeometryAllocation> AllocateIndices(const uint32_t* data, uint32_t count);
+        // takes ownership of a slice that was appended directly
+        static std::shared_ptr<GeometryAllocation> Adopt(GeometryAllocation::Stream stream, uint32_t offset, uint32_t count);
+
         // append vertices to the global buffer, returns the base vertex offset
         static uint32_t AppendVertices(const RHI_Vertex_PosTexNorTan* data, uint32_t count);
 
@@ -127,6 +155,14 @@ namespace spartan
         static RHI_Buffer* GetMeshletVertexBuffer();
         static RHI_Buffer* GetMeshletMicroIndexBuffer();
         static RHI_Buffer* GetInstanceBuffer();
+
+        // elements ever appended to the vertex and index buffers, without the streaming page pool
+        struct Usage
+        {
+            uint64_t vertices = 0, indices = 0, page_vertices = 0, page_indices = 0;
+            uint64_t free_vertices = 0, free_indices = 0; // freed and ready for reuse
+        };
+        static Usage GetUsage();
 
         // heap held by the cpu side accumulators
         static uint64_t GetCpuBytes();

@@ -58,6 +58,8 @@ namespace spartan
         Max
     };
 
+    struct GeometryAllocation;
+
     struct GeometryRange
     {
         uint32_t vertex_offset;  // starting offset in m_vertices
@@ -116,6 +118,7 @@ namespace spartan
         bool baked_rgba = false;
         std::vector<uint32_t> skin_indices;
         std::shared_ptr<GeometryParentPage> coarser;
+        std::shared_ptr<GeometryAllocation> vertex_slice, index_slice;
         uint32_t vertex_count = 0, index_count = 0, meshlet_count = 0;
         math::BoundingBox bounds;
         math::Vector2 uv_min, uv_scale;
@@ -133,6 +136,7 @@ namespace spartan
         std::vector<GeometryCluster> clusters;
         bool has_refinements = false; // computed at upload for the per-frame BLAS check
         float max_refinement_error = 0.0f; // upper bound on the root error of refinable clusters
+        mutable uint32_t ray_detail_frame = 0; // last frame a camera was close enough to need full detail rays, set from any thread
         bool HasResidentRootOnly() const
         {
             return clusters.size() == 1 && clusters.front().refinements.empty();
@@ -241,6 +245,20 @@ namespace spartan
         uint32_t GetGlobalIndexOffset() const            { return m_global_index_offset; }
         uint32_t GetGlobalVertexCapacity() const         { return m_global_vertex_capacity; }
         uint32_t GetGlobalIndexCapacity() const          { return m_global_index_capacity; }
+
+        // bytes this mesh occupies in the global geometry buffer, split by purpose
+        struct GpuGeometry
+        {
+            uint64_t root      = 0; // resident surface, always drawn from
+            uint64_t parents   = 0; // coarser distant levels
+            uint64_t reference = 0; // full detail copy that only ray tracing reads
+            uint64_t vertices  = 0;
+            uint64_t indices   = 0;
+            uint64_t Total() const { return root + parents + reference; }
+        };
+        GpuGeometry GetGpuGeometry() const;
+        // visits every mesh that exists, including ones no entity in the world refers to
+        static void ForEachLive(const std::function<void(const Mesh&)>& visit);
         uint32_t GetGlobalMeshletOffset() const          { return m_global_meshlet_offset; }
         uint32_t GetGlobalMeshletVertexOffset() const    { return m_global_meshlet_vertex_offset; }
         uint32_t GetGlobalMeshletMicroOffset() const     { return m_global_meshlet_micro_offset; }
@@ -310,6 +328,9 @@ namespace spartan
                 (sub_mesh_index < m_reference_geometry.size() && (m_reference_geometry[sub_mesh_index].built || m_reference_geometry[sub_mesh_index].failed)));
         }
         void InvalidateBlas(uint32_t sub_mesh_index);
+        // full detail geometry held only for rays, releasing it also drops the blas built from it
+        bool HasReferenceGeometry(uint32_t sub_mesh_index) const { return sub_mesh_index < m_reference_geometry.size() && m_reference_geometry[sub_mesh_index].range.index_count != 0; }
+        void ReleaseReferenceGeometry(uint32_t sub_mesh_index) { InvalidateBlas(sub_mesh_index); }
         void InvalidateAllBlas();
         void RefitBlas(uint32_t sub_mesh_index);
         bool CanRefitBlas(uint32_t sub_mesh_index) const;
@@ -344,11 +365,14 @@ namespace spartan
             uint32_t first_vertex = 0, frame_count = 0, vertex_count = 0;
             int32_t clip_index = -1;
             float duration = 0.0f;
+            std::shared_ptr<GeometryAllocation> vertex_slice;
         };
         std::shared_ptr<CrowdClip> m_crowd_clip;
         uint32_t m_pose_offset = UINT32_MAX;
         uint32_t m_previous_pose_offset = 0;
         uint64_t m_pose_changed_frame = UINT64_MAX;
+        // skinned instances share the index slice of their source mesh
+        std::shared_ptr<GeometryAllocation> m_vertex_slice, m_index_slice;
         uint32_t m_global_vertex_offset         = 0;
         uint32_t m_global_index_offset          = 0;
         uint32_t m_global_meshlet_offset        = 0;
@@ -365,6 +389,7 @@ namespace spartan
         struct ReferenceGeometry
         {
             GeometryRange range{};
+            std::shared_ptr<GeometryAllocation> vertex_slice, index_slice;
             bool built = false;
             bool failed = false;
             std::shared_ptr<const RHI_ClusterGeometry> clusters;

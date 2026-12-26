@@ -526,6 +526,14 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
     }
     cull_task(task_index, thread_id, false, 0u);
 #else
-    cull_task(task_index, thread_id, late, 0u);
+    if (late)
+    {
+        // A late group covers a run of tasks. Tasks past the end return at once.
+        [loop]
+        for (uint i = 0u; i < INSTANCE_CULL_LATE_TASKS; ++i)
+            cull_task(task_index * INSTANCE_CULL_LATE_TASKS + i, thread_id, true, 0u);
+        return;
+    }
+    cull_task(task_index, thread_id, false, 0u);
 #endif
 }

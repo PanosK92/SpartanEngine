@@ -2193,6 +2193,55 @@ namespace spartan
         RHI_Device::Cmd()->write_gpu_breadcrumb(buffer, slot, value);
     }
 
+#if !defined(API_GRAPHICS_D3D12)
+    // D3D12 packs all regions into one staging allocation, the other backends stage each run on its own.
+    bool RHI_CommandList::UpdateBufferRegions(RHI_Buffer* buffer, const BufferUpdate* regions, uint32_t count)
+    {
+        if (!buffer || !regions || !count)
+            return false;
+
+        // Join small neighbours, large regions already fill a transfer.
+        constexpr uint64_t merge_limit = 64u * 1024u;
+        thread_local vector<uint8_t> merged;
+        for (uint32_t i = 0; i < count; )
+        {
+            const uint64_t offset = regions[i].offset;
+            uint64_t size         = regions[i].size;
+            uint32_t end          = i + 1;
+            while (end < count && regions[end].offset == offset + size && size + regions[end].size <= merge_limit)
+                size += regions[end++].size;
+
+            const void* data = regions[i].data;
+            if (end - i > 1)
+            {
+                merged.clear();
+                for (uint32_t j = i; j < end; ++j)
+                {
+                    const uint8_t* bytes = static_cast<const uint8_t*>(regions[j].data);
+                    merged.insert(merged.end(), bytes, bytes + regions[j].size);
+                }
+                data = merged.data();
+            }
+            UpdateBuffer(buffer, offset, size, data, false);
+            i = end;
+        }
+        return true;
+    }
+
+    RHI_CommandList::BufferUpload::BufferUpload(uint64_t bytes) : size(bytes)
+    {
+    }
+
+    RHI_CommandList::BufferUpload::~BufferUpload()
+    {
+    }
+
+    void RHI_CommandList::UploadBufferRegions(RHI_Buffer* buffer, const BufferUpdate* regions, uint32_t count, BufferUpload& upload, uint64_t start)
+    {
+        SP_ASSERT_MSG(false, "BufferUpload is never mapped on this backend");
+    }
+#endif
+
     void RHI_CommandList::UpdateBuffer(RHI_Buffer* buffer, const uint64_t offset, const uint64_t size, const void* data, const bool use_mapped_memory)
     {
         RHI_Device::Cmd()->update_buffer(buffer, offset, size, data, use_mapped_memory);

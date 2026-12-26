@@ -134,9 +134,21 @@ namespace spartan
             return CreateDirectoryW(directory, nullptr) || GetLastError() == ERROR_ALREADY_EXISTS;
         }
 
-        // Full memory dumps are several GB each and a full disk hangs the next session, so only the newest few are kept.
+        // A full memory dump is as large as the process, tens of GB with a big world loaded. It is written only
+        // when this environment variable is set, the default holds stacks, locals and the heap they point to.
+        constexpr wchar_t full_dump_variable[] = L"SPARTAN_FULL_CRASH_DUMP";
         constexpr size_t dumps_kept = 2;
-        constexpr ULONGLONG full_dump_min_free_bytes = 32ull * 1024 * 1024 * 1024;
+        constexpr ULONGLONG full_dump_min_free_bytes = 128ull * 1024 * 1024 * 1024;
+        constexpr ULONGLONG dump_max_age = 7ull * 24 * 60 * 60 * 10000000; // in filetime ticks
+
+        bool expired(const FILETIME& written)
+        {
+            FILETIME now = {};
+            GetSystemTimeAsFileTime(&now);
+            const ULONGLONG now_ticks     = (static_cast<ULONGLONG>(now.dwHighDateTime) << 32) | now.dwLowDateTime;
+            const ULONGLONG written_ticks = (static_cast<ULONGLONG>(written.dwHighDateTime) << 32) | written.dwLowDateTime;
+            return now_ticks > written_ticks && now_ticks - written_ticks > dump_max_age;
+        }
 
         // Only our primary crash_YYYYMMDD_HHMMSS_mmm_pid.dmp files compete for
         // retention. Other applications can use this directory, especially in TEMP.
@@ -210,7 +222,7 @@ namespace spartan
                 bool keep = false;
                 for (size_t i = 0; i < newest_count && !keep; ++i)
                     keep = _wcsicmp(newest[i].name, data.cFileName) == 0;
-                if (keep)
+                if (keep && !expired(data.ftLastWriteTime))
                     continue;
                 wchar_t file[path_capacity];
                 swprintf_s(file, L"%s\\%s", directory, data.cFileName);
@@ -221,8 +233,14 @@ namespace spartan
             FindClose(find);
         }
 
-        bool has_room_for_full_dump(const wchar_t* dump_path)
+        bool wants_full_dump(const wchar_t* dump_path)
         {
+            // the reporter is a child of the crashed process, so it inherits the variable
+            wchar_t value[8] = {};
+            const DWORD length = GetEnvironmentVariableW(full_dump_variable, value, static_cast<DWORD>(std::size(value)));
+            if (length == 0 || value[0] == L'0')
+                return false;
+
             wchar_t directory[path_capacity];
             wcscpy_s(directory, dump_path);
             if (wchar_t* slash = wcsrchr(directory, L'\\')) *slash = L'\0';
@@ -277,6 +295,19 @@ namespace spartan
     void CrashHandler::Initialize()
     {
         GetModuleFileNameW(nullptr, executable, static_cast<DWORD>(path_capacity));
+
+        // clean up on every start, otherwise the last dumps stay on disk until the next crash
+        {
+            static wchar_t directory[path_capacity];
+            wcscpy_s(directory, executable);
+            if (wchar_t* slash = wcsrchr(directory, L'\\'))
+            {
+                *slash = L'\0';
+                if (wcscat_s(directory, L"\\crashes") == 0)
+                    prune_old_dumps(directory);
+            }
+        }
+
         InitializeThread();
         SetUnhandledExceptionFilter(on_exception);
         std::signal(SIGABRT, [](int) { report_current_exception("abort() called"); });
@@ -374,10 +405,10 @@ namespace spartan
         {
             EXCEPTION_POINTERS pointers = { &context.exception, &context.registers };
             MINIDUMP_EXCEPTION_INFORMATION info = { thread_id, &pointers, FALSE };
-            // Without room for a full dump keep stacks, locals and referenced heap, which still opens in a debugger.
-            full_memory = has_room_for_full_dump(dump_path);
+            // Private read write memory is left out on purpose, it covers the whole heap and is as large as a full dump.
+            full_memory = wants_full_dump(dump_path);
             const MINIDUMP_TYPE memory_flags = full_memory ? MiniDumpWithFullMemory :
-                static_cast<MINIDUMP_TYPE>(MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithDataSegs | MiniDumpWithPrivateReadWriteMemory);
+                static_cast<MINIDUMP_TYPE>(MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithDataSegs);
             const MINIDUMP_TYPE flags = static_cast<MINIDUMP_TYPE>(memory_flags | MiniDumpWithFullMemoryInfo |
                 MiniDumpWithHandleData | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules | MiniDumpIgnoreInaccessibleMemory);
             saved = MiniDumpWriteDump(process, process_id, file, flags, &info, nullptr, nullptr) != FALSE;
@@ -416,7 +447,7 @@ namespace spartan
         context.reason[sizeof(context.reason) - 1] = '\0';
         snprintf(report, sizeof(report), "Engine crash\nBuild: %s %s\nProcess: %lu\nThread: %lu\nException: 0x%08lx\nAddress: %p\nReason: %s\nDump saved: %s\nWindows error: 0x%08lx\nOpen the .dmp with the matching executable and PDB in Visual Studio or WinDbg.\n",
             __DATE__, __TIME__, process_id, thread_id, context.exception.ExceptionCode, context.exception.ExceptionAddress,
-            context_read ? context.reason : "Could not read the crashing process", saved ? (stack_dump ? "yes (stacks)" : full_memory ? "yes (full memory)" : "yes (reduced, low disk space)") : "no", error);
+            context_read ? context.reason : "Could not read the crashing process", saved ? (stack_dump ? "yes (stacks)" : full_memory ? "yes (full memory)" : "yes (stacks and referenced memory, set SPARTAN_FULL_CRASH_DUMP=1 for everything)") : "no", error);
         bool report_saved = false;
         wchar_t report_path[path_capacity] = {};
         if (dump_path[0])

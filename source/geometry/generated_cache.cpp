@@ -11,6 +11,7 @@
 #include <array>
 #include <cctype>
 #include <cstdio>
+#include <memory>
 #include <shared_mutex>
 #include <thread>
 #include <unordered_map>
@@ -60,7 +61,6 @@ namespace spartan::generated_cache
 
         struct MappedPack
         {
-            std::string root_normalized;
             std::filesystem::path pack_path;
             uint64_t file_size = 0;
 #if defined(_WIN32)
@@ -69,16 +69,7 @@ namespace spartan::generated_cache
 #else
             std::vector<uint8_t> fallback_data;
 #endif
-            std::unordered_map<uint64_t, PackEntry> index;
-
-            bool IsOpen() const
-            {
-#if defined(_WIN32)
-                return file_handle != INVALID_HANDLE_VALUE && !index.empty();
-#else
-                return !fallback_data.empty() && !index.empty();
-#endif
-            }
+            std::vector<PackEntry> entries;
 
             bool ReadAt(uint64_t offset, void* dst, size_t size) const
             {
@@ -147,7 +138,7 @@ namespace spartan::generated_cache
 
             void Close()
             {
-                index.clear();
+                entries.clear();
 #if defined(_WIN32)
                 if (view)
                 {
@@ -163,30 +154,63 @@ namespace spartan::generated_cache
                 fallback_data.clear();
 #endif
                 file_size = 0;
-                root_normalized.clear();
                 pack_path.clear();
             }
 
+            // One large read instead of a page fault every few kilobytes on a cold start.
+            void Prefetch(uint64_t offset, uint64_t size) const
+            {
+#if defined(_WIN32)
+                if (view && size > 32 * 1024)
+                {
+                    WIN32_MEMORY_RANGE_ENTRY range{const_cast<uint8_t*>(view + offset), static_cast<SIZE_T>(size)};
+                    PrefetchVirtualMemory(GetCurrentProcess(), 1, &range, 0);
+                }
+#endif
+            }
+
+            MappedPack() = default;
+            MappedPack(const MappedPack&) = delete;
+            MappedPack& operator=(const MappedPack&) = delete;
             ~MappedPack() { Close(); }
+        };
+
+        // Packs are written once and never edited. A newer pack overrides an older one, so
+        // storing new bakes never costs more than the new bakes themselves.
+        struct PackSet
+        {
+            struct Location
+            {
+                uint32_t pack = 0;
+                PackEntry entry;
+            };
+            std::string root_normalized;
+            std::vector<std::unique_ptr<MappedPack>> packs;
+            std::unordered_map<uint64_t, Location> index;
+
+            void Close()
+            {
+                index.clear();
+                packs.clear();
+                root_normalized.clear();
+            }
         };
 
         std::array<std::shared_mutex, 64> file_mutexes;
         std::shared_mutex pack_mutex;
-        MappedPack active_pack;
+        PackSet active_packs;
         std::atomic<bool> has_session_writes = false;
         std::shared_mutex written_mutex;
         std::unordered_set<uint64_t> session_written;
 
         std::mutex maintenance_mutex;
-        std::atomic<uint32_t> loose_hits = 0;
         constexpr uint64_t max_pack_entry_bytes = 2ull * 1024 * 1024;    // Giant files are already 1 fast sequential read
-        // The resident working set can exceed the maintenance budget. Mapped
-        // packs only fault pages on demand. Keep the in-memory fallback bounded.
-#if defined(_WIN64)
-        constexpr uint64_t max_pack_total_bytes = 8ull * 1024 * 1024 * 1024;
-#else
-        constexpr uint64_t max_pack_total_bytes = 2ull * 1024 * 1024 * 1024;
-#endif
+        constexpr uint64_t max_pack_bytes       = 256ull * 1024 * 1024;  // Bounds the cost of replacing any one pack
+        constexpr uint64_t max_compaction_bytes = 512ull * 1024 * 1024;  // Per session, the rest waits for the next one
+        constexpr size_t max_packs              = 48;
+        constexpr uint32_t idle_sessions        = 8;                     // An entry expires when it is idle by both measures
+        constexpr uint32_t idle_days            = 3;
+        constexpr uint32_t idle_world_days      = 30;
         std::atomic<uint64_t> serial = 0;
         std::mutex checksum_mutex;
         std::map<std::pair<uint64_t, uint64_t>, uint64_t> legacy_checksums;
@@ -197,9 +221,10 @@ namespace spartan::generated_cache
         struct TouchedShard
         {
             std::mutex mutex;
-            std::unordered_set<uint64_t> ids;
+            std::unordered_map<uint64_t, uint64_t> ids; // first use order, so packs are laid out the way a load reads them
         };
         std::array<TouchedShard, touched_shards> session_touched;
+        std::atomic<uint64_t> touch_order = 0;
 
         std::string NormalizeRoot(const std::filesystem::path& root)
         {
@@ -304,12 +329,7 @@ namespace spartan::generated_cache
         {
             auto& shard = session_touched[id % touched_shards];
             std::lock_guard lock(shard.mutex);
-            shard.ids.insert(id);
-        }
-
-        void MarkTouched(const std::filesystem::path& path)
-        {
-            MarkTouchedId(PathIdentityHash(path));
+            shard.ids.try_emplace(id, touch_order.fetch_add(1, std::memory_order_relaxed));
         }
 
         bool IsSessionWritten(uint64_t id)
@@ -331,10 +351,9 @@ namespace spartan::generated_cache
             has_session_writes.store(true, std::memory_order_release);
         }
 
-        bool OpenPackFile(const std::filesystem::path& cache_root, MappedPack& out)
+        bool OpenPackFile(const std::filesystem::path& pack_path, MappedPack& out)
         {
             out.Close();
-            const std::filesystem::path pack_path = cache_root / "world.pack";
 #if defined(_WIN32)
             HANDLE file = CreateFileW(pack_path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED | FILE_FLAG_RANDOM_ACCESS, nullptr);
             if (file == INVALID_HANDLE_VALUE)
@@ -397,7 +416,6 @@ namespace spartan::generated_cache
                 out.Close();
                 return false;
             }
-            out.index.reserve(header.entry_count);
             for (const PackEntry& entry : raw_index)
             {
                 if (entry.offset < sizeof(PackHeader) || entry.offset > header.index_offset ||
@@ -407,11 +425,50 @@ namespace spartan::generated_cache
                     out.Close();
                     return false;
                 }
-                out.index[entry.id_hash] = entry;
             }
-            out.root_normalized = NormalizeRoot(cache_root);
-            out.pack_path       = pack_path;
+            out.entries   = std::move(raw_index);
+            out.pack_path = pack_path;
             return true;
+        }
+
+        // Oldest first. world.pack is the single pack earlier versions kept rewriting.
+        std::vector<std::pair<uint64_t, std::filesystem::path>> ListPacks(const std::filesystem::path& root)
+        {
+            std::vector<std::pair<uint64_t, std::filesystem::path>> packs;
+            std::error_code error;
+            for (std::filesystem::directory_iterator it(root, error), last; !error && it != last; it.increment(error))
+            {
+                if (it->path().extension() != ".pack") continue;
+                const std::string stem = it->path().stem().string();
+                if (stem == "world")
+                {
+                    packs.emplace_back(0, it->path());
+                }
+                else if (stem.starts_with("bake_") && stem.size() > 5 && stem.size() < 20 && std::all_of(stem.begin() + 5, stem.end(), [](char c) { return c >= '0' && c <= '9'; }))
+                {
+                    packs.emplace_back(std::stoull(stem.substr(5)), it->path());
+                }
+            }
+            std::sort(packs.begin(), packs.end());
+            return packs;
+        }
+
+        void OpenPacks(const std::filesystem::path& root, PackSet& out)
+        {
+            out.Close();
+            out.root_normalized = NormalizeRoot(root);
+            for (const auto& [number, path] : ListPacks(root))
+            {
+                auto pack = std::make_unique<MappedPack>();
+                if (!OpenPackFile(path, *pack)) continue;
+                const uint32_t slot = static_cast<uint32_t>(out.packs.size());
+                out.index.reserve(out.index.size() + pack->entries.size());
+                for (const PackEntry& entry : pack->entries)
+                {
+                    out.index[entry.id_hash] = {slot, entry};
+                }
+                out.packs.push_back(std::move(pack));
+            }
         }
 
         bool PathMatchesNormalizedRoot(const std::filesystem::path& file_path, const std::string& root_normalized)
@@ -471,26 +528,14 @@ namespace spartan::generated_cache
             }
 
             std::shared_lock lock(pack_mutex);
-            if (!active_pack.IsOpen())
+            const auto found = active_packs.index.find(id_hash);
+            if (found == active_packs.index.end() || found->second.entry.key != key || !PathMatchesNormalizedRoot(path, active_packs.root_normalized))
             {
                 return false;
             }
-
-            const auto found = active_pack.index.find(id_hash);
-            if (found == active_pack.index.end())
-            {
-                return false;
-            }
-            const PackEntry& entry = found->second;
-            if (entry.key != key)
-            {
-                return false;
-            }
-
-            if (!PathMatchesNormalizedRoot(path, active_pack.root_normalized))
-            {
-                return false;
-            }
+            const PackEntry& entry = found->second.entry;
+            const MappedPack& pack = *active_packs.packs[found->second.pack];
+            pack.Prefetch(entry.offset, entry.stored_size);
 
             std::vector<uint8_t> decoded(static_cast<size_t>(entry.raw_size));
             if (entry.codec == 1)
@@ -498,12 +543,12 @@ namespace spartan::generated_cache
                 std::vector<uint8_t> compressed;
                 const uint8_t* source = nullptr;
 #if defined(_WIN32)
-                if (active_pack.view) source = active_pack.view + entry.offset;
+                if (pack.view) source = pack.view + entry.offset;
 #endif
                 if (!source)
                 {
                     compressed.resize(static_cast<size_t>(entry.stored_size));
-                    if (!active_pack.ReadAt(entry.offset, compressed.data(), compressed.size())) return false;
+                    if (!pack.ReadAt(entry.offset, compressed.data(), compressed.size())) return false;
                     source = compressed.data();
                 }
                 if (LZ4_decompress_safe(reinterpret_cast<const char*>(source), reinterpret_cast<char*>(decoded.data()), static_cast<int>(entry.stored_size), static_cast<int>(entry.raw_size)) != static_cast<int>(entry.raw_size))
@@ -513,7 +558,7 @@ namespace spartan::generated_cache
             }
             else if (entry.raw_size > 0)
             {
-                if (!active_pack.ReadAt(entry.offset, decoded.data(), static_cast<size_t>(entry.raw_size)))
+                if (!pack.ReadAt(entry.offset, decoded.data(), static_cast<size_t>(entry.raw_size)))
                 {
                     return false;
                 }
@@ -727,7 +772,6 @@ namespace spartan::generated_cache
 
     void ClearTouched()
     {
-        loose_hits.store(0, std::memory_order_relaxed);
         for (auto& shard : session_touched)
         {
             std::lock_guard lock(shard.mutex);
@@ -743,19 +787,18 @@ namespace spartan::generated_cache
     void OpenPack(const std::string& resources)
     {
         std::unique_lock lock(pack_mutex);
-        active_pack.Close();
+        active_packs.Close();
         if (resources.empty())
         {
             return;
         }
-        const std::filesystem::path cache_root = Root(resources);
-        OpenPackFile(cache_root, active_pack);
+        OpenPacks(Root(resources), active_packs);
     }
 
     void ClosePack()
     {
         std::unique_lock lock(pack_mutex);
-        active_pack.Close();
+        active_packs.Close();
     }
 
     bool ReadPayload(const std::filesystem::path& path, uint64_t key, std::vector<uint8_t>& bytes)
@@ -843,13 +886,36 @@ namespace spartan::generated_cache
                 }
             }
             else if (fast_checksum != checksum) return false;
-            if (length <= max_pack_entry_bytes && IsPackableCategory(path.parent_path().filename().string()))
-                loose_hits.fetch_add(1, std::memory_order_relaxed);
             MarkTouchedId(id_hash);
             bytes = std::move(decoded);
             return true;
         }
         catch (const std::exception&) { return false; } // A cache failure is a rebuild, never a failed world load.
+    }
+
+    bool Contains(const std::filesystem::path& path, uint64_t key)
+    {
+        if (path.empty()) return false;
+        const uint64_t id_hash = PathIdentityHash(path);
+        bool found = false;
+        if (!IsSessionWritten(id_hash))
+        {
+            std::shared_lock lock(pack_mutex);
+            const auto entry = active_packs.index.find(id_hash);
+            found = entry != active_packs.index.end() && entry->second.entry.key == key && PathMatchesNormalizedRoot(path, active_packs.root_normalized);
+        }
+        if (!found)
+        {
+            std::error_code error;
+            found = std::filesystem::is_regular_file(path, error);
+        }
+        if (found) MarkTouchedId(id_hash);
+        return found;
+    }
+
+    void Touch(const std::filesystem::path& path)
+    {
+        if (!path.empty()) MarkTouchedId(PathIdentityHash(path));
     }
 
     void WritePayload(const std::filesystem::path& path, uint64_t key, const std::vector<uint8_t>& bytes)
@@ -891,13 +957,251 @@ namespace spartan::generated_cache
         Save(Path(resources, "checksums", key), key, entries);
     }
 
-    MaintenanceResult Maintain(const std::string& world_resources, uint64_t budget)
+    namespace
+    {
+        namespace fs = std::filesystem;
+
+        // When every entry was last needed. Kept beside the packs because a packed entry has no
+        // file time, and because touching a terrain tile would invalidate what is derived from it.
+        struct Usage
+        {
+            uint32_t session = 0;
+            uint32_t day     = 0;
+        };
+        struct UsageRow
+        {
+            uint64_t id = 0;
+            Usage usage;
+        };
+        struct UsageTable
+        {
+            static constexpr uint64_t file_magic = 0x3130475355505353ull;
+            uint32_t session = 0;
+            std::unordered_map<uint64_t, Usage> rows;
+
+            void Load(const fs::path& path)
+            {
+                std::vector<uint8_t> raw;
+                uint64_t marker = 0, count = 0;
+                if (!ReadWholeFile(path, 256ull * 1024 * 1024, raw) || raw.size() < 24) return;
+                memcpy(&marker, raw.data(), 8);
+                memcpy(&session, raw.data() + 8, 4);
+                memcpy(&count, raw.data() + 16, 8);
+                if (marker != file_magic || count != (raw.size() - 24) / sizeof(UsageRow))
+                {
+                    session = 0;
+                    return;
+                }
+                rows.reserve(static_cast<size_t>(count));
+                for (size_t i = 0; i < count; i++)
+                {
+                    UsageRow row;
+                    memcpy(&row, raw.data() + 24 + i * sizeof(UsageRow), sizeof(row));
+                    rows[row.id] = row.usage;
+                }
+            }
+
+            void Save(const fs::path& path) const
+            {
+                const fs::path temporary = path.string() + ".tmp";
+                std::vector<UsageRow> list;
+                list.reserve(rows.size());
+                for (const auto& [id, usage] : rows) list.push_back({id, usage});
+                const uint64_t count = list.size();
+                const uint64_t head  = session;
+                std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+                file.write(reinterpret_cast<const char*>(&file_magic), 8);
+                file.write(reinterpret_cast<const char*>(&head), 8);
+                file.write(reinterpret_cast<const char*>(&count), 8);
+                file.write(reinterpret_cast<const char*>(list.data()), static_cast<std::streamsize>(list.size() * sizeof(UsageRow)));
+                file.close();
+                std::error_code error;
+                if (file) fs::rename(temporary, path, error);
+            }
+        };
+
+        // Two engines can share a project. Only one of them maintains its cache at a time,
+        // and the system releases the lock even if that one is killed.
+        struct CacheLock
+        {
+            bool held = true;
+#if defined(_WIN32)
+            HANDLE file = INVALID_HANDLE_VALUE;
+            explicit CacheLock(const fs::path& root)
+            {
+                file = CreateFileW((root / "maintenance.lock").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+                held = file != INVALID_HANDLE_VALUE;
+            }
+            ~CacheLock() { if (held) CloseHandle(file); }
+#else
+            explicit CacheLock(const fs::path&) {}
+#endif
+            CacheLock(const CacheLock&) = delete;
+            CacheLock& operator=(const CacheLock&) = delete;
+        };
+
+        uint32_t age_days(const fs::path& path)
+        {
+            std::error_code error;
+            const auto time = fs::last_write_time(path, error);
+            if (error) return 0;
+            const auto age = fs::file_time_type::clock::now() - time;
+            return age.count() <= 0 ? 0 : static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::hours>(age).count() / 24);
+        }
+
+        bool is_abandoned(const fs::path& path)
+        {
+            std::error_code error;
+            const auto time = fs::last_write_time(path, error);
+            return !error && fs::file_time_type::clock::now() - time > std::chrono::hours(1);
+        }
+
+        // A killed process leaves the file it was writing behind.
+        uint64_t remove_abandoned(const fs::path& directory)
+        {
+            uint64_t bytes = 0;
+            std::error_code error;
+            for (fs::directory_iterator it(directory, error), last; !error && it != last; it.increment(error))
+            {
+                std::error_code file_error;
+                if (it->is_symlink(file_error) || !it->is_regular_file(file_error)) continue;
+                if (it->path().filename().string().find(".tmp") == std::string::npos || !is_abandoned(it->path())) continue;
+                const uint64_t size = it->file_size(file_error);
+                if (fs::remove(it->path(), file_error)) bytes += size;
+            }
+            return bytes;
+        }
+
+        // Other worlds of the project are not open, so nothing else would ever look after them.
+        uint64_t maintain_siblings(const fs::path& root)
+        {
+            uint64_t bytes = 0;
+            std::error_code error;
+            for (fs::directory_iterator it(root.parent_path(), error), last; !error && it != last; it.increment(error))
+            {
+                std::error_code entry_error;
+                const fs::path sibling = it->path();
+                if (it->is_symlink(entry_error) || !it->is_directory(entry_error) || sibling.filename() == root.filename()) continue;
+                bytes += remove_abandoned(sibling);
+
+                uint32_t age = age_days(sibling);
+                std::vector<fs::path> categories;
+                for (fs::directory_iterator child(sibling, entry_error), child_last; !entry_error && child != child_last; child.increment(entry_error))
+                {
+                    std::error_code child_error;
+                    if (child->is_symlink(child_error)) { age = 0; break; }
+                    age = std::min(age, age_days(child->path()));
+                }
+                if (entry_error || age < idle_world_days) continue;
+                CacheLock lock(sibling);
+                if (!lock.held) continue;
+                for (fs::recursive_directory_iterator file(sibling, entry_error), file_last; !entry_error && file != file_last; file.increment(entry_error))
+                {
+                    std::error_code file_error;
+                    if (file->is_symlink(file_error) || !file->is_regular_file(file_error) || file->path().filename() == "maintenance.lock") continue;
+                    const uint64_t size = file->file_size(file_error);
+                    if (fs::remove(file->path(), file_error)) bytes += size;
+                }
+            }
+            return bytes;
+        }
+
+        struct LooseEntry
+        {
+            fs::path path;
+            uint64_t id   = 0;
+            uint64_t size = 0;
+            fs::file_time_type time;
+            bool packable = false;
+        };
+
+        // Either a loose file or an entry of an older pack, on its way into a new pack.
+        struct PackItem
+        {
+            const LooseEntry* loose = nullptr;
+            const MappedPack* pack  = nullptr;
+            PackEntry entry;
+            uint64_t order = UINT64_MAX;
+            uint64_t Size() const { return loose ? loose->size : entry.stored_size; }
+        };
+
+        class PackWriter
+        {
+        public:
+            PackWriter(const fs::path& root, uint64_t next_number) : m_root(root), m_number(next_number) {}
+            ~PackWriter() { Abandon(); }
+
+            bool Add(PackEntry entry, const uint8_t* bytes)
+            {
+                if (m_file.is_open() && m_offset + entry.stored_size > max_pack_bytes && !Finish()) return false;
+                if (!m_file.is_open())
+                {
+                    m_temporary = m_root / ("bake_" + std::to_string(m_number) + ".pack.tmp");
+                    m_file.open(m_temporary, std::ios::binary | std::ios::trunc);
+                    const PackHeader header;
+                    m_file.write(reinterpret_cast<const char*>(&header), sizeof(header));
+                    m_offset = sizeof(header);
+                }
+                entry.offset = m_offset;
+                if (entry.stored_size) m_file.write(reinterpret_cast<const char*>(bytes), static_cast<std::streamsize>(entry.stored_size));
+                m_offset += entry.stored_size;
+                m_entries.push_back(entry);
+                written += entry.stored_size;
+                return m_file.good();
+            }
+
+            // A pack appears under its real name only once it is complete.
+            bool Finish()
+            {
+                if (!m_file.is_open()) return true;
+                PackHeader header;
+                header.entry_count  = static_cast<uint32_t>(m_entries.size());
+                header.index_offset = m_offset;
+                m_file.write(reinterpret_cast<const char*>(m_entries.data()), static_cast<std::streamsize>(m_entries.size() * sizeof(PackEntry)));
+                m_file.seekp(0);
+                m_file.write(reinterpret_cast<const char*>(&header), sizeof(header));
+                m_file.close();
+                std::error_code error;
+                if (m_file) fs::rename(m_temporary, m_root / ("bake_" + std::to_string(m_number) + ".pack"), error);
+                if (!m_file || error)
+                {
+                    Abandon();
+                    return false;
+                }
+                m_temporary.clear();
+                m_entries.clear();
+                m_number++;
+                return true;
+            }
+
+            uint64_t written = 0;
+
+        private:
+            void Abandon()
+            {
+                if (m_file.is_open()) m_file.close();
+                std::error_code ignored;
+                if (!m_temporary.empty()) fs::remove(m_temporary, ignored);
+                m_temporary.clear();
+            }
+
+            fs::path m_root;
+            fs::path m_temporary;
+            std::ofstream m_file;
+            std::vector<PackEntry> m_entries;
+            uint64_t m_number = 0;
+            uint64_t m_offset = 0;
+        };
+    }
+
+    MaintenanceResult Maintain(const std::string& world_resources, uint64_t budget, bool closing)
     {
         MaintenanceResult result;
         if (world_resources.empty()) return result;
         std::unique_lock maintenance_lock(maintenance_mutex, std::try_to_lock);
         if (!maintenance_lock) return result;
-        std::filesystem::file_time_type protect_since;
+        const auto started = std::chrono::steady_clock::now();
+        fs::file_time_type protect_since;
         {
             std::lock_guard lock(statistics_mutex);
             protect_since = session_started;
@@ -906,266 +1210,295 @@ namespace spartan::generated_cache
         {
             const auto root = Root(world_resources);
             std::error_code error;
-            if (!std::filesystem::is_directory(root, error) || std::filesystem::is_symlink(std::filesystem::symlink_status(root, error)) || error) return result;
-            std::unordered_set<uint64_t> touched_snapshot;
+            if (!fs::is_directory(root, error) || fs::is_symlink(fs::symlink_status(root, error)) || error) return result;
+            const CacheLock cache_lock(root);
+            if (!cache_lock.held) return result;
+
+            std::unordered_map<uint64_t, uint64_t> touched;
             for (auto& shard : session_touched)
             {
                 std::lock_guard lock(shard.mutex);
-                touched_snapshot.insert(shard.ids.begin(), shard.ids.end());
+                touched.insert(shard.ids.begin(), shard.ids.end());
             }
-            const auto now = std::filesystem::file_time_type::clock::now();
-            const auto touch_threshold = now - std::chrono::hours(1);
-            struct Entry
-            {
-                std::filesystem::path path;
-                std::string category;
-                uint64_t id_hash = 0;
-                uint64_t size    = 0;
-                std::filesystem::file_time_type time;
-                bool active      = false;
-            };
-            std::vector<Entry> entries;
-            uint64_t total = 0;
+
+            result.bytes_removed += remove_abandoned(root);
+
             // Do not recurse through links or walk outside this disposable cache directory.
-            for (const auto& category_dir : std::filesystem::directory_iterator(root))
+            std::vector<LooseEntry> loose;
+            for (const auto& category_dir : fs::directory_iterator(root))
             {
                 if (category_dir.is_symlink() || !category_dir.is_directory()) continue;
-                const std::string category_name = category_dir.path().filename().string();
-                for (const auto& entry : std::filesystem::directory_iterator(category_dir.path()))
+                const std::string category = category_dir.path().filename().string();
+                const char* extension      = category == "terrain_tiles" ? ".mesh" : ".bin";
+                result.bytes_removed += remove_abandoned(category_dir.path());
+                for (const auto& file : fs::directory_iterator(category_dir.path()))
                 {
-                    if (entry.is_symlink() || !entry.is_regular_file() || entry.path().extension() != ".bin") continue;
-                    const auto stem = entry.path().stem().string();
+                    if (file.is_symlink() || !file.is_regular_file() || file.path().extension() != extension) continue;
+                    const auto stem = file.path().stem().string();
                     if (stem.empty() || stem.size() > 20 || !std::all_of(stem.begin(), stem.end(), [](char c) { return c >= '0' && c <= '9'; })) continue;
-                    const auto size = entry.file_size();
-                    auto mtime = entry.last_write_time();
-                    const uint64_t id_hash = PathIdentityHash(entry.path());
-                    const bool active = touched_snapshot.contains(id_hash);
-                    if (active && mtime < touch_threshold)
+                    LooseEntry entry{file.path(), PathIdentityHash(file.path()), file.file_size(), file.last_write_time()};
+                    entry.packable = IsPackableCategory(category) && category != "terrain_tiles" && entry.size <= max_pack_entry_bytes;
+                    if (category == "imported_models")
                     {
-                        // Refresh LRU timestamp off the load path so cross-session eviction still knows this entry is hot.
-                        std::error_code touch_error;
-                        std::filesystem::last_write_time(entry.path(), now, touch_error);
-                        if (!touch_error) mtime = entry.last_write_time();
+                        std::error_code sidecar_error;
+                        const uint64_t sidecar = fs::file_size(fs::path(file.path()).replace_extension(".mesh"), sidecar_error);
+                        if (!sidecar_error) entry.size += sidecar;
                     }
-                    entries.push_back({entry.path(), category_name, id_hash, size, mtime, active});
-                    total += size;
+                    loose.push_back(std::move(entry));
                 }
             }
 
-            // Account for existing pack size in eviction budget
-            const std::filesystem::path pack_path = root / "world.pack";
-            uint64_t existing_pack_size = 0;
-            if (std::filesystem::is_regular_file(pack_path, error) && !error)
+            PackSet packs;
+            OpenPacks(root, packs);
+            const auto pack_files = ListPacks(root);
+            for (const auto& [number, path] : pack_files)
             {
-                existing_pack_size = std::filesystem::file_size(pack_path, error);
-                if (!error) total += existing_pack_size;
+                const bool opened = std::any_of(packs.packs.begin(), packs.packs.end(), [&](const auto& pack) { return pack->pack_path == path; });
+                std::error_code size_error;
+                const uint64_t size = fs::file_size(path, size_error);
+                if (!opened && is_abandoned(path) && fs::remove(path, size_error)) result.bytes_removed += size;
             }
 
-            std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.time < b.time; });
-            std::unordered_set<uint64_t> evicted_ids;
-            for (const auto& entry : entries)
+            // Age everything the cache holds. What this session needed is current by definition.
+            UsageTable previous;
+            previous.Load(root / "usage.bin");
+            previous.session = std::max(previous.session, idle_sessions + 1); // session 0 always reads as expired
+            const uint32_t today = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::hours>(std::chrono::system_clock::now().time_since_epoch()).count() / 24);
+            UsageTable usage;
+            const uint32_t session = previous.session + 1;
+            usage.session          = closing && !touched.empty() ? session : previous.session;
+            struct Candidate
             {
-                if (total <= budget) break;
-                if (entry.active || entry.time >= protect_since) continue;
-                std::unique_lock lock(FileMutex(entry.id_hash));
-                // A load/write since the scan makes this entry recent, so leave it alone.
-                error.clear();
-                if (std::filesystem::last_write_time(entry.path, error) != entry.time || error) continue;
-                if (std::filesystem::remove(entry.path, error))
+                uint64_t id   = 0;
+                uint64_t size = 0;
+                Usage usage;
+                const LooseEntry* loose = nullptr;
+            };
+            std::vector<Candidate> candidates;
+            candidates.reserve(loose.size() + packs.index.size());
+            std::unordered_set<uint64_t> loose_ids;
+            uint64_t live = 0;
+            auto consider = [&](uint64_t id, uint64_t size, const LooseEntry* file)
+            {
+                Usage last;
+                if (touched.contains(id) || (file && file->time >= protect_since))
                 {
-                    // Remove any companion .mesh sidecar (e.g. imported_models).
-                    auto sidecar = entry.path;
-                    sidecar.replace_extension(".mesh");
-                    std::error_code sidecar_error;
-                    std::filesystem::remove(sidecar, sidecar_error);
-                    total -= entry.size;
-                    ++result.removed;
+                    last = {session, today};
+                }
+                else if (const auto known = previous.rows.find(id); known != previous.rows.end())
+                {
+                    last = known->second;
+                }
+                else if (file)
+                {
+                    // never seen in use, so it is as old as the file
+                    last = {0, today - std::min(today, age_days(file->path))};
+                }
+                else
+                {
+                    last = {previous.session, today};
+                }
+                usage.rows[id] = last;
+                live += size;
+                candidates.push_back({id, size, last, file});
+            };
+            for (const LooseEntry& entry : loose)
+            {
+                loose_ids.insert(entry.id);
+                consider(entry.id, entry.size, &entry);
+            }
+            for (const auto& [id, location] : packs.index)
+            {
+                if (!loose_ids.contains(id)) consider(id, location.entry.stored_size, nullptr);
+            }
+
+            // Expired history goes first, then the least recently used until the rest fits.
+            std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b)
+            {
+                return a.usage.session != b.usage.session ? a.usage.session < b.usage.session : a.usage.day != b.usage.day ? a.usage.day < b.usage.day : a.size > b.size;
+            });
+            std::unordered_set<uint64_t> evicted;
+            for (const Candidate& candidate : candidates)
+            {
+                if (candidate.usage.session == session) break;
+                const bool expired = candidate.usage.session + idle_sessions < session && candidate.usage.day + idle_days < today;
+                if (!expired && live <= budget) continue;
+                if (candidate.loose)
+                {
+                    const LooseEntry& entry = *candidate.loose;
+                    std::unique_lock lock(FileMutex(entry.id));
+                    std::error_code file_error;
+                    // A write since the scan makes this entry recent, so leave it alone.
+                    if (fs::last_write_time(entry.path, file_error) != entry.time || file_error || !fs::remove(entry.path, file_error)) continue;
+                    if (entry.path.parent_path().filename() == "imported_models")
+                    {
+                        fs::remove(fs::path(entry.path).replace_extension(".mesh"), file_error);
+                    }
                     result.bytes_removed += entry.size;
-                    evicted_ids.insert(entry.id_hash);
+                    ++result.removed;
+                    // an older packed copy must not come back
+                    if (packs.index.contains(entry.id)) usage.rows[entry.id] = {};
+                    else usage.rows.erase(entry.id);
+                }
+                else
+                {
+                    // It leaves the disk when its pack is compacted, until then it stays marked as expired.
+                    usage.rows[candidate.id] = {};
+                }
+                evicted.insert(candidate.id);
+                live -= candidate.size;
+            }
+            result.live_bytes = live;
+
+            std::vector<PackItem> items;
+            uint64_t loose_bytes = 0;
+            auto order_of = [&](uint64_t id)
+            {
+                const auto found = touched.find(id);
+                return found == touched.end() ? UINT64_MAX : found->second;
+            };
+            for (const LooseEntry& entry : loose)
+            {
+                if (!entry.packable || evicted.contains(entry.id)) continue;
+                PackItem item;
+                item.loose         = &entry;
+                item.entry.id_hash = entry.id;
+                item.order         = order_of(entry.id);
+                items.push_back(item);
+                loose_bytes += entry.size;
+            }
+            // a handful of files is not worth a pack of its own
+            if (items.size() < 64 && loose_bytes < 16ull * 1024 * 1024) items.clear();
+            std::unordered_set<uint64_t> replaced;
+            for (const PackItem& item : items) replaced.insert(item.entry.id_hash);
+
+            // Rewrite packs that are mostly dead, the worst first and only a little per session.
+            std::vector<bool> retired(packs.packs.size(), false);
+            if (closing)
+            {
+                struct Fill
+                {
+                    uint32_t slot = 0;
+                    uint64_t live = 0;
+                };
+                std::vector<Fill> fills(packs.packs.size());
+                std::vector<std::vector<const PackEntry*>> survivors(packs.packs.size());
+                for (uint32_t i = 0; i < fills.size(); i++) fills[i].slot = i;
+                for (const auto& [id, location] : packs.index)
+                {
+                    if (evicted.contains(id) || replaced.contains(id) || loose_ids.contains(id)) continue;
+                    fills[location.pack].live += location.entry.stored_size;
+                    survivors[location.pack].push_back(&location.entry);
+                }
+                std::sort(fills.begin(), fills.end(), [&](const Fill& a, const Fill& b)
+                {
+                    return a.live * packs.packs[b.slot]->file_size < b.live * packs.packs[a.slot]->file_size;
+                });
+                uint64_t copied = 0;
+                for (const Fill& fill : fills)
+                {
+                    const uint64_t size  = packs.packs[fill.slot]->file_size;
+                    const bool oversized = size > max_pack_bytes * 2; // the old single pack, split up once
+                    const bool sparse    = fill.live * 4 < size * 3;
+                    const bool crowded   = packs.packs.size() > max_packs && size < max_pack_bytes / 4;
+                    if (fill.live && !oversized && ((!sparse && !crowded) || copied + fill.live > max_compaction_bytes)) continue;
+                    retired[fill.slot] = true;
+                    if (!oversized) copied += fill.live;
+                    for (const PackEntry* entry : survivors[fill.slot])
+                    {
+                        PackItem item;
+                        item.pack  = packs.packs[fill.slot].get();
+                        item.entry = *entry;
+                        item.order = order_of(entry->id_hash);
+                        items.push_back(item);
+                    }
                 }
             }
 
-            // Pack small/medium loose .bin files (<= 2 MB, smallest first) into world.pack so subsequent loads avoid
-            // thousands of OS file opens while leaving giant multi-MB blobs loose. Existing pack entries are always
-            // preserved unless evicted by the overall cache budget so repacking is strictly lossless.
-            std::vector<Entry> to_pack;
-            to_pack.reserve(entries.size());
-            std::unordered_set<uint64_t> loose_overrides;
-            for (const auto& entry : entries)
+            // Lay entries out in the order the load asked for them, which turns a cold start into mostly sequential reads.
+            std::sort(items.begin(), items.end(), [](const PackItem& a, const PackItem& b)
             {
-                if (evicted_ids.contains(entry.id_hash)) continue;
-                if (!IsPackableCategory(entry.category)) continue;
-                if (entry.size > max_pack_entry_bytes) continue;
-                to_pack.push_back(entry);
-            }
-            std::sort(to_pack.begin(), to_pack.end(), [](const Entry& a, const Entry& b) { return a.size < b.size; });
-            for (const auto& entry : to_pack)
+                return a.order != b.order ? a.order < b.order : a.entry.offset < b.entry.offset;
+            });
+            PackWriter writer(root, pack_files.empty() ? 1 : pack_files.back().first + 1);
+            std::vector<const LooseEntry*> packed;
+            std::vector<uint8_t> stored;
+            bool complete = true;
+            for (const PackItem& item : items)
             {
-                loose_overrides.insert(entry.id_hash);
-            }
-
-            if (!to_pack.empty())
-            {
-                const std::string normalized_root = NormalizeRoot(root);
-                const auto tmp_pack = root / ("world.pack.tmp." + std::to_string(serial++));
-                struct TempCleanup
+                PackEntry entry = item.entry;
+                if (item.loose)
                 {
-                    std::filesystem::path p;
-                    ~TempCleanup() { std::error_code ignored; std::filesystem::remove(p, ignored); }
-                } tmp_guard{tmp_pack};
-
-                std::ofstream out(tmp_pack, std::ios::binary | std::ios::trunc);
-                if (out)
+                    std::shared_lock lock(FileMutex(entry.id_hash));
+                    if (!DecodeLooseEntryForPack(item.loose->path, entry.key, entry.checksum, entry.raw_size, entry.codec, stored)) continue;
+                    entry.stored_size = stored.size();
+                    packed.push_back(item.loose);
+                }
+                else
                 {
-                    PackHeader header;
-                    out.write(reinterpret_cast<const char*>(&header), sizeof(header));
-                    uint64_t write_offset = sizeof(header);
-                    std::vector<PackEntry> new_index;
-                    new_index.reserve(to_pack.size() + 256);
-
-                    // Copy all surviving entries from existing pack (lossless unless evicted by cache budget)
-                    {
-                        MappedPack old_pack;
-                        if (OpenPackFile(root, old_pack))
-                        {
-                            // Preserve file order so a multi-GB repack can read
-                            // sequentially instead of faulting random pages.
-                            std::vector<PackEntry> surviving;
-                            surviving.reserve(old_pack.index.size());
-                            for (const auto& [id_hash, old_entry] : old_pack.index)
-                            {
-                                if (loose_overrides.contains(id_hash)) continue;
-                                // If pack exceeded budget, drop untouched old entries
-                                if (existing_pack_size > budget && !touched_snapshot.contains(id_hash)) continue;
-                                surviving.push_back(old_entry);
-                            }
-                            std::sort(surviving.begin(), surviving.end(), [](const PackEntry& a, const PackEntry& b) { return a.offset < b.offset; });
-                            std::vector<uint8_t> copy_buf;
-                            for (const PackEntry& old_entry : surviving)
-                            {
-                                PackEntry copied = old_entry;
-                                copied.offset    = write_offset;
-                                if (copied.stored_size > 0)
-                                {
-                                    copy_buf.resize(static_cast<size_t>(copied.stored_size));
-                                    if (!old_pack.ReadAt(old_entry.offset, copy_buf.data(), copy_buf.size())) continue;
-                                    out.write(reinterpret_cast<const char*>(copy_buf.data()), static_cast<std::streamsize>(copied.stored_size));
-                                    if (!out) break;
-                                    write_offset += copied.stored_size;
-                                }
-                                new_index.push_back(copied);
-                            }
-                        }
-                    }
-
-                    // Append loose packable .bin files (smallest first) up to max_pack_total_bytes
-                    std::vector<Entry> packed_loose;
-                    packed_loose.reserve(to_pack.size());
-                    for (const auto& entry : to_pack)
-                    {
-                        if (!out) break;
-                        if (write_offset + entry.size > max_pack_total_bytes) break;
-                        uint64_t payload_key = 0, checksum = 0, raw_size = 0;
-                        uint32_t codec = 0;
-                        std::vector<uint8_t> stored;
-                        bool ok = false;
-                        {
-                            std::shared_lock lock(FileMutex(entry.id_hash));
-                            ok = DecodeLooseEntryForPack(entry.path, payload_key, checksum, raw_size, codec, stored);
-                        }
-                        if (!ok) continue;
-                        if (write_offset + stored.size() > max_pack_total_bytes) continue;
-
-                        PackEntry pe;
-                        pe.id_hash     = entry.id_hash;
-                        pe.key         = payload_key;
-                        pe.offset      = write_offset;
-                        pe.stored_size = stored.size();
-                        pe.raw_size    = raw_size;
-                        pe.checksum    = checksum;
-                        pe.codec       = codec;
-                        if (!stored.empty())
-                        {
-                            out.write(reinterpret_cast<const char*>(stored.data()), static_cast<std::streamsize>(stored.size()));
-                            if (!out) break;
-                            write_offset += stored.size();
-                        }
-                        new_index.push_back(pe);
-                        packed_loose.push_back(entry);
-                    }
-
-                    if (out && !new_index.empty())
-                    {
-                        header.entry_count  = static_cast<uint32_t>(new_index.size());
-                        header.index_offset = write_offset;
-                        out.write(reinterpret_cast<const char*>(new_index.data()), static_cast<std::streamsize>(new_index.size() * sizeof(PackEntry)));
-                        out.seekp(0);
-                        out.write(reinterpret_cast<const char*>(&header), sizeof(header));
-                        out.close();
-
-                        if (out)
-                        {
-                            bool replaced = false;
-                            {
-                                std::unique_lock pack_lock(pack_mutex);
-                                const bool was_active = active_pack.root_normalized == normalized_root;
-                                if (was_active)
-                                {
-                                    active_pack.Close();
-                                }
-#if defined(_WIN32)
-                                replaced = MoveFileExW(tmp_pack.c_str(), pack_path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
-#else
-                                std::error_code rename_err;
-                                std::filesystem::rename(tmp_pack, pack_path, rename_err);
-                                replaced = !rename_err;
-#endif
-                                if (was_active) OpenPackFile(root, active_pack);
-                                if (was_active && replaced)
-                                {
-                                    std::unique_lock written_lock(written_mutex);
-                                    for (const auto& entry : packed_loose)
-                                    {
-                                        session_written.erase(entry.id_hash);
-                                    }
-                                    if (session_written.empty())
-                                    {
-                                        has_session_writes.store(false, std::memory_order_release);
-                                    }
-                                }
-                            }
-
-                            // Safe to delete loose .bin files now that they are atomically persisted in world.pack
-                            if (replaced)
-                            {
-                                for (const auto& entry : packed_loose)
-                                {
-                                    std::unique_lock lock(FileMutex(entry.id_hash));
-                                    std::error_code rm_err;
-                                    if (std::filesystem::last_write_time(entry.path, rm_err) == entry.time && !rm_err)
-                                    {
-                                        std::filesystem::remove(entry.path, rm_err);
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    stored.resize(static_cast<size_t>(entry.stored_size));
+                    if (!item.pack->ReadAt(entry.offset, stored.data(), stored.size())) continue;
+                }
+                if (!writer.Add(entry, stored.data()))
+                {
+                    complete = false;
+                    break;
                 }
             }
+            complete = writer.Finish() && complete;
+            result.bytes_written = writer.written;
+            packs.Close();
+
+            // Nothing is deleted unless all of its replacements are safely in place.
+            if (complete)
+            {
+                std::unique_lock pack_lock(pack_mutex);
+                const bool active = active_packs.root_normalized == NormalizeRoot(root);
+                if (active) active_packs.Close();
+                for (size_t i = 0, slot = 0; i < pack_files.size(); i++)
+                {
+                    std::error_code file_error;
+                    MappedPack probe;
+                    if (!OpenPackFile(pack_files[i].second, probe)) continue;
+                    const uint64_t size = probe.file_size;
+                    probe.Close();
+                    if (slot < retired.size() && retired[slot] && fs::remove(pack_files[i].second, file_error)) result.bytes_removed += size;
+                    slot++;
+                }
+                if (active)
+                {
+                    OpenPacks(root, active_packs);
+                    std::unique_lock written_lock(written_mutex);
+                    for (const LooseEntry* entry : packed) session_written.erase(entry->id);
+                    if (session_written.empty()) has_session_writes.store(false, std::memory_order_release);
+                }
+                pack_lock.unlock();
+                for (const LooseEntry* entry : packed)
+                {
+                    std::unique_lock lock(FileMutex(entry->id));
+                    std::error_code file_error;
+                    if (fs::last_write_time(entry->path, file_error) == entry->time && !file_error) fs::remove(entry->path, file_error);
+                }
+            }
+            usage.Save(root / "usage.bin");
+            if (closing) result.bytes_removed += maintain_siblings(root);
         }
         catch (const std::exception&) {} // Incomplete enumeration is safe; try again next save/load.
+        result.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
         return result;
     }
 
-    // A warm load should not scan the cache or rewrite gigabytes under a
-    // running game. Batch newly baked data on save or after the window closes.
+    // After the window closes, so it never competes with a running game.
     void FinishSession(const std::string& resources)
     {
         if (resources.empty()) return;
         SaveChecksumIndex(resources);
-        std::shared_lock lock(written_mutex);
-        const bool needs_pack = loose_hits.load(std::memory_order_relaxed) + session_written.size() >= 128;
-        lock.unlock();
-        if (needs_pack) Maintain(resources);
+        const MaintenanceResult result = Maintain(resources, default_budget, true);
+        SP_LOG_INFO("Bake cache maintained in %.0f ms: %.2f GB live, %.1f MB reclaimed, %.1f MB written", result.milliseconds,
+            result.live_bytes / 1e9, result.bytes_removed / 1e6, result.bytes_written / 1e6);
+        if (result.live_bytes > default_budget)
+        {
+            SP_LOG_WARNING("This world alone needs %.2f GB of bake cache, the budget is %.2f GB", result.live_bytes / 1e9, default_budget / 1e9);
+        }
     }
 }

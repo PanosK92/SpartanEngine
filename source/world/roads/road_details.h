@@ -48,6 +48,8 @@ namespace spartan::road_details
     inline uint64_t root_id = 0;
     inline size_t cursor = 0;
     inline float discover_time = 0;
+    inline uint64_t discover_authored = 0;
+    inline uint64_t discover_roads = 0;
     inline double cache_ms = 0, build_ms = 0, save_ms = 0;
     inline double wait_ms = 0, gpu_ms = 0, entities_ms = 0, instances_ms = 0;
     inline uint32_t cache_hits = 0, cache_misses = 0, cache_recooked = 0;
@@ -66,6 +68,8 @@ namespace spartan::road_details
         root_id = 0;
         cursor = 0;
         discover_time = 0;
+        discover_authored = 0;
+        discover_roads = 0;
         cache_ms = build_ms = save_ms = 0;
         wait_ms = gpu_ms = entities_ms = instances_ms = 0;
         cache_hits = cache_misses = cache_recooked = 0;
@@ -778,8 +782,11 @@ namespace spartan::road_details
             root_id=root->GetObjectId(); MakeTriangle();
         }
         discover_time-=dt;
-        if (discover_time<=0)
+        // Finding the roads visits every entity of the world, so it waits until one of them was edited.
+        if (discover_time<=0 && (discover_authored!=World::GetAuthoredRevision() || discover_roads!=Spline::GetRoadNetworkRevision()))
         {
+            discover_authored=World::GetAuthoredRevision();
+            discover_roads=Spline::GetRoadNetworkRevision();
             spartan::ScopedTimeBlock discover_block("road_details_discover");
             discover_time=3;
             std::unordered_map<uint64_t,Road> previous;

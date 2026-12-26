@@ -656,7 +656,7 @@ namespace spartan
             pool_shadows.reset_history           = true;
         }
 
-        bool pool_create(nrd_pool& pool, uint32_t resource_width, uint32_t resource_height, Nrd_Preset preset, RHI_Queue_Type queue_type)
+        bool pool_create(nrd_pool& pool, uint32_t resource_width, uint32_t resource_height, Denoise_Signal preset, RHI_Queue_Type queue_type)
         {
             pool_destroy(pool);
             pool.queue_type = queue_type;
@@ -685,17 +685,17 @@ namespace spartan
             uint32_t denoiser_count = 1;
             denoisers[0]            = { nrd_common::id_gi, nrd::Denoiser::RELAX_DIFFUSE_SPECULAR };
             const char* pool_name   = "NRD_GI";
-            if (preset == Nrd_Preset::Reflections)
+            if (preset == Denoise_Signal::Reflections)
             {
                 denoisers[0] = { nrd_common::id_reflections, nrd::Denoiser::REBLUR_SPECULAR };
                 pool_name    = "NRD_Reflections";
             }
-            else if (preset == Nrd_Preset::Reference)
+            else if (preset == Denoise_Signal::Reference)
             {
                 denoisers[0] = { nrd_common::id_gi, nrd::Denoiser::RELAX_DIFFUSE_SPECULAR };
                 pool_name = "NRD_Reference";
             }
-            else if (preset == Nrd_Preset::Shadows)
+            else if (preset == Denoise_Signal::Shadows)
             {
                 // translucency carries the colour of glass shadows, see nrd_pack_shadows.hlsl
                 denoisers[0] = { nrd_common::id_shadows, nrd::Denoiser::SIGMA_SHADOW_TRANSLUCENCY };
@@ -733,19 +733,19 @@ namespace spartan
             return true;
         }
 
-        nrd_pool& pool_for_preset(Nrd_Preset preset, uint32_t eye)
+        nrd_pool& pool_for_preset(Denoise_Signal preset, uint32_t eye)
         {
-            if (preset == Nrd_Preset::Gi)
+            if (preset == Denoise_Signal::Gi)
             {
                 return pool_gi;
             }
 
-            if (preset == Nrd_Preset::Reflections)
+            if (preset == Denoise_Signal::Reflections)
             {
                 return eye == 1 ? pool_reflections_right : pool_reflections;
             }
 
-            return preset == Nrd_Preset::Reference ? pool_reference : pool_shadows;
+            return preset == Denoise_Signal::Reference ? pool_reference : pool_shadows;
         }
     }
 
@@ -1451,7 +1451,7 @@ namespace spartan
         return false;
     }
 
-    void RHI_VendorTechnology::NRD_ReleaseGi()
+    void RHI_VendorTechnology::Denoise_ReleaseGi()
     {
     #ifdef _WIN32
         nvidia::pool_destroy(nvidia::pool_gi);
@@ -1459,7 +1459,7 @@ namespace spartan
     }
 
     bool RHI_VendorTechnology::NRD_Dispatch(
-        Nrd_Preset preset,
+        Denoise_Signal preset,
         RHI_Texture* tex_mv,
         RHI_Texture* tex_normal_roughness,
         RHI_Texture* tex_view_z,
@@ -1482,12 +1482,12 @@ namespace spartan
             return false;
         }
 
-        if (preset == Nrd_Preset::Shadows && (!light_direction || !tex_translucency))
+        if (preset == Denoise_Signal::Shadows && (!light_direction || !tex_translucency))
         {
             return false;
         }
 
-        const bool has_specular = preset == Nrd_Preset::Gi || preset == Nrd_Preset::Reference;
+        const bool has_specular = preset == Denoise_Signal::Gi || preset == Denoise_Signal::Reference;
 
         nvidia::nrd_pool& pool          = nvidia::pool_for_preset(preset, eye);
         const RHI_Queue_Type queue_type = cmd_list->GetQueue()->GetType();
@@ -1518,7 +1518,7 @@ namespace spartan
         d3d12_legacy_interop::PrepareCommonLayout(cmd_list, tex_normal_roughness);
         d3d12_legacy_interop::PrepareCommonLayout(cmd_list, tex_view_z);
         d3d12_legacy_interop::PrepareCommonLayout(cmd_list, tex_signal_in);
-        if (preset == Nrd_Preset::Shadows)
+        if (preset == Denoise_Signal::Shadows)
         {
             d3d12_legacy_interop::PrepareCommonLayout(cmd_list, tex_translucency);
         }
@@ -1534,25 +1534,25 @@ namespace spartan
         }
 
         const bool already_set = pool.last_settings_frame == engine_frame;
-        const bool reset_history = preset == Nrd_Preset::Reference
+        const bool reset_history = preset == Denoise_Signal::Reference
             ? pool.reset_history
             : nrd_common::resolve_history_reset(pool.reset_history, engine_frame, pool.last_settings_frame);
-        if (preset == Nrd_Preset::Reference)
+        if (preset == Denoise_Signal::Reference)
         {
             pool.last_settings_frame = engine_frame;
         }
         pool.reset_history = false;
 
         // setcommonsettings once per pool per frame, nrd integration asserts frameindex advances by 1
-        if (!already_set || reset_history || preset == Nrd_Preset::Reference)
+        if (!already_set || reset_history || preset == Denoise_Signal::Reference)
         {
-            const uint32_t rect_width = preset == Nrd_Preset::Gi
+            const uint32_t rect_width = preset == Denoise_Signal::Gi
                 ? nrd_common::get_gi_rect_dimension(width, common::cb_frame->resolution_render.x, common::cb_frame->resolution_scale)
-                : preset == Nrd_Preset::Reference ? width : RHI_Device::ScaleDimension(width, common::resolution_scale);
-            const uint32_t rect_height = preset == Nrd_Preset::Gi
+                : preset == Denoise_Signal::Reference ? width : RHI_Device::ScaleDimension(width, common::resolution_scale);
+            const uint32_t rect_height = preset == Denoise_Signal::Gi
                 ? nrd_common::get_gi_rect_dimension(height, common::cb_frame->resolution_render.y, common::cb_frame->resolution_scale)
-                : preset == Nrd_Preset::Reference ? height : RHI_Device::ScaleDimension(height, common::resolution_scale);
-            const bool has_prev        = pool.rect_width_prev != 0 && pool.rect_height_prev != 0 && !reset_history && preset != Nrd_Preset::Reference;
+                : preset == Denoise_Signal::Reference ? height : RHI_Device::ScaleDimension(height, common::resolution_scale);
+            const bool has_prev        = pool.rect_width_prev != 0 && pool.rect_height_prev != 0 && !reset_history && preset != Denoise_Signal::Reference;
 
             nrd::CommonSettings common_settings = {};
             nrd_common::fill_common_settings(
@@ -1585,7 +1585,7 @@ namespace spartan
         snapshot.SetResource(nrd::ResourceType::IN_NORMAL_ROUGHNESS, nvidia::make_resource(tex_normal_roughness, false));
         snapshot.SetResource(nrd::ResourceType::IN_VIEWZ, nvidia::make_resource(tex_view_z, false));
 
-        if (preset == Nrd_Preset::Gi)
+        if (preset == Denoise_Signal::Gi)
         {
             denoiser_id = nrd_common::id_gi;
             nrd::RelaxSettings relax = {};
@@ -1599,7 +1599,7 @@ namespace spartan
             snapshot.SetResource(nrd::ResourceType::IN_SPEC_RADIANCE_HITDIST, nvidia::make_resource(tex_specular_in, false));
             snapshot.SetResource(nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST, nvidia::make_resource(tex_specular_out, true));
         }
-        else if (preset == Nrd_Preset::Reference)
+        else if (preset == Denoise_Signal::Reference)
         {
             denoiser_id = nrd_common::id_gi;
             nrd::RelaxSettings relax = {};
@@ -1613,7 +1613,7 @@ namespace spartan
             snapshot.SetResource(nrd::ResourceType::IN_SPEC_RADIANCE_HITDIST, nvidia::make_resource(tex_specular_in, false));
             snapshot.SetResource(nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST, nvidia::make_resource(tex_specular_out, true));
         }
-        else if (preset == Nrd_Preset::Reflections)
+        else if (preset == Denoise_Signal::Reflections)
         {
             denoiser_id = nrd_common::id_reflections;
             nrd::ReblurSettings reblur = {};
@@ -1658,7 +1658,7 @@ namespace spartan
         cmd_list->AdoptComputeShaderResource(tex_normal_roughness, include_pixel_stage);
         cmd_list->AdoptComputeShaderResource(tex_view_z, include_pixel_stage);
         cmd_list->AdoptComputeShaderResource(tex_signal_in, include_pixel_stage);
-        if (preset == Nrd_Preset::Shadows)
+        if (preset == Denoise_Signal::Shadows)
         {
             cmd_list->AdoptComputeShaderResource(tex_translucency, include_pixel_stage);
         }

@@ -222,7 +222,7 @@ namespace spartan
         filter.input = filter.checkerboard ? scratch : output;
     }
 
-    static void dispatch_nrd_reflections(RHI_VendorTechnology::ReflectionFilter& filter, RHI_Texture* tex_reflections, uint32_t eye_layer)
+    bool RHI_VendorTechnology::Denoise_ReflectionsNrd(ReflectionFilter& filter, RHI_Texture* tex_reflections, uint32_t eye_layer)
     {
         using namespace Renderer;
         RHI_Texture* tex_mv          = GetRenderTarget(Renderer_RenderTarget::nrd_screen_mv);
@@ -255,7 +255,7 @@ namespace spartan
         RHI_CommandList::BeginMarker("nrd_dispatch");
         {
             const uint32_t eye = eye_layer == rhi_all_mips ? 0 : eye_layer;
-            denoised = RHI_VendorTechnology::NRD_Dispatch(Nrd_Preset::Reflections, tex_mv, tex_normal, tex_view_z, tex_in, tex_out, nullptr, 0, eye, nullptr, nullptr, checkerboard);
+            denoised = NRD_Dispatch(Denoise_Signal::Reflections, tex_mv, tex_normal, tex_view_z, tex_in, tex_out, nullptr, 0, eye, nullptr, nullptr, checkerboard);
         }
         RHI_CommandList::EndMarker();
 
@@ -274,6 +274,7 @@ namespace spartan
             }
             RHI_CommandList::EndMarker();
         }
+        return denoised;
     }
 
     struct RHI_VendorTechnology::ReflectionHistory
@@ -288,32 +289,10 @@ namespace spartan
         uint32_t height = 0;
     };
 
-    void RHI_VendorTechnology::Reflections_Dispatch(ReflectionFilter& filter, RHI_Texture* reflections, uint32_t eye_layer)
+    bool RHI_VendorTechnology::Denoise_ReflectionsFidelityFx(ReflectionFilter& filter, RHI_Texture* reflections, uint32_t eye_layer)
     {
         using namespace Renderer;
         using Target = Renderer_RenderTarget;
-        if (filter.denoiser == Denoiser::Nrd)
-        {
-            dispatch_nrd_reflections(filter, reflections, eye_layer);
-            return;
-        }
-
-        if (filter.checkerboard)
-        {
-            RenderPass pass("reflections_checkerboard", Renderer_Shader::reflections_prepare_c);
-            pass.CommonTextures(eye_layer, false);
-            pass.Bind(Renderer_BindingsSrv::tex, filter.input);
-            pass.Bind(Renderer_BindingsUav::tex, reflections);
-            pass.Dispatch(reflections, GetResolutionScale());
-        }
-
-        if (filter.denoiser == Denoiser::Off)
-        {
-            filter.history_valid = false;
-            filter.history.reset();
-            return;
-        }
-
         if (!filter.history)
             filter.history = std::make_shared<ReflectionHistory>();
         auto& state = *filter.history;
@@ -394,6 +373,180 @@ namespace spartan
         state.target = reflections->GetObjectId();
         state.frame = GetFrameNumber();
         filter.history_valid = true;
+        return true;
     }
 
+    bool RHI_VendorTechnology::Denoise_Reflections(const DenoiseRequest& request)
+    {
+        using namespace Renderer;
+        if (!request.reflections || !request.output)
+            return false;
+
+        // NRD reads the packed checkerboard, everything else needs the full image first.
+        ReflectionFilter& filter = *request.reflections;
+        if (filter.checkerboard && filter.denoiser != Denoiser::Nrd)
+        {
+            RenderPass pass("reflections_checkerboard", Renderer_Shader::reflections_prepare_c);
+            pass.CommonTextures(request.eye_layer, false);
+            pass.Bind(Renderer_BindingsSrv::tex, request.input);
+            pass.Bind(Renderer_BindingsUav::tex, request.output);
+            pass.Dispatch(request.output, GetResolutionScale());
+        }
+
+        switch (filter.denoiser)
+        {
+            case Denoiser::Nrd:        return Denoise_ReflectionsNrd(filter, request.output, request.eye_layer);
+            case Denoiser::FidelityFx: return Denoise_ReflectionsFidelityFx(filter, request.output, request.eye_layer);
+            case Denoiser::Off:        break;
+        }
+        filter.history_valid = false;
+        filter.history.reset();
+        return false;
+    }
+
+    // NRD only, FidelityFX is integrated for reflections.
+    bool RHI_VendorTechnology::Denoise_Shadows(const DenoiseRequest& request)
+    {
+        using namespace Renderer;
+        using Target = Renderer_RenderTarget;
+        const bool is_local           = request.shadow_slot != 0;
+        const uint32_t slice          = is_local ? request.shadow_slot - 1 : 0;
+        RHI_Texture* tex_mv           = GetRenderTarget(Target::nrd_screen_mv);
+        RHI_Texture* tex_normal       = GetRenderTarget(Target::nrd_screen_normal_roughness);
+        RHI_Texture* tex_view_z       = GetRenderTarget(Target::nrd_screen_viewz);
+        RHI_Texture* tex_in           = GetRenderTarget(Target::nrd_in_penumbra);
+        // SIGMA reads last frame's sun output during stabilization. All spatial-only
+        // local light passes can reuse a separate scratch texture.
+        RHI_Texture* tex_out          = GetRenderTarget(is_local ? Target::nrd_out_shadow_local : Target::nrd_out_shadow);
+        // SIGMA borrows the reflection denoiser's input until the shadow pass ends.
+        RHI_Texture* tex_translucency = GetRenderTarget(Target::nrd_in_spec_radiance);
+        if (!request.input || !request.output || !request.shadow_history || !tex_mv || !tex_normal || !tex_view_z || !tex_in || !tex_out || !tex_translucency)
+            return false;
+
+        RHI_Shader* shader_pack   = GetShader(Renderer_Shader::nrd_pack_shadows_c);
+        RHI_Shader* shader_unpack = GetShader(Renderer_Shader::nrd_unpack_shadows_c);
+        if (!shader_pack || !shader_unpack || !shader_pack->IsCompiled() || !shader_unpack->IsCompiled())
+            return false;
+
+        // Keep the pack and unpack stages inside the denoiser time block.
+        {
+            RenderPass pass(is_local ? "nrd_pack_shadows_local" : "nrd_pack_shadows", shader_pack, false);
+            pass.CommonTextures();
+            pass.Set(pass_nrd_shadows::tan_light_angular_radius, request.tan_light_angular_radius);
+            pass.Set(pass_nrd_shadows::local_slice, slice);
+            pass.Set(pass_nrd_shadows::is_local, is_local);
+            pass.Set(pass_nrd_shadows::light_index, request.light_index);
+            pass.Bind(Renderer_BindingsSrv::tex, request.input);
+            if (request.shadows_local)
+            {
+                pass.Bind(Renderer_BindingsSrv::rt_shadows_local, request.shadows_local);
+            }
+            pass.Bind(Renderer_BindingsUav::tex, tex_mv);
+            pass.Bind(Renderer_BindingsUav::tex2, tex_normal);
+            pass.Bind(Renderer_BindingsUav::tex3, tex_view_z);
+            pass.Bind(Renderer_BindingsUav::tex4, tex_in);
+            pass.Bind(Renderer_BindingsUav::tex5, tex_translucency);
+            pass.Dispatch(request.input, GetResolutionScale());
+        }
+
+        if (!NRD_Dispatch(Denoise_Signal::Shadows, tex_mv, tex_normal, tex_view_z, tex_in, tex_out, &request.light_direction, request.shadow_slot, 0, nullptr, nullptr, false, tex_translucency))
+            return false;
+
+        // A zero depth rejects every history sample after a cut, resize or skipped resolve.
+        if (!is_local && !request.shadow_history_valid)
+        {
+            RHI_CommandList::ClearTexture(request.shadow_history, Color::standard_transparent);
+        }
+
+        RenderPass pass(is_local ? "nrd_unpack_shadows_local" : "nrd_unpack_shadows", shader_unpack, false);
+        pass.CommonTextures();
+        pass.Set(pass_nrd_shadows::local_slice, slice);
+        pass.Set(pass_nrd_shadows::is_local, is_local);
+        pass.Bind(Renderer_BindingsSrv::tex2, request.shadow_history);
+        pass.Bind(Renderer_BindingsSrv::tex, tex_out);
+        pass.Bind(Renderer_BindingsUav::tex, request.output);
+        if (request.shadows_local)
+        {
+            pass.Bind(Renderer_BindingsUav::rt_shadows_local, request.shadows_local);
+        }
+        pass.Dispatch(request.output, GetResolutionScale());
+        return pass.Ready();
+    }
+
+    // NRD only, FidelityFX is integrated for reflections.
+    bool RHI_VendorTechnology::Denoise_Gi(const DenoiseRequest& request)
+    {
+        using namespace Renderer;
+        using Target = Renderer_RenderTarget;
+        RHI_Texture* tex_mv     = GetRenderTarget(Target::nrd_in_mv);
+        RHI_Texture* tex_normal = GetRenderTarget(Target::nrd_in_normal_roughness);
+        RHI_Texture* tex_view_z = GetRenderTarget(Target::nrd_in_viewz);
+        RHI_Texture* tex_in     = GetRenderTarget(Target::nrd_in_diff_radiance);
+        RHI_Texture* tex_out    = GetRenderTarget(Target::nrd_out_diff_radiance);
+        if (!request.input || !request.output || !tex_mv || !tex_normal || !tex_view_z || !tex_in || !tex_out)
+            return false;
+
+        const uint32_t min_dimension = 64;
+        if (request.input->GetWidth() < min_dimension || request.input->GetHeight() < min_dimension)
+            return false;
+
+        RHI_Shader* shader_pack   = GetShader(Renderer_Shader::restir_pt_nrd_pack_c);
+        RHI_Shader* shader_unpack = GetShader(Renderer_Shader::restir_pt_nrd_unpack_c);
+        if (!shader_pack || !shader_unpack || !shader_pack->IsCompiled() || !shader_unpack->IsCompiled())
+            return false;
+
+        RenderPass pass("restir_pt_denoise");
+
+        RHI_CommandList::BeginMarker("nrd_pack");
+        {
+            pass.CommonTextures();
+            pass.Shader(shader_pack, "restir_pt_nrd_pack");
+            pass.Bind(Renderer_BindingsSrv::tex2, Target::restir_specular_output);
+            pass.Bind("restir_specular_input", Target::restir_specular_nrd_in);
+            pass.Bind(Renderer_BindingsSrv::tex, request.input);
+            pass.Bind(Renderer_BindingsUav::tex, tex_mv);
+            pass.Bind(Renderer_BindingsUav::tex2, tex_normal);
+            pass.Bind(Renderer_BindingsUav::tex3, tex_view_z);
+            pass.Bind(Renderer_BindingsUav::tex4, tex_in);
+            pass.Dispatch(request.input);
+        }
+        RHI_CommandList::EndMarker();
+
+        RHI_CommandList::BeginMarker("nrd_dispatch");
+        const bool denoised = NRD_Dispatch(Denoise_Signal::Gi, tex_mv, tex_normal, tex_view_z, tex_in, tex_out, nullptr, 0, 0,
+            GetRenderTarget(Target::restir_specular_nrd_in), GetRenderTarget(Target::restir_specular_nrd_out));
+        RHI_CommandList::EndMarker();
+        if (!denoised)
+            return false;
+
+        RHI_CommandList::BeginMarker("nrd_unpack");
+        {
+            pass.Shader(shader_unpack, "restir_pt_nrd_unpack");
+            pass.Bind(Renderer_BindingsSrv::tex4, Target::restir_specular_nrd_out);
+            pass.Bind(Renderer_BindingsSrv::tex, tex_out);
+            pass.Bind(Renderer_BindingsUav::tex, request.output);
+            pass.Dispatch(request.output);
+        }
+        RHI_CommandList::EndMarker();
+        return true;
+    }
+
+    bool RHI_VendorTechnology::Denoise_IsSupported(Denoise_Signal signal)
+    {
+        return nrd_supported || signal == Denoise_Signal::Reflections;
+    }
+
+    bool RHI_VendorTechnology::Denoise(const DenoiseRequest& request)
+    {
+        switch (request.signal)
+        {
+            case Denoise_Signal::Reflections: return Denoise_Reflections(request);
+            case Denoise_Signal::Shadows:     return Denoise_Shadows(request);
+            case Denoise_Signal::Gi:          return Denoise_Gi(request);
+            case Denoise_Signal::Reference:
+                return NRD_Dispatch(Denoise_Signal::Reference, request.motion, request.normal_roughness, request.view_z, request.input, request.output,
+                    nullptr, 0, 0, request.specular_input, request.specular_output, false, nullptr, request.samples);
+        }
+        return false;
+    }
 }

@@ -139,6 +139,10 @@ namespace spartan
         static const std::vector<Entity*>& GetEntitiesWithTag(const std::string& tag, bool prefix = false);
         static void NotifyTagChanged(const std::string& tag);
         static uint64_t GetTreeTagRevision();
+        // Moves when authored content is published, removed, retagged or repathed. Streamed
+        // transient entities never move it, so a whole world scan can wait for a real edit.
+        static uint64_t GetAuthoredRevision();
+        static void NotifyAuthoredChanged();
         static const std::vector<Entity*>& GetTerrainCandidates();
         static const std::vector<Entity*>& GetAmbientCandidates();
         static const std::vector<Entity*>& GetEntitiesLights();

@@ -90,12 +90,8 @@ namespace spartan
     // Preserve the old instance budget, plus one partial batch per possible draw.
     const uint32_t renderer_max_instance_cull_entries = 8 * 1024 * 1024;
     const uint32_t renderer_max_cull_tasks = renderer_max_instance_cull_entries / 64 + renderer_max_indirect_draws;
-    // Per region. D3D12 can issue a second mesh dispatch for dense views.
-#if defined(API_GRAPHICS_D3D12)
+    // Per region. Past MESH_GRID_MAX_GROUPS a view needs a second mesh dispatch.
     const uint32_t renderer_max_meshlet_instances  = 8 * 1024 * 1024;
-#else
-    const uint32_t renderer_max_meshlet_instances  = 4 * 1024 * 1024;
-#endif
     // triangle cull survivors, packed (meshlet_instance, triangle), overflow silently drops late triangles
     const uint32_t renderer_max_visible_triangles  = 16 * 1024 * 1024;
     // opaque survivors grow from 0 and alpha tested from here, so the prepass can draw the opaque half with no pixel shader

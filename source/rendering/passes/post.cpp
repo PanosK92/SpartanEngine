@@ -956,11 +956,7 @@ namespace spartan
         RenderPass pass("downscale", false);
 
         constexpr uint32_t spd_max_size = 4096;
-    #if defined(API_GRAPHICS_WEBGPU)
-        constexpr uint32_t spd_max_mips = 8; // webgpu stages see at most 8 storage textures, the rest go in another pass
-    #else
-        constexpr uint32_t spd_max_mips = 12;
-    #endif
+        const uint32_t spd_max_mips     = min(12u, RHI_Device::Caps().max_storage_textures); // the rest go in another pass
 
         const bool minimum = filter == Renderer_DownsampleFilter::Min;
         const Renderer_Shader shader_spd = minimum ? Renderer_Shader::ffx_spd_min_c : Renderer_Shader::ffx_spd_average_c;
