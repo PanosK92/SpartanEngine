@@ -105,18 +105,13 @@ namespace spartan
                         const bool still = body.linear.LengthSquared() < 0.01f && body.angular.LengthSquared() < 0.0025f;
                         if (still || Vector3::DistanceSquared(body.position, eye) > range * range)
                             continue;
-                        const BoundingBox box = car->GetCarAABB();
-                        if (box.IsInfinite())
-                            continue;
-                        body.center   = box.GetCenter();
-                        body.radius   = box.GetExtents().Length();
                         body.roots[0] = root->GetObjectId();
                         body.roots[1] = car == player && at_the_wheel && rider ? rider->GetObjectId() : 0;
                         result.bodies.push_back(body);
                     }
                     sort(result.bodies.begin(), result.bodies.end(), [&](const PhotoMotion::Body& a, const PhotoMotion::Body& b)
                     {
-                        return Vector3::DistanceSquared(a.center, eye) < Vector3::DistanceSquared(b.center, eye);
+                        return Vector3::DistanceSquared(a.position, eye) < Vector3::DistanceSquared(b.position, eye);
                     });
                     if (result.bodies.size() > PhotoMotion::body_max)
                         result.bodies.resize(PhotoMotion::body_max);

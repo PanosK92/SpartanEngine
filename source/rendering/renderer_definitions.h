@@ -377,6 +377,7 @@ namespace spartan
         gbuffer_v,
         gbuffer_p,
         skid_marks_p,
+        photo_glass_p,
         transparent_p,
         depth_prepass_indirect_alpha_test_p,
         depth_light_v,
@@ -720,6 +721,9 @@ namespace spartan
         dof_tile_dilated,
         dof_background,
         dof_foreground,
+        // glass of moving bodies in a photo
+        photo_glass,
+        photo_glass_depth,
         // ray traced shadows
         ray_traced_shadows,
         ray_traced_shadows_local,

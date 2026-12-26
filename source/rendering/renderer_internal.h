@@ -585,6 +585,7 @@ namespace spartan
             float photo_shutter              = 0.0f;
             uint32_t photo_body_count        = 0;
             uint32_t photo_id_count          = 0;
+            uint64_t photo_glass_slots       = 0; // a bit per body slot whose glass is blurred with the body
             std::vector<uint32_t> photo_upload;
 
             // uploads submission handoff from PrepareFrame -> ProduceFrame

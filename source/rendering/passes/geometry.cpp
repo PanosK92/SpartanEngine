@@ -2747,6 +2747,70 @@ namespace spartan
         }
     }
 
+    void Renderer::Pass_PhotoGlass()
+    {
+        // Glass is composited without depth or velocity, so the blur of a photo would take a window for
+        // the road behind it and leave it standing while the car around it streaks.
+        auto target = [](const Renderer_RenderTarget rt, const RHI_Format format, const char* name)
+        {
+            const uint32_t width  = GetRenderTarget(Renderer_RenderTarget::gbuffer_depth)->GetWidth();
+            const uint32_t height = GetRenderTarget(Renderer_RenderTarget::gbuffer_depth)->GetHeight();
+            auto& texture         = GetRenderTargets()[static_cast<uint32_t>(rt)];
+            if (!texture || texture->GetWidth() != width || texture->GetHeight() != height)
+            {
+                texture = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, format, RHI_Texture_Rtv | RHI_Texture_Srv | RHI_Texture_ClearBlit, name);
+            }
+            return texture.get();
+        };
+        RHI_Texture* tex_ids   = target(Renderer_RenderTarget::photo_glass, RHI_Format::R32_Float, "photo_glass");
+        RHI_Texture* tex_depth = target(Renderer_RenderTarget::photo_glass_depth, RHI_Format::D32_Float, "photo_glass_depth");
+        RHI_CommandList::ClearTexture(tex_ids, Color(0.0f, 0.0f, 0.0f, 0.0f));
+        RHI_CommandList::ClearTexture(tex_depth, rhi_color_load, 0.0f);
+
+        RHI_Shader* shader_v = GetShader(Renderer_Shader::gbuffer_v);
+        RHI_Shader* shader_p = GetShader(Renderer_Shader::photo_glass_p);
+        if (!m_frame_packet.photo_glass_slots || !shader_v || !shader_v->IsCompiled() || !shader_p || !shader_p->IsCompiled())
+            return;
+
+        const vector<uint32_t>& upload = m_frame_packet.photo_upload;
+        const size_t ids               = upload.size() - m_frame_packet.photo_id_count;
+        std::optional<RenderPass> pass;
+        for (uint32_t i = 0; i < m_draw_call_count; ++i)
+        {
+            const Renderer_DrawCall& draw = m_draw_calls[i];
+            if (!draw.is_transparent || !draw.camera_visible)
+                continue;
+
+            Render* render     = draw.render;
+            Material* material = render->GetMaterial();
+            const uint32_t id  = render->GetMotionBlurId();
+            if (!material || material->IsTessellated() || id >= m_frame_packet.photo_id_count)
+                continue;
+            if (!(m_frame_packet.photo_glass_slots & (1ull << upload[ids + id])))
+                continue;
+
+            if (!pass)
+            {
+                pass.emplace("photo_glass", shader_v, shader_p);
+                pass->Blend(RHI_BlendMode::Off);
+                pass->Rasterizer(RHI_RasterizerMode::Solid);
+                pass->Depth(RHI_DepthMode::ReadWrite);
+                pass->Topology(RHI_PrimitiveTopology::TriangleList);
+                pass->ColorTarget(tex_ids, rhi_color_load);
+                pass->DepthTarget(tex_depth, rhi_depth_load);
+                pass->ResolutionScale(true);
+                pass->CullMode(RHI_CullMode::None);
+            }
+            pass->DrawIndex(draw.draw_data_index);
+            pass->MaterialIndex(material->GetIndex());
+            pass->Transparent(true);
+            RHI_Buffer* instances = GeometryBuffer::GetInstanceBuffer() ? GeometryBuffer::GetInstanceBuffer() : GetBuffer(Renderer_Buffer::DummyInstance);
+            pass->VertexBuffer(render->GetVertexBuffer(), instances);
+            pass->IndexBuffer(render->GetIndexBuffer());
+            pass->DrawIndexed(render->GetIndexCount(), render->GetIndexOffset(), render->GetVertexOffset(), render->GetGlobalInstanceOffset() + draw.instance_index, draw.instance_count);
+        }
+    }
+
     void Renderer::Pass_SkidMarks()
     {
         // Blend rubber into the receiver before lighting. Zero coverage is a true no-op,

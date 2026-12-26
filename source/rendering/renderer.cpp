@@ -4454,11 +4454,12 @@ namespace spartan
         for (uint32_t i = 0; i < static_cast<uint32_t>(photo.bodies.size()); i++)
         {
             const PhotoMotion::Body& body = photo.bodies[i];
-            write(i + 1, 0, body.position - eye, body.radius);
             const Vector3 carried = photo.camera_velocity + Vector3::Cross(photo.camera_angular, body.position - photo.camera_pivot);
             write(i + 1, 1, body.linear - carried, 0.0f);
             write(i + 1, 2, body.angular - photo.camera_angular, 0.0f);
-            write(i + 1, 3, body.center - eye, 0.0f);
+            // a window shows the glass and what is behind it, whichever of the two moves more is what blurs it
+            if ((body.linear - carried).LengthSquared() > photo.camera_velocity.LengthSquared())
+                m_frame_packet.photo_glass_slots |= 1ull << (i + 1);
             for (uint64_t root : body.roots)
             {
                 if (root)
@@ -4468,6 +4469,8 @@ namespace spartan
 
         uint32_t id_count    = 0;
         const size_t ids     = upload.size();
+        // measured over what is drawn, the boxes of hidden parts and other levels of detail can be left behind
+        vector<BoundingBox> boxes(photo.bodies.size(), BoundingBox(Vector3::Infinity, Vector3::InfinityNeg));
         for (uint32_t i = 0; i < m_draw_call_count && !slots.empty(); i++)
         {
             const Render* render = m_draw_calls[i].render;
@@ -4485,8 +4488,17 @@ namespace spartan
                     upload.resize(ids + id_count, 0);
                 }
                 upload[ids + id] = slot->second;
+                if (m_draw_calls[i].camera_visible)
+                    boxes[slot->second - 1].Merge(render->GetBoundingBox());
                 break;
             }
+        }
+        for (uint32_t i = 0; i < static_cast<uint32_t>(photo.bodies.size()); i++)
+        {
+            const Vector3& position = photo.bodies[i].position;
+            const bool drawn        = boxes[i].GetMin().x <= boxes[i].GetMax().x;
+            write(i + 1, 0, position - eye, drawn ? boxes[i].GetExtents().Length() : 0.0f);
+            write(i + 1, 3, (drawn ? boxes[i].GetCenter() : position) - eye, 0.0f);
         }
         m_frame_packet.photo_body_count = static_cast<uint32_t>(photo.bodies.size());
         m_frame_packet.photo_id_count   = id_count;

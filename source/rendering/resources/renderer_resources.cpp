@@ -1220,7 +1220,7 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::frame_output_stereo)         = nullptr;
             at(view_targets(), Renderer_RenderTarget::bloom)                       = nullptr;
             at(view_targets(), Renderer_RenderTarget::lens_rain_layer)             = nullptr;
-            for (Renderer_RenderTarget rt : { Renderer_RenderTarget::dof_color, Renderer_RenderTarget::dof_coc, Renderer_RenderTarget::dof_tile, Renderer_RenderTarget::dof_tile_dilated, Renderer_RenderTarget::dof_background, Renderer_RenderTarget::dof_foreground })
+            for (Renderer_RenderTarget rt : { Renderer_RenderTarget::dof_color, Renderer_RenderTarget::dof_coc, Renderer_RenderTarget::dof_tile, Renderer_RenderTarget::dof_tile_dilated, Renderer_RenderTarget::dof_background, Renderer_RenderTarget::dof_foreground, Renderer_RenderTarget::photo_glass, Renderer_RenderTarget::photo_glass_depth })
             {
                 at(view_targets(), rt) = nullptr;
             }
@@ -1708,6 +1708,7 @@ namespace spartan
             { Renderer_Shader::gbuffer_v,                             RHI_Shader_Type::Vertex,  "g_buffer_vertex.hlsl",                       RHI_Vertex_Type::PosUvNorTan   },
             { Renderer_Shader::gbuffer_p,                             RHI_Shader_Type::Pixel,   "g_buffer.hlsl"                                                              },
             { Renderer_Shader::skid_marks_p,                          RHI_Shader_Type::Pixel,   "skid_marks.hlsl"                                                            },
+            { Renderer_Shader::photo_glass_p,                         RHI_Shader_Type::Pixel,   "photo_glass.hlsl"                                                           },
             { Renderer_Shader::transparent_p,                         RHI_Shader_Type::Pixel,   "transparent.hlsl"                                                           },
 
             // tessellation

@@ -339,6 +339,8 @@ namespace spartan
                     buffer = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, 16, max(rows, 8192u), nullptr, false, "photo_motion");
                 }
 
+                Pass_PhotoGlass();
+
                 RenderPass pass("photo_motion", Renderer_Shader::photo_motion_c);
                 const uint64_t bytes          = upload.size() * sizeof(uint32_t);
                 constexpr uint64_t chunk_size = 65536;
@@ -349,6 +351,8 @@ namespace spartan
                 pass.CommonTextures(eye_layer);
                 pass.Bind("photo_motion", buffer.get());
                 pass.Bind(Renderer_BindingsSrv::tex, tex_in);
+                pass.Bind(Renderer_BindingsSrv::tex2, Renderer_RenderTarget::photo_glass);
+                pass.Bind(Renderer_BindingsSrv::tex3, Renderer_RenderTarget::photo_glass_depth);
                 pass.Bind(Renderer_BindingsUav::tex, tex_out);
                 pass.Bind(Renderer_BindingsSrv::gbuffer_velocity, Renderer_RenderTarget::gbuffer_velocity, rhi_all_mips, 0, eye_layer);
                 pass.Set(pass_photo_motion::shutter, m_frame_packet.photo_shutter);

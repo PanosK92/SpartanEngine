@@ -202,8 +202,6 @@ namespace spartan
             math::Vector3 position = math::Vector3::Zero; // it turns about this point
             math::Vector3 linear   = math::Vector3::Zero; // m/s
             math::Vector3 angular  = math::Vector3::Zero; // rad/s about a world axis
-            math::Vector3 center   = math::Vector3::Zero;
-            float radius           = 0.0f;
         };
 
         Mode mode                     = Mode::Live;
@@ -598,6 +596,8 @@ namespace spartan
         void Pass_GBuffer_Indirect(const bool clear_targets = true);
         void Pass_GBuffer_TessellatedAndTransparent(const bool is_transparent_pass);
         void Pass_Transparent(uint32_t eye, uint32_t eye_layer = rhi_all_mips);
+        // the motion ids and depth of the glass of moving bodies, for the blur of a photo
+        void Pass_PhotoGlass();
         void Pass_MeshletVisualize();
         void Pass_ScreenSpaceAmbientOcclusion();
         void Pass_Reflections_Ssr(uint32_t eye_layer, RHI_Texture* output, bool checkerboard);
