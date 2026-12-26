@@ -71,7 +71,7 @@ There is no lobby, NAT traversal, encryption, prediction or physics replication.
 
 The [`Spline`](../source/world/components/spline.h) component is a Catmull-Rom spline that can extrude a profile into a road, wall or tube, conform to terrain, form junctions and place instanced props. `SplineFollower` moves an entity along a spline. Layered road materials and road details (markings, props) are optional world systems enabled from the companion script. The MCP bridge can author roads (`spline_create_road`, `spline_connect`, `spline_junction`, `spline_decorate`) and block out districts and cities.
 
-[`worlds/roads_example.world`](../worlds/roads_example.world) is a ring road and four avenues meeting at a junction. Its companion script enables layered asphalt and markings with `WorldSystems.SetLayeredRoads("roads", "surfaces/island_roads/", "roads_example")`, which applies to every spline under the `roads` entity. Luau cars drive the ring with `Spline:GetTAtDistance`, `GetPoint` and `GetTangent` and keep their distance, and a bus runs on a `SplineFollower` with no script.
+[Roads](roads.md) is the full guide: building a first road, joining roads into a junction, fitting them to the ground, surfaces and traffic. [`worlds/roads_example.world`](../worlds/roads_example.world) is a ring road and four avenues meeting at a junction, with signs that explain each step. Luau cars drive the ring with `Spline:GetTAtDistance`, `GetPoint` and `GetTangent` and keep their distance, and a bus runs on a `SplineFollower` with no script.
 
 ## Terrain and vegetation
 

@@ -18,6 +18,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <mutex>
 #include <deque>
 #include <functional>
+#include <optional>
 #include <shared_mutex>
 #include <span>
 #include <thread>
@@ -314,7 +315,8 @@ namespace spartan
 
         // generation
         void Generate();
-        void CreateFlat(uint32_t base_width = 128, uint32_t base_height = 128);
+        // ground_y is entity local, sea level when it is not given
+        void CreateFlat(uint32_t base_width = 128, uint32_t base_height = 128, std::optional<float> ground_y = std::nullopt);
         void RebuildSurface(bool update_placement = false, bool preview = false);
         // rebuild from heightmap or flat params, the sculpt layer and the pads are applied on top again
         void Regenerate();
@@ -766,6 +768,7 @@ namespace spartan
         float m_min_y          = 0.0f;
         float m_max_y          = 755.0f;
         float m_level_sea      = 0.0f;
+        std::optional<float> m_flat_y; // entity local height a flat terrain was made at
         float m_level_snow     = 400.0f;
         float m_shore_width    = 2000.0f;
         uint32_t m_smoothing   = 0;

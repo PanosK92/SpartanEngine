@@ -124,7 +124,7 @@
    <Entity name="hall_light" id="5797170793966546205" active="true" position="0 5.2 22" rotation="0 0 0 1" scale="1 1 1">
     <light flags="1" light_type="1" color_r="1" color_g="0.899999976" color_b="0.779999971" temperature="3200" intensity="8" intensity_photometric="8500" range="14" angle="0.52359879" preset="5" area_width="1" area_height="1" draw_distance="60" distance_shadows="45" distance_volumetric="32" />
    </Entity>
-   <Entity name="plaza" id="17919856091011932533" active="true" position="0 0.11 6" rotation="0 0 0 1" scale="36 0.02 48">
+   <Entity name="plaza" id="17919856091011932533" active="true" position="0 0.11 6" rotation="0 0 0 1" scale="36 0.02 48" tags="terrain_no_scatter">
     <physics mass="1" friction="0.400000006" friction_rolling="0.400000006" restitution="0.200000003" is_static="true" is_kinematic="false" position_lock_x="0" position_lock_y="0" position_lock_z="0" rotation_lock_x="0" rotation_lock_y="0" rotation_lock_z="0" center_of_mass_x="0" center_of_mass_y="0" center_of_mass_z="0" use_convex_hull="false" distance_streaming="true" body_type="0" cloth_stiffness="0.899999976" cloth_damping="0.00999999978" cloth_bending="0.300000012" cloth_iterations="8" cloth_wind_enabled="true" cloth_pin_direction_x="0" cloth_pin_direction_y="1" cloth_pin_direction_z="0" cloth_pin_mode="0" />
     <render mesh_name="kit_9eb48cbd" mesh_path="resources/audio_example/meshes/kit_9eb48cbd.mesh" sub_mesh_index="14" material_name="kit_paving" material_path="resources/audio_example/materials/kit_paving.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
@@ -965,7 +965,7 @@
    <Entity name="hall_back_rib_23" id="7300000000000000227" active="true" position="6.9 3 27.62" rotation="0 0 0 1" scale="0.11 5.3 0.216262">
     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_9eb48cbd" mesh_path="resources/audio_example/meshes/kit_9eb48cbd.mesh" sub_mesh_index="82" material_name="kit_walnut" material_path="resources/audio_example/materials/kit_walnut.xml" material_default="false" flags="1" />
    </Entity>
-   <Entity name="hall_floor" id="7300000000000000228" active="true" position="0 0.135 22" rotation="0 0 0 1" scale="15.5 0.03 11.6">
+   <Entity name="hall_floor" id="7300000000000000228" active="true" position="0 0.135 22" rotation="0 0 0 1" scale="15.5 0.03 11.6" tags="terrain_no_scatter">
     <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_9eb48cbd" mesh_path="resources/audio_example/meshes/kit_9eb48cbd.mesh" sub_mesh_index="83" material_name="kit_oak" material_path="resources/audio_example/materials/kit_oak.xml" material_default="false" flags="1" />
    </Entity>
    <Entity name="canopy_light_-1" id="7300000000000000229" active="true" position="-13.1 4.98 2" rotation="0 0 0 1" scale="0.09 0.03 26">
@@ -1188,7 +1188,7 @@
    </Entity>
   </Entity>
   <Entity name="Terrain" id="7300000000000000247" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-   <terrain min_y="0" max_y="755" level_sea="-12" level_snow="400" shore_width="2000" smoothing="0" density="1" scale="2" tile_count="16" create_border="false" spawn_biome_props="true" layer_quality="3" snow_amount="0" wetness="0" blend_height="0.349999994" flat_width="256" flat_height="256">
+   <terrain min_y="0" max_y="755" level_sea="-12" level_snow="400" shore_width="2000" smoothing="0" density="1" scale="2" tile_count="16" create_border="false" spawn_biome_props="true" layer_quality="3" snow_amount="0" wetness="0" blend_height="0.349999994" flat_width="256" flat_height="256" flat_y="0">
     <layers>
      <layer name="whispy_grass_meadow" slope_min="0" slope_max="38" height_min="-100000" height_max="100000" curvature="-0.100000001" flow="0" occlusion="-0.150000006" insolation="0.25" wear="0" deposition="0.200000003" talus="0" tiling_scale="1" blend_contrast="0.449999988" porosity="0.699999988" macro_strength="1" weight_bias="1.8" flags="136" surface_cover="true" sand="false" clearing="false" parallax="0.14" normal_strength="1.29999995" />
      <layer name="rock" slope_min="28" slope_max="90" height_min="-100000" height_max="100000" curvature="-0.349999994" flow="0" occlusion="0" insolation="0" wear="0.349999994" deposition="-0.300000012" talus="0" tiling_scale="0.600000024" blend_contrast="0.400000006" porosity="0.25" macro_strength="0.600000024" weight_bias="1.29999995" flags="1" surface_cover="false" sand="false" clearing="false" parallax="0.30" normal_strength="1.39999998" />

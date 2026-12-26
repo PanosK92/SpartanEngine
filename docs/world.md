@@ -97,7 +97,7 @@ Editable fields are registered as **attributes** (`SP_REGISTER_ATTRIBUTE_*` macr
 | `ParticleSystem` | `particle_system` | GPU particles |
 | `Terrain` | `terrain` | Heightfield terrain, sculpt layers, GPU vegetation scatter |
 | `Water` | `water` | Water surfaces |
-| `Spline` | `spline` | Catmull-Rom splines extruded into roads, walls and tubes, with junctions |
+| `Spline` | `spline` | Catmull-Rom splines extruded into roads, walls and tubes, with junctions (see [Roads](roads.md)) |
 | `SplineFollower` | `spline_follower` | Moves an entity along a spline |
 | `Volume` | `volume` | Box region that overrides cvars and reverb while the camera is inside |
 | `Text3D` | `text_3d` | World-space text |

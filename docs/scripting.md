@@ -130,7 +130,7 @@ These smaller worlds each demonstrate one system. The scripts list their control
 
 - [`ui_example.world`](../worlds/ui_example.world): game UI. `Hud` draws a health bar with a damage trail, prompts, a death screen and a Tab menu driven by the arrow keys. `Text3D:SetText` rewrites a score board, `Entity:SetActive` hides the 3D labels, and the training dummy's health bar is a cube scaled from one end.
 - [`cinematic_example.world`](../worlds/cinematic_example.world): `Sequencer.Play`, `Stop`, `IsPlaying`, `GetTime` and `GetDuration` around a five-shot cutscene.
-- [`roads_example.world`](../worlds/roads_example.world): `WorldSystems.SetLayeredRoads` at the top level of the script, and traffic placed with `Spline:GetTAtDistance`, `GetPoint` and `GetTangent`.
+- [`roads_example.world`](../worlds/roads_example.world): traffic placed with `Spline:GetTAtDistance`, `GetPoint` and `GetTangent`. See [Roads](roads.md) for building the roads themselves.
 - [`weather_example.world`](../worlds/weather_example.world): eases `World` time of day, rain, clouds and wind between presets, and restores them in `Stop`.
 - [`audio_example.world`](../worlds/audio_example.world): `AudioSource` playback, a moving source with Doppler pitch and a reverb `Volume`.
 - [`particles_example.world`](../worlds/particles_example.world): `ParticleSystem:SetEmissionRate` fades and burst pulses.
@@ -249,7 +249,7 @@ Call these `WorldSystems` functions at the top level of the companion script. Ea
 - `SetMarinePopulation(species, settings)` accepts `asset`, `coastal` and `ocean` group counts, and optional `tag`, `radius` and `max_depth` habitat limits.
 - `SetTrafficFleet(entries)` supplies up to 64 ordered slots for the Traffic component. Each entry names a `.car` preset in `file` and can set `r`, `g`, `b` and `metallic`. Repeat entries to weight the mix.
 - `SetTreeWood(name_fragment, strength, stiffness, density, anchorage)` sets breaking strength and stiffness in Pa, density in kg/m³ and root anchorage in N·m/kg. The first matching fragment wins. Use an empty fragment last for a default.
-- `SetRoadDetails(bool)`, `SetLayeredRoads(parent, material_dir, prefix)` and `SetBakedRoadTextures(directory)` configure road generation.
+- `SetRoadDetails(bool)`, `SetLayeredRoads(parent, material_dir, prefix)` and `SetBakedRoadTextures(directory)` configure road generation, see [Roads](roads.md#surface-and-details).
 - `SetAmbientAtmosphere(bool)` enables local atmospheric effects. `SetPlayerModel(path)` selects a compatible player rig. `SetWatermarkText(text)` supplies the label shown when `r.watermark` is enabled.
 - `SetDriverHud(false)` hides the engine's own dial for a game that draws one from `Hud.GetCar()`.
 

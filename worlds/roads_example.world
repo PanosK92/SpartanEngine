@@ -440,7 +440,7 @@
    </Entity>
   </Entity>
   <Entity name="Transit district" id="6829112000000160000" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-   <Entity name="Pavement" id="6829112000000160001" active="true" position="-5.8 0.14 37.2" rotation="0 0 -0 1" scale="2.28 0.16 29">
+   <Entity name="Pavement" id="6829112000000160001" active="true" position="-5.8 0.14 37.2" rotation="0 0 -0 1" scale="2.28 0.16 29" tags="terrain_no_scatter">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="18" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kerb" id="6829112000000160002" active="true" position="-4.64 0.167 37.2" rotation="0 0 -0 1" scale="0.14 0.17 29">
@@ -473,7 +473,7 @@
    <Entity name="Cypress" id="6829112000000160011" active="true" position="-62 0.1 7.835697" rotation="0 -0.6211009 0 0.7837306" scale="0.6905764 0.6905764 0.6905764">
     <prefab file="models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
    </Entity>
-   <Entity name="Pavement" id="6829112000000160012" active="true" position="-5.8 0.14 82.8" rotation="0 0 -0 1" scale="2.28 0.16 29">
+   <Entity name="Pavement" id="6829112000000160012" active="true" position="-5.8 0.14 82.8" rotation="0 0 -0 1" scale="2.28 0.16 29" tags="terrain_no_scatter">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="18" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kerb" id="6829112000000160013" active="true" position="-4.64 0.167 82.8" rotation="0 0 -0 1" scale="0.14 0.17 29">
@@ -524,7 +524,7 @@
    <Entity name="Cypress" id="6829112000000160028" active="true" position="-77 0.1 95" rotation="-0 -0.7660444 0 -0.6427876" scale="0.8506797 0.8506797 0.8506797">
     <prefab file="models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
    </Entity>
-   <Entity name="Pavement" id="6829112000000160029" active="true" position="5.8 0.14 37.2" rotation="0 0 -0 1" scale="2.28 0.16 29">
+   <Entity name="Pavement" id="6829112000000160029" active="true" position="5.8 0.14 37.2" rotation="0 0 -0 1" scale="2.28 0.16 29" tags="terrain_no_scatter">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="18" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kerb" id="6829112000000160030" active="true" position="4.64 0.167 37.2" rotation="0 0 -0 1" scale="0.14 0.17 29">
@@ -557,7 +557,7 @@
    <Entity name="Cypress" id="6829112000000160039" active="true" position="62 0.1 7.835697" rotation="-0 0.1460239 -0 -0.9892811" scale="0.6905764 0.6905764 0.6905764">
     <prefab file="models/trees/ac_cypress_mature_21/ac_cypress_mature_21.prefab" />
    </Entity>
-   <Entity name="Pavement" id="6829112000000160040" active="true" position="5.8 0.14 82.8" rotation="0 0 -0 1" scale="2.28 0.16 29">
+   <Entity name="Pavement" id="6829112000000160040" active="true" position="5.8 0.14 82.8" rotation="0 0 -0 1" scale="2.28 0.16 29" tags="terrain_no_scatter">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="18" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Kerb" id="6829112000000160041" active="true" position="4.64 0.167 82.8" rotation="0 0 -0 1" scale="0.14 0.17 29">
@@ -621,7 +621,7 @@
    <Entity name="Shopfront" id="6829112000000160060" active="true" position="-10.16 3.2 43" rotation="0 0 -0 1" scale="1.38 0.18 8">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="22" material_name="kit_awning_a" material_path="resources/roads_example/materials/kit_awning_a.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="Forecourt" id="6829112000000160061" active="true" position="-13.74 0.12 43" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+   <Entity name="Forecourt" id="6829112000000160061" active="true" position="-13.74 0.12 43" rotation="0 0 -0 1" scale="11.44 0.095 11.4" tags="terrain_no_scatter">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="23" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Window ribbon" id="6829112000000160062" active="true" position="-15 5.02 43" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
@@ -652,7 +652,7 @@
    <Entity name="Shopfront" id="6829112000000160070" active="true" position="-22.16 3.2 38" rotation="0 0 -0 1" scale="1.38 0.18 8">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="22" material_name="kit_awning_a" material_path="resources/roads_example/materials/kit_awning_a.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="Forecourt" id="6829112000000160071" active="true" position="-27 0.12 38" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+   <Entity name="Forecourt" id="6829112000000160071" active="true" position="-27 0.12 38" rotation="0 0 -0 1" scale="11.44 0.095 11.4" tags="terrain_no_scatter">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="23" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Window ribbon" id="6829112000000160072" active="true" position="-27 9.02 38" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
@@ -683,7 +683,7 @@
    <Entity name="Shopfront" id="6829112000000160080" active="true" position="-34.16 3.2 37" rotation="0 0 -0 1" scale="1.38 0.18 8">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="22" material_name="kit_awning_a" material_path="resources/roads_example/materials/kit_awning_a.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="Forecourt" id="6829112000000160081" active="true" position="-39 0.12 37" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+   <Entity name="Forecourt" id="6829112000000160081" active="true" position="-39 0.12 37" rotation="0 0 -0 1" scale="11.44 0.095 11.4" tags="terrain_no_scatter">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="23" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Window ribbon" id="6829112000000160082" active="true" position="-39 4.02 37" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
@@ -735,7 +735,7 @@
    <Entity name="Shopfront" id="6829112000000160096" active="true" position="-10.16 3.2 77" rotation="0 0 -0 1" scale="1.38 0.18 8">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="22" material_name="kit_awning_b" material_path="resources/roads_example/materials/kit_awning_b.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="Forecourt" id="6829112000000160097" active="true" position="-13.74 0.12 77" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+   <Entity name="Forecourt" id="6829112000000160097" active="true" position="-13.74 0.12 77" rotation="0 0 -0 1" scale="11.44 0.095 11.4" tags="terrain_no_scatter">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="23" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Window ribbon" id="6829112000000160098" active="true" position="-15 5.02 77" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
@@ -766,7 +766,7 @@
    <Entity name="Shopfront" id="6829112000000160106" active="true" position="-22.16 3.2 80" rotation="0 0 -0 1" scale="1.38 0.18 8">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="22" material_name="kit_awning_b" material_path="resources/roads_example/materials/kit_awning_b.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="Forecourt" id="6829112000000160107" active="true" position="-27 0.12 80" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+   <Entity name="Forecourt" id="6829112000000160107" active="true" position="-27 0.12 80" rotation="0 0 -0 1" scale="11.44 0.095 11.4" tags="terrain_no_scatter">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="23" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Window ribbon" id="6829112000000160108" active="true" position="-27 9.02 80" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
@@ -797,7 +797,7 @@
    <Entity name="Shopfront" id="6829112000000160116" active="true" position="-34.16 3.2 79" rotation="0 0 -0 1" scale="1.38 0.18 8">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="22" material_name="kit_awning_b" material_path="resources/roads_example/materials/kit_awning_b.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="Forecourt" id="6829112000000160117" active="true" position="-39 0.12 79" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+   <Entity name="Forecourt" id="6829112000000160117" active="true" position="-39 0.12 79" rotation="0 0 -0 1" scale="11.44 0.095 11.4" tags="terrain_no_scatter">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="23" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Window ribbon" id="6829112000000160118" active="true" position="-39 4.02 79" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
@@ -849,7 +849,7 @@
    <Entity name="Shopfront" id="6829112000000160132" active="true" position="10.16 3.2 43" rotation="0 0 -0 1" scale="1.38 0.18 8">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="22" material_name="kit_awning_b" material_path="resources/roads_example/materials/kit_awning_b.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="Forecourt" id="6829112000000160133" active="true" position="13.74 0.12 43" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+   <Entity name="Forecourt" id="6829112000000160133" active="true" position="13.74 0.12 43" rotation="0 0 -0 1" scale="11.44 0.095 11.4" tags="terrain_no_scatter">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="23" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Window ribbon" id="6829112000000160134" active="true" position="15 5.02 43" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
@@ -880,7 +880,7 @@
    <Entity name="Shopfront" id="6829112000000160142" active="true" position="22.16 3.2 40" rotation="0 0 -0 1" scale="1.38 0.18 8">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="22" material_name="kit_awning_b" material_path="resources/roads_example/materials/kit_awning_b.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="Forecourt" id="6829112000000160143" active="true" position="27 0.12 40" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+   <Entity name="Forecourt" id="6829112000000160143" active="true" position="27 0.12 40" rotation="0 0 -0 1" scale="11.44 0.095 11.4" tags="terrain_no_scatter">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="23" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Window ribbon" id="6829112000000160144" active="true" position="27 9.02 40" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
@@ -911,7 +911,7 @@
    <Entity name="Shopfront" id="6829112000000160152" active="true" position="34.16 3.2 41" rotation="0 0 -0 1" scale="1.38 0.18 8">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="22" material_name="kit_awning_b" material_path="resources/roads_example/materials/kit_awning_b.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="Forecourt" id="6829112000000160153" active="true" position="39 0.12 41" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+   <Entity name="Forecourt" id="6829112000000160153" active="true" position="39 0.12 41" rotation="0 0 -0 1" scale="11.44 0.095 11.4" tags="terrain_no_scatter">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="23" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Window ribbon" id="6829112000000160154" active="true" position="39 4.02 41" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
@@ -963,7 +963,7 @@
    <Entity name="Shopfront" id="6829112000000160168" active="true" position="10.16 3.2 77" rotation="0 0 -0 1" scale="1.38 0.18 8">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="22" material_name="kit_awning_a" material_path="resources/roads_example/materials/kit_awning_a.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="Forecourt" id="6829112000000160169" active="true" position="13.74 0.12 77" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+   <Entity name="Forecourt" id="6829112000000160169" active="true" position="13.74 0.12 77" rotation="0 0 -0 1" scale="11.44 0.095 11.4" tags="terrain_no_scatter">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="23" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Window ribbon" id="6829112000000160170" active="true" position="15 5.02 77" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
@@ -994,7 +994,7 @@
    <Entity name="Shopfront" id="6829112000000160178" active="true" position="22.16 3.2 82" rotation="0 0 -0 1" scale="1.38 0.18 8">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="22" material_name="kit_awning_a" material_path="resources/roads_example/materials/kit_awning_a.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="Forecourt" id="6829112000000160179" active="true" position="27 0.12 82" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+   <Entity name="Forecourt" id="6829112000000160179" active="true" position="27 0.12 82" rotation="0 0 -0 1" scale="11.44 0.095 11.4" tags="terrain_no_scatter">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="23" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Window ribbon" id="6829112000000160180" active="true" position="27 9.02 82" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
@@ -1025,7 +1025,7 @@
    <Entity name="Shopfront" id="6829112000000160188" active="true" position="34.16 3.2 83" rotation="0 0 -0 1" scale="1.38 0.18 8">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="22" material_name="kit_awning_a" material_path="resources/roads_example/materials/kit_awning_a.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
-   <Entity name="Forecourt" id="6829112000000160189" active="true" position="39 0.12 83" rotation="0 0 -0 1" scale="11.44 0.095 11.4">
+   <Entity name="Forecourt" id="6829112000000160189" active="true" position="39 0.12 83" rotation="0 0 -0 1" scale="11.44 0.095 11.4" tags="terrain_no_scatter">
     <render mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="23" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
    <Entity name="Window ribbon" id="6829112000000160190" active="true" position="39 4.02 83" rotation="0 0 -0 1" scale="9.13 1.52 9.13">
@@ -1905,13 +1905,13 @@
   <Entity name="street_lens_11" id="7300000000000000340" active="true" position="5.38 5.68 88" rotation="0 0 0 1" scale="0.6 0.02 0.22">
    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="32" material_name="kit_glow_flood" material_path="resources/roads_example/materials/kit_glow_flood.xml" material_default="false" flags="1" />
   </Entity>
-  <Entity name="junction_centre" id="7300000000000000341" active="true" position="0 0 60" rotation="0 0 0 1" scale="9.3 0.27 9.3">
+  <Entity name="junction_centre" id="7300000000000000341" active="true" position="0 0 60" rotation="0 0 0 1" scale="9.3 0.27 9.3" tags="terrain_no_scatter">
    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="33" material_name="kit_junction" material_path="resources/roads_example/materials/kit_junction.xml" material_default="false" flags="1" />
   </Entity>
-  <Entity name="junction_ns_-1" id="7300000000000000342" active="true" position="0 0 15.35" rotation="0 0 0 1" scale="9.3 0.27 8.5">
+  <Entity name="junction_ns_-1" id="7300000000000000342" active="true" position="0 0 15.35" rotation="0 0 0 1" scale="9.3 0.27 8.5" tags="terrain_no_scatter">
    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="34" material_name="kit_junction" material_path="resources/roads_example/materials/kit_junction.xml" material_default="false" flags="1" />
   </Entity>
-  <Entity name="junction_ew_-1" id="7300000000000000343" active="true" position="-69.65 0 60" rotation="0 0 0 1" scale="8.5 0.27 9.3">
+  <Entity name="junction_ew_-1" id="7300000000000000343" active="true" position="-69.65 0 60" rotation="0 0 0 1" scale="8.5 0.27 9.3" tags="terrain_no_scatter">
    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="35" material_name="kit_junction" material_path="resources/roads_example/materials/kit_junction.xml" material_default="false" flags="1" />
   </Entity>
   <Entity name="crossing_-1_0" id="7300000000000000344" active="true" position="-3.85 0.131 50.2" rotation="0 0 0 1" scale="0.5 0.012 2.8">
@@ -1950,10 +1950,10 @@
   <Entity name="gutter_-1_82.8" id="7300000000000000355" active="true" position="-4.5 0 82.8" rotation="0 0 0 1" scale="0.5 0.25 29">
    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="39" material_name="kit_concrete" material_path="resources/roads_example/materials/kit_concrete.xml" material_default="false" flags="1" />
   </Entity>
-  <Entity name="junction_ns_1" id="7300000000000000356" active="true" position="0 0 104.65" rotation="0 0 0 1" scale="9.3 0.27 8.5">
+  <Entity name="junction_ns_1" id="7300000000000000356" active="true" position="0 0 104.65" rotation="0 0 0 1" scale="9.3 0.27 8.5" tags="terrain_no_scatter">
    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="34" material_name="kit_junction" material_path="resources/roads_example/materials/kit_junction.xml" material_default="false" flags="1" />
   </Entity>
-  <Entity name="junction_ew_1" id="7300000000000000357" active="true" position="69.65 0 60" rotation="0 0 0 1" scale="8.5 0.27 9.3">
+  <Entity name="junction_ew_1" id="7300000000000000357" active="true" position="69.65 0 60" rotation="0 0 0 1" scale="8.5 0.27 9.3" tags="terrain_no_scatter">
    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="35" material_name="kit_junction" material_path="resources/roads_example/materials/kit_junction.xml" material_default="false" flags="1" />
   </Entity>
   <Entity name="crossing_1_0" id="7300000000000000358" active="true" position="-3.85 0.131 69.8" rotation="0 0 0 1" scale="0.5 0.012 2.8">
@@ -1992,20 +1992,108 @@
   <Entity name="gutter_1_82.8" id="7300000000000000369" active="true" position="4.5 0 82.8" rotation="0 0 0 1" scale="0.5 0.25 29">
    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="39" material_name="kit_concrete" material_path="resources/roads_example/materials/kit_concrete.xml" material_default="false" flags="1" />
   </Entity>
-  <Entity name="corner_apron_-1_-1" id="7300000000000000370" active="true" position="-5.7 0 54.3" rotation="0 0 0 1" scale="1 1 1">
+  <Entity name="corner_apron_-1_-1" id="7300000000000000370" active="true" position="-5.7 0 54.3" rotation="0 0 0 1" scale="1 1 1" tags="terrain_no_scatter">
    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="40" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" />
   </Entity>
-  <Entity name="corner_apron_-1_1" id="7300000000000000371" active="true" position="-5.7 0 65.7" rotation="0 0 0 1" scale="1 1 1">
+  <Entity name="corner_apron_-1_1" id="7300000000000000371" active="true" position="-5.7 0 65.7" rotation="0 0 0 1" scale="1 1 1" tags="terrain_no_scatter">
    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="40" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" />
   </Entity>
-  <Entity name="corner_apron_1_-1" id="7300000000000000372" active="true" position="5.7 0 54.3" rotation="0 0 0 1" scale="1 1 1">
+  <Entity name="corner_apron_1_-1" id="7300000000000000372" active="true" position="5.7 0 54.3" rotation="0 0 0 1" scale="1 1 1" tags="terrain_no_scatter">
    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="40" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" />
   </Entity>
-  <Entity name="corner_apron_1_1" id="7300000000000000373" active="true" position="5.7 0 65.7" rotation="0 0 0 1" scale="1 1 1">
+  <Entity name="corner_apron_1_1" id="7300000000000000373" active="true" position="5.7 0 65.7" rotation="0 0 0 1" scale="1 1 1" tags="terrain_no_scatter">
    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_3562a120" mesh_path="resources/roads_example/meshes/kit_3562a120.mesh" sub_mesh_index="40" material_name="kit_paving" material_path="resources/roads_example/materials/kit_paving.xml" material_default="false" flags="1" />
+  </Entity>
+  <Entity name="road_sign_build" id="7300000000000000500" active="true" position="-12 0.1 67.5" rotation="0 -0.350655 0 0.936505" scale="0.42 0.42 0.42">
+   <Entity name="heading" id="7300000000000000501" active="true" position="0 5.15 0" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="kit_white" material_path="resources/roads_example/materials/kit_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <text_3d text="1  BUILD A ROAD" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.85" depth="0.05" weight="0" letter_spacing="0" line_spacing="1.30" resolution="128" alignment="1" />
+   </Entity>
+   <Entity name="text" id="7300000000000000502" active="true" position="-5.9 4.25 0" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="kit_white" material_path="resources/roads_example/materials/kit_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <text_3d text="1. Create Empty, Add Component, Spline&#10;2. Press + Add Point at least twice&#10;3. Move the points with the gizmo&#10;4. Under Generation set Mode to Road&#10;5. Drag a material onto it&#10;Full guide: docs/roads.md" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.55" depth="0.05" weight="0" letter_spacing="0" line_spacing="1.30" resolution="128" alignment="0" />
+   </Entity>
+   <Entity name="panel" id="7300000000000000503" active="true" position="0 3.1 0.23" rotation="0 0 0 1" scale="13.1 6.2 0.35">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="kit_graphite" material_path="resources/roads_example/materials/kit_graphite.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="frame_post" id="7300000000000000504" active="true" position="-6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="kit_oak" material_path="resources/roads_example/materials/kit_oak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="frame_post" id="7300000000000000505" active="true" position="6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="kit_oak" material_path="resources/roads_example/materials/kit_oak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="frame_cap" id="7300000000000000506" active="true" position="0 6.31 0.23" rotation="0 0 0 1" scale="14 0.22 0.82">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="kit_oak" material_path="resources/roads_example/materials/kit_oak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+  </Entity>
+  <Entity name="road_sign_join" id="7300000000000000507" active="true" position="12 0.1 67.5" rotation="0 0.350655 0 0.936505" scale="0.42 0.42 0.42">
+   <Entity name="heading" id="7300000000000000508" active="true" position="0 5.15 0" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="kit_white" material_path="resources/roads_example/materials/kit_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <text_3d text="2  JOIN ROADS" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.85" depth="0.05" weight="0" letter_spacing="0" line_spacing="1.30" resolution="128" alignment="1" />
+   </Entity>
+   <Entity name="text" id="7300000000000000509" active="true" position="-5.9 4.25 0" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="kit_white" material_path="resources/roads_example/materials/kit_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <text_3d text="1. Move the meeting points to one spot&#10;2. Give each of them the same tag&#10;3. Start the tag with road_node_&#10;    for example road_node_1&#10;The roads merge into one junction.&#10;Use a new tag for every junction." font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.55" depth="0.05" weight="0" letter_spacing="0" line_spacing="1.30" resolution="128" alignment="0" />
+   </Entity>
+   <Entity name="panel" id="7300000000000000510" active="true" position="0 3.1 0.23" rotation="0 0 0 1" scale="13.1 6.2 0.35">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="kit_graphite" material_path="resources/roads_example/materials/kit_graphite.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="frame_post" id="7300000000000000511" active="true" position="-6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="kit_oak" material_path="resources/roads_example/materials/kit_oak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="frame_post" id="7300000000000000512" active="true" position="6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="kit_oak" material_path="resources/roads_example/materials/kit_oak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="frame_cap" id="7300000000000000513" active="true" position="0 6.31 0.23" rotation="0 0 0 1" scale="14 0.22 0.82">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="kit_oak" material_path="resources/roads_example/materials/kit_oak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+  </Entity>
+  <Entity name="road_sign_ground" id="7300000000000000514" active="true" position="12 0.1 52" rotation="0 0.933620 0 0.358264" scale="0.42 0.42 0.42">
+   <Entity name="heading" id="7300000000000000515" active="true" position="0 5.15 0" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="kit_white" material_path="resources/roads_example/materials/kit_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <text_3d text="3  FIT THE GROUND" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.85" depth="0.05" weight="0" letter_spacing="0" line_spacing="1.30" resolution="128" alignment="1" />
+   </Entity>
+   <Entity name="text" id="7300000000000000516" active="true" position="-5.9 4.25 0" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="kit_white" material_path="resources/roads_example/materials/kit_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <text_3d text="Conform to Terrain follows the ground&#10;Grade Limit keeps slopes drivable&#10;Carve Terrain shapes the ground to it&#10;Embankment adds banks to a raised road&#10;For a bridge turn Conform off and&#10;raise the points to deck height" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.55" depth="0.05" weight="0" letter_spacing="0" line_spacing="1.30" resolution="128" alignment="0" />
+   </Entity>
+   <Entity name="panel" id="7300000000000000517" active="true" position="0 3.1 0.23" rotation="0 0 0 1" scale="13.1 6.2 0.35">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="kit_graphite" material_path="resources/roads_example/materials/kit_graphite.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="frame_post" id="7300000000000000518" active="true" position="-6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="kit_oak" material_path="resources/roads_example/materials/kit_oak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="frame_post" id="7300000000000000519" active="true" position="6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="kit_oak" material_path="resources/roads_example/materials/kit_oak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="frame_cap" id="7300000000000000520" active="true" position="0 6.31 0.23" rotation="0 0 0 1" scale="14 0.22 0.82">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="kit_oak" material_path="resources/roads_example/materials/kit_oak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+  </Entity>
+  <Entity name="road_sign_traffic" id="7300000000000000521" active="true" position="-12 0.1 52" rotation="0 -0.933620 0 0.358264" scale="0.42 0.42 0.42">
+   <Entity name="heading" id="7300000000000000522" active="true" position="0 5.15 0" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="kit_white" material_path="resources/roads_example/materials/kit_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <text_3d text="4  SURFACE AND TRAFFIC" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.85" depth="0.05" weight="0" letter_spacing="0" line_spacing="1.30" resolution="128" alignment="1" />
+   </Entity>
+   <Entity name="text" id="7300000000000000523" active="true" position="-5.9 4.25 0" rotation="0 0 0 1" scale="1 1 1">
+    <render mesh_name="" mesh_path="" sub_mesh_index="0" material_name="kit_white" material_path="resources/roads_example/materials/kit_white.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+    <text_3d text="Any material works on a road&#10;Instancing repeats lamps and posts&#10;A Spline Follower drives the bus&#10;A script drives the cars&#10;Up and Down change their speed&#10;Full guide: docs/roads.md" font_path="data/fonts/OpenSans/OpenSans-Medium.ttf" size="0.55" depth="0.05" weight="0" letter_spacing="0" line_spacing="1.30" resolution="128" alignment="0" />
+   </Entity>
+   <Entity name="panel" id="7300000000000000524" active="true" position="0 3.1 0.23" rotation="0 0 0 1" scale="13.1 6.2 0.35">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="kit_graphite" material_path="resources/roads_example/materials/kit_graphite.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="frame_post" id="7300000000000000525" active="true" position="-6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="kit_oak" material_path="resources/roads_example/materials/kit_oak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="frame_post" id="7300000000000000526" active="true" position="6.7 2.9 0.23" rotation="0 0 0 1" scale="0.3 6.8 0.57">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="kit_oak" material_path="resources/roads_example/materials/kit_oak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
+   <Entity name="frame_cap" id="7300000000000000527" active="true" position="0 6.31 0.23" rotation="0 0 0 1" scale="14 0.22 0.82">
+    <render mesh_name="standard_cube" mesh_path="" sub_mesh_index="0" material_name="kit_oak" material_path="resources/roads_example/materials/kit_oak.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
+   </Entity>
   </Entity>
   <Entity name="Terrain" id="7300000000000000374" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-   <terrain min_y="0" max_y="755" level_sea="-12" level_snow="400" shore_width="2000" smoothing="0" density="1" scale="2" tile_count="16" create_border="false" spawn_biome_props="true" layer_quality="3" snow_amount="0" wetness="0" blend_height="0.349999994" flat_width="256" flat_height="256">
+   <terrain min_y="0" max_y="755" level_sea="-12" level_snow="400" shore_width="2000" smoothing="0" density="1" scale="2" tile_count="16" create_border="false" spawn_biome_props="true" layer_quality="3" snow_amount="0" wetness="0" blend_height="0.349999994" flat_width="256" flat_height="256" flat_y="0">
     <layers>
      <layer name="whispy_grass_meadow" slope_min="0" slope_max="38" height_min="-100000" height_max="100000" curvature="-0.100000001" flow="0" occlusion="-0.150000006" insolation="0.25" wear="0" deposition="0.200000003" talus="0" tiling_scale="1" blend_contrast="0.449999988" porosity="0.699999988" macro_strength="1" weight_bias="1.8" flags="136" surface_cover="true" sand="false" clearing="false" parallax="0.14" normal_strength="1.29999995" />
      <layer name="rock" slope_min="28" slope_max="90" height_min="-100000" height_max="100000" curvature="-0.349999994" flow="0" occlusion="0" insolation="0" wear="0.349999994" deposition="-0.300000012" talus="0" tiling_scale="0.600000024" blend_contrast="0.400000006" porosity="0.25" macro_strength="0.600000024" weight_bias="1.29999995" flags="1" surface_cover="false" sand="false" clearing="false" parallax="0.30" normal_strength="1.39999998" />
@@ -2030,7 +2118,20 @@
      <layer name="" mesh_path="" mesh_variants="" habitat="0" material_folder="" enabled="false" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="8" max_per_tile="0" seed="0" slope_min="0" slope_max="35" slope_bias="0" height_min="1" height_max="100000" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="-1" mask_min="0" clump_radius="0" clump_count="1" clump_raggedness="1" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.800000012" size_max="1.20000005" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="1" surface_offset="0.0500000007" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="0" shadow_distance="150" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="8" />
      <layer name="" mesh_path="" mesh_variants="" habitat="0" material_folder="" enabled="false" kind="0" mountain_rocks="false" formation_spacing="300" formation_length="300" formation_width="130" formation_height="90" formation_jitter="15" embed_fraction="0.449999988" coating="0" coating_scale="3" density="8" max_per_tile="0" seed="0" slope_min="0" slope_max="35" slope_bias="0" height_min="1" height_max="100000" height_fade="0" curvature="0" flow="0" occlusion="0" insolation="0" wear="0" deposition="0" talus="0" ground_mask="0" mask_channel="-1" mask_min="0" clump_radius="0" clump_count="1" clump_raggedness="1" clump_coverage="0" clump_invert="false" mesh_scale="1" size_min="0.800000012" size_max="1.20000005" size_from_slope="0" size_from_altitude="0" altitude_span="180" giant_chance="0" giant_size="0" align_to_normal="1" surface_offset="0.0500000007" sink="0" blend_height="1" blend_sharpness="0.5" render_distance="0" shadow_distance="150" foliage_tint_r="-1" foliage_tint_g="-1" foliage_tint_b="-1" foliage_scattering="0.349999994" grass_ring_0="55" grass_ring_1="180" grass_ring_2="500" grass_cell_0="0.360000014" grass_cell_1="0.819999993" grass_cell_2="2.0999999" flags="8" />
     </scatter>
-    <platforms />
+    <platforms>
+     <platform entity_id="6829112000000160061" min_x="-20.74" min_z="36" max_x="-6.74" max_z="50" center_x="-13.74" center_z="43" half_x="7" half_z="7" yaw="0" height="0.06" margin="2" anchor_x="-13.74" anchor_y="0.12" anchor_z="43" anchor_qx="0" anchor_qy="0" anchor_qz="0" anchor_qw="1" />
+     <platform entity_id="6829112000000160071" min_x="-34" min_z="31" max_x="-20" max_z="45" center_x="-27" center_z="38" half_x="7" half_z="7" yaw="0" height="0.06" margin="2" anchor_x="-27" anchor_y="0.12" anchor_z="38" anchor_qx="0" anchor_qy="0" anchor_qz="0" anchor_qw="1" />
+     <platform entity_id="6829112000000160081" min_x="-46" min_z="30" max_x="-32" max_z="44" center_x="-39" center_z="37" half_x="7" half_z="7" yaw="0" height="0.06" margin="2" anchor_x="-39" anchor_y="0.12" anchor_z="37" anchor_qx="0" anchor_qy="0" anchor_qz="0" anchor_qw="1" />
+     <platform entity_id="6829112000000160097" min_x="-20.74" min_z="70" max_x="-6.74" max_z="84" center_x="-13.74" center_z="77" half_x="7" half_z="7" yaw="0" height="0.06" margin="2" anchor_x="-13.74" anchor_y="0.12" anchor_z="77" anchor_qx="0" anchor_qy="0" anchor_qz="0" anchor_qw="1" />
+     <platform entity_id="6829112000000160107" min_x="-34" min_z="73" max_x="-20" max_z="87" center_x="-27" center_z="80" half_x="7" half_z="7" yaw="0" height="0.06" margin="2" anchor_x="-27" anchor_y="0.12" anchor_z="80" anchor_qx="0" anchor_qy="0" anchor_qz="0" anchor_qw="1" />
+     <platform entity_id="6829112000000160117" min_x="-46" min_z="72" max_x="-32" max_z="86" center_x="-39" center_z="79" half_x="7" half_z="7" yaw="0" height="0.06" margin="2" anchor_x="-39" anchor_y="0.12" anchor_z="79" anchor_qx="0" anchor_qy="0" anchor_qz="0" anchor_qw="1" />
+     <platform entity_id="6829112000000160133" min_x="6.74" min_z="36" max_x="20.74" max_z="50" center_x="13.74" center_z="43" half_x="7" half_z="7" yaw="0" height="0.06" margin="2" anchor_x="13.74" anchor_y="0.12" anchor_z="43" anchor_qx="0" anchor_qy="0" anchor_qz="0" anchor_qw="1" />
+     <platform entity_id="6829112000000160143" min_x="20" min_z="33" max_x="34" max_z="47" center_x="27" center_z="40" half_x="7" half_z="7" yaw="0" height="0.06" margin="2" anchor_x="27" anchor_y="0.12" anchor_z="40" anchor_qx="0" anchor_qy="0" anchor_qz="0" anchor_qw="1" />
+     <platform entity_id="6829112000000160153" min_x="32" min_z="34" max_x="46" max_z="48" center_x="39" center_z="41" half_x="7" half_z="7" yaw="0" height="0.06" margin="2" anchor_x="39" anchor_y="0.12" anchor_z="41" anchor_qx="0" anchor_qy="0" anchor_qz="0" anchor_qw="1" />
+     <platform entity_id="6829112000000160169" min_x="6.74" min_z="70" max_x="20.74" max_z="84" center_x="13.74" center_z="77" half_x="7" half_z="7" yaw="0" height="0.06" margin="2" anchor_x="13.74" anchor_y="0.12" anchor_z="77" anchor_qx="0" anchor_qy="0" anchor_qz="0" anchor_qw="1" />
+     <platform entity_id="6829112000000160179" min_x="20" min_z="75" max_x="34" max_z="89" center_x="27" center_z="82" half_x="7" half_z="7" yaw="0" height="0.06" margin="2" anchor_x="27" anchor_y="0.12" anchor_z="82" anchor_qx="0" anchor_qy="0" anchor_qz="0" anchor_qw="1" />
+     <platform entity_id="6829112000000160189" min_x="32" min_z="76" max_x="46" max_z="90" center_x="39" center_z="83" half_x="7" half_z="7" yaw="0" height="0.06" margin="2" anchor_x="39" anchor_y="0.12" anchor_z="83" anchor_qx="0" anchor_qy="0" anchor_qz="0" anchor_qw="1" />
+    </platforms>
    </terrain>
   </Entity>
   <Entity name="grove_102_1" id="7300000000000000375" active="true" position="-84.4389 0.0228751 81.8015" rotation="0 0.874917 0 -0.484273" scale="0.872994 0.872994 0.872994">

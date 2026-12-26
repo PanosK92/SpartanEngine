@@ -263,7 +263,7 @@
     <render mesh_name="kit_a99a865b" mesh_path="resources/visual_scripting_example/meshes/kit_a99a865b.mesh" sub_mesh_index="13" material_name="kit_stone" material_path="resources/visual_scripting_example/materials/kit_stone.xml" material_default="false" flags="1" max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" />
    </Entity>
   </Entity>
-  <Entity name="forecourt" id="7300000000000000001" active="true" position="0 -0.1 -1" rotation="0 0 0 1" scale="26 0.4 20">
+  <Entity name="forecourt" id="7300000000000000001" active="true" position="0 -0.1 -1" rotation="0 0 0 1" scale="26 0.4 20" tags="terrain_no_scatter">
    <render max_render_distance="3.40282347e+38" max_shadow_distance="3.40282347e+38" mesh_name="kit_a99a865b" mesh_path="resources/visual_scripting_example/meshes/kit_a99a865b.mesh" sub_mesh_index="15" material_name="kit_paving" material_path="resources/visual_scripting_example/materials/kit_paving.xml" material_default="false" flags="1" />
   </Entity>
   <Entity name="forecourt_edge_0" id="7300000000000000002" active="true" position="0 -0.07 -11.15" rotation="0 0 0 1" scale="26.6 0.4 0.3">
@@ -555,7 +555,7 @@
    <light flags="3" light_type="2" color_r="1" color_g="0.8" color_b="0.56" temperature="0" intensity="8" intensity_photometric="5200" range="7" angle="0.55" preset="5" area_width="1" area_height="1" draw_distance="120" distance_shadows="60" distance_volumetric="32" />
   </Entity>
   <Entity name="Terrain" id="7300000000000000106" active="true" position="0 0 0" rotation="0 0 0 1" scale="1 1 1">
-   <terrain min_y="0" max_y="755" level_sea="-12" level_snow="400" shore_width="2000" smoothing="0" density="1" scale="2" tile_count="16" create_border="false" spawn_biome_props="true" layer_quality="3" snow_amount="0" wetness="0" blend_height="0.349999994" flat_width="256" flat_height="256">
+   <terrain min_y="0" max_y="755" level_sea="-12" level_snow="400" shore_width="2000" smoothing="0" density="1" scale="2" tile_count="16" create_border="false" spawn_biome_props="true" layer_quality="3" snow_amount="0" wetness="0" blend_height="0.349999994" flat_width="256" flat_height="256" flat_y="0">
     <layers>
      <layer name="whispy_grass_meadow" slope_min="0" slope_max="38" height_min="-100000" height_max="100000" curvature="-0.100000001" flow="0" occlusion="-0.150000006" insolation="0.25" wear="0" deposition="0.200000003" talus="0" tiling_scale="1" blend_contrast="0.449999988" porosity="0.699999988" macro_strength="1" weight_bias="1.8" flags="136" surface_cover="true" sand="false" clearing="false" parallax="0.14" normal_strength="1.29999995" />
      <layer name="rock" slope_min="28" slope_max="90" height_min="-100000" height_max="100000" curvature="-0.349999994" flow="0" occlusion="0" insolation="0" wear="0.349999994" deposition="-0.300000012" talus="0" tiling_scale="0.600000024" blend_contrast="0.400000006" porosity="0.25" macro_strength="0.600000024" weight_bias="1.29999995" flags="1" surface_cover="false" sand="false" clearing="false" parallax="0.30" normal_strength="1.39999998" />

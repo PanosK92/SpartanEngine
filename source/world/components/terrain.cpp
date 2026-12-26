@@ -1541,6 +1541,10 @@ namespace spartan
         {
             node.append_attribute("flat_width")  = m_width;
             node.append_attribute("flat_height") = m_height;
+            if (m_flat_y)
+            {
+                node.append_attribute("flat_y") = *m_flat_y;
+            }
         }
     }
 
@@ -1746,7 +1750,9 @@ namespace spartan
             const uint32_t flat_height = node.attribute("flat_height").as_uint(0);
             if (flat_width > 1 && flat_height > 1)
             {
-                CreateFlat(flat_width, flat_height);
+                // worlds saved before the ground had its own height sit at sea level
+                const pugi::xml_attribute flat_y = node.attribute("flat_y");
+                CreateFlat(flat_width, flat_height, flat_y ? optional<float>(flat_y.as_float()) : nullopt);
             }
         }
     }
@@ -7524,7 +7530,7 @@ namespace spartan
         m_tile_indices.clear();
     }
 
-    void Terrain::CreateFlat(uint32_t base_width, uint32_t base_height)
+    void Terrain::CreateFlat(uint32_t base_width, uint32_t base_height, optional<float> ground_y)
     {
         bool expected = false;
         if (!m_is_generating.compare_exchange_strong(expected, true))
@@ -7539,6 +7545,9 @@ namespace spartan
         Clear();
         ClearRoadCarve();
 
+        // remembered on its own, so moving the sea later does not drag the ground along
+        m_flat_y = ground_y.value_or(GetSeaLevelLocal());
+
         TerrainSystem::CreateFlatHeightfield(
             m_height_data,
             m_positions,
@@ -7546,7 +7555,7 @@ namespace spartan
             base_height,
             m_density,
             m_scale,
-            GetSeaLevelLocal()
+            *m_flat_y
         );
 
         m_width        = base_width;
@@ -7629,7 +7638,7 @@ namespace spartan
 
         if (m_width > 1 && m_height > 1)
         {
-            CreateFlat(m_width, m_height);
+            CreateFlat(m_width, m_height, m_flat_y);
             return;
         }
 
