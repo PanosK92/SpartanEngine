@@ -812,6 +812,7 @@ namespace pass_photo_motion
     static const SHARED_UINT shutter    = 0; // float, seconds
     static const SHARED_UINT body_count = 1; // uint, the world in slot 0 not counted
     static const SHARED_UINT id_count   = 2; // uint
+    static const SHARED_UINT history    = 3; // uint, frames added up so far
 }
 
 namespace pass_cas

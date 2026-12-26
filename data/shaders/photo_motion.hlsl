@@ -16,6 +16,12 @@ Commercial use requires written permission and negotiated payment terms.
     moment of the exposure, which surface was in front of it then. A car streaks
     past its own outline and uncovers the road behind it, which a filter along
     the velocity buffer cannot do.
+
+    Nothing moves while it is on screen, so every frame takes a few moments of
+    the exposure and adds them to those before.
+
+    The surfaces are only known at the render resolution, so two by two pixels
+    look for them together and then each reads its own color.
 ------------------------------------------------------------------------------*/
 
 // bodies of four rows each, then the body slot of every motion id, four to a row, see Renderer::UpdatePhotoMotion
@@ -26,16 +32,22 @@ static const uint  BODY_SLOTS        = 64;
 static const uint  WORLD             = 0;    // the slot of everything that stands still
 static const uint  CANDIDATE_MAX     = 4;    // moving bodies considered for one pixel
 static const int   SAMPLES_MIN       = 8;
-static const int   SAMPLES_MAX       = 96;
+static const int   SAMPLES_MAX       = 80;
+static const int   FRAMES_SHARING    = 8;    // those samples are spread over this many frames
+static const int   FRAMES_SHARING_0  = 5;    // the first after a change has nothing before it to lean on
+static const uint  HISTORY_FRAMES    = 32;   // averaged
+static const uint  HISTORY_SETTLED   = 64;   // from here a quarter of the groups is refreshed each frame
 static const int   REFINE_STEPS      = 4;
+static const int   MARCH_STEPS       = 16;   // following a view ray through a moving body
+static const float MARCH_SPACING     = 12.0f; // pixels between those
 static const int   OCCLUDER_TAPS     = 12;   // looking each way for something nearer that sweeps over the pixel
-static const int   BODY_TAPS         = 16;   // looking each way for the part of a body that sweeps over the pixel
 static const float SHIFT_MAX         = 0.4f; // of the screen
 static const float RANGE_SKY         = 1e6f;
 static const float SHUTTER_EASE      = 0.5f; // of each half of the exposure is spent opening or closing, a streak has no hard end
-static const int   FILL_DIRECTIONS   = 32;   // looking around for what a body hides
+static const int   FILL_DIRECTIONS   = 8;    // looking around for what a body hides, other ones each frame
 static const int   FILL_STEPS        = 18;
-static const int   FILL_SLIDES       = 12;   // moments of the exposure the main two of those are looked at
+static const float FILL_SOFT         = 90.0f; // pixels inside the outline where what is filled in has lost its detail
+static const int   FILL_SLIDES       = 3;    // moments of the exposure the main two of those are looked at
 
 struct moving_body
 {
@@ -44,6 +56,7 @@ struct moving_body
     float3 linear_velocity; // relative to the travel of the camera
     float3 angular_velocity;
     float3 center;
+    float3 extents;
 };
 
 moving_body body_load(uint slot)
@@ -59,29 +72,59 @@ moving_body body_load(uint slot)
     body.linear_velocity  = row_1.xyz;
     body.angular_velocity = row_2.xyz;
     body.center           = row_3.xyz;
+    body.extents          = float3(row_1.w, row_2.w, row_3.w);
     return body;
 }
 
-// what the frame shows there and its depth, the glass of a moving body counts as the body, see Renderer::Pass_PhotoGlass
-uint surface_at(float2 uv, out float raw)
+#if defined(PHOTO_SURFACE)
+// Which body every pixel shows and its depth, looked up once because the blur asks for it hundreds of times a pixel.
+// The glass of a moving body counts as the body, see Renderer::Pass_PhotoGlass.
+uint surface_load(int2 pixel, out float raw)
 {
-    float2 tap   = gbuffer_uv(uv) * get_render_uv_scale();
-    float glass  = tex3.SampleLevel(samplers[sampler_point_clamp], tap, 0).r;
-    raw          = tex_depth.SampleLevel(samplers[sampler_point_clamp], tap, 0).r;
-    uint id      = 0;
+    float glass = tex3.Load(int3(pixel, 0)).r;
+    raw         = tex_depth.Load(int3(pixel, 0)).r;
+    uint id     = 0;
     if (glass > 0.0f && glass >= raw)
     {
-        id  = (uint)(tex2.SampleLevel(samplers[sampler_point_clamp], tap, 0).r + 0.5f);
+        id  = (uint)(tex2.Load(int3(pixel, 0)).r + 0.5f);
         raw = glass;
     }
     else if (raw > 0.0f)
     {
-        float packed = abs(tex_velocity.SampleLevel(samplers[sampler_point_clamp], tap, 0).z);
+        float packed = abs(tex_velocity.Load(int3(pixel, 0)).z);
         id           = packed > 0.0f ? unpack_material_index(packed) : 0;
     }
     if (id == 0 || id >= pass_uint(pass_photo_motion::id_count))
         return WORLD;
     return photo_motion[BODY_SLOTS * BODY_ROWS + id / 4][id % 4];
+}
+
+[numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
+void main_cs(uint3 thread_id : SV_DispatchThreadID)
+{
+    int2 size = int2(get_render_resolution_active());
+    if (any(int2(thread_id.xy) >= size))
+        return;
+
+    float raw, raw_beside;
+    uint slot   = surface_load(thread_id.xy, raw);
+    bool beside = false; // the ring of clear_of_bodies can touch a body from here
+    [loop]
+    for (int i = 0; i < 25 && !beside && slot == WORLD; ++i)
+    {
+        int2 beside_pixel = int2(thread_id.xy) + int2(i % 5, i / 5) - 2;
+        beside            = surface_load(clamp(beside_pixel, 0, size - 1), raw_beside) != WORLD;
+    }
+    tex_uav[thread_id.xy] = float4(slot + (beside ? 0.5f : 0.0f), raw, 0.0f, 0.0f);
+}
+#else
+
+// what the frame shows there and its depth
+uint surface_at(float2 uv, out float raw)
+{
+    float2 surface = tex2.SampleLevel(samplers[sampler_point_clamp], gbuffer_uv(uv) * get_render_uv_scale(), 0).rg;
+    raw            = surface.y;
+    return (uint)surface.x;
 }
 
 float3 color_at(float2 uv)
@@ -98,20 +141,29 @@ float2 clear_of_bodies(float2 uv, float2 resolution)
         float2(1.0f, 0.0f), float2(-1.0f, 0.0f), float2(0.0f, 1.0f), float2(0.0f, -1.0f),
         float2(0.7f, 0.7f), float2(-0.7f, 0.7f), float2(0.7f, -0.7f), float2(-0.7f, -0.7f)
     };
-    float2 away = 0.0f;
-    [loop]
-    for (int i = 0; i < 8; ++i)
-    {
-        float raw;
-        if (surface_at(uv + around[i] * 2.0f / resolution, raw) != WORLD)
-            away -= around[i];
-    }
-    float amount = length(away);
-    if (amount < 0.1f)
+    float beside = tex2.SampleLevel(samplers[sampler_point_clamp], gbuffer_uv(uv) * get_render_uv_scale(), 0).r;
+    if (beside == 0.0f)
         return uv;
-    float2 moved = uv + away / amount * 2.5f / resolution;
-    float moved_raw;
-    return surface_at(moved, moved_raw) == WORLD ? moved : uv;
+    // no farther than it takes, the shadow under a tire is only a few pixels thick
+    float2 place = uv;
+    float2 ring  = 1.25f * max(1.0f, resolution / get_render_resolution_active()) / resolution;
+    float raw;
+    [loop]
+    for (int k = 0; k < 3; ++k)
+    {
+        float2 away = 0.0f;
+        [loop]
+        for (int i = 0; i < 8; ++i)
+        {
+            if (surface_at(place + around[i] * ring, raw) != WORLD)
+                away -= around[i];
+        }
+        float amount = length(away);
+        if (amount < 0.1f)
+            break;
+        place += away / amount * ring * 0.8f;
+    }
+    return surface_at(place, raw) == WORLD ? place : uv;
 }
 
 // where a point of the body is, time seconds from the middle of the exposure
@@ -129,6 +181,69 @@ float3 body_move(moving_body body, float3 position, float time)
     return position + body.linear_velocity * time;
 }
 
+// The path of a point of the world while the camera travels, in clip space. It hardly turns during an exposure, so the
+// second power of time is as good as the real turn and costs a fraction of it.
+struct world_path
+{
+    float3 position;
+    float3 velocity;
+    float3 bend;
+    float4 clip;
+    float4 clip_velocity;
+    float4 clip_bend;
+};
+
+float4 clip_direction(float3 direction)
+{
+    matrix view_projection = pass_is_right_eye() ? buffer_frame.view_projection_unjittered_right : buffer_frame.view_projection_unjittered;
+    return mul(float4(direction, 0.0f), view_projection);
+}
+
+world_path path_of(moving_body world, float3 position)
+{
+    world_path path;
+    float3 turn        = cross(world.angular_velocity, position - world.position);
+    path.position      = position;
+    path.velocity      = world.linear_velocity + turn;
+    path.bend          = 0.5f * cross(world.angular_velocity, turn);
+    path.clip          = view_clip(position);
+    path.clip_velocity = clip_direction(path.velocity);
+    path.clip_bend     = clip_direction(path.bend);
+    return path;
+}
+
+// where it is on screen at that time, depth is not positive behind the camera
+float2 path_uv(world_path path, float time, out float depth)
+{
+    float4 clip = path.clip + (path.clip_velocity + path.clip_bend * time) * time;
+    depth       = clip.w;
+    return clip.w > 1e-6f ? ndc_to_uv(clip.xy / clip.w) : 0.0f;
+}
+
+float2 limit_shift(float2 shift)
+{
+    float amount = length(shift);
+    return amount > SHIFT_MAX ? shift * (SHIFT_MAX / amount) : shift;
+}
+
+float2 path_shift(world_path path, float2 now, float time)
+{
+    float depth;
+    float2 then = path_uv(path, time, depth);
+    return depth > 0.05f ? limit_shift(then - now) : 0.0f;
+}
+
+// the same for a point that is looked at only once, now is where it is shown
+float2 world_shift_at(moving_body world, float2 now, float3 position, float time, out float range)
+{
+    float3 turn  = cross(world.angular_velocity, position - world.position);
+    float3 moved = position + (world.linear_velocity + turn + cross(world.angular_velocity, turn) * (0.5f * time)) * time;
+    float depth;
+    float2 then  = screen_point(moved, depth);
+    range        = length(moved);
+    return depth > 0.05f ? limit_shift(then - now) : 0.0f;
+}
+
 // how far the point moves on screen by that time, range is its distance then
 float2 body_shift(moving_body body, float3 position, float time, out float range)
 {
@@ -144,27 +259,32 @@ float2 body_shift(moving_body body, float3 position, float time, out float range
     return amount > SHIFT_MAX ? shift * (SHIFT_MAX / amount) : shift;
 }
 
-// Where the frame shows what the world puts over uv at that time. The point there now is moved back, which is exact
+// Where the frame shows what the world puts over the pixel at that time. The point there now is moved back, which is exact
 // for a road or a wall that runs the way the camera travels, close to the camera nothing else gets there.
-float2 world_source(moving_body world, float2 uv, float3 position, float time)
+float2 world_source(world_path path, float time)
 {
     float depth;
-    float2 source = screen_point(body_move(world, position, -time), depth);
+    float2 source = path_uv(path, -time, depth);
     return depth > 0.05f ? source : -1.0f;
 }
 
 // what comes from outside the frame or from behind a body is taken from as far the other way
-float2 world_beside(moving_body world, float2 uv, float3 position, float time)
+float2 world_beside(world_path path, float2 uv, float time)
 {
-    float2 sources[2] = { world_source(world, uv, position, time), world_source(world, uv, position, -time) };
-    float raw;
+    float2 sources[2] = { world_source(path, time), world_source(path, -time) };
+    float2 source     = uv;
+    float raw, farthest = 1e30f;
     [loop]
     for (int i = 0; i < 2; ++i)
     {
-        if (any(sources[i] != uv) && is_valid_uv(sources[i]) && surface_at(sources[i], raw) == WORLD)
-            return sources[i];
+        // the farther one, what has just left the pixel must not come back
+        if (any(sources[i] != uv) && is_valid_uv(sources[i]) && surface_at(sources[i], raw) == WORLD && raw < farthest)
+        {
+            source   = sources[i];
+            farthest = raw * 0.8f;
+        }
     }
-    return uv;
+    return source;
 }
 
 struct surface_hit
@@ -175,9 +295,10 @@ struct surface_hit
     float  range;
 };
 
-// Finds the point of one body that is in front of the pixel at that time: it is shown where the pixel
+// Finds the point of the world that is in front of the pixel at that time: it is shown where the pixel
 // is minus how far it moves, which depends on the point, so the guess is refined until it agrees.
-surface_hit trace(float2 uv, float2 resolution, uint slot, moving_body body, float time, float2 guess, float slack)
+// raw_min gives up on anything farther than that depth.
+surface_hit trace(float2 uv, float2 resolution, moving_body world, float time, float2 guess, float raw_min)
 {
     surface_hit hit;
     hit.found = false;
@@ -196,15 +317,15 @@ surface_hit trace(float2 uv, float2 resolution, uint slot, moving_body body, flo
         hit.slot     = surface_at(hit.uv, raw);
         hit.range    = RANGE_SKY;
         float2 shift = 0.0f;
-        if (hit.slot != slot)
+        if (hit.slot != WORLD || raw < raw_min)
             return hit;
-        shift = body_shift(body, view_point(hit.uv, max(raw, 1e-6f)), time, hit.range);
+        shift = world_shift_at(world, hit.uv, view_point(hit.uv, max(raw, 1e-6f)), time, hit.range);
         if (raw <= 0.0f)
             hit.range = RANGE_SKY;
 
-        // the steps can circle between two parts of the body at different depths, either of them is close enough by then
+        // the steps can circle between two surfaces at different depths, either of them is close enough by then
         float error = length((hit.uv + shift - uv) * resolution);
-        if (error < 1.0f || (i == REFINE_STEPS - 1 && error < max(2.0f, slack * length(shift * resolution))))
+        if (error < 1.0f || (i == REFINE_STEPS - 1 && error < max(2.0f, 0.25f * length(shift * resolution))))
         {
             hit.found = true;
             return hit;
@@ -214,8 +335,164 @@ surface_hit trace(float2 uv, float2 resolution, uint slot, moving_body body, flo
     return hit;
 }
 
+// how far a point is behind the surface the frame shows there, negative in front of it, NOT_THERE if that is not the body
+static const float NOT_THERE = -1e6f;
+float body_probe(uint slot, float3 position, float4 clip, out float2 uv)
+{
+    float raw;
+    uv = clip.w > 0.02f ? ndc_to_uv(clip.xy / clip.w) : -1.0f;
+    if (!is_valid_uv(uv) || surface_at(uv, raw) != slot)
+        return NOT_THERE;
+    // view_point without the turn into the world, which does not change how far it is
+    float4 view = mul(float4(uv_to_ndc(uv), max(raw, 1e-6f), 1.0f), get_projection_inverted());
+    return length(position) - length(view.xyz / view.w);
+}
+
+// where a ray enters and leaves a box, it misses if the second is not larger
+float2 box_span(float3 origin, float3 direction, float3 center, float3 extents)
+{
+    float3 slope  = rcp(select(abs(direction) < 1e-6f, 1e-6f, direction));
+    float3 middle = (center - origin) * slope;
+    float3 reach  = extents * abs(slope);
+    float3 enter  = middle - reach;
+    float3 leave  = middle + reach;
+    return float2(max(max(enter.x, enter.y), enter.z), min(min(leave.x, leave.y), leave.z));
+}
+
+// Finds what the pixel sees of a moving body at that time. The view ray is taken back to where the body is now and followed
+// into the frame. What the pixel shows now is only a hint of how far to go, taking it for the answer would stamp the outlines
+// of the wheels into the streak. hint is that distance, zero if it shows something else.
+surface_hit march(float2 uv, float2 resolution, float3 ray, uint slot, moving_body body, float time, float hint, float jitter)
+{
+    surface_hit hit;
+    hit.found = false;
+    hit.uv    = uv;
+    hit.slot  = WORLD;
+    hit.range = RANGE_SKY;
+
+    float3 origin    = -body.linear_velocity * time;
+    float3 direction = ray;
+    float speed      = length(body.angular_velocity);
+    if (speed > 1e-4f)
+    {
+        float3 axis   = body.angular_velocity / speed;
+        float3 offset = origin - body.position;
+        float s, c;
+        sincos(-speed * time, s, c);
+        origin    = body.position + offset * c + cross(axis, offset) * s + axis * dot(axis, offset) * (1.0f - c);
+        direction = ray * c + cross(axis, ray) * s + axis * dot(axis, ray) * (1.0f - c);
+    }
+    float2 span      = box_span(origin, direction, body.center, body.extents + 0.05f);
+    float first      = max(span.x, 0.3f);
+    float last       = span.y;
+    if (last <= first)
+        return hit;
+
+    float4 clip_origin = view_clip(origin);
+    float4 clip_along  = clip_direction(direction);
+
+    // mostly the surface is about as far as the one there now, then only what could be in front of it is left to look for
+    surface_hit sure;
+    sure.found = false;
+    sure.uv    = uv;
+    sure.slot  = slot;
+    sure.range = hint;
+    if (hint > 0.0f)
+    {
+        [loop]
+        for (int i = 0; i < 3 && !sure.found; ++i)
+        {
+            sure.range = clamp(sure.range, first, last);
+            float gap  = body_probe(slot, origin + direction * sure.range, clip_origin + clip_along * sure.range, sure.uv);
+            if (gap == NOT_THERE)
+                break;
+            sure.found = abs(gap) < 0.015f;
+            sure.range = sure.found ? sure.range : sure.range - gap;
+        }
+        if (sure.found)
+        {
+            last = sure.range * 0.99f - 0.05f;
+            if (last <= first)
+                return sure;
+        }
+    }
+
+    float4 clip_first = clip_origin + clip_along * first;
+    float4 clip_last  = clip_origin + clip_along * last;
+    float2 uv_first   = ndc_to_uv(clip_first.xy / max(clip_first.w, 1e-6f));
+    float2 uv_last    = ndc_to_uv(clip_last.xy / max(clip_last.w, 1e-6f));
+    float path        = clip_first.w > 0.02f && clip_last.w > 0.02f ? length((uv_last - uv_first) * resolution) : 1e6f;
+    int steps         = clamp((int)ceil(path / MARCH_SPACING), sure.found ? 1 : 2, MARCH_STEPS);
+
+    float front      = first;
+    float2 front_uv  = uv_first;
+    bool front_there = false;
+    [loop]
+    for (int k = 1; k <= steps; ++k)
+    {
+        // even steps on screen, other ones each time or their spacing would show at the edges of the wheels
+        float at  = rcp(lerp(rcp(first), rcp(last), k < steps || sure.found ? (k - jitter) / steps : 1.0f));
+        float2 at_uv;
+        float gap = body_probe(slot, origin + direction * at, clip_origin + clip_along * at, at_uv);
+        if (gap < -0.005f)
+        {
+            front       = at;
+            front_uv    = at_uv;
+            front_there = gap != NOT_THERE;
+            continue;
+        }
+
+        // it went through the surface since the last step
+        float back     = at;
+        float2 back_uv = at_uv;
+        [loop]
+        for (int i = 0; i < REFINE_STEPS + 1 && gap > 0.02f; ++i)
+        {
+            float test = (i & 1) == 0 ? max(back - gap, lerp(front, back, 0.1f)) : (front + back) * 0.5f;
+            float2 test_uv;
+            float test_gap = body_probe(slot, origin + direction * test, clip_origin + clip_along * test, test_uv);
+            if (test_gap < -0.005f)
+            {
+                front       = test;
+                front_uv    = test_uv;
+                front_there = test_gap != NOT_THERE;
+            }
+            else
+            {
+                back    = test;
+                back_uv = test_uv;
+                gap     = test_gap;
+            }
+        }
+
+        if (gap < 0.04f + 0.01f * back)
+        {
+            hit.found = true;
+            hit.uv    = back_uv;
+            hit.slot  = slot;
+            hit.range = back;
+            return hit;
+        }
+
+        // it went behind an edge, the part it meets there is not in the frame, so what is next to it stands in for it
+        if (!hit.found && gap < 0.6f)
+        {
+            hit.found = true;
+            hit.uv    = front_there ? front_uv : back_uv;
+            hit.slot  = slot;
+            hit.range = back;
+        }
+        front       = at;
+        front_uv    = at_uv;
+        front_there = true;
+    }
+    if (sure.found)
+        return sure;
+    return hit;
+}
+
 // the same for the world where no moving body is near, only the depth matters then
-bool trace_plain(float2 uv, float2 resolution, moving_body world, float time, float2 guess, out float2 place, out float place_range)
+bool trace_plain(float2 uv, float2 resolution, moving_body world, float time, float2 guess, float raw_min, out float2 place, out float place_range)
 {
     place       = uv - guess;
     place_range = RANGE_SKY;
@@ -224,8 +501,11 @@ bool trace_plain(float2 uv, float2 resolution, moving_body world, float time, fl
     {
         if (!is_valid_uv(place))
             return false;
-        float raw    = tex_depth.SampleLevel(samplers[sampler_point_clamp], gbuffer_uv(place) * get_render_uv_scale(), 0).r;
-        float2 shift = body_shift(world, view_point(place, max(raw, 1e-6f)), time, place_range);
+        float raw;
+        surface_at(place, raw);
+        if (raw < raw_min)
+            return false;
+        float2 shift = world_shift_at(world, place, view_point(place, max(raw, 1e-6f)), time, place_range);
         place_range  = raw > 0.0f ? place_range : RANGE_SKY;
         float error  = length((place + shift - uv) * resolution);
         if (error < 1.0f || (i == REFINE_STEPS - 1 && error < max(2.0f, 0.25f * length(shift * resolution))))
@@ -239,7 +519,7 @@ bool trace_plain(float2 uv, float2 resolution, moving_body world, float time, fl
 // outline counting most. It meets the real view at the outline, whatever its slant, and softens further in.
 // Kerbs and road markings mostly run the way the body travels, so looking that way carries them on behind it.
 // places are where to look, shares add up to the total that is returned.
-float fill_search(float2 uv, float2 resolution, float2 travel, float noise, float reach, out float2 places[FILL_DIRECTIONS], out float shares[FILL_DIRECTIONS])
+float fill_search(float2 uv, float2 resolution, float2 travel, float noise, out float2 places[FILL_DIRECTIONS], out float reaches[FILL_DIRECTIONS], out float shares[FILL_DIRECTIONS])
 {
     float weight = 0.0f;
     float ahead  = atan2(travel.y, travel.x);
@@ -248,10 +528,11 @@ float fill_search(float2 uv, float2 resolution, float2 travel, float noise, floa
     {
         float s, c;
         places[d] = uv;
-        shares[d] = 0.0f;
+        shares[d]  = 0.0f;
+        reaches[d] = 0.0f;
         // the others are scattered, repeated at fixed angles a marking would fan out into rays
         bool along = d % (FILL_DIRECTIONS / 2) == 0;
-        float turn = (d + (along ? 0.0f : noise - 0.5f)) * 6.2831853f / FILL_DIRECTIONS;
+        float turn = (d + (along ? 0.0f : frac(noise + d * 0.618034f) - 0.5f)) * 6.2831853f / FILL_DIRECTIONS;
         sincos(ahead + turn, s, c);
         float2 direction = float2(c, s) / resolution;
         float inside     = 0.0f;
@@ -284,114 +565,160 @@ float fill_search(float2 uv, float2 resolution, float2 travel, float noise, floa
                 inside = middle;
         }
         // past the pixels that are a mix of the body and the view
-        float edge  = outside + 2.5f;
-        float2 fold = uv + direction * (edge + outside * reach);
-        if (!is_valid_uv(fold) || surface_at(fold, raw) != WORLD)
-            fold = uv + direction * edge;
+        float2 fold = uv + direction * (outside + 2.5f);
         if (!is_valid_uv(fold) || surface_at(fold, raw) != WORLD)
             continue;
         // the outline is only known to the pixel, so close to it no single way out may decide the color
         float away   = outside + 1.5f;
-        float amount = (along ? 1.0f : 0.04f + 0.3f * saturate(1.0f - outside / 12.0f)) * rcp(away * away * away * away);
+        float amount = (along ? 1.0f : 0.2f + 1.5f * saturate(1.0f - outside / 12.0f)) * rcp(away * away * away * away);
         places[d]    = fold;
+        reaches[d]   = outside;
         shares[d]    = amount;
         weight      += amount;
     }
     return weight;
 }
 
-[numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
-void main_cs(uint3 thread_id : SV_DispatchThreadID)
+// The moment of the exposure for an even number from 0 to 1. The shutter eases open and closed, so fewer of them fall
+// near the ends and all of them count the same.
+float shutter_moment(float even, float shutter)
 {
-    float2 resolution;
-    tex_uav.GetDimensions(resolution.x, resolution.y);
-    if (any(thread_id.xy >= uint2(resolution)))
-        return;
+    float side  = even * 2.0f - 1.0f;
+    float light = (1.0f - abs(side)) * (1.0f - 0.5f * SHUTTER_EASE); // let in from the end up to that moment
+    float open  = light + 0.5f * SHUTTER_EASE;
+    if (light < 0.5f * SHUTTER_EASE)
+    {
+        // the integral of a smoothstep turned around
+        float part = light / SHUTTER_EASE;
+        float ease = pow(max(part, 1e-6f), 1.0f / 3.0f) * (1.0f + 0.52f * part);
+        [unroll]
+        for (int i = 0; i < 2; ++i)
+            ease -= (ease * ease * ease * (1.0f - 0.5f * ease) - part) / max(ease * ease * (3.0f - 2.0f * ease), 1e-4f);
+        open = saturate(ease) * SHUTTER_EASE;
+    }
+    return (side < 0.0f ? -0.5f : 0.5f) * (1.0f - open) * shutter;
+}
 
-    float2 uv      = (thread_id.xy + 0.5f) / resolution;
-    float4 center  = tex.SampleLevel(samplers[sampler_bilinear_clamp], uv, 0);
-    float  shutter = pass_float(pass_photo_motion::shutter) / (1.0f - 0.5f * SHUTTER_EASE);
-    float  raw;
-    uint   own     = surface_at(uv, raw);
-    float3 here    = view_point(uv, max(raw, 1e-6f));
-    float3 ray     = normalize(view_point(uv, 0.5f));
-    float  noise   = noise_blue(float2(thread_id.xy), false);
+// adds what this frame saw to the frames before
+void store(uint2 pixel, float3 sum, float weight, float alpha)
+{
+    uint frames    = pass_uint(pass_photo_motion::history);
+    float4 history = float4(sum, weight);
+    if (frames > 0)
+        history = lerp(tex_uav2[pixel], history, rcp(min(frames + 1.0f, (float)HISTORY_FRAMES)));
+    tex_uav2[pixel] = history;
+    tex_uav[pixel]  = float4(history.rgb / max(history.a, 1e-6f), alpha);
+}
+
+// the pixels that are looked after together, all of them show the same surface
+static uint   members;
+static float2 offsets[4]; // from the one that looks
+static float3 sums[4];
+static float  weight_sum;
+
+void take(float2 place, float amount)
+{
+    [unroll]
+    for (uint i = 0; i < 4; ++i)
+    {
+        if (members & (1u << i))
+            sums[i] += color_at(place + offsets[i]) * amount;
+    }
+    weight_sum += amount;
+}
+
+void finish(uint2 corner, float scale)
+{
+    [unroll]
+    for (uint i = 0; i < 4; ++i)
+    {
+        if (members & (1u << i))
+        {
+            uint2 pixel = corner + uint2(i & 1, i >> 1);
+            store(pixel, sums[i] * scale, weight_sum * scale, tex.Load(int3(pixel, 0)).a);
+        }
+    }
+}
+
+// the moving bodies that can cross the group during the exposure, a bit for each
+groupshared uint group_bodies[2];
+static uint2 group_bodies_seen;
+
+bool body_moves(moving_body body)
+{
+    return dot(body.linear_velocity, body.linear_velocity) + dot(body.angular_velocity, body.angular_velocity) > 1e-4f;
+}
+
+// the box it passes through during the exposure
+float3 body_sweep(moving_body body, float shutter)
+{
+    float turned = length(body.angular_velocity) * (length(body.center - body.position) + body.radius);
+    return body.extents + 0.05f + (abs(body.linear_velocity) + turned) * shutter * 0.5f;
+}
+
+void integrate(uint2 corner, float2 uv, float2 resolution, uint own, float raw, float noise, float shutter, moving_body world, bool world_moves, uint history_frames)
+{
+    float3 here = view_point(uv, max(raw, 1e-6f));
+    float3 ray  = normalize(view_point(uv, 0.5f));
     float  range;
-
-    moving_body world = body_load(WORLD);
-    bool world_moves  = dot(world.linear_velocity, world.linear_velocity) + dot(world.angular_velocity, world.angular_velocity) > 1e-4f;
+    weight_sum  = 0.0f;
 
     // the moving bodies whose path crosses this pixel, nearest first
     uint        slots[CANDIDATE_MAX];
     moving_body bodies[CANDIDATE_MAX];
-    float3      ahead[CANDIDATE_MAX];  // the part of the body that covers the pixel later in the exposure
-    float3      behind[CANDIDATE_MAX]; // and the one that covered it earlier
     uint count    = 0;
     float longest = 0.0f;
-    uint body_count = min(pass_uint(pass_photo_motion::body_count), BODY_SLOTS - 1);
+    uint2 nearby      = group_bodies_seen;
+    if (own != WORLD)
+        nearby[own / 32] |= 1u << (own % 32);
     [loop]
-    for (uint i = 1; i <= body_count && count < CANDIDATE_MAX; ++i)
+    while (any(nearby) && count < CANDIDATE_MAX)
     {
+        uint word  = nearby.x ? 0 : 1;
+        uint i     = firstbitlow(nearby[word]);
+        nearby[word] = nearby[word] & (nearby[word] - 1);
+        i         += word * 32;
+
         moving_body body = body_load(i);
-        float reach      = body.radius + length(body.linear_velocity) * shutter * 0.5f;
-        float along      = max(dot(body.center, ray), 0.0f);
-        float3 miss      = body.center - ray * along;
-        if (i != own && dot(miss, miss) > reach * reach)
-            continue;
-        float3 about = i == own ? here : body.center;
-        if (i != own && dot(body.linear_velocity, body.linear_velocity) + dot(body.angular_velocity, body.angular_velocity) < 1e-4f)
-            continue;
-        slots[count]  = i;
-        bodies[count] = body;
-        ahead[count]  = about;
-        behind[count] = about;
+        float3 about     = here;
         if (i != own)
         {
-            // the near side of a car moves further on screen than its middle, so start from what is really there
-            [loop]
-            for (int side = 0; side < 2; ++side)
-            {
-                [loop]
-                for (int k = 0; k < BODY_TAPS; ++k)
-                {
-                    float fraction = (k + noise) / BODY_TAPS;
-                    float2 tap     = uv - body_shift(body, about, (side == 0 ? 0.6f : -0.6f) * shutter * fraction, range);
-                    float tap_raw;
-                    if (is_valid_uv(tap) && surface_at(tap, tap_raw) == i)
-                    {
-                        if (side == 0)
-                            ahead[count] = view_point(tap, tap_raw);
-                        else
-                            behind[count] = view_point(tap, tap_raw);
-                        break;
-                    }
-                }
-            }
-            longest = max(longest, length(body_shift(body, ahead[count], shutter * 0.5f, range) * resolution));
-            longest = max(longest, length(body_shift(body, behind[count], shutter * -0.5f, range) * resolution));
+            float2 span = box_span(0.0f, ray, body.center, body_sweep(body, shutter));
+            if (span.y <= max(span.x, 0.0f))
+                continue;
+            // its near side moves the furthest on screen
+            about = ray * max(span.x, 0.5f);
         }
+        slots[count]  = i;
+        bodies[count] = body;
         count++;
         longest = max(longest, length(body_shift(body, about, shutter * 0.5f, range) * resolution));
         longest = max(longest, length(body_shift(body, about, shutter * -0.5f, range) * resolution));
     }
 
     // the world slides past a travelling camera, all of it along lines through one point of the screen
-    float2 world_shift = 0.0f;
-    float3 near_point  = here;
-    bool   near_found  = false;
-    bool   meets_body  = own != WORLD;
+    world_path here_path = path_of(world, here);
+    world_path near_path = here_path;
+    float2 near_uv       = uv;
+    bool   near_found    = false;
+    float2 clear         = 0.0f; // away from the outline of something nearer, the pixels along it are a mix of both
+    bool   meets_body    = own != WORLD;
     if (world_moves)
     {
-        world_shift = body_shift(world, here, shutter * 0.5f, range);
-        longest     = max(longest, length(world_shift * resolution));
-        longest     = max(longest, length(body_shift(world, here, shutter * -0.5f, range) * resolution));
+        longest = max(longest, length(path_shift(here_path, uv, shutter * 0.5f) * resolution));
+        longest = max(longest, length(path_shift(here_path, uv, shutter * -0.5f) * resolution));
 
         // something nearer moves further, a lamp post can pass over a pixel it does not cover now
-        float2 direction = body_shift(world, ray * 20.0f, shutter * 0.5f, range);
+        float2 direction = world_shift_at(world, uv, ray * 20.0f, shutter * 0.5f, range);
         if (length(direction) > 1e-6f)
         {
             direction = normalize(direction * resolution) / resolution;
-            float nearest = raw > 0.0f ? length(here) * 0.92f : RANGE_SKY;
+            float nearest     = raw > 0.0f ? length(here) * 0.92f : RANGE_SKY;
+            float nearest_raw = raw;
+            float raw_ahead, raw_behind;
+            surface_at(uv + direction * 2.5f, raw_ahead);
+            surface_at(uv - direction * 2.5f, raw_behind);
+            clear = direction * (3.0f * ((raw_behind > raw * 1.25f ? 1.0f : 0.0f) - (raw_ahead > raw * 1.25f ? 1.0f : 0.0f)));
             [loop]
             for (int k = 0; k < OCCLUDER_TAPS * 2; ++k)
             {
@@ -404,90 +731,68 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                 float tap_raw;
                 uint tap_slot = surface_at(tap, tap_raw);
                 meets_body    = meets_body || tap_slot != WORLD;
-                if (tap_raw <= 0.0f)
+                if (tap_raw <= nearest_raw || tap_slot != WORLD)
                     continue;
                 float3 tap_point = view_point(tap, tap_raw);
                 float tap_range  = length(tap_point);
-                if (tap_range >= nearest || tap_slot != WORLD)
+                if (tap_range >= nearest)
                     continue;
-                float sweep = length(body_shift(world, tap_point, shutter * 0.5f, range) * resolution);
+                float sweep = length(world_shift_at(world, tap, tap_point, shutter * 0.5f, range) * resolution);
                 if (sweep < abs(distance))
                     continue;
-                nearest    = tap_range;
-                near_point = tap_point;
-                near_found = true;
-                longest    = max(longest, sweep);
+                nearest     = tap_range;
+                nearest_raw = tap_raw;
+                near_path   = path_of(world, tap_point);
+                near_uv     = tap;
+                near_found  = false;
+                longest     = max(longest, sweep);
             }
         }
     }
 
-    if (longest < 0.5f)
-    {
-        tex_uav[thread_id.xy] = center;
-        return;
-    }
-
     // the camera's own car stays where it is, only something nearer can pass over it
-    if (own != WORLD && count == 1 && !near_found)
+    if (longest < 0.5f || (own != WORLD && count == 1 && !near_found && !body_moves(bodies[0])))
     {
-        moving_body body = body_load(own);
-        if (dot(body.linear_velocity, body.linear_velocity) + dot(body.angular_velocity, body.angular_velocity) < 1e-4f)
-        {
-            tex_uav[thread_id.xy] = center;
-            return;
-        }
+        take(uv, 1.0f);
+        finish(corner, 1.0f);
+        return;
     }
 
     bool   plain    = world_moves && count == 0 && !meets_body;
     float2 still_uv = !world_moves && own == WORLD ? clear_of_bodies(uv, resolution) : uv;
 
-    // looked up once, only for a pixel whose body moves off it
+    // looked up once, only when the body of the pixel moves off it
     float2 places[FILL_DIRECTIONS];
     float  shares[FILL_DIRECTIONS];
+    float  reaches[FILL_DIRECTIONS]; // how far away the outline is that way
     float  fill     = 0.0f;
-    float3 backdrop = here; // about where the view behind the body is
-    if (own != WORLD)
-    {
-        float2 travel = body_shift(body_load(own), here, shutter * 0.5f, range) * resolution;
-        if (length(travel) > 0.5f)
-            fill = fill_search(uv, resolution, travel, noise, world_moves ? 0.2f : 1.0f, places, shares); // the slide already varies it
-        if (fill > 0.0f)
-        {
-            uint best = 0;
-            [loop]
-            for (uint d = 1; d < FILL_DIRECTIONS; ++d)
-                best = shares[d] > shares[best] ? d : best;
-            float backdrop_raw;
-            surface_at(places[best], backdrop_raw);
-            backdrop = view_point(uv, max(backdrop_raw, 1e-6f));
-        }
-    }
+    world_path backdrop = here_path; // about where the view behind the body is
+    float2 travel       = own != WORLD ? body_shift(body_load(own), here, shutter * 0.5f, range) * resolution : 0.0f;
+    bool   searched     = length(travel) <= 0.5f;
 
-    int samples      = clamp((int)ceil(longest * 1.2f), SAMPLES_MIN, SAMPLES_MAX);
-    float3 color_sum = 0.0f;
-    float weight_sum = 0.0f;
+    int sharing      = history_frames == 0 ? FRAMES_SHARING_0 : FRAMES_SHARING;
+    int samples      = max((clamp((int)ceil(longest), SAMPLES_MIN, SAMPLES_MAX) + sharing - 1) / sharing, 2);
     float hidden_sum = 0.0f; // while the pixel shows what a body hides now
     float hidden_from = shutter;
     float hidden_to   = -shutter;
     [loop]
     for (int n = 0; n < samples; ++n)
     {
-        float time       = (((float)n + noise) / samples - 0.5f) * shutter;
-        float open       = smoothstep(0.0f, SHUTTER_EASE, 1.0f - abs(time / shutter) * 2.0f);
+        float time = shutter_moment((n + noise) / samples, shutter);
         if (plain)
         {
             float2 place, near_place;
             float place_range, near_range;
-            bool found = trace_plain(uv, resolution, world, time, uv - world_source(world, uv, here, time), place, place_range);
-            if (near_found && trace_plain(uv, resolution, world, time, body_shift(world, near_point, time, range), near_place, near_range) && (!found || near_range < place_range))
+            bool found = trace_plain(uv, resolution, world, time, uv - world_source(here_path, time), 0.0f, place, place_range);
+            place     += clear;
+            if (near_found && trace_plain(uv, resolution, world, time, path_shift(near_path, near_uv, time), raw * 1.05f, near_place, near_range) && (!found || near_range < place_range))
             {
                 place = near_place;
                 found = true;
             }
             if (!found)
-                place = world_beside(world, uv, here, time);
-            color_sum  += color_at(place) * open;
-            weight_sum += open;
+                place = world_beside(here_path, uv, time);
+            take(place, 1.0f);
             continue;
         }
 
@@ -500,24 +805,55 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         [loop]
         for (uint b = 0; b < count; ++b)
         {
-            float3 about    = time >= 0.0f ? ahead[b] : behind[b];
-            float2 guess    = body_shift(bodies[b], about, time, range);
-            surface_hit hit = trace(uv, resolution, slots[b], bodies[b], time, guess, slots[b] == own ? 0.25f : 0.03f);
+            surface_hit hit = march(uv, resolution, ray, slots[b], bodies[b], time, slots[b] == own ? length(here) : 0.0f, frac(noise * 7.31f + (n + b) * 0.75487767f));
             if (hit.found && hit.range < best_range)
             {
                 best_range = hit.range;
                 best_uv    = hit.uv;
                 covered    = true;
             }
-            else if (!hit.found && hit.slot == WORLD)
+            else if (!hit.found)
             {
-                revealed  = true;
-                reveal_uv = hit.uv;
+                revealed = true;
             }
         }
 
-        float2 guess    = world_moves ? uv - world_source(world, uv, backdrop, time) : 0.0f;
-        surface_hit hit = trace(uv, resolution, WORLD, world, time, guess, 0.25f);
+        if (!covered && !searched)
+        {
+            searched = true;
+            fill     = fill_search(uv, resolution, travel, noise, places, reaches, shares);
+            if (fill > 0.0f)
+            {
+                uint best = 0;
+                [loop]
+                for (uint d = 1; d < FILL_DIRECTIONS; ++d)
+                    best = shares[d] > shares[best] ? d : best;
+                float backdrop_raw;
+                surface_at(places[best], backdrop_raw);
+                backdrop = path_of(world, view_point(uv, max(backdrop_raw, 1e-6f)));
+            }
+        }
+
+        surface_hit hit;
+        if (covered && own != WORLD)
+        {
+            // the world is behind it, what could be in front was looked for above
+            hit.found = false;
+            hit.uv    = uv;
+            hit.slot  = own;
+            hit.range = RANGE_SKY;
+        }
+        else if (world_moves)
+        {
+            hit = trace(uv, resolution, world, time, uv - world_source(backdrop, time), 0.0f);
+        }
+        else
+        {
+            hit.found = own == WORLD;
+            hit.uv    = uv;
+            hit.slot  = own;
+            hit.range = raw > 0.0f ? length(here) : RANGE_SKY;
+        }
         if (!hit.found && hit.slot == WORLD)
         {
             revealed  = true;
@@ -526,12 +862,12 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         if (hit.found && hit.range < best_range)
         {
             best_range = hit.range;
-            best_uv    = !world_moves ? still_uv : meets_body ? clear_of_bodies(hit.uv, resolution) : hit.uv;
+            best_uv    = !world_moves ? still_uv : meets_body ? clear_of_bodies(hit.uv + clear, resolution) : hit.uv + clear;
             covered    = true;
         }
         if (near_found)
         {
-            hit = trace(uv, resolution, WORLD, world, time, body_shift(world, near_point, time, range), 0.25f);
+            hit = trace(uv, resolution, world, time, path_shift(near_path, near_uv, time), raw * 1.05f);
             if (hit.found && hit.range < best_range)
             {
                 best_uv = hit.uv;
@@ -541,7 +877,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
         if (!covered && revealed && fill > 0.0f)
         {
-            hidden_sum += open;
+            hidden_sum += 1.0f;
             hidden_from = min(hidden_from, time);
             hidden_to   = max(hidden_to, time);
             continue;
@@ -550,60 +886,159 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         {
             // what slides over the pixel then is behind a body now, so take what is as far the other way.
             // leaving it out would count the body twice along its edge and draw its outline
-            best_uv = clear_of_bodies(world_beside(world, uv, here, time), resolution);
+            best_uv = clear_of_bodies(world_beside(here_path, uv, time), resolution);
             covered = true;
         }
 
         if (covered || revealed)
-        {
-            color_sum  += color_at(covered ? best_uv : reveal_uv) * open;
-            weight_sum += open;
-        }
+            take(covered ? best_uv : reveal_uv, 1.0f);
     }
 
     // the view behind a body, sliding past like the rest of the world if the camera travels
     if (hidden_sum > 0.0f)
     {
         // blended by fourth roots, a sliver of sky is so much brighter than a wall that a plain average would light up the outline
-        float3 hidden = 0.0f;
+        float3 hidden[4] = { (float3)0.0f, (float3)0.0f, (float3)0.0f, (float3)0.0f };
         [loop]
         for (uint d = 0; d < FILL_DIRECTIONS; ++d)
         {
             if (shares[d] <= 0.0f)
                 continue;
-            if (!world_moves)
-            {
-                hidden += sqrt(sqrt(max(color_at(places[d]), 0.0f))) * (shares[d] / fill);
-                continue;
-            }
             float place_raw;
             surface_at(places[d], place_raw);
-            float3 place_point = view_point(places[d], max(place_raw, 1e-6f));
+            world_path place_path = path_of(world, view_point(places[d], max(place_raw, 1e-6f)));
             float2 way         = (places[d] - uv) * resolution;
             float reach        = length(way);
             way               /= max(reach, 1e-3f);
-            int taps           = d % (FILL_DIRECTIONS / 2) == 0 ? FILL_SLIDES : 1;
-            float3 streak      = 0.0f;
+            bool along         = d % (FILL_DIRECTIONS / 2) == 0;
+            int taps           = along ? FILL_SLIDES : 1;
+            float3 streak[4]   = { (float3)0.0f, (float3)0.0f, (float3)0.0f, (float3)0.0f };
+            float streak_sum   = 0.0f;
             [loop]
             for (int t = 0; t < taps; ++t)
             {
-                // only sideways, what is needed lies between here and the outline and must not run on past it
-                float time    = lerp(hidden_from, hidden_to, (t + frac(noise + d * 0.618034f)) / taps);
-                float2 source = world_source(world, places[d], place_point, time);
-                float2 slide  = is_valid_uv(source) ? (source - places[d]) * resolution : 0.0f;
-                slide        -= way * dot(slide, way);
-                slide        *= min(1.0f, (reach + 4.0f) / max(length(slide), 1e-3f));
-                float2 place  = places[d] + slide / resolution;
+                // spread outward, single details would show up again as a mirror image
+                float spread  = (t + frac(noise + d * 0.618034f)) / taps;
+                float2 offset = way * spread * reaches[d] * saturate(reaches[d] / FILL_SOFT) * (along ? 1.0f : 0.5f);
+                if (world_moves)
+                {
+                    // sliding past like the rest of the world, but only sideways, what is needed must not run on past the outline
+                    float moment  = frac(spread * 5.0f + noise);
+                    float2 source = world_source(place_path, lerp(hidden_from, hidden_to, moment));
+                    float2 slide  = is_valid_uv(source) ? (source - places[d]) * resolution : 0.0f;
+                    slide        -= way * dot(slide, way);
+                    offset       += slide * min(1.0f, (reach + 4.0f) / max(length(slide), 1e-3f));
+                }
+                float2 place = places[d] + offset / resolution;
                 float tap_raw;
-                streak       += color_at(is_valid_uv(place) && surface_at(place, tap_raw) == WORLD ? clear_of_bodies(place, resolution) : places[d]);
+                if (!is_valid_uv(place) || surface_at(place, tap_raw) != WORLD)
+                    continue;
+                [unroll]
+                for (uint i = 0; i < 4; ++i)
+                {
+                    if (members & (1u << i))
+                        streak[i] += color_at(place + offsets[i]);
+                }
+                streak_sum += 1.0f;
             }
-            hidden += sqrt(sqrt(max(streak / taps, 0.0f))) * (shares[d] / fill);
+            [unroll]
+            for (uint m = 0; m < 4; ++m)
+            {
+                if (members & (1u << m))
+                    hidden[m] += sqrt(sqrt(max(streak_sum > 0.0f ? streak[m] / streak_sum : color_at(places[d] + offsets[m]), 0.0f))) * (shares[d] / fill);
+            }
         }
-        hidden *= hidden;
-        hidden *= hidden;
-        color_sum  += hidden * hidden_sum;
+        [unroll]
+        for (uint m = 0; m < 4; ++m)
+            sums[m] += hidden[m] * hidden[m] * hidden[m] * hidden[m] * hidden_sum;
         weight_sum += hidden_sum;
     }
 
-    tex_uav[thread_id.xy] = weight_sum > 0.0f ? float4(color_sum / weight_sum, center.a) : center;
+    if (weight_sum <= 0.0f)
+        take(uv, 1e-3f);
+    finish(corner, rcp((float)samples));
 }
+
+[numthreads(8, 8, 1)]
+void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID, uint group_index : SV_GroupIndex)
+{
+    float2 resolution;
+    tex_uav.GetDimensions(resolution.x, resolution.y);
+    float shutter = pass_float(pass_photo_motion::shutter) / (1.0f - 0.5f * SHUTTER_EASE);
+
+    // once it is smooth it only has to follow the light
+    uint history_frames = pass_uint(pass_photo_motion::history);
+    bool rests          = history_frames >= HISTORY_SETTLED && ((group_id.x & 1) + (group_id.y & 1) * 2) != (buffer_frame.frame & 3);
+
+    // every thread looks at one body for the whole group
+    if (group_index < 2)
+        group_bodies[group_index] = 0;
+    GroupMemoryBarrierWithGroupSync();
+    if (!rests && group_index > 0 && group_index <= pass_uint(pass_photo_motion::body_count))
+    {
+        moving_body body = body_load(group_index);
+        if (body_moves(body))
+        {
+            float2 middle = (group_id.xy * 16 + 8.0f) / resolution;
+            float3 ray    = normalize(view_point(middle, 0.5f));
+            float spread  = length(normalize(view_point(middle + 9.0f / resolution, 0.5f)) - ray);
+            spread        = max(spread, length(normalize(view_point(middle + float2(9.0f, -9.0f) / resolution, 0.5f)) - ray));
+            float3 sweep  = body_sweep(body, shutter);
+            float2 span   = box_span(0.0f, ray, body.center, sweep + spread * 1.1f * (length(body.center) + length(sweep)));
+            if (span.y > max(span.x, 0.0f))
+                InterlockedOr(group_bodies[group_index / 32], 1u << (group_index % 32));
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    group_bodies_seen = uint2(group_bodies[0], group_bodies[1]);
+
+    uint2 corner = thread_id.xy * 2;
+    uint left    = 0;
+    uint slots[4];
+    float raws[4];
+    [unroll]
+    for (uint i = 0; i < 4; ++i)
+    {
+        uint2 pixel = corner + uint2(i & 1, i >> 1);
+        slots[i]    = WORLD;
+        raws[i]     = 0.0f;
+        sums[i]     = 0.0f;
+        if (any(pixel >= uint2(resolution)))
+            continue;
+        if (rests)
+        {
+            float4 history = tex_uav2[pixel];
+            tex_uav[pixel] = float4(history.rgb / max(history.a, 1e-6f), tex.Load(int3(pixel, 0)).a);
+            continue;
+        }
+        slots[i] = surface_at((pixel + 0.5f) / resolution, raws[i]);
+        left    |= 1u << i;
+    }
+    if (left == 0)
+        return;
+
+    moving_body world = body_load(WORLD);
+    bool world_moves  = body_moves(world);
+    float noise       = frac(noise_blue(float2(thread_id.xy), false) + (buffer_frame.frame & 1023u) * 0.61803398875f);
+
+    // another one of the four looks each frame
+    uint looks = buffer_frame.frame & 3;
+    [loop]
+    while (left != 0)
+    {
+        if (!(left & (1u << looks)))
+            looks = firstbitlow(left);
+        uint2 pixel = corner + uint2(looks & 1, looks >> 1);
+        members     = 0;
+        [unroll]
+        for (uint i = 0; i < 4; ++i)
+        {
+            offsets[i] = (float2(i & 1, i >> 1) - float2(looks & 1, looks >> 1)) / resolution;
+            if ((left & (1u << i)) && slots[i] == slots[looks] && abs(raws[i] - raws[looks]) <= raws[looks] * 0.1f)
+                members |= 1u << i;
+        }
+        integrate(corner, (pixel + 0.5f) / resolution, resolution, slots[looks], raws[looks], noise, shutter, world, world_moves, history_frames);
+        left &= ~members;
+    }
+}
+#endif

@@ -943,6 +943,8 @@ namespace spartan
                         }
                     }
                     previous_part = render;
+                    // an empty list draws one copy at the tile origin, so a batch without survivors is hidden
+                    part->SetActive(render->HasInstancing());
                     if (prefilter_terrain)
                         prefilter_terrain->RecordPropInstanceSeed(part->GetObjectId(), seed);
                     if (defer_bounds) bounds_pending->push_back(render);

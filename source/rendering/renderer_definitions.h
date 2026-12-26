@@ -398,6 +398,7 @@ namespace spartan
         lens_rain_composite_c,
         lens_drops_c,
         motion_blur_c,
+        photo_surface_c,
         photo_motion_c,
         depth_of_field_focus_c,
         depth_of_field_prefilter_c,
@@ -724,6 +725,8 @@ namespace spartan
         // glass of moving bodies in a photo
         photo_glass,
         photo_glass_depth,
+        photo_surface,
+        photo_history,
         // ray traced shadows
         ray_traced_shadows,
         ray_traced_shadows_local,

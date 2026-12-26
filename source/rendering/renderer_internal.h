@@ -210,6 +210,13 @@ namespace spartan
         struct PassState
         {
             std::shared_ptr<RHI_Buffer> photo_motion;
+            // the blur of a photo is built up over frames, see photo_motion.hlsl
+            struct PhotoHistory
+            {
+                uint64_t view   = 0;
+                uint64_t scene  = 0;
+                uint32_t frames = 0;
+            } photo_history;
             bool brdf_lut_produced       = false;
             uint64_t brdf_lut_shader_hash = 0;
             struct PathTracingState
@@ -583,6 +590,7 @@ namespace spartan
             // photo mode's exposure, the upload is laid out like photo_motion in photo_motion.hlsl
             PhotoMotion::Mode photo_mode     = PhotoMotion::Mode::Live;
             float photo_shutter              = 0.0f;
+            bool photo_touched               = false; // a control is being used, so the light or the car may be about to change
             uint32_t photo_body_count        = 0;
             uint32_t photo_id_count          = 0;
             uint64_t photo_glass_slots       = 0; // a bit per body slot whose glass is blurred with the body

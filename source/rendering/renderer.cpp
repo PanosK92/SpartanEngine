@@ -4434,10 +4434,12 @@ namespace spartan
 
         m_frame_packet.photo_mode    = photo.mode;
         m_frame_packet.photo_shutter = photo.shutter;
+        m_frame_packet.photo_touched = Input::IsAnyKeyHeldUnblocked();
         if (photo.mode != PhotoMotion::Mode::Full || (photo.bodies.empty() && photo.camera_velocity == Vector3::Zero))
             return;
 
-        // positions are relative to the camera and velocities to its travel, slot 0 is everything that stands still
+        // positions are relative to the camera and velocities to its travel, slot 0 is everything that stands still,
+        // half the size of the box around a body is spread over the last of its rows 1 to 3
         constexpr uint32_t body_words = 16;
         vector<uint32_t>& upload = m_frame_packet.photo_upload;
         upload.assign((PhotoMotion::body_max + 1) * body_words, 0);
@@ -4451,12 +4453,12 @@ namespace spartan
         write(0, 1, -photo.camera_velocity, 0.0f);
         write(0, 2, -photo.camera_angular, 0.0f);
         unordered_map<uint64_t, uint32_t> slots;
+        vector<Vector3> linear(photo.bodies.size());
         for (uint32_t i = 0; i < static_cast<uint32_t>(photo.bodies.size()); i++)
         {
             const PhotoMotion::Body& body = photo.bodies[i];
             const Vector3 carried = photo.camera_velocity + Vector3::Cross(photo.camera_angular, body.position - photo.camera_pivot);
-            write(i + 1, 1, body.linear - carried, 0.0f);
-            write(i + 1, 2, body.angular - photo.camera_angular, 0.0f);
+            linear[i]             = body.linear - carried;
             // a window shows the glass and what is behind it, whichever of the two moves more is what blurs it
             if ((body.linear - carried).LengthSquared() > photo.camera_velocity.LengthSquared())
                 m_frame_packet.photo_glass_slots |= 1ull << (i + 1);
@@ -4497,8 +4499,11 @@ namespace spartan
         {
             const Vector3& position = photo.bodies[i].position;
             const bool drawn        = boxes[i].GetMin().x <= boxes[i].GetMax().x;
-            write(i + 1, 0, position - eye, drawn ? boxes[i].GetExtents().Length() : 0.0f);
-            write(i + 1, 3, (drawn ? boxes[i].GetCenter() : position) - eye, 0.0f);
+            const Vector3 extents   = drawn ? boxes[i].GetExtents() : Vector3::Zero;
+            write(i + 1, 0, position - eye, extents.Length());
+            write(i + 1, 1, linear[i], extents.x);
+            write(i + 1, 2, photo.bodies[i].angular - photo.camera_angular, extents.y);
+            write(i + 1, 3, (drawn ? boxes[i].GetCenter() : position) - eye, extents.z);
         }
         m_frame_packet.photo_body_count = static_cast<uint32_t>(photo.bodies.size());
         m_frame_packet.photo_id_count   = id_count;

@@ -245,6 +245,11 @@ namespace spartan
         return !GetKey(key) && keys_previous_frame[static_cast<uint32_t>(key)];
     }
 
+    bool Input::IsAnyKeyHeldUnblocked()
+    {
+        return find(m_keys.begin(), m_keys.end(), true) != m_keys.end();
+    }
+
     void Input::SetBlockedByUi(bool blocked)
     {
         if (blocked && !m_blocked_by_ui)

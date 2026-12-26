@@ -1220,7 +1220,7 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::frame_output_stereo)         = nullptr;
             at(view_targets(), Renderer_RenderTarget::bloom)                       = nullptr;
             at(view_targets(), Renderer_RenderTarget::lens_rain_layer)             = nullptr;
-            for (Renderer_RenderTarget rt : { Renderer_RenderTarget::dof_color, Renderer_RenderTarget::dof_coc, Renderer_RenderTarget::dof_tile, Renderer_RenderTarget::dof_tile_dilated, Renderer_RenderTarget::dof_background, Renderer_RenderTarget::dof_foreground, Renderer_RenderTarget::photo_glass, Renderer_RenderTarget::photo_glass_depth })
+            for (Renderer_RenderTarget rt : { Renderer_RenderTarget::dof_color, Renderer_RenderTarget::dof_coc, Renderer_RenderTarget::dof_tile, Renderer_RenderTarget::dof_tile_dilated, Renderer_RenderTarget::dof_background, Renderer_RenderTarget::dof_foreground, Renderer_RenderTarget::photo_glass, Renderer_RenderTarget::photo_glass_depth, Renderer_RenderTarget::photo_surface, Renderer_RenderTarget::photo_history })
             {
                 at(view_targets(), rt) = nullptr;
             }
@@ -1779,6 +1779,7 @@ namespace spartan
 
             { Renderer_Shader::output_c,                              RHI_Shader_Type::Compute, "output.hlsl"                                                                },
             { Renderer_Shader::motion_blur_c,                         RHI_Shader_Type::Compute, "motion_blur.hlsl"                                                           },
+            { Renderer_Shader::photo_surface_c,                       RHI_Shader_Type::Compute, "photo_motion.hlsl",                          RHI_Vertex_Type::Max, "PHOTO_SURFACE" },
             { Renderer_Shader::photo_motion_c,                        RHI_Shader_Type::Compute, "photo_motion.hlsl"                                                          },
             { Renderer_Shader::ssao_c,                                RHI_Shader_Type::Compute, "ssao.hlsl"                                                                  },
             { Renderer_Shader::ssao_prepass_c,                        RHI_Shader_Type::Compute, "ssao.hlsl",                                  RHI_Vertex_Type::Max, "SSAO_PREPASS" },

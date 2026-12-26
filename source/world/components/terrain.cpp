@@ -6103,6 +6103,8 @@ namespace spartan
             if (current.size() != filter.kept.size() ||
                 (!current.empty() && memcmp(current.data(), filter.kept.data(), current.size() * sizeof(Instance)) != 0))
                 filter.render->SetInstances(filter.kept);
+            // an empty list draws one copy at the tile origin, so a batch without survivors is hidden
+            filter.render->GetEntity()->SetActive(!filter.kept.empty());
         }
         SP_LOG_INFO("Vegetation road filtering: %.2f ms, publish %.2f ms", filter_ms, filter_timer.GetElapsedTimeMs() - filter_ms);
     }

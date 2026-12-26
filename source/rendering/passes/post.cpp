@@ -330,7 +330,8 @@ namespace spartan
             // the wheels are blurred where they stand, now the cars or the world travel
             const vector<uint32_t>& upload = m_frame_packet.photo_upload;
             RHI_Shader* photo_shader       = GetShader(Renderer_Shader::photo_motion_c);
-            if (!upload.empty() && photo_shader && photo_shader->IsCompiled())
+            RHI_Shader* surface_shader     = GetShader(Renderer_Shader::photo_surface_c);
+            if (!upload.empty() && photo_shader && photo_shader->IsCompiled() && surface_shader && surface_shader->IsCompiled())
             {
                 auto& buffer = m_pass_state.photo_motion;
                 const uint32_t rows = static_cast<uint32_t>(upload.size() / 4);
@@ -341,26 +342,106 @@ namespace spartan
 
                 Pass_PhotoGlass();
 
-                RenderPass pass("photo_motion", Renderer_Shader::photo_motion_c);
+                bool created = false;
+                auto target  = [&created](const Renderer_RenderTarget rt, const RHI_Texture* like, const RHI_Format format, const char* name)
+                {
+                    auto& texture = GetRenderTargets()[static_cast<uint32_t>(rt)];
+                    if (!texture || texture->GetWidth() != like->GetWidth() || texture->GetHeight() != like->GetHeight())
+                    {
+                        texture = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, like->GetWidth(), like->GetHeight(), 1, 1, format, RHI_Texture_Uav | RHI_Texture_Srv, name);
+                        created = true;
+                    }
+                    return texture.get();
+                };
+                RHI_Texture* tex_surface = target(Renderer_RenderTarget::photo_surface, GetRenderTarget(Renderer_RenderTarget::gbuffer_depth), RHI_Format::R32G32_Float, "photo_surface");
+                created                  = false;
+                RHI_Texture* tex_history = target(Renderer_RenderTarget::photo_history, tex_out, RHI_Format::R32G32B32A32_Float, "photo_history");
+
+                // Another view or shutter starts it over, other light only has to be caught up with. The camera glides to a stop,
+                // so what moves less than a quarter of a pixel does not count.
+                uint64_t view = m_frame_packet.photo_body_count;
+                auto add      = [&view](const float value, const float scale)
+                {
+                    view = rhi_hash_combine(view, static_cast<uint64_t>(llround(static_cast<double>(value) * scale)));
+                };
+                for (size_t i = 0; i < upload.size() - m_frame_packet.photo_id_count; i++)
+                {
+                    float value;
+                    memcpy(&value, &upload[i], sizeof(value));
+                    add(value, 1000.0f);
+                }
+                for (uint32_t i = 0; i < 16; i++)
+                {
+                    // the upload is relative to the camera, so its position is in there already
+                    if (i % 4 != 3)
+                    {
+                        add(m_frame_packet.camera_view.Data()[i], 8192.0f);
+                    }
+                    add(m_frame_packet.camera_projection.Data()[i], 8192.0f);
+                }
+                for (float value : { m_frame_packet.photo_shutter, m_frame_packet.camera_aperture, m_frame_packet.camera_focus_distance, cvar_depth_of_field.GetValue(), cvar_depth_of_field_blades.GetValue(), cvar_depth_of_field_squeeze.GetValue() })
+                {
+                    view = rhi_hash_combine(view, std::hash<float>{}(value));
+                }
+                uint64_t scene = 0;
+                for (float value : { m_frame_packet.sun_direction.x, m_frame_packet.sun_direction.y, m_frame_packet.sun_direction.z, m_frame_packet.sun_intensity, cvar_mist_density.GetValue(), cvar_mist_height.GetValue(), cvar_ground_mist.GetValue() })
+                {
+                    scene = rhi_hash_combine(scene, std::hash<float>{}(value));
+                }
+                PassState::PhotoHistory& history = m_pass_state.photo_history;
+                if (created || history.view != view)
+                {
+                    history.frames = 0;
+                }
+                else if (history.scene != scene || m_frame_packet.photo_touched)
+                {
+                    history.frames = min(history.frames, 8u);
+                }
+                history.view  = view;
+                history.scene = scene;
+
                 const uint64_t bytes          = upload.size() * sizeof(uint32_t);
                 constexpr uint64_t chunk_size = 65536;
                 for (uint64_t offset = 0; offset < bytes; offset += chunk_size)
                 {
                     RHI_CommandList::UpdateBuffer(buffer.get(), offset, min(chunk_size, bytes - offset), reinterpret_cast<const uint8_t*>(upload.data()) + offset, false);
                 }
+
+                // which body every pixel shows
+                {
+                    RenderPass pass("photo_surface", Renderer_Shader::photo_surface_c);
+                    pass.CommonTextures(eye_layer);
+                    pass.Bind("photo_motion", buffer.get());
+                    pass.Bind(Renderer_BindingsSrv::tex2, Renderer_RenderTarget::photo_glass);
+                    pass.Bind(Renderer_BindingsSrv::tex3, Renderer_RenderTarget::photo_glass_depth);
+                    pass.Bind(Renderer_BindingsSrv::gbuffer_velocity, Renderer_RenderTarget::gbuffer_velocity, rhi_all_mips, 0, eye_layer);
+                    pass.Bind(Renderer_BindingsUav::tex, tex_surface);
+                    pass.Set(pass_photo_motion::id_count, m_frame_packet.photo_id_count);
+                    pass.Dispatch(tex_surface, GetResolutionScale());
+                }
+
+                RenderPass pass("photo_motion", Renderer_Shader::photo_motion_c);
                 pass.CommonTextures(eye_layer);
                 pass.Bind("photo_motion", buffer.get());
                 pass.Bind(Renderer_BindingsSrv::tex, tex_in);
-                pass.Bind(Renderer_BindingsSrv::tex2, Renderer_RenderTarget::photo_glass);
-                pass.Bind(Renderer_BindingsSrv::tex3, Renderer_RenderTarget::photo_glass_depth);
+                pass.Bind(Renderer_BindingsSrv::tex2, tex_surface);
                 pass.Bind(Renderer_BindingsUav::tex, tex_out);
+                pass.Bind(Renderer_BindingsUav::tex2, tex_history);
                 pass.Bind(Renderer_BindingsSrv::gbuffer_velocity, Renderer_RenderTarget::gbuffer_velocity, rhi_all_mips, 0, eye_layer);
                 pass.Set(pass_photo_motion::shutter, m_frame_packet.photo_shutter);
                 pass.Set(pass_photo_motion::body_count, m_frame_packet.photo_body_count);
                 pass.Set(pass_photo_motion::id_count, m_frame_packet.photo_id_count);
-                pass.Dispatch(tex_out);
+                pass.Set(pass_photo_motion::history, history.frames);
+                pass.Dispatch((tex_out->GetWidth() + 15) / 16, (tex_out->GetHeight() + 15) / 16, 1); // a thread looks after two by two pixels
+                history.frames++;
                 swap(tex_in, tex_out);
             }
+        }
+        // only a photo needs them, the history alone is four floats a pixel
+        if (live_blur && !IsSecondaryViewActive())
+        {
+            GetRenderTargets()[static_cast<uint32_t>(Renderer_RenderTarget::photo_history)] = nullptr;
+            GetRenderTargets()[static_cast<uint32_t>(Renderer_RenderTarget::photo_surface)] = nullptr;
         }
 
         // the drops sit on the lens itself, the scene's focus and motion blur never reach them, the bloom does

@@ -568,6 +568,7 @@ namespace spartan
                 if (kept.size() != count)
                 {
                     render->SetInstances(kept);
+                    entity->SetActive(!kept.empty());
                 }
             }
             else if (entity->GetChildrenCount() == 0 && on_pad(entity->GetPosition().x, entity->GetPosition().z))
@@ -672,6 +673,7 @@ namespace spartan
                 }
 
                 render->SetInstances(kept);
+                entity->SetActive(!kept.empty());
             }
             else if (entity->GetChildrenCount() == 0)
             {

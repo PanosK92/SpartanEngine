@@ -118,6 +118,8 @@ namespace spartan
         static bool GetKeyDownUnblocked(const KeyCode key);
         // returns true during the frame the user releases the button
         static bool GetKeyUp(const KeyCode key);
+        // returns true while any key or button is held, whether the ui takes it or not.
+        static bool IsAnyKeyHeldUnblocked();
         static void SetBlockedByUi(bool blocked);
         static bool IsBlockedByUi();
 
