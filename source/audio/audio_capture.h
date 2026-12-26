@@ -69,6 +69,19 @@ namespace spartan
             float noise_rms = 0.0004f;
             float voice_rms = 0.0f;
             float background_power = 0.0f;
+            float background_bass[channels] = {};
+            float background_low[channels][2] = {};
+            float voice_low[2] = {};
+
+            // Speaker to microphone path at 8 kHz. 256 ms covers the device latency and the room.
+            static constexpr uint32_t echo_decimation = 6;
+            static constexpr uint32_t echo_taps = 2048;
+            float echo_filter[channels][echo_taps] = {};
+            float echo_history[channels][echo_taps * 2] = {};
+            double echo_energy = 0.0;
+            uint32_t echo_position = 0;
+            uint32_t echo_phase = 0;
+            uint32_t echo_learned = 0;
             float mic_db = 0.0f;
             float reduction_db = 0.0f;
             float limiter = 1.0f;

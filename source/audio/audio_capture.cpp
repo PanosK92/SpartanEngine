@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #ifdef _WIN32
 #include "audio_capture.h"
 #include <future>
+#include <immintrin.h>
 #include <thread>
 SP_WARNINGS_OFF
 #include <SDL3/SDL_audio.h>
@@ -32,11 +33,11 @@ namespace spartan
         mutex tap_mutex;
         SDL_AudioStream* game_tap = nullptr;
 
-        // Both streams convert to the same format. Keep at most 160 ms of recent audio
-        // if encoding stalls, so capture cannot grow indefinitely or drift behind video.
+        // Both streams convert to the same format. Keep at most 500 ms of recent audio, so a slow
+        // video frame on the encoder thread cannot punch holes in the sound. Read catches up afterwards.
         void SDLCALL limit_queue(void*, SDL_AudioStream* stream, int, int)
         {
-            constexpr int capacity = capture_format.freq * capture_format.channels * sizeof(float) * 160 / 1000;
+            constexpr int capacity = capture_format.freq * capture_format.channels * sizeof(float) / 2;
             int excess = SDL_GetAudioStreamAvailable(stream) - capacity;
             while (excess > 0)
             {
@@ -283,6 +284,27 @@ namespace spartan
             const float value = lerp(current, target, 1.0f - expf(-seconds / time));
             return abs(value - target) < 0.000001f ? target : value;
         }
+
+        // Counts are multiples of 8.
+        float dot(const float* a, const float* b, uint32_t count)
+        {
+            __m128 low = _mm_setzero_ps(), high = _mm_setzero_ps();
+            for (uint32_t i = 0; i < count; i += 8)
+            {
+                low  = _mm_add_ps(low, _mm_mul_ps(_mm_loadu_ps(a + i), _mm_loadu_ps(b + i)));
+                high = _mm_add_ps(high, _mm_mul_ps(_mm_loadu_ps(a + i + 4), _mm_loadu_ps(b + i + 4)));
+            }
+            float sum[4];
+            _mm_storeu_ps(sum, _mm_add_ps(low, high));
+            return sum[0] + sum[1] + sum[2] + sum[3];
+        }
+
+        void add_scaled(float* destination, const float* source, float scale, uint32_t count)
+        {
+            const __m128 factor = _mm_set1_ps(scale);
+            for (uint32_t i = 0; i < count; i += 4)
+                _mm_storeu_ps(destination + i, _mm_add_ps(_mm_loadu_ps(destination + i), _mm_mul_ps(factor, _mm_loadu_ps(source + i))));
+        }
     }
 
     bool AudioCapture::AutoMix::Update(const float* background, float* voice, uint32_t frames, uint32_t mic_frames, const Mix& mix)
@@ -293,6 +315,7 @@ namespace spartan
         constexpr float detector = 0.02329f;  // another pole at 180 Hz for the detector only
         constexpr float presence = 0.2696f;   // 2.4 kHz at 48 kHz
         float raw[channels] = {}, clean[channels] = {}, band[channels] = {}, difference[channels] = {};
+        float isolated[packet_frames * channels];
         for (uint32_t i = 0; i < mic_frames * channels; ++i)
         {
             const uint32_t c = i % channels;
@@ -301,6 +324,7 @@ namespace spartan
             const float filtered = v - rumble[c];
             bass[c] += detector * (filtered - bass[c]);
             const float speech = filtered - bass[c];
+            isolated[i] = speech;
             if (mix.level_microphone)
             {
                 // Lift consonants by up to 2.5 dB without making the detector more sensitive to hiss.
@@ -321,10 +345,66 @@ namespace spartan
         const float rms = sqrtf(band[channel] / max(mic_frames, 1u));
         const bool speaking = onset == packet_frames;
         const float threshold = speaking ? max(0.0010f, noise_rms * 1.7f) : max(0.0012f, noise_rms * 3.0f);
+
+        // With speakers, the microphone also hears the game. An adaptive filter learns that path, delay and room
+        // included, so the radio cannot pass as speech, which would boost the microphone and duck the clean game audio.
+        // It only informs the detector, so 8 kHz is enough.
+        constexpr float anti_alias = 0.2304f; // 2 kHz at 48 kHz
+        const float step = speaking ? 0.05f : 0.4f; // learn slowly while a voice is in the way
+        float echo_power = 0.0f, residual_power = 0.0f;
+        uint32_t echo_samples = 0;
+        for (uint32_t i = 0; i < frames; ++i)
+        {
+            const bool last = ++echo_phase == echo_decimation;
+            if (last)
+            {
+                echo_phase = 0;
+                echo_position = (echo_position + echo_taps - 1) % echo_taps;
+            }
+            for (uint32_t c = 0; c < channels; ++c)
+            {
+                const float v = background[i * channels + c];
+                background_bass[c] += detector * (v - background_bass[c]);
+                background_low[c][0] += anti_alias * (v - background_bass[c] - background_low[c][0]);
+                background_low[c][1] += anti_alias * (background_low[c][0] - background_low[c][1]);
+                if (last)
+                {
+                    // Written twice, so the filter always reads one contiguous window.
+                    float* history = echo_history[c];
+                    echo_energy -= history[echo_position] * history[echo_position];
+                    history[echo_position] = history[echo_position + echo_taps] = background_low[c][1];
+                    echo_energy += history[echo_position] * history[echo_position];
+                }
+            }
+            if (i >= mic_frames)
+                continue;
+
+            voice_low[0] += anti_alias * (isolated[i * channels + channel] - voice_low[0]);
+            voice_low[1] += anti_alias * (voice_low[0] - voice_low[1]);
+            if (!last)
+                continue;
+
+            float echo = 0.0f;
+            for (uint32_t c = 0; c < channels; ++c)
+                echo += dot(echo_filter[c], echo_history[c] + echo_position, echo_taps);
+            const float residual = voice_low[1] - echo;
+            const float correction = step * residual / (static_cast<float>(max(echo_energy, 0.0)) + 0.01f);
+            for (uint32_t c = 0; c < channels; ++c)
+                add_scaled(echo_filter[c], echo_history[c] + echo_position, correction, echo_taps);
+            echo_power += echo * echo;
+            residual_power += residual * residual;
+            echo_samples++;
+        }
+        const float echo_rms = sqrtf(echo_power / max(echo_samples, 1u));
+        const bool bleeding = echo_rms > 0.0006f;
+        // Give the filter a second of audible background to learn before trusting the first phrase.
+        if (echo_energy > 0.01)
+            echo_learned = min(echo_learned + frames, sample_rate);
+        const bool explained = bleeding && (echo_learned < sample_rate || residual_power < (speaking ? 0.35f : 0.6f) * echo_power);
         // Reject rumble and broadband hiss, but allow the higher frequencies
         // in an initial "s" or "sh" to trigger the mix before the first vowel.
         const bool voiced = band[channel] > 0.05f * raw[channel] && difference[channel] < 0.40f * band[channel];
-        const bool detected = voiced && rms >= threshold;
+        const bool detected = voiced && rms >= threshold && !explained;
         if (detected)
         {
             // Follow the louder parts of words, not the gaps between syllables.
@@ -350,7 +430,10 @@ namespace spartan
         const bool active = onset == packet_frames;
         const bool starting = active && !speaking;
         const float voice_db = 20.0f * log10f(max(voice_rms, 1e-6f));
-        const float adjustment = mix.level_microphone && active ? clamp(-14.0f - voice_db, -15.0f, 32.0f) : 0.0f;
+        float adjustment = mix.level_microphone && active ? clamp(-14.0f - voice_db, -15.0f, 32.0f) : 0.0f;
+        // Between phrases, turn down a microphone that only hears the speakers. Its delayed, hollow copy would smear the clean game audio.
+        if (!active && bleeding)
+            adjustment = -24.0f;
         // Catch the start of a phrase quickly. Once speech is established,
         // raise the gain slowly so each soft syllable doesn't cause a surge.
         float response = adjustment < mic_db ? 0.010f : 0.12f;
