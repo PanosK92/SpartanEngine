@@ -547,6 +547,16 @@ static const float grass_far_near_undercoat = 0.21f; // retain the scanned leave
 static const float grass_far_mid_cover      = 0.76f;
 static const float grass_far_top_cover      = 0.82f;
 static const float grass_far_brightness     = 1.0f;  // opaque ground has no transmission, this stands in for the light blades let through
+static const float grass_far_slope_reach    = 0.21f; // radians past the blade slope limit over which the far carpet thins out
+static const float grass_far_straw          = 0.8f;  // share of the dry patches the carpet shows, a flat average reads drier than the blades do
+static const float grass_far_undergrowth    = 0.36f; // how thick the carpet stands on woodland soil that grows no blades
+
+// 0 where the blades carry the meadow, 1 before the last ring fades, so the soil between thinning blades closes up first
+float grass_far_solid(float distance)
+{
+    float4 fade = buffer_frame.grass_far_fade;
+    return buffer_frame.grass_far_tint.w > 0.0f ? smoothstep(min(fade.x * 2.0f, fade.y * 0.3f), max(fade.y * 0.65f, 1.0f), distance) : 0.0f;
+}
 
 // the clearing is the heart of the bare ground between pockets, as fractions of the pocket threshold in the
 // uniform patch space, fully bare below inner and gone by outer, the ground between outer and the pocket edge
@@ -561,7 +571,8 @@ struct GrassGround
 };
 
 // where the grass slot grows and where it leaves the ground open, the same gates the populate pass runs
-GrassGround grass_ground_evaluate(float3 position_world, float3 normal_world, float footprint)
+// far is grass_far_solid, distant scrub and tussocks hold on to slopes that are too steep for the blades
+GrassGround grass_ground_evaluate(float3 position_world, float3 normal_world, float footprint, float far)
 {
     GrassGround ground;
     ground.density  = 0.0f;
@@ -588,7 +599,8 @@ GrassGround grass_ground_evaluate(float3 position_world, float3 normal_world, fl
         }
     }
 
-    float slope_fit = saturate((acos(saturate(gate.y)) - acos(saturate(normal_world.y))) / grass_slope_fade);
+    float slope_reach = grass_far_slope_reach * far;
+    float slope_fit   = saturate((acos(saturate(gate.y)) + slope_reach - acos(saturate(normal_world.y))) / max(grass_slope_fade, slope_reach));
     if (slope_fit <= 0.0f)
     {
         return ground;
@@ -624,6 +636,14 @@ GrassGround grass_ground_evaluate(float3 position_world, float3 normal_world, fl
         uint channel  = (uint)gate.w;
         float grass_w = channel == 0u ? mask.r : (channel == 1u ? mask.g : mask.b);
         biome         = saturate((grass_w - gate.x) / grass_biome_gain);
+        // soil that only carries trees and shrubs still greens over from afar, the litter between them is too small to see
+        // and even bare hills carry a thin, broken cover of weeds
+        [branch]
+        if (channel == 0u && far > 0.0f && biome < grass_far_undergrowth)
+        {
+            float weeds = 0.6f + 0.35f * grass_value_noise(position_world.xz * 0.021f, 0x2d9u);
+            biome       = max(biome, grass_far_undergrowth * far * max(smoothstep(0.12f, 0.45f, mask.g), weeds));
+        }
         // Both density and clearing are zero outside the biome. Skip the patch noise there.
         [branch]
         if (biome == 0.0f)
@@ -701,7 +721,7 @@ float3 grass_far_color(float3 position_world, float n_dot_v, float ring_blend)
     {
         float dry = grass_dry_patch(grass_meadow_field(position_world.xz));
         // Most blades only reach straw near the end of the variation ramp.
-        leaf = lerp(leaf, compute_grass_color(height_sample, 1.0f), dry * dry);
+        leaf = lerp(leaf, compute_grass_color(height_sample, 1.0f), dry * dry * grass_far_straw);
     }
 
     // Match the warm chlorophyll tip tint applied in GRASS_SPECIALIZED so the handoff has no colour step
@@ -1502,7 +1522,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 
         // the grass slot's own pocket field, the layers read it so soil shows exactly where the blades stop
         float terrain_footprint  = max(length(dpdx), length(dpdy));
-        GrassGround grass_ground = grass_ground_evaluate(position_world, vertex.normal, terrain_footprint);
+        float grass_solid        = grass_far_solid(distance);
+        GrassGround grass_ground = grass_ground_evaluate(position_world, vertex.normal, terrain_footprint, grass_solid);
         TerrainLayerPick pick    = terrain_pick_layers(material, analysis, position_world, vertex.normal, slope_radians, grass_ground.clearing);
 
         // parallax, the two leading layers are marched as one height field in metres and the offset uv then
@@ -1540,9 +1561,51 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             }
         }
 
-        terrain = terrain_evaluate(
-            material, pick, analysis, position_shaded, vertex.normal, uv, duvdx, duvdy, dpdx, dpdy, distance
-        );
+        // tire ruts strip the far grass carpet, the soil itself is drawn after the terrain blend
+        float rut_offset = terrain_deformation_offset(position_world.xz);
+        float rut_bare   = saturate(abs(rut_offset) / 0.01f);
+
+        // Real blades already cover the close ground. Keep the scanned soil,
+        // roughness and litter visible in their gaps. Introduce the distant
+        // canopy only as blade density fades, retaining some of the scan.
+        float3 grass_view_dir = -camera_to_pixel / max(distance, 1e-4f);
+        float  grass_ring     = 0.0f;
+        float  grass_cover    = grass_far_cover(vertex.normal, grass_view_dir, distance, grass_ground.density, grass_ring) * (0.70f * grass_ring);
+        // Past the blades nothing else hides the soil, so any ground they would have
+        // grown on closes up. Snow and sand still lie over it.
+        [branch]
+        if (grass_solid > 0.0f && grass_ground.density > 0.0f)
+        {
+            float buried = 0.0f;
+            [loop]
+            for (uint pick_index = 0; pick_index < pick.count; pick_index++)
+            {
+                MaterialParameters layer = material_parameters[NonUniformResourceIndex(pick.index[pick_index])];
+                buried += (layer.terrain_layer_snow() || layer.terrain_layer_sand()) ? pick.weight[pick_index] : 0.0f;
+            }
+            grass_cover = lerp(grass_cover, smoothstep(0.02f, 0.42f, grass_ground.density) * saturate(1.0f - buried), grass_solid);
+        }
+        grass_cover *= 1.0f - rut_bare;
+
+        // a closed carpet hides every layer under it, so none of their textures are read
+        [branch]
+        if (grass_cover > 0.995f && material.terrain_wetness <= 0.0f && material.terrain_debug_view() == terrain_debug_off)
+        {
+            terrain.albedo    = 0.0f;
+            terrain.normal    = vertex.normal;
+            terrain.roughness = 1.0f;
+            terrain.metalness = 0.0f;
+            terrain.occlusion = 1.0f;
+            terrain.height    = 0.5f;
+            terrain.wetness   = 0.0f;
+            terrain.sand      = 0.0f;
+        }
+        else
+        {
+            terrain = terrain_evaluate(
+                material, pick, analysis, position_shaded, vertex.normal, uv, duvdx, duvdy, dpdx, dpdy, distance
+            );
+        }
 
         // the layer albedo already carries the layer colour, the path tracer does the same
         albedo.rgb      = terrain.albedo;
@@ -1565,21 +1628,10 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             roughness   = lerp(roughness, 0.28f, damp * 0.8f);
         }
 
-        // tire ruts strip the far grass carpet, the soil itself is drawn after the terrain blend
-        float rut_offset = terrain_deformation_offset(position_world.xz);
-        float rut_bare   = saturate(abs(rut_offset) / 0.01f);
-
-        // Real blades already cover the close ground. Keep the scanned soil,
-        // roughness and litter visible in their gaps. Introduce the distant
-        // canopy only as blade density fades, retaining some of the scan.
-        float3 grass_view_dir = -camera_to_pixel / max(distance, 1e-4f);
-        float  grass_ring     = 0.0f;
-        float  grass_cover    = grass_far_cover(vertex.normal, grass_view_dir, distance, grass_ground.density, grass_ring);
         // The distant carpet takes over as blades thin. Under the near
         // canopy keep the scanned soil but account for the obscured sky.
         float root_cover      = saturate(grass_ground.density) * (1.0f - rut_bare) * (1.0f - grass_ring);
         occlusion            *= 1.0f - 0.30f * root_cover;
-        grass_cover          *= (1.0f - rut_bare) * (0.70f * grass_ring);
         if (grass_cover > 0.0f)
         {
             float2 p_xz         = position_world.xz;
@@ -1632,7 +1684,14 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             // Base meadow colour + sunlit hummock tips + dark evergreen scrub cushions
             float3 far_col      = grass_far_color(position_world, grass_ndv, grass_ring);
             far_col            *= lerp(0.86f, 1.18f, far_tuft * 0.55f + far_clump * 0.45f);
+            // low angles catch the lit tips instead of the shade between them, which is what makes a hill look furry
+            float  tip_graze    = 1.0f - grass_ndv;
+            far_col            *= 1.0f + 0.30f * grass_solid * tip_graze * tip_graze * tip_graze;
+            // cushions smaller than a pixel settle into their average instead of shimmering
+            scrub_mask          = lerp(0.22f * grass_ring, scrub_mask, shrub_atten);
             float3 scrub_col    = float3(0.048f, 0.094f, 0.022f) * lerp(0.85f, 1.18f, scrub_n);
+            // the closed carpet shows them at full strength, so they have to stay a hint there
+            scrub_mask         *= lerp(1.0f, 0.42f, grass_solid);
             far_col             = lerp(far_col, scrub_col, scrub_mask * 0.50f);
 
             // Subtle mid-to-far wildflower drift flecks inside lush meadows so blooms hand off softly past the flower rings
@@ -1654,7 +1713,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             float  far_rough    = lerp(0.62f, 0.86f, lerp(far_clump, 0.88f, scrub_mask * 0.6f));
 
             albedo.rgb = lerp(albedo.rgb, far_col, grass_cover);
-            normal     = normalize(lerp(normal, canopy_n, grass_cover * lerp(0.35f, 0.82f, grass_ring)));
+            normal     = normalize(lerp(normal, canopy_n, grass_cover * lerp(lerp(0.35f, 0.82f, grass_ring), 0.45f, grass_solid)));
             roughness  = lerp(roughness, far_rough, grass_cover);
             metalness *= 1.0f - grass_cover;
             occlusion *= lerp(1.0f, far_occ, grass_cover);

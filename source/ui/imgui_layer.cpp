@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ====================================
 #include "pch.h"
 #include "imgui.h"
+#include "hud.h"
 #include "core/event.h"
 #include "core/engine.h"
 #include "imgui/implementation/imgui_rhi.h"
@@ -185,6 +186,7 @@ void spartan::gui::shutdown()
     }
 
     RenderThread::WaitForIdle();
+    hud::release_images();
     if (game_list)
     {
         IM_DELETE(game_list);

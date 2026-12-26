@@ -796,10 +796,15 @@ namespace spartan::road_details
             for (Entity* e:World::GetEntities())
             {
                 Spline* s=e->GetComponent<Spline>();
-                if (!s || !e->GetActive() || !s->GetMeshEnabled() || s->IsAttached() || !e->GetParent() || e->GetParent()->GetObjectName()!="roads") continue;
-                const auto found=previous.find(e->GetObjectId());
-                roads.push_back(found!=previous.end() ? found->second : Road{e->GetObjectId()});
-                previous.erase(e->GetObjectId());
+                if (!s || !e->GetActive() || !s->GetMeshEnabled() || s->IsAttached() || s->GetProfile()!=SplineProfile::Road || !e->GetParent()) continue;
+                // Only the roads group is furnished, but a street of any other group
+                // that joins one of its roads makes a junction there, which must stay open.
+                if (e->GetParent()->GetObjectName()=="roads")
+                {
+                    const auto found=previous.find(e->GetObjectId());
+                    roads.push_back(found!=previous.end() ? found->second : Road{e->GetObjectId()});
+                    previous.erase(e->GetObjectId());
+                }
                 size_t point_index=0;
                 const size_t point_count=s->GetControlPointCount();
                 for (Entity* point:e->GetChildren())

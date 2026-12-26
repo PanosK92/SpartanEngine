@@ -253,6 +253,8 @@ Call these `WorldSystems` functions at the top level of the companion script. Ea
 - `SetAmbientAtmosphere(bool)` enables local atmospheric effects. `SetPlayerModel(path)` selects a compatible player rig. `SetWatermarkText(text)` supplies the label shown when `r.watermark` is enabled.
 - `SetDriverHud(false)` hides the engine's own dial for a game that draws one from `Hud.GetCar()`.
 
+- `Hud.Image(path, x, y, w, h, color, rounding, zoom)` fills a rectangle with a picture and crops what does not fit. It loads in the background and returns `false` until it is ready, so draw a plain panel under it. `color` tints and fades, `zoom` over 1 moves closer to the middle.
+
 ### World maps and road races
 
 Use `WorldMap.GetTitle()` for the optional world title and `GetFocus()` for the viewed entity and a driving flag. `GetBounds()` returns minimum and maximum XZ coordinates, all zero until terrain is ready. `SetOpen(bool)` manages pause and cursor capture. Check `IsOpen()` before drawing a full-screen view.
@@ -261,7 +263,7 @@ In `Draw`, call `WorldMap.DrawSurface(rect, center, up, scale, ui_scale, palette
 
 For labels, `World.GetEntitiesWithTag(tag)` matches complete tags. Pass `true` as its second argument for prefix matching. `entity:GetTagValue(prefix)` returns the suffix of the first match or `nil`.
 
-Use `RoadRace.SetCourseMargins(start, runoff)` to share timing lines with the editor. `AddEditorOption(tag, label, circuits_only)` exposes a course tag as a checkbox. On entry, call `RoadRace.Begin(course, options, grid)` with `gate_spacing` of at least one metre. The first grid entry represents the player. Additional entries can set a model, paint, grid offsets and AI settings. The script chooses laps, countdown, weather and traffic closures.
+Use `RoadRace.SetCourseMargins(start, runoff)` to share timing lines with the editor. `AddEditorOption(tag, label, circuits_only)` exposes a course tag as a checkbox. On entry, call `RoadRace.Begin(course, options, grid)` with `gate_spacing` of at least one metre. The first grid entry represents the player. Additional entries can set a model, paint, grid offsets and AI settings. The script chooses laps, countdown, weather and traffic closures. `RoadRace.GetCourse(course)` returns the `length` in metres, whether it is `closed`, and up to 160 `points` along the road, or nil while roads are loading. It works out the whole route, so keep the result.
 
 `GetStatus()` returns the phase, time, placing, lap and gate information, or `nil` when idle. Use `GetGate`, `Sample` and `CreateMarker` for transient visuals. `Recover()` returns to the previous gate, `ConsumeResult()` reads a finish once and `Leave(go_home)` ends the session.
 

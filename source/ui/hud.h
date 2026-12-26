@@ -38,6 +38,10 @@ namespace spartan::hud
     // degrees run clockwise from the right, the colour blends from one end of the arc to the other
     void arc(float x, float y, float radius, float start, float end, const math::Vector4& color, float thickness, const math::Vector4& end_color);
     void triangle(float x1, float y1, float x2, float y2, float x3, float y3, const math::Vector4& color);
+    // fills the rectangle with a picture and crops what does not fit, a zoom over 1 moves closer to its middle
+    // the file loads in the background, false until it is there. pictures nobody draws are let go again
+    bool image(const std::string& path, float x, float y, float w, float h, const math::Vector4& color, float rounding, float zoom);
+    void release_images();
 
     // font is a name given to load_font, or regular, bold or mono
     float text_width(const std::string& content, float size, const std::string& font, float spacing);

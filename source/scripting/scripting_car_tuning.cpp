@@ -613,6 +613,7 @@ namespace spartan::scripting
                 model.set("power_kw", ::car::engine_peak_power_kw(car.performance));
                 model.set("mass_kg", car.performance.mass);
                 model.set("drivetrain", car.performance.drivetrain_type);
+                model.set("turbo", car.performance.turbo_enabled && car.performance.forced_induction == 0);
                 model.set("year", car.market.year);
                 model.set("price", car.market.price);
                 model.set("shop", car.market.shop);

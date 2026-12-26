@@ -30,6 +30,16 @@ namespace spartan::scripting
         race["Sample"]           = &road_race::Sample;
         race["Recover"]          = &road_race::Recover;
         race["Leave"]            = &road_race::Leave;
+        race["GetCourse"] = [](lua_State* state, Entity* course) -> luau::Value
+        {
+            std::vector<math::Vector3> centers;
+            bool closed = false;
+            const float length = road_race::GetCourse(course, 160, centers, closed);
+            if (length <= 0) return luau::Value{};
+            auto points = luau::create_table(state, static_cast<int>(centers.size()), 0);
+            for (size_t i = 0; i < centers.size(); ++i) points.set(static_cast<int>(i + 1), centers[i]);
+            return luau::create_table_with(state, "length", length, "closed", closed, "points", points);
+        };
         race["Begin"] = [](Entity* course, const luau::Table& options, const luau::Table& grid)
         {
             road_race::Settings settings;

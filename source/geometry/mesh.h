@@ -443,6 +443,7 @@ namespace spartan
         std::atomic<bool> m_stream_pinned  = false;
         std::atomic<bool> m_stream_loading = false; // queued or running
         bool m_stream_releasing            = false;
+        uint64_t m_stream_release_frame    = 0;
         uint32_t m_stream_kept             = UINT32_MAX; // last pass over the world that found it in range
         std::recursive_mutex m_gpu_mutex;                // one upload at a time
 

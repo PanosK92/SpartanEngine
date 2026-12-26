@@ -3585,14 +3585,16 @@ namespace spartan
             if (streaming.pass - mesh->m_stream_kept < 2 || !mesh->m_ready_for_blas.load(memory_order_acquire) || !mesh->CanStream() || mesh->weak_from_this().expired()) continue;
             mesh->m_streamed_out.store(true, memory_order_release);
             mesh->m_stream_releasing = true;
+            mesh->m_stream_release_frame = frame;
             streaming.releases.push_back({ frame, mesh->weak_from_this() });
         }
 
         for (uint32_t released = 0; released < 64 && !streaming.releases.empty() && streaming.releases.front().frame + stream_release_frames < frame;)
         {
+            const uint64_t requested = streaming.releases.front().frame;
             auto mesh = static_pointer_cast<Mesh>(streaming.releases.front().mesh.lock());
             streaming.releases.pop_front();
-            if (!mesh || !mesh->m_stream_releasing) continue;
+            if (!mesh || !mesh->m_stream_releasing || mesh->m_stream_release_frame != requested) continue; // came back since
             mesh->m_stream_releasing = false;
             if (!mesh->IsStreamedOut()) continue; // pinned meanwhile
             mesh->ReleaseGpuGeometry();

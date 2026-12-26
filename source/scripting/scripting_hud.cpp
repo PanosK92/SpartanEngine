@@ -134,6 +134,11 @@ namespace spartan::scripting
             hud::triangle(x1, y1, x2, y2, x3, y3, color);
         };
 
+        table["Image"] = [](const string& path, float x, float y, float w, float h, std::optional<Vector4> color, std::optional<float> rounding, std::optional<float> zoom) -> bool
+        {
+            return hud::image(path, x, y, w, h, color.value_or(Vector4::One), rounding.value_or(0.0f), zoom.value_or(1.0f));
+        };
+
         table["TextWidth"] = [](const string& text, float size, std::optional<string> font, std::optional<float> spacing) -> float
         {
             return hud::text_width(text, size, font.value_or("regular"), spacing.value_or(0.0f));

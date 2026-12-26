@@ -9,6 +9,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "hud.h"
 #include "imgui.h"
 #include "../core/engine.h"
+#include "../core/thread_pool.h"
+#include "../rhi/texture.h"
 #include "imgui/source/imgui.h"
 #include "imgui/source/imgui_internal.h"
 #include "widgets/viewport.h"
@@ -20,6 +22,15 @@ namespace spartan::hud
     namespace
     {
         unordered_map<string, ImFont*> fonts;
+
+        struct Picture
+        {
+            shared_ptr<RHI_Texture> texture = make_shared<RHI_Texture>();
+            atomic<bool> loaded             = false;
+            int last_frame                  = 0;
+        };
+        unordered_map<string, shared_ptr<Picture>> pictures;
+        constexpr int picture_idle_frames = 600; // far longer than the render thread can still hold a draw of it
 
         // the editor viewport while the editor shows, the whole window otherwise
         bool region(ImVec2& position, ImVec2& size)
@@ -335,6 +346,66 @@ namespace spartan::hud
             draw_list->AddTriangleFilled(ImVec2(origin.x + x1, origin.y + y1), ImVec2(origin.x + x2, origin.y + y2), ImVec2(origin.x + x3, origin.y + y3), to_color(color));
             end_draw(draw_list);
         }
+    }
+
+    bool image(const string& path, float x, float y, float w, float h, const Vector4& color, float rounding, float zoom)
+    {
+        if (w <= 0.0f || h <= 0.0f || !ImGui::GetCurrentContext())
+        {
+            return false;
+        }
+
+        const int frame = ImGui::GetFrameCount();
+        shared_ptr<Picture>& picture = pictures[path];
+        if (!picture)
+        {
+            picture = make_shared<Picture>();
+            if (FileSystem::Exists(path))
+            {
+                ThreadPool::AddTask([picture = picture, path]()
+                {
+                    picture->loaded = picture->texture->LoadFromFile(path);
+                });
+            }
+            else
+            {
+                SP_LOG_WARNING("hud picture not found at %s", path.c_str());
+            }
+        }
+        picture->last_frame = frame;
+        const shared_ptr<Picture> current = picture;
+        erase_if(pictures, [frame](const auto& entry)
+        {
+            // a use count over one is a load that still runs
+            return entry.second.use_count() == 1 && frame - entry.second->last_frame > picture_idle_frames;
+        });
+
+        RHI_Texture* texture = current->texture.get();
+        if (!current->loaded || texture->GetResourceState() != ResourceState::PreparedForGpu || !texture->GetRhiResource())
+        {
+            return false;
+        }
+
+        ImVec2 origin;
+        ImDrawList* draw_list = begin_draw(origin);
+        if (!draw_list)
+        {
+            return false;
+        }
+
+        const float picture_aspect = static_cast<float>(texture->GetWidth()) / static_cast<float>(texture->GetHeight());
+        const float frame_aspect   = w / h;
+        const float half           = 0.5f / max(zoom, 1.0f);
+        const ImVec2 reach(half * min(frame_aspect / picture_aspect, 1.0f), half * min(picture_aspect / frame_aspect, 1.0f));
+        draw_list->AddImageRounded(reinterpret_cast<ImTextureID>(texture), ImVec2(origin.x + x, origin.y + y), ImVec2(origin.x + x + w, origin.y + y + h),
+            ImVec2(0.5f - reach.x, 0.5f - reach.y), ImVec2(0.5f + reach.x, 0.5f + reach.y), to_color(color), rounding);
+        end_draw(draw_list);
+        return true;
+    }
+
+    void release_images()
+    {
+        pictures.clear();
     }
 
     float text_width(const string& content, float size, const string& font, float spacing)

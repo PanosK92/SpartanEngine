@@ -200,9 +200,33 @@ namespace spartan
             size_t retained = 0;
             bool has_deferred = false;
 
-            Range& begin_write(uint32_t offset)
+            // A shorter write must not drop the rest of a longer one that is still waiting at the same address.
+            // A refilled slice would keep whatever geometry lived there before.
+            void keep_rest(typename Ranges::iterator it, uint32_t count)
+            {
+                auto pending = [](const Range& range) { return range.upload ? static_cast<size_t>(range.bytes / sizeof(T)) : range.data.size(); };
+                const Range& range = it->second;
+                const size_t size  = pending(range);
+                if (!range.active || size <= count) return;
+                const uint32_t end = it->first + static_cast<uint32_t>(size);
+                uint32_t first     = it->first + count;
+                while (first < end)
+                {
+                    // what already starts here was written later
+                    auto next = ranges.find(first);
+                    if (next == ranges.end() || !next->second.active || !pending(next->second)) break;
+                    first += static_cast<uint32_t>(pending(next->second));
+                }
+                if (first >= end) return;
+                const T* source = range.upload ? reinterpret_cast<const T*>(static_cast<const uint8_t*>(range.upload->mapped) + range.start) : range.data.data();
+                vector<T> rest(source + (first - it->first), source + size);
+                begin_write(first).data = move(rest);
+            }
+
+            Range& begin_write(uint32_t offset, uint32_t count = UINT32_MAX)
             {
                 auto it = ranges.try_emplace(offset).first;
+                keep_rest(it, count);
                 if (!it->second.active)
                 {
                     active.push_back(it);
@@ -284,7 +308,7 @@ namespace spartan
                 const uint32_t gpu_count = min(end, stream.committed) - offset;
                 if (staged)
                 {
-                    (*staged)[offset].assign(data, data + gpu_count);
+                    staged->begin_write(offset, gpu_count).data.assign(data, data + gpu_count);
                 }
                 else if (buffer)
                 {
@@ -932,7 +956,7 @@ namespace spartan
                 write(vertices, &vertex_writes, vertex_buffer.get(), range.data, range.offset, range.count);
                 continue;
             }
-            auto& output = vertex_writes.begin_write(range.offset);
+            auto& output = vertex_writes.begin_write(range.offset, range.count);
             Vertex* dst;
             if (upload)
             {

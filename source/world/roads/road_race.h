@@ -30,6 +30,9 @@ namespace spartan::road_race
     void Tick(float dt);
     void Clear();
     float Preview(Entity* course);
+    // The road a course takes, thinned out to at most count points, for a drawing of it.
+    // Returns the timed length of one lap or run, 0 while the roads are not ready.
+    float GetCourse(Entity* course, size_t count, std::vector<math::Vector3>& points, bool& closed);
     std::shared_ptr<RacingLine> ActiveLine();
 
     // Start and sprint runoff distances are shared with the editor preview.

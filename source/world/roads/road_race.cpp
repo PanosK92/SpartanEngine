@@ -653,6 +653,20 @@ namespace spartan::road_race
         preview_flags = -1;
     }
 
+    float GetCourse(Entity* course, size_t count, vector<Vector3>& points, bool& closed)
+    {
+        points.clear();
+        const auto line = course && count > 1 && !World::IsLoadingFromFile() ? compile(course, anchors(course)) : nullptr;
+        if (!line || line->GetCount() == 0)
+            return 0;
+        const size_t last = line->GetCount() - 1;
+        const size_t kept = min(count, line->GetCount());
+        for (size_t i = 0; i < kept; ++i)
+            points.push_back(line->GetPoint(kept > 1 ? i * last / (kept - 1) : 0).center);
+        closed = line->IsClosed();
+        return line->GetLength() - (closed ? 0.f : start_offset + sprint_runoff);
+    }
+
     float Preview(Entity* course)
     {
         if (Engine::IsFlagSet(EngineMode::Playing) || Spline::HasPendingRoadWork())
