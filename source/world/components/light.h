@@ -254,6 +254,7 @@ namespace spartan
         math::Vector3 m_far_cascade_min  = math::Vector3::Zero;
         math::Vector3 m_far_cascade_max  = math::Vector3::Zero;
         bool m_is_active_previous_frame  = false;
+        uint64_t m_transform_revision    = 0; // the one the matrices and the bounds were made for
         float m_draw_distance            = 512.0f; // max distance at which light will affect objects (meters)
         float m_distance_shadows         = 64.0f;  // max distance at which shadow maps are rendered (meters)
         float m_distance_volumetric      = 32.0f;  // max distance at which volumetric scattering is computed (meters)

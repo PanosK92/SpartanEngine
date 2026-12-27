@@ -47,6 +47,7 @@ namespace spartan
         constexpr float decision_interval = 0.1f;
         constexpr float embody_distance = 500.0f; // a car nearer than this gets a body
         constexpr float disembody_distance = 620.0f;
+        constexpr float pop_distance = 120.0f; // nearer than this an unlit car doesn't appear in front of the player
         constexpr float aware_distance = 750.0f; // up to here everyone keeps to the rules, seen or not
 
         constexpr float steering_samples[] = { -1.0f, -0.72f, -0.48f, -0.3f, -0.18f, -0.08f, 0.0f, 0.08f, 0.18f, 0.3f, 0.48f, 0.72f, 1.0f };
@@ -92,6 +93,44 @@ namespace spartan
         {
             return std::isfinite(value) && value > 0.0f ? value : fallback;
         }
+
+        // Whoever is looking at the traffic. A long lens brings a car closer just like flying up to it does.
+        struct Viewer
+        {
+            Vector3 focus = Vector3::Zero; // the player or the car in view, the camera can be elsewhere
+            Vector3 eye   = Vector3::Zero;
+            Camera* camera = nullptr;
+            float zoom     = 1.0f;
+
+            Viewer(const Vector3& position) : focus(position), eye(position), camera(World::GetCamera())
+            {
+                if (camera)
+                {
+                    eye  = camera->GetEntity()->GetPosition();
+                    zoom = std::clamp(1.0f / tanf(std::max(camera->GetFovHorizontalRad(), 0.02f) * 0.5f), 1.0f, 12.0f); // 1 at 90 degrees
+                }
+            }
+
+            bool Sees(const Vector3& position, float radius) const
+            {
+                return camera && camera->IsInViewFrustum(BoundingBox(position - Vector3(radius), position + Vector3(radius)));
+            }
+
+            // how far away something looks
+            float Distance(const Vector3& position, float radius = 0.0f) const
+            {
+                const float from_eye = std::max((position - eye).Length() - radius, 0.0f);
+                const float straight = std::min(from_eye, std::max((position - focus).Length() - radius, 0.0f));
+                return zoom > 1.1f && from_eye / zoom < straight && Sees(position, std::max(radius, 4.0f)) ? from_eye / zoom : straight;
+            }
+
+            // The lower the sooner it gets a body. What is behind the camera can wait, unless it is so near that a turn of the head shows it.
+            float Priority(const Vector3& position) const
+            {
+                const float distance = Distance(position);
+                return distance < 120.0f || Sees(position, 4.0f) ? distance : 120.0f + (distance - 120.0f) * 2.0f;
+            }
+        };
 
         // The lane is a polyline. Use the axle contact points for grade and
         // heading so the chassis doesn't pitch or yaw in steps at each vertex.
@@ -193,6 +232,7 @@ namespace spartan
             m_preload_state.reset();
         }
         m_next_spawn_index = 0;
+        m_spawning = false;
         m_car_path.clear();
 
         const vector<Car*> cars = Car::GetAll();
@@ -217,24 +257,41 @@ namespace spartan
     {
         SP_PROFILE_CPU();
         const float delta_time = std::clamp(static_cast<float>(Timer::GetDeltaTimeSec()), 0.0f, 0.1f);
-        if (!Engine::IsPlayingUnpaused())
+        const bool playing = Engine::IsFlagSet(EngineMode::Playing);
+        const bool paused  = playing && Engine::IsFlagSet(EngineMode::Paused);
+        if (!m_follow_roads && (!playing || paused))
         {
-            // traffic is only lights while the world is edited
-            if (!Engine::IsFlagSet(EngineMode::Playing))
-            {
-                m_signal_time += m_furniture ? 0.0 : delta_time;
-                UpdateSignals(delta_time);
-                UpdateVehicles(delta_time);
-                UpdateLights();
-            }
             return;
         }
 
-        UpdateSignals(delta_time);
-        UpdateVehicles(delta_time);
+        // The same traffic runs in play, in the editor and under a paused camera, every light is a car wherever one looks from.
+        if (!playing)
+        {
+            m_signal_time += m_furniture ? 0.0 : delta_time;
+            if (!m_spawning && !World::IsLoadingFromFile())
+            {
+                BeginSpawn();
+            }
+        }
+        if (!paused)
+        {
+            UpdateSignals(delta_time);
+        }
+        UpdateVehicles(delta_time, paused);
         UpdateBodies(delta_time);
         SpawnNext();
         UpdateLights();
+        if (paused)
+        {
+            for (Driver& driver : m_drivers)
+            {
+                if (driver.car && driver.vehicle != road_traffic::invalid)
+                {
+                    driver.car->TickLamps(delta_time, driver.brake);
+                }
+            }
+            return;
+        }
         if (m_drivers.empty())
         {
             return;
@@ -248,6 +305,7 @@ namespace spartan
         Vector3 player_position;
         Vector3 player_velocity;
         const bool has_player = GetPlayerState(player_position, player_velocity);
+        const Viewer viewer(player_position);
 
         // Traffic must leave room for every racer, even when the camera
         // follows a different car. Take one snapshot for the whole pool.
@@ -265,7 +323,7 @@ namespace spartan
         road_users.clear();
         road_users.reserve(cars.size() + 1);
         const Car* viewed = Car::GetViewed();
-        if (has_player)
+        if (has_player && playing) // nobody stands on the road in the editor, only a camera
             road_users.push_back({player_position, player_velocity, half_axis(viewed), viewed ? 1.0f : 0.45f});
         for (Car* car : cars)
         {
@@ -314,7 +372,7 @@ namespace spartan
                 road_users.push_back({driver.entity->GetPosition(), forward * driver.spline_speed,
                     forward * span, driver.limits.half_width, &driver});
             }
-            if (has_player)
+            if (has_player && playing) // physics doesn't step in the editor
             {
                 if (driver.physics_cooldown > 0.0f)
                 {
@@ -336,7 +394,8 @@ namespace spartan
         if (m_population && has_player)
         {
             // the cars further out have no body yet, the ones that have one still queue behind them
-            m_population->Around(player_position, aware_distance, [&](size_t, const road_traffic::Population::Vehicle& other, bool)
+            m_population->Around([&](const Vector3& center, float radius) { return viewer.Distance(center, radius) < aware_distance; },
+                [&](size_t, const road_traffic::Population::Vehicle& other)
             {
                 road_users.push_back({other.position, other.forward * other.speed, other.forward * 1.35f, 0.95f, other.speed < 2.0f ? &m_waiting : &m_rolling});
             });
@@ -352,7 +411,6 @@ namespace spartan
         }
 
         if (m_follow_roads) ControlJunctions(delta_time, road_users);
-        const Vector3 eye = camera ? camera->GetEntity()->GetPosition() : player_position;
         uint32_t activations_this_frame = 0;
         for (size_t i = 0; i < m_drivers.size(); ++i)
         {
@@ -379,7 +437,8 @@ namespace spartan
             {
                 driver.road_elapsed += delta_time;
                 const Vector3 center = driver.entity->GetPosition();
-                const float cam_dist_sq = Vector3::DistanceSquared(center, eye);
+                const float cam_dist = (center - viewer.eye).Length() / viewer.zoom;
+                const float cam_dist_sq = cam_dist * cam_dist;
                 // Batch pose updates on distant, offscreen spline cars. Moving one chassis
                 // also updates every mesh in its hierarchy.
                 if (!driver.physics_active && camera && driver.road_elapsed < 0.14f)
@@ -430,7 +489,8 @@ namespace spartan
     {
         m_random_state = 0x6d2b79f5;
         m_next_spawn_index = 0;
-        m_drivers.reserve(m_car_count);
+        m_spawning = true;
+        m_drivers.reserve(GetBodyCount());
 
         string car_file = m_car_file;
         m_car_fit.clear();
@@ -558,7 +618,7 @@ namespace spartan
 
     void Traffic::SpawnNext()
     {
-        if (m_next_spawn_index >= m_car_count || !m_preload_state || !m_preload_state->completed.load(std::memory_order_acquire))
+        if (m_next_spawn_index >= GetBodyCount() || !m_preload_state || !m_preload_state->completed.load(std::memory_order_acquire))
         {
             return;
         }
@@ -582,8 +642,14 @@ namespace spartan
         if (m_follow_roads)
         {
             // a body for whoever is nearest without one
-            float distance = 0.0f;
-            vehicle        = FindVehicle(distance);
+            for (const auto& [range, id] : FindVehicles())
+            {
+                if (HasRoom(id))
+                {
+                    vehicle = id;
+                    break;
+                }
+            }
             if (vehicle == road_traffic::invalid)
             {
                 return false;
@@ -611,6 +677,8 @@ namespace spartan
             config.paint_preset = vehicle.metallic ? MaterialPaintPreset::Metallic : MaterialPaintPreset::GlossSolid;
         }
 
+        // no edit of the world, the street tools would go over the whole island again for every car
+        const World::RuntimeScope runtime;
         Car* car = Car::Create(config);
         if (!car)
         {
@@ -638,6 +706,12 @@ namespace spartan
 
         entity->SetObjectName("traffic_car_" + to_string(index + 1));
         entity->SetTransient(true);
+        vector<Entity*> parts;
+        entity->GetDescendants(&parts);
+        for (Entity* part : parts)
+        {
+            part->SetTransient(true);
+        }
         if (m_follow_roads) position.y += car->GetRootHeight();
         entity->SetPosition(position);
         entity->SetRotation(rotation);
@@ -835,24 +909,31 @@ namespace spartan
         }
     }
 
-    void Traffic::UpdateVehicles(float delta_time)
+    void Traffic::UpdateVehicles(float delta_time, bool paused)
     {
         if (!m_population || m_population->IsEmpty() || World::IsLoadingFromFile()) return;
         SP_PROFILE_CPU();
         const float daylight = World::GetDaylightIlluminance();
-        m_dark               = daylight < (m_dark ? 2500.0f : 1500.0f);
-        m_darkness           = std::clamp(m_darkness + (m_dark ? delta_time : -delta_time) / 12.0f, 0.0f, 1.0f);
+        if (!paused)
+        {
+            m_dark     = daylight < (m_dark ? 2500.0f : 1500.0f);
+            m_darkness = std::clamp(m_darkness + (m_dark ? delta_time : -delta_time) / 12.0f, 0.0f, 1.0f);
+        }
 
         Vector3 focus, velocity;
         GetPlayerState(focus, velocity);
-        Camera* camera = World::GetCamera();
-        m_population->Tick(delta_time, m_signal_time, world_systems::GetConfig().traffic_rules, [&](const Vector3& center, float radius)
+        const Viewer viewer(focus);
+        auto watch = [&](const Vector3& center, float radius)
         {
             // by day the ones without a body can't be seen
-            const float reach = aware_distance + radius;
-            return (center - focus).LengthSquared() < reach * reach ||
-                (m_darkness > 0.0f && camera && camera->IsInViewFrustum(BoundingBox(center - Vector3(radius), center + Vector3(radius))));
-        });
+            return viewer.Distance(center, radius) < aware_distance || (m_darkness > 0.0f && viewer.Sees(center, radius));
+        };
+        if (paused)
+        {
+            m_population->Look(watch);
+            return;
+        }
+        m_population->Tick(delta_time, m_signal_time, world_systems::GetConfig().traffic_rules, watch);
     }
 
     void Traffic::UpdateLights()
@@ -885,50 +966,56 @@ namespace spartan
         if (had_lights || !lights.empty()) Renderer::SetDistantCars(lights);
     }
 
-    // The nearest car that needs a body and can get one without anybody noticing.
-    size_t Traffic::FindVehicle(float& distance) const
+    // Everyone near enough to need a body, the nearest first. A light that can be seen always gets its car, only a dark one
+    // that would pop up right in front of a player waits until nobody looks.
+    const vector<pair<float, size_t>>& Traffic::FindVehicles() const
     {
+        static vector<pair<float, size_t>> found;
+        found.clear();
         Vector3 focus, velocity;
-        if (!m_population || !GetPlayerState(focus, velocity)) return road_traffic::invalid;
-        Camera* camera = World::GetCamera();
-        const float reveal = m_darkness >= 1.0f ? 120.0f : 300.0f; // in the dark the car appears behind its own lights
-        static vector<pair<float, size_t>> candidates;
-        candidates.clear();
-        m_population->Around(focus, embody_distance, [&](size_t id, const road_traffic::Population::Vehicle& vehicle, bool ready)
+        if (!m_population || !GetPlayerState(focus, velocity)) return found;
+        const Viewer viewer(focus);
+        const bool shy = Engine::IsPlayingUnpaused() && m_arrival <= 0.0f;
+        m_population->Around([&](const Vector3& center, float radius) { return viewer.Distance(center, radius) < embody_distance; },
+            [&](size_t id, const road_traffic::Population::Vehicle& vehicle)
         {
-            const float range = (vehicle.position - focus).Length();
-            if (!ready || range < 40.0f) return;
-            if (range < reveal && camera && camera->IsInViewFrustum(BoundingBox(vehicle.position - Vector3(4), vehicle.position + Vector3(4)))) return;
-            candidates.emplace_back(range, id);
+            const float range = viewer.Distance(vehicle.position);
+            if (shy && range < pop_distance && !m_population->IsLit(id, m_darkness) && viewer.Sees(vehicle.position, 4.0f)) return;
+            found.emplace_back(viewer.Priority(vehicle.position), id);
         });
-        std::sort(candidates.begin(), candidates.end());
+        std::sort(found.begin(), found.end());
+        return found;
+    }
+
+    uint32_t Traffic::GetBodyCount() const
+    {
+        const int bodies = m_follow_roads ? world_systems::GetConfig().traffic_rules.bodies : 0;
+        return bodies > 0 ? static_cast<uint32_t>(bodies) : m_car_count;
+    }
+
+    // whether a body fits where the car is
+    bool Traffic::HasRoom(size_t vehicle) const
+    {
+        const Vector3 position = m_population->Get(vehicle).position;
+        const Vector3 forward = m_population->Get(vehicle).forward;
         const vector<Car*> cars = Car::GetAll();
-        for (const auto& [range, id] : candidates)
+        return std::none_of(cars.begin(), cars.end(), [&](const Car* car)
         {
-            const Vector3& position = m_population->Get(id).position;
-            const bool clear = std::none_of(cars.begin(), cars.end(), [&](const Car* car)
-            {
-                const Entity* root = car ? car->GetRootEntity() : nullptr;
-                if (!root || !root->GetActive()) return false;
-                const float distance_sq = (root->GetPosition() - position).LengthSquared();
-                if (distance_sq >= 12.0f * 12.0f) return false;
-                // traffic queues bumper to bumper, anyone else gets more room
-                const bool traffic = std::any_of(m_drivers.begin(), m_drivers.end(), [&](const Driver& driver) { return driver.car == car; });
-                return !traffic || distance_sq < 5.5f * 5.5f;
-            });
-            if (clear)
-            {
-                distance = range;
-                return id;
-            }
-        }
-        return road_traffic::invalid;
+            const Entity* root = car ? car->GetRootEntity() : nullptr;
+            if (!root || !root->GetActive()) return false;
+            const Vector3 delta = root->GetPosition() - position;
+            if (delta.LengthSquared() >= 12.0f * 12.0f) return false;
+            // traffic queues bumper to bumper and passes in the other lane, anyone else gets more room
+            const bool traffic = std::any_of(m_drivers.begin(), m_drivers.end(), [&](const Driver& driver) { return driver.car == car; });
+            const float along = fabsf(delta.Dot(forward));
+            return !traffic || (along < 5.5f && planar(delta - forward * delta.Dot(forward)).Length() < 2.0f);
+        });
     }
 
     // The car drives on exactly where it was, at the same speed and to the same place, now with a body.
     void Traffic::Embody(Driver& driver, size_t vehicle)
     {
-        const auto& source = m_population->Get(vehicle);
+        const road_traffic::Population::Vehicle source = m_population->Get(vehicle);
         SetPhysicsActive(driver, false);
         driver.vehicle = vehicle;
         driver.road_edge = source.edge;
@@ -936,6 +1023,7 @@ namespace spartan
         driver.road_progress = std::min(source.progress, driver.road_path.Length());
         driver.legs.assign(1, {source.edge, 0.0f});
         driver.crossings.clear();
+        driver.past_line = source.committed;
         driver.approach_width = m_road_network->edges[source.edge].width;
 
         // its habits stay the same in every body
@@ -957,6 +1045,20 @@ namespace spartan
         driver.physics_cooldown = 0.0f;
         driver.transition_time = 2.0f;
         driver.road_elapsed = 0.0f;
+        m_population->Claim(vehicle, static_cast<size_t>(&driver - m_drivers.data()));
+
+        // in the middle of a junction, the way across is part of the path once the route is known
+        const float lane = driver.road_path.Length();
+        if (source.progress > lane)
+        {
+            PrepareRoute(driver, 0.0f);
+            if (driver.legs.size() > 1)
+            {
+                const float begin    = driver.legs[0].begin + lane;
+                const float across   = std::clamp((source.progress - lane) / source.link, 0.0f, 0.98f);
+                driver.road_progress = begin + (driver.legs[1].begin - begin) * across;
+            }
+        }
 
         const auto pose = road_pose(driver.road_path, driver.road_progress, driver.limits.wheelbase);
         const Vector3 position = pose.position + Vector3::Up * driver.limits.ride_height;
@@ -965,7 +1067,6 @@ namespace spartan
         driver.entity->SetActive(true);
         driver.entity->SetPositionAndRotation(position, rotation);
         driver.physics->SetBodyTransform(position, rotation);
-        m_population->Claim(vehicle, static_cast<size_t>(&driver - m_drivers.data()));
     }
 
     // Nobody is near any more, the car goes on without its body, which waits for the next one.
@@ -986,14 +1087,16 @@ namespace spartan
         m_body_timer += delta_time;
         Vector3 focus, velocity;
         if (!m_population || m_body_timer < 0.1f || !GetPlayerState(focus, velocity)) return;
-        m_body_timer = 0.0f;
-        Camera* camera = World::GetCamera();
-        auto range = [&](const Driver& driver) { return (driver.entity->GetPosition() - focus).Length(); };
-        auto unseen = [&](const Driver& driver)
-        {
-            const Vector3 position = driver.entity->GetPosition();
-            return !camera || !camera->IsInViewFrustum(BoundingBox(position - Vector3(4), position + Vector3(4)));
-        };
+        const Viewer viewer(focus);
+
+        // whoever flies in or was just put somewhere finds the street as it is, there was nobody to see it empty
+        const bool moved = (viewer.eye - m_last_eye).Length() > 60.0f * m_body_timer;
+        m_arrival        = moved ? 2.0f : std::max(m_arrival - m_body_timer, 0.0f);
+        m_last_eye       = viewer.eye;
+        m_body_timer     = 0.0f;
+
+        auto range  = [&](const Driver& driver) { return viewer.Distance(driver.entity->GetPosition()); };
+        auto unseen = [&](const Driver& driver) { return !viewer.Sees(driver.entity->GetPosition(), 4.0f); };
         for (Driver& driver : m_drivers)
         {
             if (driver.vehicle == road_traffic::invalid || !driver.entity) continue;
@@ -1007,12 +1110,12 @@ namespace spartan
         }
 
         // The pool grows in SpawnNext, once it is complete its bodies go around.
-        if (m_next_spawn_index < m_car_count) return;
-        for (int i = 0; i < 3; ++i)
+        if (m_next_spawn_index < GetBodyCount()) return;
+        int handed = 0;
+        for (const auto& [distance, vehicle] : FindVehicles())
         {
-            float distance = 0.0f;
-            const size_t vehicle = FindVehicle(distance);
-            if (vehicle == road_traffic::invalid) break;
+            if (handed == 8) break;
+            if (!HasRoom(vehicle)) continue;
 
             // the body it had before, or the one that has been free for the longest so that the others keep theirs
             Driver* body = nullptr;
@@ -1031,7 +1134,7 @@ namespace spartan
                 {
                     if (!body || (!same && driver.released < body->released)) body = &driver;
                 }
-                else if (const float other = range(driver); other > reach && (other > 300.0f || unseen(driver)))
+                else if (const float other = viewer.Priority(driver.entity->GetPosition()); other > reach && (other > 300.0f || unseen(driver)))
                 {
                     reach = other;
                     farthest = &driver;
@@ -1044,6 +1147,7 @@ namespace spartan
             }
             if (!body) break;
             Embody(*body, vehicle);
+            handed++;
         }
     }
 
@@ -1085,6 +1189,7 @@ namespace spartan
                 driver.approach_width = path.Length() - driver.road_progress > incoming.lane.Length()
                     ? std::min(driver.approach_width, incoming.width) : incoming.width;
                 const float stop = path.Length() - plan.LineSetback() - driver.limits.half_length - 0.6f;
+                const bool past_line = std::exchange(driver.past_line, false);
                 m_road_network->AppendJunction(path, driver.road_edge, next, true);
                 if (plan.junction != road_traffic::invalid || plan.control == road_traffic::Control::Right ||
                     plan.control == road_traffic::Control::Left)
@@ -1093,6 +1198,7 @@ namespace spartan
                     const auto& departure = m_plan.lanes[outgoing.reverse];
                     const float clear = path.Length() + departure.setback + driver.limits.half_length;
                     auto& turn = driver.crossings.emplace_back(driver.road_edge, next, stop, clear);
+                    turn.committed = past_line;
                     const float bend = incoming.lane.Sample(incoming.lane.Length()).tangent.Cross(outgoing.lane.Sample(0).tangent).y;
                     turn.direction = plan.control == road_traffic::Control::Left ? -1 :
                         plan.control == road_traffic::Control::Right ? 1 : bend < -0.48f ? -1 : bend > 0.48f ? 1 : 0;

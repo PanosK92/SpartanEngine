@@ -2244,7 +2244,7 @@ namespace spartan
         const float dt   = std::clamp(delta_time, 0.0f, 0.1f);
 
         // the stop lamps follow the brake pedal, a stop hard enough to wake the abs flashes them like an emergency stop signal
-        if (m_is_drivable && Engine::IsFlagSet(EngineMode::Playing))
+        if (m_is_drivable && (Engine::IsFlagSet(EngineMode::Playing) || m_externally_controlled))
         {
             // a paused car holds what the pedal last asked for
             if (!Engine::IsFlagSet(EngineMode::Paused))

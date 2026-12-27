@@ -11,6 +11,7 @@
 #include <array>
 #include <memory>
 #include <queue>
+#include <unordered_map>
 
 namespace spartan::road_traffic
 {
@@ -93,7 +94,9 @@ namespace spartan::road_traffic
                 *this = {};
                 return;
             }
+            BuildZones();
             BuildRoutes();
+            BuildBlindLanes();
 
             const uint32_t count = std::clamp(static_cast<uint32_t>(metres / std::max(rules.car_spacing, 20.0f)), minimum, 20000u);
             vehicles.reserve(count);
@@ -117,6 +120,8 @@ namespace spartan::road_traffic
                 lane.cars.push_back(static_cast<uint32_t>(vehicles.size()));
                 vehicles.push_back(car);
             }
+            spacing = metres / std::max(static_cast<float>(vehicles.size()), 1.0f);
+            CountZones();
             for (Lane& lane : lanes)
             {
                 std::sort(lane.cars.begin(), lane.cars.end(), [&](uint32_t a, uint32_t b) { return vehicles[a].progress > vehicles[b].progress; });
@@ -135,13 +140,17 @@ namespace spartan::road_traffic
                 return;
             }
             clock += delta_time;
+            if (clock - counted >= count_time)
+            {
+                CountZones();
+            }
             turns  = std::min(turns + delta_time / step_time * static_cast<float>(lanes.size()), static_cast<float>(lanes.size()));
             for (; turns >= 1.0f; turns -= 1.0f)
             {
                 Lane& lane = lanes[next_lane];
+                lane.watched = watch(lane.center, lane.radius);
                 if (!lane.cars.empty())
                 {
-                    lane.watched = watch(lane.center, lane.radius);
                     if (lane.watched)
                     {
                         TickLane(next_lane, signal_time, rules);
@@ -152,6 +161,29 @@ namespace spartan::road_traffic
                     }
                 }
                 next_lane = next_lane + 1 < lanes.size() ? next_lane + 1 : 0;
+            }
+        }
+
+        // Time stands still but the viewer moves on. Whoever comes into view is put where it is by now.
+        template<typename Watch>
+        void Look(Watch&& watch)
+        {
+            for (Lane& lane : lanes)
+            {
+                const bool before = lane.watched;
+                lane.watched      = !lane.cars.empty() && watch(lane.center, lane.radius);
+                if (!lane.watched || before)
+                {
+                    continue;
+                }
+                for (uint32_t id : lane.cars)
+                {
+                    if (!vehicles[id].real)
+                    {
+                        vehicles[id].point = 1;
+                        Locate(vehicles[id]);
+                    }
+                }
             }
         }
 
@@ -169,25 +201,22 @@ namespace spartan::road_traffic
             }
         }
 
-        // everyone without a body on the lanes around a point, visit(id, vehicle, whether it can be given one right now)
-        template<typename Visit>
-        void Around(const Vector3& point, float reach, Visit&& visit) const
+        // everyone without a body where near(center, radius) says so, visit(id, vehicle)
+        template<typename Near, typename Visit>
+        void Around(Near&& near_viewer, Visit&& visit) const
         {
-            for (size_t i = 0; i < lanes.size(); i++)
+            for (const Lane& lane : lanes)
             {
-                const Lane& lane  = lanes[i];
-                const float limit = reach + lane.radius;
-                if (lane.cars.empty() || !lane.watched || (lane.center - point).LengthSquared() > limit * limit)
+                if (lane.cars.empty() || !lane.watched || !near_viewer(lane.center, lane.radius))
                 {
                     continue;
                 }
-                const float line = StopLine(i);
                 for (uint32_t id : lane.cars)
                 {
                     const Vehicle& car = vehicles[id];
-                    if (!car.real && !car.reserved && (car.position - point).LengthSquared() < reach * reach)
+                    if (!car.real && !car.reserved && near_viewer(car.position, 0.0f))
                     {
-                        visit(id, car, !car.committed && car.progress > 3.0f && car.progress <= line + 0.5f);
+                        visit(id, car);
                     }
                 }
             }
@@ -253,10 +282,12 @@ namespace spartan::road_traffic
     private:
         static constexpr float step_time    = 0.1f;
         static constexpr float unseen_time  = 1.0f;
+        static constexpr float count_time   = 5.0f;
+        static constexpr float zone_size    = 600.0f;
         static constexpr float lamp_height  = 0.7f;
         static constexpr float car_length   = 6.5f; // with the gap that a queue leaves
         static constexpr float comfort      = 2.4f; // braking, m/s^2
-        static constexpr size_t goal_count  = 255;
+        static constexpr size_t goal_count  = 768;
         static constexpr uint8_t no_way     = 255;
 
         struct Lane
@@ -269,7 +300,113 @@ namespace spartan::road_traffic
             float radius = 0.0f;
             double time  = 0.0;
             bool watched = false;
+            size_t zone  = 0;
+            std::vector<uint32_t> blind; // the ways out of the dead ends that begin where this one ends
         };
+
+        // a neighbourhood, drivers prefer to go where few others are so that none of them runs empty
+        struct Zone
+        {
+            float metres  = 0.0f; // of lane
+            uint32_t cars = 0;
+            float load    = 1.0f; // 1 with its fair share of the traffic
+        };
+
+        void BuildZones()
+        {
+            std::unordered_map<int64_t, size_t> cells;
+            for (Lane& lane : lanes)
+            {
+                const int64_t x = static_cast<int64_t>(std::floor(lane.center.x / zone_size));
+                const int64_t z = static_cast<int64_t>(std::floor(lane.center.z / zone_size));
+                const auto [cell, added] = cells.try_emplace((x << 32) ^ (z & 0xffffffff), zones.size());
+                if (added)
+                {
+                    zones.emplace_back();
+                }
+                lane.zone = cell->second;
+                zones[lane.zone].metres += lane.length;
+            }
+        }
+
+        // The plan sends nobody into a dead end, there is no room to turn around. Cars only ever leave those and nobody comes back,
+        // so whoever passes unseen can have been in there: it appears at the blind end and drives out.
+        void BuildBlindLanes()
+        {
+            for (size_t i = 0; i < lanes.size(); i++)
+            {
+                if (plan->lanes[i].exits.empty())
+                {
+                    continue;
+                }
+                std::vector<size_t> open = {i}, seen = {i};
+                while (!open.empty())
+                {
+                    const size_t from = open.back();
+                    open.pop_back();
+                    for (size_t exit : network->nodes[network->edges[from].to].exits)
+                    {
+                        const size_t back = network->edges[exit].reverse;
+                        if (!plan->lanes[exit].exits.empty() || back == from || std::find(seen.begin(), seen.end(), exit) != seen.end())
+                        {
+                            continue;
+                        }
+                        seen.push_back(exit);
+                        open.push_back(exit);
+                        if (back < lanes.size() && !plan->lanes[back].exits.empty() && lanes[back].length > 40.0f)
+                        {
+                            lanes[i].blind.push_back(static_cast<uint32_t>(back));
+                        }
+                    }
+                }
+            }
+        }
+
+        // the unseen car goes to the emptiest dead end around the corner, if that lacks one
+        bool Visit(Lane& lane, size_t i)
+        {
+            const uint32_t id = lane.cars[i];
+            const auto quiet  = std::min_element(lane.blind.begin(), lane.blind.end(), [&](uint32_t a, uint32_t b) { return LaneLoad(a) < LaneLoad(b); });
+            if (quiet == lane.blind.end() || lanes[*quiet].watched || LaneLoad(*quiet) > 0.5f)
+            {
+                return false;
+            }
+            Lane& to = lanes[*quiet];
+            if (!to.cars.empty() && vehicles[to.cars.back()].progress < 5.0f + car_length)
+            {
+                return false;
+            }
+            lane.cars.erase(lane.cars.begin() + i);
+            to.cars.push_back(id);
+            Vehicle& car  = vehicles[id];
+            car.edge      = *quiet;
+            car.progress  = 5.0f;
+            car.point     = 1;
+            car.waited    = 0.0f;
+            car.time      = clock;
+            car.committed = false;
+            SetNext(car, Continue(car, car.edge));
+            return true;
+        }
+
+        void CountZones()
+        {
+            counted = clock;
+            for (Zone& zone : zones)
+            {
+                zone.cars = 0;
+            }
+            for (const Vehicle& car : vehicles)
+            {
+                zones[lanes[car.edge].zone].cars++;
+            }
+            for (Zone& zone : zones)
+            {
+                zone.load = static_cast<float>(zone.cars) * spacing / std::max(zone.metres, spacing);
+            }
+        }
+
+        float LaneLoad(size_t edge) const { return static_cast<float>(lanes[edge].cars.size()) * spacing / std::max(lanes[edge].length, spacing); }
 
         float StopLine(size_t edge) const { return std::max(lanes[edge].length - plan->lanes[edge].LineSetback() - 2.8f, 0.0f); }
 
@@ -280,21 +417,39 @@ namespace spartan::road_traffic
         }
 
         // The way to every destination from everywhere, worked out once. A trip is then a lookup at each junction.
-        // Destinations are lanes picked at random, towns have the most of them so most trips begin and end there.
+        // Every neighbourhood gets a destination before any gets a second one, so somebody always has a reason to go there.
         void BuildRoutes()
         {
-            std::vector<size_t> choices;
+            std::vector<std::vector<size_t>> choices(zones.size());
             for (size_t i = 0; i < lanes.size(); i++)
             {
-                if (!plan->lanes[i].exits.empty() && lanes[i].length > 40.0f)
+                if (!plan->lanes[i].exits.empty() && lanes[i].length > 25.0f)
                 {
-                    choices.push_back(i);
+                    choices[lanes[i].zone].push_back(i);
                 }
             }
-            for (size_t i = 0; i < choices.size() && i < goal_count; i++)
+            std::vector<size_t> order(zones.size());
+            for (size_t i = 0; i < order.size(); i++)
             {
-                std::swap(choices[i], choices[i + std::min(static_cast<size_t>(Random() * static_cast<float>(choices.size() - i)), choices.size() - i - 1)]);
-                goals.push_back(choices[i]);
+                order[i] = i;
+            }
+            std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return zones[a].metres > zones[b].metres; });
+            for (bool found = true; found && goals.size() < goal_count;)
+            {
+                found = false;
+                for (size_t zone : order)
+                {
+                    std::vector<size_t>& left = choices[zone];
+                    if (left.empty() || goals.size() >= goal_count)
+                    {
+                        continue;
+                    }
+                    const size_t pick = std::min(static_cast<size_t>(Random() * static_cast<float>(left.size())), left.size() - 1);
+                    goals.push_back(left[pick]);
+                    left[pick] = left.back();
+                    left.pop_back();
+                    found = true;
+                }
             }
 
             struct Link
@@ -350,7 +505,7 @@ namespace spartan::road_traffic
 
         bool Reaches(uint32_t goal, size_t edge) const { return goal < goals.size() && goals[goal] != edge && ways[goal * lanes.size() + edge] != no_way; }
 
-        // most trips are short, some cross the whole map
+        // most trips are short, some cross the whole map, and a quiet neighbourhood attracts more of them than a busy one
         void PickDestination(Vehicle& car, size_t edge)
         {
             const int looks = Random() < 0.35f ? 1 : 4;
@@ -363,7 +518,8 @@ namespace spartan::road_traffic
                     continue;
                 }
                 found++;
-                const float distance = (lanes[goals[goal]].center - lanes[edge].center).LengthSquared();
+                const float pull     = 0.1f + zones[lanes[goals[goal]].zone].load;
+                const float distance = (lanes[goals[goal]].center - lanes[edge].center).LengthSquared() * pull * pull * pull * pull;
                 if (distance < best)
                 {
                     best            = distance;
@@ -386,6 +542,16 @@ namespace spartan::road_traffic
             }
             auto any_exit = [&]() { return exits[std::min(static_cast<size_t>(Random() * static_cast<float>(exits.size())), exits.size() - 1)]; };
             size_t next   = Reaches(car.destination, edge) ? exits[ways[car.destination * lanes.size() + edge]] : any_exit();
+
+            // some take the quiet street instead of the usual way, from there the trip goes on as before
+            if (exits.size() > 1 && Random() < 0.6f)
+            {
+                const size_t quiet = *std::min_element(exits.begin(), exits.end(), [&](size_t a, size_t b) { return LaneLoad(a) < LaneLoad(b); });
+                if (LaneLoad(quiet) + 0.6f < LaneLoad(next))
+                {
+                    next = quiet;
+                }
+            }
 
             // drivers go around a street that is full, which also keeps a block of full streets from locking up
             auto full = [&](size_t lane) { return static_cast<float>(lanes[lane].cars.size()) * car_length > lanes[lane].length * 0.6f + car_length; };
@@ -556,6 +722,10 @@ namespace spartan::road_traffic
                 car.progress = progress;
                 if (progress >= lane.length + car.link)
                 {
+                    if (Visit(lane, i))
+                    {
+                        continue;
+                    }
                     if (Enter(lane, i))
                     {
                         if (car.edge == index)
@@ -660,10 +830,13 @@ namespace spartan::road_traffic
         const TrafficPlan* plan = nullptr;
         std::vector<Vehicle> vehicles;
         std::vector<Lane> lanes;
+        std::vector<Zone> zones;
         std::vector<double> busy;   // until when somebody is crossing a junction without signals
         std::vector<size_t> goals;
         std::vector<uint8_t> ways;  // for each goal, the exit to take from every lane
         double clock     = 0.0;
+        double counted   = 0.0;
+        float spacing    = 120.0f; // metres of lane for each car
         float turns      = 0.0f;
         size_t next_lane = 0;
         uint32_t random  = 0x2f6e2b1u;

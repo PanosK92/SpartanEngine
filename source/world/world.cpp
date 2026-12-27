@@ -648,6 +648,7 @@ namespace spartan
         // worker model imports enter this queue only when their EntityBatch is complete
         vector<Entity*> entities_pending;
         thread_local World::EntityBatch* entity_batch = nullptr;
+        thread_local uint32_t runtime_scopes = 0;
         set<uint64_t> pending_remove;
         uint32_t audio_source_count = 0;
         atomic<bool> resolve = false;
@@ -4614,8 +4615,22 @@ namespace spartan
         return authored_revision.load(memory_order_relaxed);
     }
 
+    World::RuntimeScope::RuntimeScope()
+    {
+        runtime_scopes++;
+    }
+
+    World::RuntimeScope::~RuntimeScope()
+    {
+        runtime_scopes--;
+    }
+
     void World::NotifyAuthoredChanged()
     {
+        if (runtime_scopes > 0)
+        {
+            return;
+        }
         authored_revision.fetch_add(1, memory_order_relaxed);
     }
 

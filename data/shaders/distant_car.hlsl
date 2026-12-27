@@ -77,8 +77,9 @@ PixelInput main_vs(uint vertex_id : SV_VertexID)
         return output;
     }
 
-    // a real car shows its own lenses until they are too small
-    const float strength = car.strength * smoothstep(70.0f, 160.0f, distance);
+    // a real car shows its own lenses until they are too small, a long lens brings them back
+    const float apparent = distance * min(pass_float(pass_distant_car::tan_half_fov) / 0.5625f, 1.0f); // 1 at 90 degrees across
+    const float strength = car.strength * smoothstep(70.0f, 160.0f, apparent);
     // seen from the sky a car still counts as coming or going, or the island would look empty from above
     const float facing   = dot(normalize(car.forward.xz + float2(0.0f, 0.0001f)), to_camera.xz / max(length(to_camera.xz), 0.01f));
     output.lamp          = car.position + car.forward * (facing >= 0.0f ? bumper : -bumper);

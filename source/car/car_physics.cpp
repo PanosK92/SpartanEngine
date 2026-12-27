@@ -3128,7 +3128,8 @@ namespace spartan
 
     void CarPhysics::UpdateCheapWheelTransforms()
     {
-        if (physics.GetBodyType() != BodyType::Custom || !Engine::IsFlagSet(EngineMode::Playing))
+        // traffic also drives in the editor, on its lane and without simulation
+        if (physics.GetBodyType() != BodyType::Custom || (VehicleState().vehicle_simulation_active && !Engine::IsFlagSet(EngineMode::Playing)))
         {
             return;
         }

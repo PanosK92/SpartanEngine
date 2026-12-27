@@ -106,11 +106,12 @@ namespace spartan
 
     void Light::Tick()
     {
-        // detect transform change
+        // detect transform change, by count and not by time, a frame longer than that would leave the bounds behind and cull the light
         bool update_matrices = false;
-        if (GetEntity()->GetTimeSinceLastTransform() <= 0.1f)
+        if (m_transform_revision != GetEntity()->GetTransformRevision())
         {
-            update_matrices = true;
+            m_transform_revision = GetEntity()->GetTransformRevision();
+            update_matrices      = true;
         }
 
         // detect day night cycle change

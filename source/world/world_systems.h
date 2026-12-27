@@ -62,6 +62,7 @@ namespace spartan::world_systems
         int signal_t = 3;
         int signal_cross = 1;
         float car_spacing = 120; // metres of lane for each car of the world, see traffic/traffic_population.h
+        int bodies = 0; // models for the cars nearest to the viewer, 0 leaves it to the car count of the traffic component
     };
 
     // Lamps along every road, see roads/street_lamps.h.

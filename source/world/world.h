@@ -143,6 +143,15 @@ namespace spartan
         // transient entities never move it, so a whole world scan can wait for a real edit.
         static uint64_t GetAuthoredRevision();
         static void NotifyAuthoredChanged();
+        // While it lives, what this thread creates is no edit of the world. For actors that come and go in the editor too.
+        class RuntimeScope
+        {
+        public:
+            RuntimeScope();
+            ~RuntimeScope();
+            RuntimeScope(const RuntimeScope&) = delete;
+            RuntimeScope& operator=(const RuntimeScope&) = delete;
+        };
         static const std::vector<Entity*>& GetTerrainCandidates();
         static const std::vector<Entity*>& GetAmbientCandidates();
         static const std::vector<Entity*>& GetEntitiesLights();

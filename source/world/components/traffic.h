@@ -159,6 +159,7 @@ namespace spartan
             };
             std::vector<Leg> legs; // the lane it is on and the ones after it
             std::vector<road_traffic::Crossing> crossings;
+            bool past_line = false; // got its body after it had passed the line of the junction ahead
             float stop_distance = 1000.0f;
             float road_elapsed = 0.0f;
             float road_progress = 0.0f;
@@ -190,11 +191,13 @@ namespace spartan
         void BeginSpawn();
         void BuildRoadNetwork();
         void UpdateSignals(float delta_time);
-        void UpdateVehicles(float delta_time);
+        void UpdateVehicles(float delta_time, bool paused);
         void UpdateLights();
         void PrepareRoute(Driver& driver, float delta_time);
         void UpdateBodies(float delta_time);
-        size_t FindVehicle(float& distance) const;
+        const std::vector<std::pair<float, size_t>>& FindVehicles() const;
+        bool HasRoom(size_t vehicle) const;
+        uint32_t GetBodyCount() const;
         void Embody(Driver& driver, size_t vehicle);
         void Disembody(Driver& driver);
         struct RoadUser
@@ -239,6 +242,9 @@ namespace spartan
         float m_darkness = 0.0f; // 0 to 1, drivers switch their lights on one after the other
         uint64_t m_road_network_revision = 0;
         float m_body_timer = 0.0f;
+        float m_arrival = 0.0f; // seconds left in which cars may appear anywhere, after a fast flight or a jump
+        math::Vector3 m_last_eye = math::Vector3::Zero;
+        bool m_spawning = false;
         bool m_follow_roads = false;
         math::Vector3 m_bounds_min = math::Vector3(-220.0f, -10.0f, -380.0f);
         math::Vector3 m_bounds_max = math::Vector3(380.0f, 80.0f, 260.0f);
