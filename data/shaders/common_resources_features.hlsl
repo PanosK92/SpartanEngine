@@ -132,6 +132,11 @@ StructuredBuffer<uint>                   light_tiles     : register(t96);
 #endif
 #endif
 
+// the lantern of every street lamp in the world
+#if defined(RESOURCES_DISTANT_LAMPS)
+StructuredBuffer<float4> distant_lamps : register(t96);
+#endif
+
 // sky irradiance, both passes read the same texture
 #if defined(RESOURCES_TRANSPARENT)
 Texture2D tex_transparent_sky_sh : register(t87);

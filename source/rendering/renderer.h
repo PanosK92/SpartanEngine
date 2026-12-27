@@ -449,6 +449,19 @@ namespace spartan
         bool IsSecondaryViewReady();
         // true only while the frame currently being recorded belongs to a secondary view
         bool IsSecondaryViewActive();
+
+        // street lamps past the reach of their real lights, see distant_lamp.hlsl
+        struct DistantLampLight
+        {
+            Color color          = Color::standard_white;
+            float intensity      = 0.0f; // radiant intensity of one lamp, 0 draws nothing
+            float range          = 0.0f;
+            float fade_start     = 0.0f; // the real light is whole up to here and gone at the end
+            float fade_end       = 0.0f;
+            math::Vector3 fade_eye = math::Vector3::Zero;
+        };
+        void SetDistantLamps(std::vector<math::Vector4>&& lanterns);
+        void SetDistantLampLight(const DistantLampLight& light);
         // the active view renders both eyes, a secondary view never does
         bool IsStereoView();
         // ray traced shadows are live this frame, the shadow atlas is neither rendered nor read
@@ -630,6 +643,8 @@ namespace spartan
         void Pass_LightClusterAssign();
         void Pass_LightClusterVisualize();
         void Pass_LightFlares(uint32_t eye_layer = rhi_all_mips);
+        void Pass_DistantLamps(uint32_t eye_layer = rhi_all_mips);
+        void UploadDistantLamps();
         void Pass_Fog(uint32_t eye);
         void Pass_Fog_Composite(uint32_t eye_layer = rhi_all_mips);
         void Pass_Light(const bool is_transparent_pass, uint32_t eye_layer = rhi_all_mips);

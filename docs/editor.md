@@ -93,7 +93,7 @@ Open the camera button beside **Screenshot** or choose **View > Widgets > Video 
 
 All automatic controls in the gear menu start enabled. Leave the sliders at 100% for a first take.
 
-- **Level microphone automatically** raises quiet words, softens loud speech, filters out low rumble and gives consonants a little more clarity. The Microphone slider applies after leveling, so you can still adjust your voice during a take.
+- **Level microphone automatically** raises quiet words, softens loud speech, filters out low rumble and corrects a boxy or dull microphone. It learns your voice over the first seconds of speech. The Microphone slider applies after leveling, so you can still adjust your voice during a take.
 - **Remove breathing** fades breaths between words down to the level of the room, so the background stays steady. A whisper has no pitch and counts as a breath, turn this off to whisper.
 - **Lower game and desktop audio while speaking** aims to keep speech about 12 dB above music and effects. It holds through short pauses between words and brings the rest back up smoothly when you stop. **Current reduction** shows the change as you speak. **Maximum reduction** limits how far the other audio can drop, with a default of 24 dB.
 

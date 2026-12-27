@@ -102,6 +102,7 @@ namespace spartan
             float error_learning = 0.0f;
             float error_used     = 0.0f;
             float heard          = 0.0f;
+            float voice          = 0.0f; // 1 while somebody speaks
             uint32_t better      = 0;
             uint32_t worse       = 0;
             uint32_t harmful     = 0;
@@ -308,7 +309,8 @@ namespace spartan
         }
 
         // speakers distort and rooms move, so some echo survives the filter. Turn down the frequencies that hold no more than
-        // the game usually leaves behind
+        // the game usually leaves behind. Only while nobody speaks, a voice with frequencies missing sounds like a bad phone
+        // line and it covers the trace of echo anyway
         void suppress(Path& path, const float* residual, float* out, bool explained)
         {
             const Tables& t = tables();
@@ -325,6 +327,16 @@ namespace spartan
             const bool first = path.packets < 10;
             path.packets     = std::min(path.packets + 1, 10u);
             float gain[bins];
+
+            // a voice stands well above what the game leaves behind
+            float total = 0.0f, expected = 0.0f;
+            for (uint32_t k = 5; k < 340; k++) // 120 Hz to 8 kHz
+            {
+                total    += s.power(k);
+                expected += path.leftover[k] * game_recent[k];
+            }
+            const float above = total > 0.002f ? total / (expected + 1e-9f) : 0.0f;
+            path.voice        = std::max(std::clamp((above - 2.5f) / 3.5f, 0.0f, 1.0f), path.voice * 0.8f);
             for (uint32_t k = 0; k < bins; k++)
             {
                 // neighbours together, one bin alone jumps around
@@ -339,11 +351,12 @@ namespace spartan
                 if (game > 0.05f)
                 {
                     // follows the peaks of the echo, and barely moves up during a voice so a long sentence does not count as one
-                    const float rate = explained ? (ratio > leftover ? 0.15f : 0.02f) : (ratio > leftover ? 0.002f : 0.05f);
+                    const float rate = explained ? (ratio > leftover ? 0.15f : 0.02f) : (ratio > leftover ? (path.voice > 0.5f ? 0.0005f : 0.004f) : 0.05f);
                     leftover         = first ? std::max(leftover, ratio) : leftover + (ratio - leftover) * rate;
                 }
                 const float echo = leftover * game * over;
                 gain[k] = std::sqrt(std::max(1.0f - echo / (power + 1e-9f), floor));
+                gain[k] += (1.0f - gain[k]) * path.voice;
             }
             for (uint32_t k = 0; k < bins; k++)
             {

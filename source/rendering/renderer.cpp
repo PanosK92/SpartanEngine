@@ -6148,6 +6148,7 @@ namespace spartan
             light_buffer_entry.flags                            |= volumetric_effective                                      ? (1 << 5) : 0;
             light_buffer_entry.flags                            |= light_component->GetLightType() == LightType::Area        ? (1 << 6) : 0;
             light_buffer_entry.flags                            |= (light_component->GetIesSlot() & 0xFFu) << 16;
+            light_buffer_entry.flags                            |= light_component->GetFlag(LightFlags::NoFlare)              ? (1 << 11) : 0;
             // bit 7 is set by the caller for flare-only lights past draw distance
 
             // compact volumetric index list, slot 0 is skipped because the sun is already evaluated unconditionally
@@ -6270,7 +6271,7 @@ namespace spartan
                 if (!within_draw_distance)
                 {
                     // past lighting draw distance, keep the light only for distant coronas
-                    if (flare_max_distance <= 0.0f || !camera)
+                    if (flare_max_distance <= 0.0f || !camera || light_component->GetFlag(LightFlags::NoFlare))
                     {
                         continue;
                     }
@@ -6461,6 +6462,8 @@ namespace spartan
             m_bindless_lights[i] = Sb_Light();
         }
         prev_light_count = m_count_active_lights;
+
+        UploadDistantLamps();
     }
 
     void Renderer::UpdateBoundingBoxes()
@@ -10171,6 +10174,7 @@ namespace spartan
             Pass_Reflections_Snapshot();
         }
         Pass_LightFlares(eye_layer);
+        Pass_DistantLamps(eye_layer);
         // Fog the background to scene depth. Clouds add only the fog in front
         // of their own layer. Keep fog inspection modes on top of the scene.
         const bool inspect_fog = cvar_fog_debug.GetValue() >= 0.5f;

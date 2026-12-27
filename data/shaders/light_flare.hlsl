@@ -76,7 +76,7 @@ PixelInput main_vs(uint vertex_id : SV_VertexID)
 
     LightParameters light = light_parameters[min(output.light_index, max(buffer_frame.cluster_light_count, 1u) - 1u)];
     float4 center_position = mul(float4(light.position.xyz, 1.0f), get_view_projection());
-    output.visible        *= center_position.w > 0.0f ? 1.0f : 0.0f;
+    output.visible        *= center_position.w > 0.0f && (light.flags & (1u << 11)) == 0u ? 1.0f : 0.0f;
     output.position        = center_position;
     output.position.xy    += corner * disc_size / resolution * center_position.w;
     float2 ndc             = center_position.xy / max(center_position.w, 1e-4f);

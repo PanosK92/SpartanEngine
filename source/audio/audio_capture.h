@@ -18,6 +18,7 @@ namespace spartan
 {
     class BreathGate;
     class EchoCanceller;
+    class VoiceTone;
 
     class AudioCapture
     {
@@ -95,5 +96,6 @@ namespace spartan
         AutoMix m_mix;
         std::unique_ptr<EchoCanceller> m_echo;
         std::unique_ptr<BreathGate> m_breath;
+        std::unique_ptr<VoiceTone> m_tone;
     };
 }

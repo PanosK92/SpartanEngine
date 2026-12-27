@@ -661,6 +661,18 @@ namespace pass_light_flare
     static const SHARED_UINT fade_length     = 6; // float
 }
 
+// distant_lamp.hlsl
+namespace pass_distant_lamp
+{
+    static const SHARED_UINT color        = 0; // float3
+    static const SHARED_UINT intensity    = 3; // float, radiant intensity of one lamp
+    static const SHARED_UINT fade_eye     = 4; // float3, where the real lights were handed out from
+    static const SHARED_UINT fade_start   = 7; // float, metres
+    static const SHARED_UINT fade_end     = 8; // float, metres
+    static const SHARED_UINT range        = 9; // float, metres
+    static const SHARED_UINT tan_half_fov = 10; // float, vertical
+}
+
 // fog_froxel.hlsl and fog_medium.hlsl
 namespace pass_fog
 {

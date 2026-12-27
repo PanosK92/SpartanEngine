@@ -10,6 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "audio_capture.h"
 #include "breath_gate.h"
 #include "echo_canceller.h"
+#include "voice_tone.h"
 #include <future>
 #include <thread>
 SP_WARNINGS_OFF
@@ -194,6 +195,7 @@ namespace spartan
         m_mix = {};
         m_echo = microphone && (game_audio || desktop_audio) ? make_unique<EchoCanceller>() : nullptr;
         m_breath = microphone ? make_unique<BreathGate>() : nullptr;
+        m_tone = microphone ? make_unique<VoiceTone>() : nullptr;
         error.clear();
         if (game_audio)
         {
@@ -432,6 +434,10 @@ namespace spartan
             {
                 breath = !m_breath->Process(game, voice, echo_rms, count, mix.remove_breaths);
                 mic_frames = count;
+            }
+            if (m_tone)
+            {
+                m_tone->Process(voice, count, !breath, mix.level_microphone);
             }
 
             // Analyse the full 20 ms encoder packet before mixing its first sample.

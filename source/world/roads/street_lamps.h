@@ -14,6 +14,7 @@
 // Street lamps stand along every built-up road by themselves, none is placed by hand. A road is built-up where it
 // has a pavement or where a house faces it. The world names one prefab: its meshes are drawn as instances around the
 // camera, and its light is the pattern for a fixed pool of real lights that sits in the lamps nearest to the camera.
+// Every lamp past those is lit by distant_lamp.hlsl, which costs one draw for the whole world.
 namespace spartan::street_lamps
 {
     using namespace math;
@@ -27,12 +28,11 @@ namespace spartan::street_lamps
     inline constexpr float house_reach     = 18.0f;  // from the edge of the road to a house that belongs to it
     inline constexpr float slide_step      = 2.0f;
     inline constexpr int slide_steps       = 5;
-    inline constexpr float draw_radius     = 350.0f; // the whole lamp
-    inline constexpr float glow_radius     = 900.0f; // only its bulb, after dark
-    inline constexpr float light_radius    = 2000.0f; // past its draw distance a light is only a glow in the distance
+    inline constexpr float draw_radius     = 350.0f; // the model
+    inline constexpr float light_radius    = 400.0f; // the real light
     inline constexpr float dark_gap        = 90.0f;   // a street stays lit between two houses this far apart
     inline constexpr float redraw_distance = 40.0f;
-    inline constexpr float fade_distance   = 60.0f;  // the farthest lights of the pool come in over this
+    inline constexpr float fade_distance   = 100.0f; // the farthest lights of the pool come in over this
     inline constexpr float dark_lux        = 1500.0f;
     inline constexpr float bright_lux      = 2500.0f;
     inline constexpr float warm_up_time    = 2.5f;   // seconds
@@ -80,6 +80,8 @@ namespace spartan::street_lamps
     inline bool dark                           = false;
     inline float level                         = 0.0f; // 0 off, 1 lit
     inline float applied_level                 = -1.0f;
+    inline Renderer::DistantLampLight distant; // every lamp as one light
+    inline float distant_intensity             = 0.0f;
 
     inline void Clear()
     {
@@ -96,6 +98,9 @@ namespace spartan::street_lamps
         dark          = false;
         level         = 0.0f;
         applied_level = -1.0f;
+        distant       = {};
+        Renderer::SetDistantLamps({});
+        Renderer::SetDistantLampLight(distant);
     }
 
     // props that already stand on the pavement, trees, benches and kiosks, and the houses and quays next to a road
@@ -517,6 +522,20 @@ namespace spartan::street_lamps
         {
             pooled.lamp = no_lamp;
         }
+        // both lanterns of a lamp are one point from afar
+        Vector3 lantern = Vector3::Zero;
+        for (const Pattern& pattern : patterns)
+        {
+            lantern += pattern.offset / static_cast<float>(patterns.size());
+        }
+        std::vector<Vector4> lanterns;
+        lanterns.reserve(lamps.size());
+        for (const Lamp& lamp : lamps)
+        {
+            const Vector3 position = lamp.position + Quaternion::FromLookRotation(lamp.facing) * lantern;
+            lanterns.emplace_back(position.x, position.y, position.z, 1.0f);
+        }
+        Renderer::SetDistantLamps(std::move(lanterns));
         redraw      = true;
         follow_wait = 0.0f;
         SP_LOG_INFO("Street lamps: %zu along %zu roads, %.2f ms", lamps.size(), roads.size(), timer.GetElapsedTimeMs());
@@ -557,8 +576,10 @@ namespace spartan::street_lamps
         parts.clear();
         patterns.clear();
         pool.clear();
-        applied_level = -1.0f;
-        redraw        = true;
+        applied_level     = -1.0f;
+        redraw            = true;
+        distant           = {};
+        distant_intensity = 0.0f;
         Entity* root  = World::CreateEntity();
         root->SetObjectName("street_lamps");
         root->SetTransient(true);
@@ -577,7 +598,11 @@ namespace spartan::street_lamps
                 // thousands of lamps share the pool, a shadow map for each is out of the question
                 Pattern pattern{light->GetSettings(), entity->GetPosition()};
                 pattern.settings.flags &= ~static_cast<uint32_t>(LightFlags::Shadows | LightFlags::ShadowsScreenSpace);
+                pattern.settings.flags |= static_cast<uint32_t>(LightFlags::NoFlare);
                 patterns.push_back(pattern);
+                distant.color      = light->GetColorEffective();
+                distant.range      = std::max(distant.range, pattern.settings.range);
+                distant_intensity += light->GetIntensityRadiometric();
                 entity->SetActive(false);
             }
             if (Render* render = entity->GetComponent<Render>())
@@ -626,16 +651,11 @@ namespace spartan::street_lamps
 
     inline void Draw(const Vector3& eye)
     {
-        std::vector<Instance> near_lamps, far_lamps;
-        auto gather = [&](float radius, std::vector<Instance>& instances)
+        std::vector<Instance> near_lamps;
+        Near(eye, draw_radius + redraw_distance, [&](uint32_t index, float)
         {
-            Near(eye, radius + redraw_distance, [&](uint32_t index, float)
-            {
-                instances.emplace_back().SetMatrix(Matrix(lamps[index].position, Quaternion::FromLookRotation(lamps[index].facing), Vector3::One));
-            });
-        };
-        gather(draw_radius, near_lamps);
-        gather(level > 0.0f ? glow_radius : draw_radius, far_lamps);
+            near_lamps.emplace_back().SetMatrix(Matrix(lamps[index].position, Quaternion::FromLookRotation(lamps[index].facing), Vector3::One));
+        });
         bool complete = true;
         for (Part& part : parts)
         {
@@ -659,7 +679,7 @@ namespace spartan::street_lamps
                 render->SetFlag(RenderFlags::ExcludeFromRayTracing);
                 render->SetFlag(RenderFlags::CastsShadows, false);
             }
-            std::vector<Instance> instances = part.glow ? far_lamps : near_lamps;
+            std::vector<Instance> instances = near_lamps;
             const Matrix& local             = entity->GetMatrix();
             if (!(local == Matrix::Identity))
             {
@@ -669,7 +689,7 @@ namespace spartan::street_lamps
                     instance.SetMatrix(local * instance.GetMatrix() * inverse);
                 }
             }
-            render->SetMaxRenderDistance((part.glow ? glow_radius : draw_radius) + redraw_distance * 2.0f);
+            render->SetMaxRenderDistance(draw_radius + redraw_distance * 2.0f);
             entity->SetActive(!instances.empty());
             if (!instances.empty())
             {
@@ -693,6 +713,9 @@ namespace spartan::street_lamps
             edge = sqrtf(nearest[pool.size()].first);
             nearest.resize(pool.size());
         }
+        distant.fade_eye   = eye;
+        distant.fade_start = edge - fade_distance;
+        distant.fade_end   = edge;
         static std::unordered_map<uint32_t, float> wanted;
         wanted.clear();
         for (const auto& [distance_squared, index] : nearest)
@@ -761,9 +784,7 @@ namespace spartan::street_lamps
 
         const float daylight = World::GetDaylightIlluminance();
         dark                 = daylight < (dark ? bright_lux : dark_lux);
-        const float before   = level;
         level                = std::clamp(level + (dark ? dt : -dt) / warm_up_time, 0.0f, 1.0f);
-        redraw               = redraw || (before > 0.0f) != (level > 0.0f);
 
         const Vector3 eye = camera->GetEntity()->GetPosition();
         if (redraw || Vector3::DistanceSquared(eye, drawn_from) > redraw_distance * redraw_distance)
@@ -798,6 +819,8 @@ namespace spartan::street_lamps
                     }
                 }
             }
+            distant.intensity = distant_intensity * level;
+            Renderer::SetDistantLampLight(distant);
             for (const Part& part : parts)
             {
                 if (part.glow)

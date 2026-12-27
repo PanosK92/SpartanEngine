@@ -1800,6 +1800,80 @@ namespace spartan
         pass.Draw(6 * (m_count_active_lights - 1));
     }
 
+    namespace distant_lamps
+    {
+        // the world writes these while the render thread draws, a frame takes its own copy
+        vector<Vector4> lanterns;
+        bool lanterns_changed = false;
+        Renderer::DistantLampLight light;
+        Renderer::DistantLampLight frame_light;
+        uint32_t frame_count = 0;
+    }
+
+    void Renderer::SetDistantLamps(vector<Vector4>&& lanterns)
+    {
+        distant_lamps::lanterns         = move(lanterns);
+        distant_lamps::lanterns_changed = true;
+    }
+
+    void Renderer::SetDistantLampLight(const DistantLampLight& light)
+    {
+        distant_lamps::light = light;
+    }
+
+    void Renderer::UploadDistantLamps()
+    {
+        using namespace distant_lamps;
+        frame_light = light;
+        if (!lanterns_changed)
+        {
+            return;
+        }
+        lanterns_changed = false;
+        frame_count      = 0;
+        if (lanterns.empty())
+        {
+            return;
+        }
+        const uint32_t count = static_cast<uint32_t>(lanterns.size());
+        if (RHI_Buffer* buffer = EnsureBufferCapacity(Renderer_Buffer::DistantLamps, sizeof(Vector4), count, "distant_lamps"))
+        {
+            RHI_CommandList::UpdateBuffer(buffer, 0, sizeof(Vector4) * count, lanterns.data());
+            frame_count = count;
+        }
+    }
+
+    void Renderer::Pass_DistantLamps(uint32_t eye_layer /*= rhi_all_mips*/)
+    {
+        const DistantLampLight& light = distant_lamps::frame_light;
+        RHI_Shader* shader_v          = GetShader(Renderer_Shader::distant_lamp_v);
+        RHI_Shader* shader_p          = GetShader(Renderer_Shader::distant_lamp_p);
+        RHI_Texture* tex_out          = GetRenderTarget(Renderer_RenderTarget::frame_render);
+        if (!distant_lamps::frame_count || light.intensity <= 0.0f || IsSecondaryViewActive() || !tex_out)
+        {
+            return;
+        }
+        if (!shader_v || !shader_p || !shader_v->IsCompiled() || !shader_p->IsCompiled())
+        {
+            return;
+        }
+
+        RenderPass pass("distant_lamps", shader_v, shader_p);
+        pass.CommonTextures(eye_layer);
+        pass.Blend(RHI_BlendMode::Additive);
+        pass.ColorTarget(tex_out);
+        pass.ResolutionScale(true);
+        pass.Bind("distant_lamps", Renderer_Buffer::DistantLamps);
+        pass.Set(pass_distant_lamp::color, Vector3(light.color.r, light.color.g, light.color.b));
+        pass.Set(pass_distant_lamp::intensity, light.intensity);
+        pass.Set(pass_distant_lamp::fade_eye, light.fade_eye);
+        pass.Set(pass_distant_lamp::fade_start, light.fade_start);
+        pass.Set(pass_distant_lamp::fade_end, light.fade_end);
+        pass.Set(pass_distant_lamp::range, light.range);
+        pass.Set(pass_distant_lamp::tan_half_fov, tanf(m_frame_packet.camera_fov_vertical * 0.5f));
+        pass.Draw(12 * distant_lamps::frame_count); // a pool and a corona for each
+    }
+
     void Renderer::Pass_Fog(uint32_t eye)
     {
         RHI_Shader* shader_sky       = GetShader(Renderer_Shader::fog_sky_visibility_c);
