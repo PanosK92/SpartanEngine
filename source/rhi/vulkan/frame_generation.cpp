@@ -230,9 +230,7 @@ namespace spartan
         {
             ffxCreateBackendVKDesc backend_desc = {};
             backend_desc.header.type            = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK;
-            backend_desc.vkDevice               = RHI_Context::device;
-            backend_desc.vkPhysicalDevice       = RHI_Context::device_physical;
-            backend_desc.vkDeviceProcAddr       = vkGetDeviceProcAddr;
+            backend_desc.deviceContext          = { RHI_Context::device, RHI_Context::device_physical, vkGetDeviceProcAddr };
 
             ffxCreateContextDescFrameGenerationVersion version_desc = {};
             version_desc.header.type                                = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION_VERSION;
