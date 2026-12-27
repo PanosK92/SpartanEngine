@@ -6,7 +6,7 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 //= INCLUDES ====================
-#include "common.hlsl"
+#include "common_reflections.hlsl"
 #include "nrd/NRD.hlsli"
 //===============================
 
@@ -85,6 +85,7 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
         uint   material    = get_material_index(uv);
         bool   emitter     = reflection.a < 0.0f;
         float3 emitter_sum = emitter ? radiance : 0.0f;
+        float  emitter_hits = emitter ? 1.0f : 0.0f;
         float  weight      = 1.0f;
 
         float luma_sum    = 0.0f;
@@ -142,7 +143,10 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
             {
                 float w = smoothstep(0.97f, 0.998f, dot(ref_normal, n_n));
                 if (refl_n.a < 0.0f)
-                    emitter_sum += rad_n * w;
+                {
+                    emitter_sum  += rad_n * w;
+                    emitter_hits += w;
+                }
                 weight += w;
             }
             luma_sum += ln;
@@ -192,7 +196,16 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
                 // Only redistribute marked energy. Unrelated sky and BRDF
                 // outliers must still go through the neighborhood limit above.
                 float blend = smoothstep(0.055f, 0.18f, source_roughness);
-                radiance = lerp(radiance, (emitter ? 0.0f : radiance) + emitter_sum / weight, blend);
+                float3 spread = emitter_sum / weight;
+                // A lamp that most of the rays around here hit is resolved and keeps its brightness. A tiny one is met
+                // by a stray ray, and at night exposure that one hit would glow as a square, so it gets the limit of any other ray.
+                if (emitter_hits > 0.0f)
+                {
+                    float  limit   = reflections_ray_limit(uv, get_position(depth, render_uv_to_screen_uv(uv)), source_roughness, source_coat, source_alpha) * 0.5f * emitter_hits / weight;
+                    float3 limited = reflections_compress_luminance(spread, limit, limit);
+                    spread         = lerp(limited, spread, smoothstep(1.5f, 4.5f, emitter_hits));
+                }
+                radiance = lerp(radiance, (emitter ? 0.0f : radiance) + spread, blend);
                 norm_hit_dist = lerp(norm_hit_dist, hit_sum / valid_count, rough_t * 0.85f);
             }
         }

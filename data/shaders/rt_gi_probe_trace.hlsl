@@ -42,7 +42,8 @@ float4 rt_gi_trace_single_ray(
     uint      feedback_slot,
     inout uint seed,
     out float2 coverage,
-    out float sun_luma)
+    out float sun_luma,
+    out float lamp_size)
 {
     // hardware rt inline ray query against tlas (100% view-independent: zero screen-edge pops, zero specular leakage)
     RayDesc ray;
@@ -68,8 +69,13 @@ float4 rt_gi_trace_single_ray(
     float3 radiance = 0.0f;
     float  hit_dist = rt_gi_max_hit_dist;
 
-    sun_luma = 0.0f;
+    sun_luma  = 0.0f;
+    lamp_size = 0.0f;
     bool emitter_hit = hit.hit && any(hit.emission > 1e-4f);
+    // Part of the view the hit triangle covers. The probe can average a panel or a tube, but it meets
+    // a bulb once in hundreds of rays, and each hit would glow as a blotch at night.
+    if (emitter_hit)
+        lamp_size = hit.triangle_area * abs(dot(hit.geometric_normal, dir)) / (PI * max(hit.hit_distance * hit.hit_distance, 1e-4f));
     coverage = float2(!hit.hit, emitter_hit);
     if (!hit.hit)
     {
@@ -523,9 +529,11 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
 
     // A long average hides ray noise, but it also hides a lamp being switched. A real change moves most
     // directions the same way while noise cancels across the tile, so only the former ends the long average.
+    // A cabin rides with the camera and keeps an equally long average, so it needs the same check.
+    bool ride_lock = locked_prev_idx != rt_gi_probe_invalid && !exact_lock && !leaf && follows_camera;
     float2 prev_memory = 0.0f;
     gs_level[cell_idx] = 0.0f;
-    if (exact_lock)
+    if (exact_lock || ride_lock)
     {
         uint2 prev_px      = rt_gi_probe_atlas_origin(locked_prev_idx, atlas_probes_x) + local_id.xy;
         prev_memory        = max(tex3[prev_px].ba, 0.0f);
@@ -549,7 +557,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         float relative   = abs(change) / max(max(level.x, level.y), 1e-6f);
         float coherence  = abs(change) / max(spread, 1e-6f);
         float agreement  = votes * sign(change) / 64.0f;
-        gs_light_changed = exact_lock ? smoothstep(0.08f, 0.20f, relative) * smoothstep(0.40f, 0.70f, coherence) * smoothstep(0.10f, 0.35f, agreement) : 0.0f;
+        gs_light_changed = (exact_lock || ride_lock) ? smoothstep(0.08f, 0.20f, relative) * smoothstep(0.40f, 0.70f, coherence) * smoothstep(0.10f, 0.35f, agreement) : 0.0f;
         gs_tile_level    = level.x / 64.0f;
     }
     GroupMemoryBarrierWithGroupSync();
@@ -626,6 +634,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     }
     gi_receiver_rides = radiance_cache_receiver_rides(probe_px, probe.position, render_uv_to_screen_uv(curr_px_center / full_res));
     float sun_luma = 0.0f;
+    float lamp_size = 0.0f;
     float4 sample_ray = 0.0f;
     float2 coverage = 0.0f;
     float paper_white = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
@@ -639,9 +648,11 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         float2 uv01   = (float2(local_id.xy) + frac(sub_uv + offset)) / float(rt_gi_oct_res);
         float3 dir    = rt_gi_hemi_decode(uv01, basis_t, basis_b, probe.normal);
         float ray_sun;
+        float ray_lamp;
         float2 ray_coverage;
         sample_ray += rt_gi_trace_single_ray(ray_origin, dir, cone, ray_seed_px, light_count, mip_count, paper_white,
-            i == 0u ? feedback_slot : 1u, seed, ray_coverage, ray_sun);
+            i == 0u ? feedback_slot : 1u, seed, ray_coverage, ray_sun, ray_lamp);
+        lamp_size = max(lamp_size, ray_lamp);
         sun_luma += ray_sun;
         coverage += ray_coverage;
     }
@@ -649,6 +660,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     coverage /= float(sample_count);
     sun_luma /= float(sample_count);
     bool emitter_hit = coverage.y > 0.0f;
+    float lamp_trust = smoothstep(0.0006f, 0.003f, lamp_size);
     float3 final_rad  = sample_ray.rgb;
     float  final_dist = sample_ray.a;
 
@@ -775,13 +787,15 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             // longer history to average as many rays as a parked one.
             float  moving_weight  = stable_receiver ? 0.96f : (tracked_motion ? 0.93f : 0.86f);
             float  parked         = lerp(prev_memory.x, min(prev_memory.x, 6.0f), light_changed);
-            float  history_weight = exact_lock ? 1.0f - max(3.0f / (parked + 3.0f), rcp(rt_gi_max_samples)) : (moving_weight * saturate(prev_wsum * 2.0f));
+            float  history_weight = exact_lock ? 1.0f - max(3.0f / (parked + 3.0f), rcp(rt_gi_max_samples)) : (lerp(moving_weight, min(moving_weight, 0.65f), light_changed) * saturate(prev_wsum * 2.0f));
             if (emitter_hit)
             {
                 // The limit is for a lone hit. Once the direction has seen the lamp repeatedly its share of
                 // the cell is known, and holding it down would leave each probe stuck at its own low level.
-                float known = saturate(prev_coverage_sum.y / prev_wsum * 12.0f);
-                final_rad   = lerp(radiance_limit_emitter(final_rad, prev_rad), radiance_cache_compress(final_rad, 12.0f, 8.0f), known);
+                float  known = saturate(prev_coverage_sum.y / prev_wsum * 12.0f);
+                float3 large = lerp(radiance_limit_emitter(final_rad, prev_rad), radiance_cache_compress(final_rad, 12.0f, 8.0f), known);
+                float3 small = radiance_cache_compress(final_rad, luminance(prev_rad) + paper_white * 0.15f, paper_white * 0.15f);
+                final_rad    = lerp(small, large, lamp_trust);
             }
             else if (!occluder_cleared)
             {
@@ -795,6 +809,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                 // sinks after a stop. Use the level of the tile, and allow more as each ray counts for less.
                 if (exact_lock)
                     spike_cap = max(spike_cap, max(prev_luma, gs_tile_level) * (1.0f + 0.12f / max(1.0f - history_weight, 0.02f)));
+                spike_cap        *= 1.0f + 3.0f * (ride_lock ? light_changed : 0.0f);
                 final_rad         = rt_gi_compress_radiance(max(final_rad, 0.0f), max(spike_cap, sun_luma), spike_cap);
             }
             // On unlocked probes, aggressively drop stale history when a near dynamic occluder arrives or departs
@@ -814,7 +829,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             // keep hit-distance filtering uniform (not radiance-weighted) so a single bright sky ray cannot
             // hijack final_dist to 100m and isolate the probe from its spatial neighbors in rt_gi_probe_filter
             float ray_luma = luminance(final_rad);
-            fast_luma  = exact_lock ? lerp(ray_luma, prev_memory.y, 0.75f) : -1.0f;
+            fast_luma  = (exact_lock || ride_lock) ? lerp(ray_luma, prev_memory.y, 0.75f) : -1.0f;
             samples    = exact_lock ? min(parked + 1.0f, rt_gi_max_samples * 3.0f) : 3.0f * history_weight / max(1.0f - history_weight, 1e-3f);
             final_rad  = lerp(final_rad, prev_rad, history_weight);
             final_dist = lerp(final_dist, prev_dist, history_weight);
@@ -826,7 +841,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     if (prev_wsum <= 1e-3f)
     {
         if (emitter_hit)
-            final_rad = radiance_limit_emitter(final_rad, 0.0f);
+            final_rad = lerp(radiance_cache_compress(final_rad, paper_white * 0.15f, paper_white * 0.15f), radiance_limit_emitter(final_rad, 0.0f), lamp_trust);
         else if (reproj_valid)
         {
             // freshly allocated / disoccluded probe with zero temporal history: bound raw 1-ray spikes on frame 0

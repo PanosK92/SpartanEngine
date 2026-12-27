@@ -583,6 +583,7 @@ void radiance_cache_write_direct(uint base, float3 direct, float count, float3 n
                 direct     *= dl > limit ? limit / dl : 1.0f;
             }
             float weight = max(rcp(count + 1.0f), float(elapsed) / float(radiance_cache_lit_age));
+            weight       = max(weight, radiance_cache_space != 0u ? 0.125f : 0.0f);
             direct       = lerp(lit, direct, weight);
         }
     }
@@ -658,7 +659,8 @@ void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_op
             radiance *= limit / l;
     }
 
-    float min_weight = bounce_only ? 1.0f / 128.0f : 1.0f / 256.0f;
+    // A cabin drives through changing light, its cells may not remember more than half a second of it.
+    float min_weight = radiance_cache_space != 0u ? 1.0f / 24.0f : (bounce_only ? 1.0f / 128.0f : 1.0f / 256.0f);
     count            = min(count + 1.0f, radiance_cache_window);
     float weight     = count >= radiance_cache_window ? min_weight : max(1.0f / count, min_weight);
     // A wall seen only by occasional secondary rays can otherwise retain a
