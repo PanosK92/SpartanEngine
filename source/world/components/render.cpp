@@ -107,7 +107,7 @@ namespace spartan
         m_scene->entity = entity;
         m_scene->render = this;
         SetEntityActive(entity->GetActive());
-        World::InvalidateRenderSceneData();
+        World::InvalidateRenderSceneData(entity);
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_material_default, bool);
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_owned_mesh, shared_ptr<Mesh>);
         RegisterAttribute("m_material", "Material*", [this]() { return m_scene->material; },

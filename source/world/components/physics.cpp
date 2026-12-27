@@ -2080,7 +2080,7 @@ namespace spartan
 
         // Controller parents determine the default camera during world resolution.
         if (m_body_type == BodyType::Controller || type == BodyType::Controller)
-            World::InvalidateNonRenderEntityViews();
+            World::InvalidateNonRenderEntityViews(GetEntity());
         else
             World::InvalidatePhysicsViews(GetEntity());
         m_body_type = type;
@@ -6073,7 +6073,7 @@ namespace spartan
         m_friction_rolling = settings.friction_rolling;
         m_restitution = settings.restitution;
         if (m_body_type == BodyType::Controller || settings.body_type == BodyType::Controller)
-            World::InvalidateNonRenderEntityViews();
+            World::InvalidateNonRenderEntityViews(GetEntity());
         else
             World::InvalidatePhysicsViews(GetEntity());
         m_is_static = settings.is_static;

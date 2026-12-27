@@ -539,6 +539,7 @@ namespace spartan
 
     bool Pedestrians::SpawnWalker(uint32_t index)
     {
+        SP_PROFILE_CPU();
         if (!m_source_mesh || !m_source_mesh->GetRootEntity())
         {
             return false;

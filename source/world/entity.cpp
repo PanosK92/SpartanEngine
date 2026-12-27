@@ -788,7 +788,11 @@ namespace spartan
         if (active) m_last_transform_time_sec = Timer::GetTimeSec();
         auto needs_view_resolve = [](Entity* e) -> bool
         {
-            if (e->GetComponent<Camera>() || e->GetComponent<AudioSource>())
+            if (e->IsAwaitingViews())
+            {
+                return false;
+            }
+            if (e->GetComponent<Camera>())
             {
                 return true;
             }
@@ -847,11 +851,11 @@ namespace spartan
         m_component_mask &= ~(uint64_t(1) << index);
         if (type == ComponentType::Render)
         {
-            World::InvalidateEntityViews();
+            World::InvalidateEntityViews(this, type);
         }
         else
         {
-            World::InvalidateNonRenderEntityViews();
+            World::InvalidateNonRenderEntityViews(this);
         }
         RefreshPreTickGate();
     }

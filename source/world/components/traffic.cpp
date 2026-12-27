@@ -635,6 +635,7 @@ namespace spartan
 
     bool Traffic::SpawnCar(uint32_t index)
     {
+        SP_PROFILE_CPU();
         Vector3 position;
         Quaternion rotation;
         Driver driver;

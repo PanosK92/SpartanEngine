@@ -22,6 +22,7 @@ namespace pugi { class xml_node; }
 namespace spartan
 {
     class Entity;
+    enum class ComponentType : uint32_t;
     class ProgressTask;
     class Camera;
     class Light;
@@ -157,11 +158,12 @@ namespace spartan
         static const std::vector<Entity*>& GetEntitiesLights();
         static const std::vector<Entity*>& GetEntitiesWithRender();
         static const std::vector<const RenderSceneData*>& GetRenderSceneData();
-        static void InvalidateRenderSceneData();
+        static void InvalidateRenderSceneData(Entity* entity = nullptr);
         // component membership changed, so the light, render, logic and pre tick lists must be rebuilt
         static void InvalidateEntityViews();
+        static void InvalidateEntityViews(Entity* entity, ComponentType type);
         // non-render component state changed; resolve entity views without forcing a full render spatial index rebuild
-        static void InvalidateNonRenderEntityViews();
+        static void InvalidateNonRenderEntityViews(Entity* entity = nullptr);
         static void InvalidatePhysicsViews(Entity* entity, bool streaming_only = false);
         static void NotifyCollisionChanged(Entity* entity);
         static void NotifyRenderBoundsChanged(Render* render);

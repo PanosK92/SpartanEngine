@@ -114,7 +114,7 @@ namespace spartan
 
             component->SetType(type);
             component->Initialize();
-            World::InvalidateEntityViews();
+            World::InvalidateEntityViews(this, type);
             RefreshPreTickGate();
 
             return component;
@@ -265,6 +265,10 @@ namespace spartan
         void SetTransient(bool transient)  { m_transient = transient; }
         bool IsTransient() const           { return m_transient; }
 
+        // Created during this tick and not in the world's views yet, the world adds it with its final components.
+        void SetAwaitingViews(bool awaiting) { m_awaiting_views = awaiting; }
+        bool IsAwaitingViews() const         { return m_awaiting_views; }
+
         // tags
         // free-form labels (e.g. wheel, wheel_front) so systems can find parts by role
         void AddTag(const std::string& tag);
@@ -300,6 +304,7 @@ namespace spartan
         std::atomic<bool> m_transform_watched = false;
         inline static std::atomic<uint64_t> s_watched_transform_revision{1};
         bool m_transient              = false; // transient entities are not serialized
+        bool m_awaiting_views         = false;
         std::array<std::unique_ptr<Component>, static_cast<uint32_t>(ComponentType::Max)> m_components;
         static_assert(static_cast<uint32_t>(ComponentType::Max) < 64);
         uint64_t m_component_mask = 0;

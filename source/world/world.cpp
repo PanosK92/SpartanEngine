@@ -650,7 +650,6 @@ namespace spartan
         thread_local World::EntityBatch* entity_batch = nullptr;
         thread_local uint32_t runtime_scopes = 0;
         set<uint64_t> pending_remove;
-        uint32_t audio_source_count = 0;
         atomic<bool> resolve = false;
         // Only the owner thread, after the render tick, can publish terrain
         // changes without rebuilding unrelated component views.
@@ -658,7 +657,7 @@ namespace spartan
         thread_local bool attaching_view_component = false;
         thread_local bool attaching_detail_collision = false;
         thread_local bool collect_tick_edits = false;
-        vector<uint64_t> emitter_additions;
+        vector<uint64_t> entity_additions; // published this tick, still missing from the views
         struct PhysicsEdit { uint64_t id; bool streaming_only; };
         vector<PhysicsEdit> physics_edits;
         vector<uint64_t> detail_collisions;
@@ -760,6 +759,200 @@ namespace spartan
             }
 
             return current;
+        }
+
+        // What one run of entities adds to the views. A full resolve fills one per worker,
+        // entities created during a tick fill one of their own.
+        struct ResolveBatch
+        {
+            vector<Entity*> terrains;
+            vector<Entity*> ambient;
+            vector<Entity*> volumes;
+            vector<Entity*> lights;
+            vector<Entity*> render;
+            vector<const RenderSceneData*> render_data;
+            vector<uint64_t> render_ids;
+            vector<Entity*> render_followups;
+            vector<Entity*> logic;
+            vector<Entity*> ragdolls;
+            vector<Entity*> race_drivers;
+            vector<Entity::PreTickGate*> pretick;
+            vector<Entity*> particles;
+            vector<Entity*> icons;
+            vector<Entity*> collision_add;
+            vector<Entity*> collision_remove;
+            Entity* camera = nullptr;
+            Entity* directional_light = nullptr;
+            bool camera_incumbent_live = false;
+            BoundingBox bounds = BoundingBox::Unit;
+            bool has_bounds = false;
+
+            void Clear()
+            {
+                terrains.clear();
+                ambient.clear();
+                volumes.clear();
+                lights.clear();
+                render.clear();
+                render_data.clear();
+                render_ids.clear();
+                render_followups.clear();
+                logic.clear();
+                ragdolls.clear();
+                race_drivers.clear();
+                pretick.clear();
+                particles.clear();
+                icons.clear();
+                collision_add.clear();
+                collision_remove.clear();
+                camera                = nullptr;
+                directional_light     = nullptr;
+                camera_incumbent_live = false;
+                bounds                = BoundingBox::Unit;
+                has_bounds            = false;
+            }
+
+            void Add(Entity* entity, const Entity* camera_incumbent)
+            {
+                const bool has_terrain = entity->GetComponent<Terrain>() != nullptr;
+                const bool has_volume  = entity->GetComponent<Volume>() != nullptr;
+                if (has_terrain)
+                {
+                    terrains.push_back(entity);
+                }
+                if (has_terrain || has_volume || entity->HasTag("terrain_canopy") || entity->HasTag("terrain_scrub"))
+                {
+                    ambient.push_back(entity);
+                }
+                if (has_volume)
+                {
+                    volumes.push_back(entity);
+                }
+
+                Physics* physics        = entity->GetComponent<Physics>();
+                Render* collider_render = entity->GetComponent<Render>();
+                const bool streamed     = physics && collider_render && physics->StreamsCollision();
+                const bool in_grid      = collision_grid.Contains(entity);
+                if (streamed && !in_grid)
+                {
+                    collision_add.push_back(entity);
+                }
+                else if (!streamed && in_grid)
+                {
+                    collision_remove.push_back(entity);
+                }
+
+                if (entity->GetActive())
+                {
+                    camera = pick_default_camera(camera, entity);
+                    camera_incumbent_live |= entity == camera_incumbent;
+
+                    if (Light* light_comp = entity->GetComponent<Light>())
+                    {
+                        if (!directional_light && light_comp->GetLightType() == LightType::Directional)
+                        {
+                            directional_light = entity;
+                        }
+                    }
+
+                    if (collider_render)
+                    {
+                        if (!has_bounds)
+                        {
+                            bounds     = collider_render->GetBoundingBox();
+                            has_bounds = true;
+                        }
+                        else
+                        {
+                            bounds.Merge(collider_render->GetBoundingBox());
+                        }
+                    }
+                }
+
+                // keep inactive entities in component views so SetActive toggles skip full world_resolve,
+                // spatial BVH rebuilds, and material table repacks; consumers check active inline
+                if (entity->GetComponent<Light>())
+                {
+                    lights.push_back(entity);
+                }
+
+                const bool has_render = collider_render != nullptr;
+                if (has_render)
+                {
+                    render.push_back(entity);
+                    render_data.push_back(&collider_render->GetSceneData());
+                    render_ids.push_back(collider_render->GetObjectId());
+                    if (!entity->CanTickWithParallelRender()) render_followups.push_back(entity);
+                }
+                else if (entity->GetComponentCount() > 0)
+                {
+                    // lights, scripts, audio, etc without a mesh still need Entity::Tick
+                    logic.push_back(entity);
+                }
+
+                if (entity->GetComponent<RaceDriver>()) race_drivers.push_back(entity);
+                if (entity->GetComponent<Ragdoll>())
+                {
+                    ragdolls.push_back(entity);
+                }
+
+                if (needs_pretick(entity, physics, streamed))
+                {
+                    pretick.push_back(entity->GetPreTickGate());
+                }
+
+                if (entity->GetComponent<ParticleSystem>())
+                {
+                    particles.push_back(entity);
+                }
+
+                // editor icons, skip transient runtime helpers, empty entities and render-only props
+                const uint32_t component_count = entity->GetComponentCount();
+                if (!entity->IsTransient() && component_count > 0 && !(component_count == 1 && has_render))
+                {
+                    icons.push_back(entity);
+                }
+            }
+        };
+
+        // Publish in entity order, so views, camera and light selection stay the same however the work was split.
+        void publish_batch(const ResolveBatch& batch)
+        {
+            views.terrains.insert(views.terrains.end(), batch.terrains.begin(), batch.terrains.end());
+            views.ambient.insert(views.ambient.end(), batch.ambient.begin(), batch.ambient.end());
+            views.volumes.insert(views.volumes.end(), batch.volumes.begin(), batch.volumes.end());
+            views.lights.insert(views.lights.end(), batch.lights.begin(), batch.lights.end());
+            views.render.insert(views.render.end(), batch.render.begin(), batch.render.end());
+            views.render_data.insert(views.render_data.end(), batch.render_data.begin(), batch.render_data.end());
+            views.render_ids.insert(views.render_ids.end(), batch.render_ids.begin(), batch.render_ids.end());
+            views.render_followups.insert(views.render_followups.end(), batch.render_followups.begin(), batch.render_followups.end());
+            views.logic.insert(views.logic.end(), batch.logic.begin(), batch.logic.end());
+            views.ragdolls.insert(views.ragdolls.end(), batch.ragdolls.begin(), batch.ragdolls.end());
+            views.race_drivers.insert(views.race_drivers.end(), batch.race_drivers.begin(), batch.race_drivers.end());
+            views.pretick.insert(views.pretick.end(), batch.pretick.begin(), batch.pretick.end());
+            views.particles.insert(views.particles.end(), batch.particles.begin(), batch.particles.end());
+            views.icons.insert(views.icons.end(), batch.icons.begin(), batch.icons.end());
+            for (Entity* entity : batch.collision_add)
+            {
+                collision_grid.Update(entity, BoundingBox::Infinite);
+                World::NotifyCollisionChanged(entity);
+            }
+            for (Entity* entity : batch.collision_remove)
+            {
+                collision_grid.Remove(entity);
+            }
+            if (batch.camera)
+            {
+                camera = pick_default_camera(camera, batch.camera);
+            }
+            if (!light && batch.directional_light)
+            {
+                light = batch.directional_light;
+            }
+            if (batch.has_bounds)
+            {
+                bounding_box.Merge(batch.bounds);
+            }
         }
 
         void untrack_entity(Entity* entity, bool remove_from_lists = true)
@@ -1107,19 +1300,12 @@ namespace spartan
             invalidate_entity_tags(entity);
         }
         entities.insert(entities.end(), entities_pending.begin(), entities_pending.end());
-        // Ordinary creation and any subsequent component change request a full
-        // resolve. A batch of new emitters can extend the two views it uses.
-        if (!resolve && all_of(entities_pending.begin(), entities_pending.end(), [](Entity* entity)
+        // What a tick creates joins the views at the end of it. Anything else, a worker's
+        // batch or creation outside of a tick, has already asked for a full resolve.
+        for (Entity* entity : entities_pending)
         {
-            return entity && entity->IsTransient() && entity->GetComponentCount() == 1 && entity->GetComponent<ParticleSystem>();
-        }))
-        {
-            for (Entity* entity : entities_pending)
-                emitter_additions.push_back(entity->GetObjectId());
-        }
-        else
-        {
-            resolve = true;
+            if (entity && entity->IsAwaitingViews()) entity_additions.push_back(entity->GetObjectId());
+            else resolve = true;
         }
         entities_pending.clear();
     }
@@ -1861,19 +2047,30 @@ namespace spartan
 
         // Pending entities can be published in the middle of logic iteration.
         // Extend the views only now, in publication order, as a full resolve would.
-        if (!resolve)
+        if (!entity_additions.empty())
         {
-            for (uint64_t id : emitter_additions)
+            SP_PROFILE_CPU_START("world_publish_additions");
+            static ResolveBatch batch;
+            batch.Clear();
+            for (uint64_t id : entity_additions)
             {
-                if (pending_remove.count(id)) continue;
-                if (Entity* entity = GetEntityById(id))
+                Entity* entity = GetEntityById(id);
+                if (!entity) continue;
+                entity->SetAwaitingViews(false);
+                if (!resolve && !pending_remove.count(id)) batch.Add(entity, nullptr);
+            }
+            if (!resolve)
+            {
+                publish_batch(batch);
+                if (!batch.render.empty())
                 {
-                    views.logic.push_back(entity);
-                    views.particles.push_back(entity);
+                    render_spatial_rebuild = true;
+                    Renderer::InvalidateMaterialList();
                 }
             }
+            entity_additions.clear();
+            SP_PROFILE_CPU_END();
         }
-        emitter_additions.clear();
 
         // A streamed static shape is serviced by the collision grid, not
         // the ordered pre-tick list. Register it at the normal resolve point.
@@ -1997,7 +2194,6 @@ namespace spartan
 
                 camera             = nullptr;
                 light              = nullptr;
-                audio_source_count = 0;
                 static vector<uint64_t> previous_render_ids;
                 previous_render_ids.swap(views.render_ids);
                 views.Clear();
@@ -2007,58 +2203,6 @@ namespace spartan
                 views.render_dirty.store(false, memory_order_relaxed);
                 render_spatial_rebuild = true;
                 bounding_box = BoundingBox::Unit;
-
-                struct ResolveBatch
-                {
-                    vector<Entity*> terrains;
-                    vector<Entity*> ambient;
-                    vector<Entity*> volumes;
-                    vector<Entity*> lights;
-                    vector<Entity*> render;
-                    vector<const RenderSceneData*> render_data;
-                    vector<uint64_t> render_ids;
-                    vector<Entity*> render_followups;
-                    vector<Entity*> logic;
-                    vector<Entity*> ragdolls;
-                    vector<Entity*> race_drivers;
-                    vector<Entity::PreTickGate*> pretick;
-                    vector<Entity*> particles;
-                    vector<Entity*> icons;
-                    vector<Entity*> collision_add;
-                    vector<Entity*> collision_remove;
-                    Entity* camera = nullptr;
-                    Entity* directional_light = nullptr;
-                    bool camera_incumbent_live = false;
-                    uint32_t audio_source_count = 0;
-                    BoundingBox bounds = BoundingBox::Unit;
-                    bool has_bounds = false;
-
-                    void Clear()
-                    {
-                        terrains.clear();
-                        ambient.clear();
-                        volumes.clear();
-                        lights.clear();
-                        render.clear();
-                        render_data.clear();
-                        render_ids.clear();
-                        render_followups.clear();
-                        logic.clear();
-                        ragdolls.clear();
-                        race_drivers.clear();
-                        pretick.clear();
-                        particles.clear();
-                        icons.clear();
-                        collision_add.clear();
-                        collision_remove.clear();
-                        camera                = nullptr;
-                        directional_light     = nullptr;
-                        camera_incumbent_live = false;
-                        audio_source_count    = 0;
-                        bounds                = BoundingBox::Unit;
-                        has_bounds            = false;
-                    }
-                };
 
                 static std::array<ResolveBatch, 32> batches;
                 const uint32_t entity_count = static_cast<uint32_t>(entities.size());
@@ -2074,117 +2218,15 @@ namespace spartan
                         const uint32_t begin = static_cast<uint32_t>(static_cast<uint64_t>(entity_count) * b / jobs);
                         const uint32_t end   = static_cast<uint32_t>(static_cast<uint64_t>(entity_count) * (b + 1) / jobs);
                         for (uint32_t i = begin; i < end; ++i)
-                    {
-                        Entity* entity = entities[i];
-                        if (has_removals && pending_remove.count(entity->GetObjectId()) > 0)
                         {
-                            continue;
-                        }
-
-                        const bool has_terrain = entity->GetComponent<Terrain>() != nullptr;
-                        const bool has_volume  = entity->GetComponent<Volume>() != nullptr;
-                        if (has_terrain)
-                        {
-                            batch.terrains.push_back(entity);
-                        }
-                        if (has_terrain || has_volume || entity->HasTag("terrain_canopy") || entity->HasTag("terrain_scrub"))
-                        {
-                            batch.ambient.push_back(entity);
-                        }
-                        if (has_volume)
-                        {
-                            batch.volumes.push_back(entity);
-                        }
-
-                        Physics* physics        = entity->GetComponent<Physics>();
-                        Render* collider_render = entity->GetComponent<Render>();
-                        const bool streamed     = physics && collider_render && physics->StreamsCollision();
-                        const bool in_grid      = collision_grid.Contains(entity);
-                        if (streamed && !in_grid)
-                        {
-                            batch.collision_add.push_back(entity);
-                        }
-                        else if (!streamed && in_grid)
-                        {
-                            batch.collision_remove.push_back(entity);
-                        }
-
-                        if (entity->GetActive())
-                        {
-                            batch.camera = pick_default_camera(batch.camera, entity);
-                            batch.camera_incumbent_live |= entity == camera_incumbent;
-
-                            if (Light* light_comp = entity->GetComponent<Light>())
+                            Entity* entity = entities[i];
+                            if (has_removals && pending_remove.count(entity->GetObjectId()) > 0)
                             {
-                                if (!batch.directional_light && light_comp->GetLightType() == LightType::Directional)
-                                {
-                                    batch.directional_light = entity;
-                                }
+                                continue;
                             }
 
-                            if (collider_render)
-                            {
-                                if (!batch.has_bounds)
-                                {
-                                    batch.bounds     = collider_render->GetBoundingBox();
-                                    batch.has_bounds = true;
-                                }
-                                else
-                                {
-                                    batch.bounds.Merge(collider_render->GetBoundingBox());
-                                }
-                            }
-
-                            if (entity->GetComponent<AudioSource>())
-                            {
-                                batch.audio_source_count++;
-                            }
+                            batch.Add(entity, camera_incumbent);
                         }
-
-                        // keep inactive entities in component views so SetActive toggles skip full world_resolve,
-                        // spatial BVH rebuilds, and material table repacks; consumers check active inline
-                        if (entity->GetComponent<Light>())
-                        {
-                            batch.lights.push_back(entity);
-                        }
-
-                        const bool has_render = collider_render != nullptr;
-                        if (has_render)
-                        {
-                            batch.render.push_back(entity);
-                            batch.render_data.push_back(&collider_render->GetSceneData());
-                            batch.render_ids.push_back(collider_render->GetObjectId());
-                            if (!entity->CanTickWithParallelRender()) batch.render_followups.push_back(entity);
-                        }
-                        else if (entity->GetComponentCount() > 0)
-                        {
-                            // lights, scripts, audio, etc without a mesh still need Entity::Tick
-                            batch.logic.push_back(entity);
-                        }
-
-                        if (entity->GetComponent<RaceDriver>()) batch.race_drivers.push_back(entity);
-                        if (entity->GetComponent<Ragdoll>())
-                        {
-                            batch.ragdolls.push_back(entity);
-                        }
-
-                        if (needs_pretick(entity, physics, streamed))
-                        {
-                            batch.pretick.push_back(entity->GetPreTickGate());
-                        }
-
-                        if (entity->GetComponent<ParticleSystem>())
-                        {
-                            batch.particles.push_back(entity);
-                        }
-
-                        // editor icons, skip transient runtime helpers, empty entities and render-only props
-                        const uint32_t component_count = entity->GetComponentCount();
-                        if (!entity->IsTransient() && component_count > 0 && !(component_count == 1 && has_render))
-                        {
-                            batch.icons.push_back(entity);
-                        }
-                    }
                     }
                 };
 
@@ -2201,43 +2243,8 @@ namespace spartan
                 for (uint32_t b = 0; b < jobs; ++b)
                 {
                     const ResolveBatch& batch = batches[b];
-                    views.terrains.insert(views.terrains.end(), batch.terrains.begin(), batch.terrains.end());
-                    views.ambient.insert(views.ambient.end(), batch.ambient.begin(), batch.ambient.end());
-                    views.volumes.insert(views.volumes.end(), batch.volumes.begin(), batch.volumes.end());
-                    views.lights.insert(views.lights.end(), batch.lights.begin(), batch.lights.end());
-                    views.render.insert(views.render.end(), batch.render.begin(), batch.render.end());
-                    views.render_data.insert(views.render_data.end(), batch.render_data.begin(), batch.render_data.end());
-                    views.render_ids.insert(views.render_ids.end(), batch.render_ids.begin(), batch.render_ids.end());
-                    views.render_followups.insert(views.render_followups.end(), batch.render_followups.begin(), batch.render_followups.end());
-                    views.logic.insert(views.logic.end(), batch.logic.begin(), batch.logic.end());
-                    views.ragdolls.insert(views.ragdolls.end(), batch.ragdolls.begin(), batch.ragdolls.end());
-                    views.race_drivers.insert(views.race_drivers.end(), batch.race_drivers.begin(), batch.race_drivers.end());
-                    views.pretick.insert(views.pretick.end(), batch.pretick.begin(), batch.pretick.end());
-                    views.particles.insert(views.particles.end(), batch.particles.begin(), batch.particles.end());
-                    views.icons.insert(views.icons.end(), batch.icons.begin(), batch.icons.end());
-                    for (Entity* entity : batch.collision_add)
-                    {
-                        collision_grid.Update(entity, BoundingBox::Infinite);
-                        NotifyCollisionChanged(entity);
-                    }
-                    for (Entity* entity : batch.collision_remove)
-                    {
-                        collision_grid.Remove(entity);
-                    }
-                    if (batch.camera)
-                    {
-                        camera = pick_default_camera(camera, batch.camera);
-                    }
+                    publish_batch(batch);
                     camera_incumbent_live |= batch.camera_incumbent_live;
-                    if (!light && batch.directional_light)
-                    {
-                        light = batch.directional_light;
-                    }
-                    audio_source_count += batch.audio_source_count;
-                    if (batch.has_bounds)
-                    {
-                        bounding_box.Merge(batch.bounds);
-                    }
                 }
 
                 // A mesh can finish loading after the last resolve. Its material notification
@@ -4196,27 +4203,21 @@ namespace spartan
         // worker builders use EntityBatch; main-thread creation is published at the next drain
         if (entity_batch) entity_batch->entities.push_back(entity);
         else entities_pending.push_back(entity);
-        resolve = true;
 
+        // the views learn about it at the end of the tick, with whatever components it has by then
+        if (collect_tick_edits && !entity_batch && !resolve) entity->SetAwaitingViews(true);
+        else resolve = true;
 
         return entity;
     }
 
     Entity* World::CreateTransientEmitter(Entity* parent, const char* name)
     {
-        const bool append = collect_tick_edits && !entity_batch && !resolve;
-        Entity* entity = append ? new Entity() : CreateEntity();
+        Entity* entity = CreateEntity();
         entity->SetObjectName(name);
         entity->SetTransient(true);
         entity->SetParent(parent);
-        attaching_view_component = append;
         entity->AddComponent<ParticleSystem>();
-        attaching_view_component = false;
-        if (append)
-        {
-            lock_guard lock(entity_access_mutex);
-            entities_pending.push_back(entity);
-        }
         return entity;
     }
 
@@ -4722,10 +4723,17 @@ namespace spartan
         render_bounds_pending.push_back(render);
     }
 
-    void World::InvalidateRenderSceneData()
+    void World::InvalidateRenderSceneData(Entity* entity)
     {
-        if (attaching_view_component) return;
+        if (attaching_view_component || (entity && entity->IsAwaitingViews())) return;
         views.render_dirty.store(true, memory_order_relaxed);
+    }
+
+    void World::InvalidateEntityViews(Entity* entity, ComponentType type)
+    {
+        // These are looked up before the tick ends, through the whole entity list while a resolve is due.
+        const bool queried = type == ComponentType::Terrain || type == ComponentType::Volume || type == ComponentType::RaceDriver;
+        if (!entity->IsAwaitingViews() || queried) InvalidateEntityViews();
     }
 
     void World::InvalidateEntityViews()
@@ -4735,15 +4743,15 @@ namespace spartan
         resolve = true;
     }
 
-    void World::InvalidateNonRenderEntityViews()
+    void World::InvalidateNonRenderEntityViews(Entity* entity)
     {
-        if (attaching_detail_collision) return;
+        if (attaching_detail_collision || (entity && entity->IsAwaitingViews())) return;
         resolve = true;
     }
 
     void World::InvalidatePhysicsViews(Entity* entity, bool streaming_only)
     {
-        if (attaching_detail_collision || resolve) return;
+        if (attaching_detail_collision || resolve || (entity && entity->IsAwaitingViews())) return;
         // Only small live edits on the tick thread qualify. A parent's mobility
         // also affects how the spatial index classifies its descendants.
         if (!collect_tick_edits || entity_batch || !entity || physics_edits.size() >= 8 ||
@@ -4902,7 +4910,8 @@ namespace spartan
 
     uint32_t World::GetAudioSourceCount()
     {
-        return audio_source_count;
+        lock_guard<mutex> lock(entity_access_mutex);
+        return static_cast<uint32_t>(count_if(entities.begin(), entities.end(), [](Entity* entity) { return entity->GetActive() && entity->GetComponent<AudioSource>(); }));
     }
 
     float World::GetTimeOfDay(bool use_real_world_time)
