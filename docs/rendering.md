@@ -152,6 +152,8 @@ A rotating subset of probes traces an extra bounce at eligible hits. One in eigh
 
 - **Parked probes count their samples.** While the camera is still, each direction averages more rays the longer its probe stays in place. Once it has enough, it traces on only some frames.
 - **Real changes shorten the average.** If most directions of a probe brighten or darken together, Aether treats it as a light change and reacts faster. Random noise cancels out across the directions and does not trigger this.
+- **Cabins follow the light too.** A dashboard rides with the camera, so its probes, pixels, cache cells and denoised reflections would average light the car has already left. They use the same check, and [reflections](../data/shaders/nrd_unpack_reflections.hlsl) are limited to the range of the rays traced around the pixel in the current frame.
+- **Tiny lamps are held back.** A bulb covers so little of a probe's view that a ray meets it once in hundreds. Those hits are limited by the lamp's apparent size, so they do not glow as blotches at night. Real light sources still light the scene, only the bounce light from small glowing meshes is weaker.
 - **Pixels keep their history in motion.** When reprojection finds the same surface in the previous frame, its lighting is kept even during a fast pan. Poor matches shorten the history, and newly revealed pixels start again from their neighbors.
 
 #### Inspect Aether
