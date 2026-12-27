@@ -225,7 +225,7 @@ namespace spartan::Video
 
         AudioCapture::Mix recording_mix()
         {
-            return { game_volume, desktop_volume, microphone_volume, duck_game_audio, max_reduction_db, level_microphone };
+            return { game_volume, desktop_volume, microphone_volume, duck_game_audio, max_reduction_db, level_microphone, remove_breaths };
         }
 
         struct Encoder
@@ -314,6 +314,7 @@ namespace spartan::Video
                 }
             }
             const DWORD video_size = recorder.width * recorder.height * 3 / 2;
+            const int64_t delay = capture.Delay();
             int64_t samples = 0, elapsed = 0;
             Frame pending;
             while (true)
@@ -332,15 +333,20 @@ namespace spartan::Video
                 {
                     // Keep audio running through slow or missed renders.
                     constexpr int64_t block = AudioCapture::packet_frames;
-                    const int64_t target = elapsed * rate / second;
+                    // The capture runs late, drop its silent start and read past the end to stay in step with the video.
+                    const int64_t target = elapsed * rate / second + (end ? delay : 0);
                     while (target - samples >= (end || paused ? 1 : block))
                     {
                         int16_t pcm[block * AudioCapture::channels];
                         const auto count = static_cast<uint32_t>(min(block, target - samples));
                         recorder.levels = capture.Read(pcm, count, mix);
-                        const int64_t time = samples * second / rate;
+                        const int64_t skip = clamp<int64_t>(delay - samples, 0, count);
+                        const int64_t time = (samples + skip - delay) * second / rate;
                         samples += count;
-                        encoder.write(encoder.audio, pcm, count * pcm_stride, time, samples * second / rate - time);
+                        if (skip < count)
+                        {
+                            encoder.write(encoder.audio, pcm + skip * AudioCapture::channels, static_cast<DWORD>((count - skip) * pcm_stride), time, (samples - delay) * second / rate - time);
+                        }
                     }
                     if (end)
                         capture.Stop();

@@ -8,8 +8,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #ifdef _WIN32
 #include "audio_capture.h"
+#include "breath_gate.h"
+#include "echo_canceller.h"
 #include <future>
-#include <immintrin.h>
 #include <thread>
 SP_WARNINGS_OFF
 #include <SDL3/SDL_audio.h>
@@ -191,6 +192,8 @@ namespace spartan
         Stop();
         m_mic_peak = 0.0f;
         m_mix = {};
+        m_echo = microphone && (game_audio || desktop_audio) ? make_unique<EchoCanceller>() : nullptr;
+        m_breath = microphone ? make_unique<BreathGate>() : nullptr;
         error.clear();
         if (game_audio)
         {
@@ -284,30 +287,9 @@ namespace spartan
             const float value = lerp(current, target, 1.0f - expf(-seconds / time));
             return abs(value - target) < 0.000001f ? target : value;
         }
-
-        // Counts are multiples of 8.
-        float dot(const float* a, const float* b, uint32_t count)
-        {
-            __m128 low = _mm_setzero_ps(), high = _mm_setzero_ps();
-            for (uint32_t i = 0; i < count; i += 8)
-            {
-                low  = _mm_add_ps(low, _mm_mul_ps(_mm_loadu_ps(a + i), _mm_loadu_ps(b + i)));
-                high = _mm_add_ps(high, _mm_mul_ps(_mm_loadu_ps(a + i + 4), _mm_loadu_ps(b + i + 4)));
-            }
-            float sum[4];
-            _mm_storeu_ps(sum, _mm_add_ps(low, high));
-            return sum[0] + sum[1] + sum[2] + sum[3];
-        }
-
-        void add_scaled(float* destination, const float* source, float scale, uint32_t count)
-        {
-            const __m128 factor = _mm_set1_ps(scale);
-            for (uint32_t i = 0; i < count; i += 4)
-                _mm_storeu_ps(destination + i, _mm_add_ps(_mm_loadu_ps(destination + i), _mm_mul_ps(factor, _mm_loadu_ps(source + i))));
-        }
     }
 
-    bool AudioCapture::AutoMix::Update(const float* background, float* voice, uint32_t frames, uint32_t mic_frames, const Mix& mix)
+    bool AudioCapture::AutoMix::Update(const float* background, float* voice, uint32_t frames, uint32_t mic_frames, float echo_rms, bool breath, const Mix& mix)
     {
         // Listen before the mic fader. Keep the two channels separate so a
         // single connected input or opposite polarities cannot hide speech.
@@ -315,7 +297,6 @@ namespace spartan
         constexpr float detector = 0.02329f;  // another pole at 180 Hz for the detector only
         constexpr float presence = 0.2696f;   // 2.4 kHz at 48 kHz
         float raw[channels] = {}, clean[channels] = {}, band[channels] = {}, difference[channels] = {};
-        float isolated[packet_frames * channels];
         for (uint32_t i = 0; i < mic_frames * channels; ++i)
         {
             const uint32_t c = i % channels;
@@ -324,7 +305,6 @@ namespace spartan
             const float filtered = v - rumble[c];
             bass[c] += detector * (filtered - bass[c]);
             const float speech = filtered - bass[c];
-            isolated[i] = speech;
             if (mix.level_microphone)
             {
                 // Lift consonants by up to 2.5 dB without making the detector more sensitive to hiss.
@@ -344,72 +324,29 @@ namespace spartan
         const uint32_t channel = band[1] > band[0] ? 1 : 0;
         const float rms = sqrtf(band[channel] / max(mic_frames, 1u));
         const bool speaking = onset == packet_frames;
-        const float threshold = speaking ? max(0.0010f, noise_rms * 1.7f) : max(0.0012f, noise_rms * 3.0f);
-
-        // With speakers, the microphone also hears the game. An adaptive filter learns that path, delay and room
-        // included, so the radio cannot pass as speech, which would boost the microphone and duck the clean game audio.
-        // It only informs the detector, so 8 kHz is enough.
-        constexpr float anti_alias = 0.2304f; // 2 kHz at 48 kHz
-        const float step = speaking ? 0.05f : 0.4f; // learn slowly while a voice is in the way
-        float echo_power = 0.0f, residual_power = 0.0f;
-        uint32_t echo_samples = 0;
-        for (uint32_t i = 0; i < frames; ++i)
-        {
-            const bool last = ++echo_phase == echo_decimation;
-            if (last)
-            {
-                echo_phase = 0;
-                echo_position = (echo_position + echo_taps - 1) % echo_taps;
-            }
-            for (uint32_t c = 0; c < channels; ++c)
-            {
-                const float v = background[i * channels + c];
-                background_bass[c] += detector * (v - background_bass[c]);
-                background_low[c][0] += anti_alias * (v - background_bass[c] - background_low[c][0]);
-                background_low[c][1] += anti_alias * (background_low[c][0] - background_low[c][1]);
-                if (last)
-                {
-                    // Written twice, so the filter always reads one contiguous window.
-                    float* history = echo_history[c];
-                    echo_energy -= history[echo_position] * history[echo_position];
-                    history[echo_position] = history[echo_position + echo_taps] = background_low[c][1];
-                    echo_energy += history[echo_position] * history[echo_position];
-                }
-            }
-            if (i >= mic_frames)
-                continue;
-
-            voice_low[0] += anti_alias * (isolated[i * channels + channel] - voice_low[0]);
-            voice_low[1] += anti_alias * (voice_low[0] - voice_low[1]);
-            if (!last)
-                continue;
-
-            float echo = 0.0f;
-            for (uint32_t c = 0; c < channels; ++c)
-                echo += dot(echo_filter[c], echo_history[c] + echo_position, echo_taps);
-            const float residual = voice_low[1] - echo;
-            const float correction = step * residual / (static_cast<float>(max(echo_energy, 0.0)) + 0.01f);
-            for (uint32_t c = 0; c < channels; ++c)
-                add_scaled(echo_filter[c], echo_history[c] + echo_position, correction, echo_taps);
-            echo_power += echo * echo;
-            residual_power += residual * residual;
-            echo_samples++;
-        }
-        const float echo_rms = sqrtf(echo_power / max(echo_samples, 1u));
+        // A trace of loud speakers survives the echo canceller, a voice has to stand clear of it. The canceller needs a
+        // moment of audible background before that comparison means anything, nothing counts as a voice until then.
+        echo_level = max(echo_rms, echo_level * expf(-seconds / 0.2f));
+        float power = 0.0f;
+        for (uint32_t i = 0; i < frames * channels; ++i)
+            power += background[i] * background[i];
+        power /= frames * channels;
+        if (power > 0.00001f)
+            learned = min(learned + frames, learning);
+        const float trace     = echo_level * (speaking ? 0.15f : 0.25f);
+        const float threshold = max(trace, speaking ? max(0.0010f, noise_rms * 1.7f) : max(0.0012f, noise_rms * 3.0f));
         const bool bleeding = echo_rms > 0.0006f;
-        // Give the filter a second of audible background to learn before trusting the first phrase.
-        if (echo_energy > 0.01)
-            echo_learned = min(echo_learned + frames, sample_rate);
-        const bool explained = bleeding && (echo_learned < sample_rate || residual_power < (speaking ? 0.35f : 0.6f) * echo_power);
         // Reject rumble and broadband hiss, but allow the higher frequencies
         // in an initial "s" or "sh" to trigger the mix before the first vowel.
         const bool voiced = band[channel] > 0.05f * raw[channel] && difference[channel] < 0.40f * band[channel];
-        const bool detected = voiced && rms >= threshold && !explained;
+        const bool detected = !breath && voiced && rms >= threshold && (learned == learning || power <= 0.00001f);
         if (detected)
         {
             // Follow the louder parts of words, not the gaps between syllables.
             const float level = sqrtf(clean[channel] / mic_frames);
-            voice_rms = onset ? follow(voice_rms, level, seconds, level > voice_rms ? 0.015f : 0.18f) : level;
+            // Without breaths in the gaps the next phrase can carry on at the level of the last one.
+            const bool known = onset || (mix.remove_breaths && voice_rms > 0.0f);
+            voice_rms = known ? follow(voice_rms, level, seconds, level > voice_rms ? 0.015f : 0.18f) : level;
             onset = min(packet_frames, onset + mic_frames);
             hold = onset == packet_frames ? sustain : sample_rate * 40 / 1000;
         }
@@ -431,20 +368,16 @@ namespace spartan
         const bool starting = active && !speaking;
         const float voice_db = 20.0f * log10f(max(voice_rms, 1e-6f));
         float adjustment = mix.level_microphone && active ? clamp(-14.0f - voice_db, -15.0f, 32.0f) : 0.0f;
-        // Between phrases, turn down a microphone that only hears the speakers. Its delayed, hollow copy would smear the clean game audio.
+        // Between phrases, turn down a microphone that hears the speakers, a trace of them can survive the echo canceller.
         if (!active && bleeding)
             adjustment = -24.0f;
         // Catch the start of a phrase quickly. Once speech is established,
         // raise the gain slowly so each soft syllable doesn't cause a surge.
         float response = adjustment < mic_db ? 0.010f : 0.12f;
         if (!active)
-            response = 0.075f;
+            response = mix.remove_breaths && !bleeding ? 3.0f : 0.075f; // the room would pump with every pause
         mic_db = starting ? adjustment : follow(mic_db, adjustment, seconds, response);
 
-        float power = 0.0f;
-        for (uint32_t i = 0; i < frames * channels; ++i)
-            power += background[i] * background[i];
-        power /= frames * channels;
         background_power = follow(background_power, power, seconds, power > background_power ? 0.030f : 0.35f);
 
         // Compare the actual recorded levels, including both manual trims.
@@ -476,7 +409,7 @@ namespace spartan
             if (m_desktop)
                 SDL_GetAudioStreamData(m_desktop, desktop, bytes);
             const int received = m_microphone ? SDL_GetAudioStreamData(m_microphone, voice, bytes) : 0;
-            const uint32_t mic_frames = max(received, 0) / (channels * sizeof(float));
+            uint32_t mic_frames = max(received, 0) / (channels * sizeof(float));
             for (uint32_t i = 0; i < count * channels; ++i)
             {
                 if (!isfinite(game[i])) game[i] = 0.0f;
@@ -486,10 +419,25 @@ namespace spartan
                 game[i] = game[i] * mix.game_volume + desktop[i] * mix.desktop_volume;
             }
 
+            // With speakers the microphone hears the game too, take that out before anything mistakes it for a voice.
+            float echo_rms = 0.0f;
+            if (m_echo && count == packet_frames)
+            {
+                echo_rms = m_echo->Process(game, voice);
+            }
+
+            // Before the leveler, or it takes a breath for a quiet word and raises it.
+            bool breath = false;
+            if (m_breath)
+            {
+                breath = !m_breath->Process(game, voice, echo_rms, count, mix.remove_breaths);
+                mic_frames = count;
+            }
+
             // Analyse the full 20 ms encoder packet before mixing its first sample.
             const float mic_start = gain_from_db(m_mix.mic_db);
             const float game_start = gain_from_db(-m_mix.reduction_db);
-            const bool starting = automatic && m_mix.Update(game, voice, count, mic_frames, mix);
+            const bool starting = automatic && m_mix.Update(game, voice, count, mic_frames, echo_rms, breath, mix);
             if (!automatic)
                 m_mix = {};
 
@@ -539,6 +487,11 @@ namespace spartan
             frames -= count;
         }
         return { m_mic_peak, m_mix.reduction_db };
+    }
+
+    uint32_t AudioCapture::Delay() const
+    {
+        return m_breath ? BreathGate::look_ahead : 0;
     }
 
     void AudioCapture::Stop()

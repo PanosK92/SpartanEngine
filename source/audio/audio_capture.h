@@ -16,6 +16,9 @@ struct SDL_AudioStream;
 
 namespace spartan
 {
+    class BreathGate;
+    class EchoCanceller;
+
     class AudioCapture
     {
     public:
@@ -31,6 +34,7 @@ namespace spartan
             bool duck_game_audio;
             float max_reduction_db;
             bool level_microphone = true;
+            bool remove_breaths = true;
         };
 
         struct Levels
@@ -50,6 +54,9 @@ namespace spartan
         Levels Read(int16_t* samples, uint32_t frames, const Mix& mix);
         void Stop();
 
+        // Read returns sound this many frames late, the first ones are silence.
+        uint32_t Delay() const;
+
         // May run alongside Read, but not during stream creation or destruction.
         bool Pause(bool paused);
 
@@ -60,7 +67,7 @@ namespace spartan
         struct AutoMix
         {
             // Returns true for the first packet of a new phrase.
-            bool Update(const float* background, float* voice, uint32_t frames, uint32_t mic_frames, const Mix& mix);
+            bool Update(const float* background, float* voice, uint32_t frames, uint32_t mic_frames, float echo_rms, bool breath, const Mix& mix);
 
             float rumble[channels] = {};
             float bass[channels] = {};
@@ -69,19 +76,9 @@ namespace spartan
             float noise_rms = 0.0004f;
             float voice_rms = 0.0f;
             float background_power = 0.0f;
-            float background_bass[channels] = {};
-            float background_low[channels][2] = {};
-            float voice_low[2] = {};
-
-            // Speaker to microphone path at 8 kHz. 256 ms covers the device latency and the room.
-            static constexpr uint32_t echo_decimation = 6;
-            static constexpr uint32_t echo_taps = 2048;
-            float echo_filter[channels][echo_taps] = {};
-            float echo_history[channels][echo_taps * 2] = {};
-            double echo_energy = 0.0;
-            uint32_t echo_position = 0;
-            uint32_t echo_phase = 0;
-            uint32_t echo_learned = 0;
+            static constexpr uint32_t learning = sample_rate * 3 / 2;
+            float echo_level = 0.0f;
+            uint32_t learned = 0;
             float mic_db = 0.0f;
             float reduction_db = 0.0f;
             float limiter = 1.0f;
@@ -96,5 +93,7 @@ namespace spartan
         std::unique_ptr<DesktopSource> m_desktop_source;
         float m_mic_peak              = 0.0f;
         AutoMix m_mix;
+        std::unique_ptr<EchoCanceller> m_echo;
+        std::unique_ptr<BreathGate> m_breath;
     };
 }

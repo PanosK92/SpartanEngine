@@ -91,12 +91,13 @@ Open the camera button beside **Screenshot** or choose **View > Widgets > Video 
 
 ### Keep commentary audible
 
-Both automatic controls in the gear menu start enabled. Leave the sliders at 100% for a first take.
+All automatic controls in the gear menu start enabled. Leave the sliders at 100% for a first take.
 
 - **Level microphone automatically** raises quiet words, softens loud speech, filters out low rumble and gives consonants a little more clarity. The Microphone slider applies after leveling, so you can still adjust your voice during a take.
+- **Remove breathing** fades breaths between words down to the level of the room, so the background stays steady. A whisper has no pitch and counts as a breath, turn this off to whisper.
 - **Lower game and desktop audio while speaking** aims to keep speech about 12 dB above music and effects. It holds through short pauses between words and brings the rest back up smoothly when you stop. **Current reduction** shows the change as you speak. **Maximum reduction** limits how far the other audio can drop, with a default of 24 dB.
 
-The automatic mix also limits sudden peaks before encoding. Turn off both controls for a manual mix. Changes affect only new audio in the recording. Each MP4 contains one mixed stereo track.
+The automatic mix also limits sudden peaks before encoding. Turn them all off for a manual mix. Changes affect only new audio in the recording. Each MP4 contains one mixed stereo track.
 
 ### Manage recordings
 
