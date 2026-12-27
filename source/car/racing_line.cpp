@@ -371,8 +371,15 @@ namespace spartan
             }
         }
 
-        if (m_closed)
+        // A race from one place to another deserves the same line as a circuit.
+        // Its two ends stay where they were asked for.
+        if (m_closed || !m_has_traffic)
         {
+            const size_t first = m_closed ? 0 : 1;
+            const size_t last  = m_closed ? count : count - 1;
+            // Long roads settle in fewer sweeps, the coarse stencils have done most of the work.
+            const uint32_t sweeps = static_cast<uint32_t>(clamp<size_t>(250000 / count, 30, 100));
+
             // Minimize integrated squared curvature, not path length. The latter
             // hugs the inside of bends instead of opening the entry and exit.
             auto bending = [](const Vector3& a, const Vector3& b, const Vector3& c)
@@ -427,10 +434,10 @@ namespace spartan
                 {
                     continue;
                 }
-                for (uint32_t iteration = 0; iteration < 100; ++iteration)
+                for (uint32_t iteration = 0; iteration < sweeps; ++iteration)
                 {
                     float largest_move = 0.0f;
-                    for (size_t order = 0; order < count; ++order)
+                    for (size_t order = first; order < last; ++order)
                     {
                         const size_t i = iteration % 2 ? count - 1 - order : order;
                         Point& point = m_points[i];

@@ -421,9 +421,9 @@ namespace spartan
         }
         if (circuit && Vector3::Distance(samples.front().center, samples.back().center) > 1.0f)
             return nullptr;
-        // Keep the optimized line away from roadside trees and rail ends.
-        // Narrow roads naturally converge to the middle of the usable lane.
-        return RacingLine::BuildRoute(samples, roads, traffic ? 1.65f : 4.5f, circuit, traffic);
+        // Use the width of a closed road but keep a car's side about 1.6 m
+        // from its edge, there are trees and rail ends behind it.
+        return RacingLine::BuildRoute(samples, roads, traffic ? 1.65f : 2.6f, circuit, traffic);
     }
 
     RouteDriver::RouteDriver(Entity* entity) : Component(entity)

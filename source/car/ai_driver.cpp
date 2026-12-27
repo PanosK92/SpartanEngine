@@ -189,12 +189,14 @@ namespace spartan
         static constexpr AiDriverProfile presets[5] =
         {
             // grip  brake  accel  reaction throttle trail steer  wander attack defend braking bonus
-            { 0.72f,  0.76f, 0.85f, 0.22f, 0.76f, 0.35f, 0.78f, 0.18f, 0.22f, 0.00f, 0.000f }, // Rookie
-            { 0.82f,  0.83f, 0.93f, 0.16f, 0.86f, 0.58f, 0.88f, 0.10f, 0.45f, 0.18f, 0.010f }, // Club
-            { 0.91f,  0.90f, 0.99f, 0.11f, 0.93f, 0.78f, 0.94f, 0.06f, 0.68f, 0.55f, 0.025f }, // Pro
-            { 0.95f,  0.94f, 1.00f, 0.07f, 0.98f, 0.90f, 0.98f, 0.02f, 0.85f, 0.80f, 0.035f }, // Expert
-            { 0.975f, 0.96f, 1.00f, 0.04f, 1.00f, 0.98f, 1.00f, 0.00f, 0.96f, 0.95f, 0.045f }  // Senna
+            { 0.80f,  0.82f, 0.90f, 0.18f, 0.86f, 0.50f, 0.84f, 0.14f, 0.35f, 0.10f, 0.000f }, // Rookie
+            { 0.86f,  0.87f, 0.95f, 0.13f, 0.92f, 0.68f, 0.91f, 0.08f, 0.55f, 0.35f, 0.015f }, // Club
+            { 0.915f, 0.91f, 1.00f, 0.09f, 0.97f, 0.84f, 0.96f, 0.04f, 0.75f, 0.65f, 0.030f }, // Pro
+            { 0.945f, 0.94f, 1.00f, 0.06f, 1.00f, 0.93f, 0.99f, 0.01f, 0.88f, 0.85f, 0.040f }, // Expert
+            { 0.965f, 0.96f, 1.00f, 0.04f, 1.00f, 0.98f, 1.00f, 0.00f, 0.96f, 0.95f, 0.045f }  // Senna
         };
+        // Above about 0.97 of the grip the tires overheat. The first lap is no
+        // quicker and every lap after it is slower.
 
         const uint32_t tier = clamp<uint32_t>(static_cast<uint32_t>(settings.difficulty), 0u, 4u);
         AiDriverProfile profile = presets[tier];
@@ -202,8 +204,8 @@ namespace spartan
         // Allow skill to nudge pace within a tier without breaking tier identity
         const float default_skill = AiDifficultyDefaultSkill(static_cast<AiDifficulty>(tier));
         const float skill_delta   = clamp(settings.skill - default_skill, -0.20f, 0.20f);
-        profile.corner_grip_use   = clamp(profile.corner_grip_use + skill_delta * 0.25f, 0.62f, 0.99f);
-        profile.brake_use         = clamp(profile.brake_use + skill_delta * 0.20f, 0.68f, 1.00f);
+        profile.corner_grip_use   = clamp(profile.corner_grip_use + skill_delta * 0.18f, 0.70f, 0.99f);
+        profile.brake_use         = clamp(profile.brake_use + skill_delta * 0.16f, 0.75f, 1.00f);
         profile.accel_use         = clamp(profile.accel_use + skill_delta * 0.20f, 0.75f, 1.00f);
         profile.steer_precision   = clamp(profile.steer_precision + skill_delta * 0.25f, 0.65f, 1.00f);
 
@@ -645,7 +647,11 @@ namespace spartan
             const float lat_req            = v * v * fabsf(point.curvature);
             const float lat_ratio          = min(lat_req / grip, 0.98f);
             const float ellipse            = sqrtf(max(1.0f - lat_ratio * lat_ratio, 0.05f));
-            const float a_avail            = max(m_model.AccelLimit(v, ellipse) * accel_use - gravity * point.grade, 0.0f);
+            // On a straight nobody lifts, whatever the tier. The plan stays ahead of
+            // the car there so the engine is the limit, not our estimate of it.
+            const float straight           = clamp(1.0f - lat_ratio / 0.45f, 0.0f, 1.0f);
+            const float a_drive            = m_model.AccelLimit(v, ellipse) * lerp(accel_use, 1.12f, straight) + 0.6f * straight;
+            const float a_avail            = max(a_drive - gravity * point.grade, 0.6f * straight);
             const float v_reach            = sqrtf(v * v + 2.0f * a_avail * point.step);
             m_plan[next_i].speed           = min(m_plan[next_i].speed, v_reach);
         }
