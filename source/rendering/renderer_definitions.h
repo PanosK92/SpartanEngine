@@ -431,6 +431,8 @@ namespace spartan
         light_flare_p,
         distant_lamp_v,
         distant_lamp_p,
+        distant_car_v,
+        distant_car_p,
         light_composition_c,
         light_subsurface_c,
         fog_sky_visibility_c,
@@ -895,6 +897,7 @@ namespace spartan
         ClusterLightIndices,       // flat list of light indices, sliced by cluster in chunks of CLUSTER_MAX_LIGHTS
         ClusterStats,              // tiny stats buffer for the cluster assign pass (overflow counter)
         DistantLamps,              // lantern position of every street lamp, uploaded when they move
+        DistantCars,               // lights of the traffic, uploaded every frame after dark
         VolumetricLightIndices,    // compact list of volumetric light indices, built on cpu each frame
         OceanHeights,              // fft ocean displacement written by the gpu
         OceanWaveBounds,           // absolute height bound per displacement cascade

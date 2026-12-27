@@ -28,7 +28,11 @@ namespace spartan
     class Car;
     class Entity;
     class Physics;
-    namespace road_traffic { class Furniture; }
+    namespace road_traffic
+    {
+        class Furniture;
+        class DistantTraffic;
+    }
 
     class Traffic : public Component
     {
@@ -163,6 +167,7 @@ namespace spartan
             float blink_time = 0;
             int blink_direction = 0;
             Entity* indicator = nullptr;
+            bool headlights = false;
             road_traffic::Passing passing;
             uint32_t route_random = 1;
             std::unordered_map<uint64_t, uint16_t> visits;
@@ -180,6 +185,7 @@ namespace spartan
         void BeginSpawn();
         void BuildRoadNetwork();
         void UpdateSignals(float delta_time);
+        void UpdateDistant(float delta_time);
         void PrepareRoute(Driver& driver, float delta_time);
         void UpdatePopulation(float delta_time);
         bool FindRoadSpawn(uint32_t index, Driver& driver, math::Vector3& position, math::Quaternion& rotation);
@@ -219,6 +225,9 @@ namespace spartan
         std::unique_ptr<road_traffic::Furniture> m_furniture;
         std::array<road_traffic::Control, 8> m_signals{};
         double m_signal_time = 0;
+        std::unique_ptr<road_traffic::DistantTraffic> m_distant;
+        bool m_dark = false;
+        float m_darkness = 0.0f; // 0 to 1, drivers switch their lights on one after the other
         uint64_t m_road_network_revision = 0;
         road_traffic::LocalPopulation m_population;
         float m_population_timer = 0.0f;

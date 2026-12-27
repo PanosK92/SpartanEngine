@@ -137,6 +137,18 @@ StructuredBuffer<uint>                   light_tiles     : register(t96);
 StructuredBuffer<float4> distant_lamps : register(t96);
 #endif
 
+// the traffic that has its lights on, Renderer::DistantCar
+#if defined(RESOURCES_DISTANT_CARS)
+struct DistantCar
+{
+    float3 position; // between its lamps
+    float strength;
+    float3 forward;
+    float look; // a random number that picks its colours, plus one while it brakes
+};
+StructuredBuffer<DistantCar> distant_cars : register(t96);
+#endif
+
 // sky irradiance, both passes read the same texture
 #if defined(RESOURCES_TRANSPARENT)
 Texture2D tex_transparent_sky_sh : register(t87);

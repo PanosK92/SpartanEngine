@@ -1875,6 +1875,64 @@ namespace spartan
         pass.Draw(12 * distant_lamps::frame_count); // a pool and a corona for each
     }
 
+    namespace distant_cars
+    {
+        vector<Renderer::DistantCar> cars;
+        bool changed         = false;
+        uint32_t frame_count = 0;
+    }
+
+    void Renderer::SetDistantCars(const vector<DistantCar>& cars)
+    {
+        distant_cars::cars    = cars;
+        distant_cars::changed = true;
+    }
+
+    void Renderer::UploadDistantCars()
+    {
+        using namespace distant_cars;
+        if (!changed)
+        {
+            return;
+        }
+        changed              = false;
+        frame_count          = 0;
+        const uint32_t count = static_cast<uint32_t>(cars.size());
+        if (!count)
+        {
+            return;
+        }
+        if (RHI_Buffer* buffer = EnsureBufferCapacity(Renderer_Buffer::DistantCars, sizeof(DistantCar), count, "distant_cars"))
+        {
+            RHI_CommandList::UpdateBuffer(buffer, 0, sizeof(DistantCar) * count, cars.data());
+            frame_count = count;
+        }
+    }
+
+    void Renderer::Pass_DistantCars(uint32_t eye_layer /*= rhi_all_mips*/)
+    {
+        RHI_Shader* shader_v = GetShader(Renderer_Shader::distant_car_v);
+        RHI_Shader* shader_p = GetShader(Renderer_Shader::distant_car_p);
+        RHI_Texture* tex_out = GetRenderTarget(Renderer_RenderTarget::frame_render);
+        if (!distant_cars::frame_count || IsSecondaryViewActive() || !tex_out)
+        {
+            return;
+        }
+        if (!shader_v || !shader_p || !shader_v->IsCompiled() || !shader_p->IsCompiled())
+        {
+            return;
+        }
+
+        RenderPass pass("distant_cars", shader_v, shader_p);
+        pass.CommonTextures(eye_layer);
+        pass.Blend(RHI_BlendMode::Additive);
+        pass.ColorTarget(tex_out);
+        pass.ResolutionScale(true);
+        pass.Bind("distant_cars", Renderer_Buffer::DistantCars);
+        pass.Set(pass_distant_car::tan_half_fov, tanf(m_frame_packet.camera_fov_vertical * 0.5f));
+        pass.Draw(12 * distant_cars::frame_count); // a beam and a point for each
+    }
+
     void Renderer::Pass_Fog(uint32_t eye)
     {
         RHI_Shader* shader_sky       = GetShader(Renderer_Shader::fog_sky_visibility_c);

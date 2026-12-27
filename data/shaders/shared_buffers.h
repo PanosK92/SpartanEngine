@@ -674,6 +674,12 @@ namespace pass_distant_lamp
     static const SHARED_UINT angle        = 11; // float, half angle of the cone that hangs below the lantern
 }
 
+// distant_car.hlsl
+namespace pass_distant_car
+{
+    static const SHARED_UINT tan_half_fov = 0; // float, vertical
+}
+
 // fog_froxel.hlsl and fog_medium.hlsl
 namespace pass_fog
 {

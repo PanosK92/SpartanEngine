@@ -28,6 +28,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../roads/street_fit.h"
 #include "../traffic/traffic_furniture.h"
 #include "../traffic/traffic_indicators.h"
+#include "../traffic/distant_traffic.h"
 #include "terrain.h"
 #include "../../../third_party/pugixml/pugixml.hpp"
 #include <unordered_set>
@@ -142,6 +143,7 @@ namespace spartan
     {
         Stop();
         if (m_furniture) m_furniture->Clear();
+        if (m_distant) Renderer::SetDistantCars({});
     }
 
     bool Traffic::PrepareWorld()
@@ -217,13 +219,21 @@ namespace spartan
     void Traffic::Tick()
     {
         SP_PROFILE_CPU();
+        const float delta_time = std::clamp(static_cast<float>(Timer::GetDeltaTimeSec()), 0.0f, 0.1f);
         if (!Engine::IsPlayingUnpaused())
         {
+            // the lights in the distance also move while the world is edited
+            if (!Engine::IsFlagSet(EngineMode::Playing))
+            {
+                m_signal_time += m_furniture ? 0.0 : delta_time;
+                UpdateSignals(delta_time);
+                UpdateDistant(delta_time);
+            }
             return;
         }
 
-        const float delta_time = std::clamp(static_cast<float>(Timer::GetDeltaTimeSec()), 0.0f, 0.1f);
         UpdateSignals(delta_time);
+        UpdateDistant(delta_time);
         UpdatePopulation(delta_time);
         SpawnNext();
         if (m_drivers.empty())
@@ -692,6 +702,16 @@ namespace spartan
             }
         }
         m_plan.Build(*m_road_network, rules, decks);
+        if (rules.distant_cars > 0)
+        {
+            m_distant = make_unique<DistantTraffic>();
+            m_distant->Build(m_road_network, m_plan, static_cast<uint32_t>(rules.distant_cars));
+        }
+        else if (m_distant)
+        {
+            m_distant.reset();
+            Renderer::SetDistantCars({});
+        }
         if (m_furniture)
         {
             m_furniture->Clear();
@@ -806,6 +826,57 @@ namespace spartan
                 m_furniture->SetSignal(group, static_cast<size_t>(color));
             }
         }
+    }
+
+    void Traffic::UpdateDistant(float delta_time)
+    {
+        if (!m_distant || World::IsLoadingFromFile()) return;
+        SP_PROFILE_CPU();
+        const float daylight = World::GetDaylightIlluminance();
+        m_dark               = daylight < (m_dark ? 2500.0f : 1500.0f);
+        const float before   = m_darkness;
+        m_darkness           = std::clamp(m_darkness + (m_dark ? delta_time : -delta_time) / 12.0f, 0.0f, 1.0f);
+        for (Driver& driver : m_drivers)
+        {
+            const bool on = driver.car && m_darkness > static_cast<float>(driver.route_random % 97) / 100.0f;
+            if (driver.car && on != driver.headlights)
+            {
+                driver.headlights = on;
+                driver.car->SetHeadlights(on ? CarHeadlights::Low : CarHeadlights::Off);
+            }
+        }
+
+        // by day nobody would see them, they wait for the next evening
+        static vector<Renderer::DistantCar> lights;
+        lights.clear();
+        if (m_darkness <= 0.0f)
+        {
+            if (before > 0.0f) Renderer::SetDistantCars(lights);
+            return;
+        }
+        m_distant->Tick(delta_time, m_signal_time, world_systems::GetConfig().traffic_rules);
+
+        // the real cars live around the player, the others take over where those come to an end
+        Camera* camera = World::GetCamera();
+        if (!camera) return;
+        const Vector3 eye = camera->GetEntity()->GetPosition();
+        Vector3 focus     = eye, velocity;
+        const bool real   = !m_drivers.empty() && GetPlayerState(focus, velocity);
+        m_distant->Draw(lights, m_darkness, [&](const Vector3& position)
+        {
+            // up close it would show that there is no car
+            const float from_eye = std::clamp(((position - eye).Length() - 90.0f) / 70.0f, 0.0f, 1.0f);
+            return real ? min(from_eye, std::clamp(((position - focus).Length() - 450.0f) / 150.0f, 0.0f, 1.0f)) : from_eye;
+        });
+        for (const Driver& driver : m_drivers)
+        {
+            if (driver.car && driver.entity && driver.headlights)
+            {
+                const float seed = static_cast<float>((driver.collision_group * 2654435761u) >> 8) / 16777216.0f * 0.999f;
+                lights.push_back({driver.entity->GetPosition(), 1.0f, driver.entity->GetForward(), seed + (driver.brake > 0.05f ? 1.0f : 0.0f)});
+            }
+        }
+        Renderer::SetDistantCars(lights);
     }
 
     bool Traffic::FindRoadSpawn(uint32_t index, Driver& driver, Vector3& position, Quaternion& rotation)

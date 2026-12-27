@@ -463,6 +463,16 @@ namespace spartan
         };
         void SetDistantLamps(std::vector<math::Vector4>&& lanterns);
         void SetDistantLampLight(const DistantLampLight& light);
+
+        // the lights of a car, all that is left of one far away, see distant_car.hlsl
+        struct DistantCar
+        {
+            math::Vector3 position;
+            float strength = 0.0f;
+            math::Vector3 forward;
+            float look = 0.0f; // a random number that picks its colours, plus one while it brakes
+        };
+        void SetDistantCars(const std::vector<DistantCar>& cars);
         // the active view renders both eyes, a secondary view never does
         bool IsStereoView();
         // ray traced shadows are live this frame, the shadow atlas is neither rendered nor read
@@ -646,6 +656,8 @@ namespace spartan
         void Pass_LightFlares(uint32_t eye_layer = rhi_all_mips);
         void Pass_DistantLamps(uint32_t eye_layer = rhi_all_mips);
         void UploadDistantLamps();
+        void Pass_DistantCars(uint32_t eye_layer = rhi_all_mips);
+        void UploadDistantCars();
         void Pass_Fog(uint32_t eye);
         void Pass_Fog_Composite(uint32_t eye_layer = rhi_all_mips);
         void Pass_Light(const bool is_transparent_pass, uint32_t eye_layer = rhi_all_mips);

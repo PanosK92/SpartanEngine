@@ -6464,6 +6464,7 @@ namespace spartan
         prev_light_count = m_count_active_lights;
 
         UploadDistantLamps();
+        UploadDistantCars();
     }
 
     void Renderer::UpdateBoundingBoxes()
@@ -10175,6 +10176,7 @@ namespace spartan
         }
         Pass_LightFlares(eye_layer);
         Pass_DistantLamps(eye_layer);
+        Pass_DistantCars(eye_layer);
         // Fog the background to scene depth. Clouds add only the fog in front
         // of their own layer. Keep fog inspection modes on top of the scene.
         const bool inspect_fog = cvar_fog_debug.GetValue() >= 0.5f;

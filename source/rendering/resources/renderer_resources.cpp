@@ -1745,6 +1745,8 @@ namespace spartan
             { Renderer_Shader::light_flare_p,                         RHI_Shader_Type::Pixel,   "light_flare.hlsl"                                                           },
             { Renderer_Shader::distant_lamp_v,                        RHI_Shader_Type::Vertex,  "distant_lamp.hlsl"                                                          },
             { Renderer_Shader::distant_lamp_p,                        RHI_Shader_Type::Pixel,   "distant_lamp.hlsl"                                                          },
+            { Renderer_Shader::distant_car_v,                         RHI_Shader_Type::Vertex,  "distant_car.hlsl"                                                           },
+            { Renderer_Shader::distant_car_p,                         RHI_Shader_Type::Pixel,   "distant_car.hlsl"                                                           },
             { Renderer_Shader::light_composition_c,                   RHI_Shader_Type::Compute, "light_composition.hlsl"                                                     },
             { Renderer_Shader::light_subsurface_c,                    RHI_Shader_Type::Compute, "light_subsurface.hlsl"                                                      },
             { Renderer_Shader::fog_sky_visibility_c,                  RHI_Shader_Type::Compute, "fog_froxel.hlsl",                            RHI_Vertex_Type::Max, "FOG_SKY_VISIBILITY" },

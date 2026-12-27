@@ -63,6 +63,7 @@ namespace spartan::scripting
             rules.stop_hold = number("stop_hold", rules.stop_hold, 5);
             rules.signal_t = std::clamp(settings.get_or("signal_t", 3), 0, 4);
             rules.signal_cross = std::clamp(settings.get_or("signal_cross", 1), 0, 5);
+            rules.distant_cars = std::clamp(settings.get_or("distant_cars", 0), 0, 20000);
             world_systems::GetMutableConfig().traffic_rules = std::move(rules);
         };
 
