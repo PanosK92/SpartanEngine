@@ -5,7 +5,6 @@
 #pragma once
 #include "road_traffic.h"
 #include "../world_systems.h"
-#include <queue>
 
 namespace spartan::road_traffic
 {
@@ -165,51 +164,6 @@ namespace spartan::road_traffic
             } while (changed);
             for (size_t i = 0; i < edges.size(); ++i)
                 if (!lanes[i].exits.empty()) lanes[i].adjusted = EaseHairpins(network, i);
-        }
-
-        // Bound the search even in a dense town. Pick a reachable destination
-        // among the more distant settled lanes and keep its shortest route.
-        // The vector is consumed from the back, one junction at a time.
-        void Route(const Network& network, size_t start, uint32_t& seed, std::vector<size_t>& route) const
-        {
-            route.clear();
-            if (lanes[start].exits.empty()) return;
-            using Visit = std::pair<float, size_t>;
-            std::priority_queue<Visit, std::vector<Visit>, std::greater<Visit>> open;
-            std::vector<float> cost(lanes.size(), std::numeric_limits<float>::max());
-            std::vector<size_t> parent(lanes.size(), invalid);
-            std::vector<size_t> destinations;
-            cost[start] = 0;
-            open.emplace(0.0f, start);
-            while (!open.empty() && destinations.size() < 96)
-            {
-                const auto [distance, index] = open.top();
-                open.pop();
-                if (distance > cost[index]) continue;
-                if (index != start) destinations.push_back(index);
-                if (distance > 1500.0f) continue;
-                const auto& lane = network.edges[index].lane;
-                const Vector3 from = lane.Sample(lane.Length()).tangent;
-                for (size_t next : lanes[index].exits)
-                {
-                    const auto& to = network.edges[next].lane;
-                    const float turn = 1.0f - from.Dot(to.Sample(0).tangent);
-                    const float total = distance + to.Length() + 12.0f + turn * 35.0f;
-                    if (total >= cost[next]) continue;
-                    parent[next] = index;
-                    cost[next] = total;
-                    open.emplace(total, next);
-                }
-            }
-            seed = seed * 1664525u + 1013904223u;
-            if (destinations.empty()) // a closed spline with a single edge
-            {
-                route.push_back(start);
-                return;
-            }
-            const size_t pool = (destinations.size() + 1) / 2;
-            size_t goal = destinations[destinations.size() - 1 - ((seed >> 8) % pool)];
-            for (; goal != start; goal = parent[goal]) route.push_back(goal);
         }
 
     private:

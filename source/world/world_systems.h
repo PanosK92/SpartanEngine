@@ -61,7 +61,7 @@ namespace spartan::world_systems
         float stop_hold = 1.0f;
         int signal_t = 3;
         int signal_cross = 1;
-        int distant_cars = 0; // that only exist as lights after dark, see traffic/distant_traffic.h
+        float car_spacing = 120; // metres of lane for each car of the world, see traffic/traffic_population.h
     };
 
     // Lamps along every road, see roads/street_lamps.h.

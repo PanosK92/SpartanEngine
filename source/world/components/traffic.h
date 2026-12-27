@@ -11,7 +11,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../math/vector3.h"
 #include "../../math/quaternion.h"
 #include "../traffic/road_traffic.h"
-#include "../roads/road_population.h"
 #include "../traffic/traffic_plan.h"
 #include "../traffic/traffic_passing.h"
 #include "../world_systems.h"
@@ -31,7 +30,7 @@ namespace spartan
     namespace road_traffic
     {
         class Furniture;
-        class DistantTraffic;
+        class Population;
     }
 
     class Traffic : public Component
@@ -151,7 +150,14 @@ namespace spartan
             bool plan_initialized = false;
             size_t road_edge = road_traffic::invalid;
             road_traffic::Path road_path;
-            std::vector<size_t> route;
+            size_t vehicle = road_traffic::invalid; // of the population, a driver without one is a spare body
+            double released = 0.0;
+            struct Leg
+            {
+                size_t edge;
+                float begin; // of its lane, along the path
+            };
+            std::vector<Leg> legs; // the lane it is on and the ones after it
             std::vector<road_traffic::Crossing> crossings;
             float stop_distance = 1000.0f;
             float road_elapsed = 0.0f;
@@ -169,7 +175,6 @@ namespace spartan
             Entity* indicator = nullptr;
             bool headlights = false;
             road_traffic::Passing passing;
-            uint32_t route_random = 1;
             std::unordered_map<uint64_t, uint16_t> visits;
         };
 
@@ -185,10 +190,13 @@ namespace spartan
         void BeginSpawn();
         void BuildRoadNetwork();
         void UpdateSignals(float delta_time);
-        void UpdateDistant(float delta_time);
+        void UpdateVehicles(float delta_time);
+        void UpdateLights();
         void PrepareRoute(Driver& driver, float delta_time);
-        void UpdatePopulation(float delta_time);
-        bool FindRoadSpawn(uint32_t index, Driver& driver, math::Vector3& position, math::Quaternion& rotation);
+        void UpdateBodies(float delta_time);
+        size_t FindVehicle(float& distance) const;
+        void Embody(Driver& driver, size_t vehicle);
+        void Disembody(Driver& driver);
         struct RoadUser
         {
             math::Vector3 position;
@@ -225,13 +233,12 @@ namespace spartan
         std::unique_ptr<road_traffic::Furniture> m_furniture;
         std::array<road_traffic::Control, 8> m_signals{};
         double m_signal_time = 0;
-        std::unique_ptr<road_traffic::DistantTraffic> m_distant;
+        std::unique_ptr<road_traffic::Population> m_population; // every car of the world, m_drivers are the ones with a body
+        Driver m_rolling, m_waiting; // stand for the cars without a body among the road users
         bool m_dark = false;
         float m_darkness = 0.0f; // 0 to 1, drivers switch their lights on one after the other
         uint64_t m_road_network_revision = 0;
-        road_traffic::LocalPopulation m_population;
-        float m_population_timer = 0.0f;
-        float m_recycle_timer = 0.0f;
+        float m_body_timer = 0.0f;
         bool m_follow_roads = false;
         math::Vector3 m_bounds_min = math::Vector3(-220.0f, -10.0f, -380.0f);
         math::Vector3 m_bounds_max = math::Vector3(380.0f, 80.0f, 260.0f);
