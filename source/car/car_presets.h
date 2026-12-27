@@ -194,6 +194,7 @@ namespace car
             tire_pressure_reference_temp = 20.0f;
             tire_lateral_response_time = 0.021f; // speed coefficient in seconds, Sensors 22 (2022), 6380, table 2
             tire_carcass_stiffness_fraction = 0.35f;
+            chassis_torsional_stiffness = 12000.0f;
             tire_carcass_twist = 0.2f;
             tire_camber_reduction_moment = 0.43f; // passenger tire moment estimate, Machines 10 (2022) 921
             tire_cross_scrub_loss = 0.16f; // KIT 205/55 R17 combined slip, 4 kN
@@ -567,6 +568,8 @@ namespace car
         float front_toe;
         float rear_toe;
         float tire_vertical_stiffness; // N/m at tire_pressure_optimal
+        float tire_rim_radius;         // m, bead seat, sets the sidewall that can fold, zero is a low road tire
+        float chassis_torsional_stiffness; // Nm per degree between the axles, an estimate for a modern steel shell
         float tire_carcass_stiffness_fraction; // estimated pressure-independent fraction
         float tire_camber_reduction_moment;    // fraction of camber spin removed from patch twist
         float tire_carcass_twist;              // ratio of twist angle to tread slip angle at reference load

@@ -272,6 +272,8 @@ namespace car
         SelfFilterCallback self_filter;
         multibody_state multibody;
         contact_give give; // read by the contact callback while the scene steps
+        contact_give rim_give[wheel_count]; // the same for the rim guards, each in its own rut
+        chassis_torsion frame_twist;
         void update_contact_give(float dt);
         bool simulation_enabled = true;
         bool mechanism_simulation_enabled = true;
@@ -283,8 +285,9 @@ namespace car
         surface_type (*surface_resolver)(const PxRigidActor*) = nullptr;
         // metres of water standing at a contact point, when set it overrides any authored wheel water_depth
         float (*water_resolver)(const PxVec3& point, surface_type surface) = nullptr;
-        // signed offset of the real ground from the collision surface at a map space point, negative in a rut
-        float (*ground_offset_resolver)(const PxRigidActor* actor, const PxVec3& point) = nullptr;
+        // soft ground under map space points, false when the actor does not give
+        bool (*soil_resolver)(const PxRigidActor* actor, const PxVec3& normal, const PxVec3* points, int count, soil_sample* samples) = nullptr;
+        float get_chassis_twist() const { return frame_twist.angle; } // rad, front relative to rear
         Simulation() = default;
         ~Simulation();
         Simulation(const Simulation&) = delete;
@@ -491,7 +494,7 @@ namespace car
 
         // one tread row, its columns straddle the contact arc and every hit is projected back to the
         // perpendicular height, so the row rides an averaged plane and spans a pothole instead of dropping in
-        tire_probe_row probe_tread_row(PxScene* scene, const PxVec3& row_center, const PxVec3& plane_down, const PxVec3& wheel_axis, const PxVec3& local_up, float row_radius, float ray_length, float max_penetration, int column_count, float arc, const PxQueryFilterData& filter);
+        tire_probe_row probe_tread_row(PxScene* scene, const PxVec3& row_center, const PxVec3& plane_down, const PxVec3& wheel_axis, const PxVec3& local_up, float row_radius, float ray_length, float max_penetration, float approach, int column_count, float arc, const PxQueryFilterData& filter);
         void update_suspension(PxScene* scene, float dt, bool apply_forces = true);
         float angular_velocity_to_rpm(float angular_velocity);
         float get_driven_wheel_radius();

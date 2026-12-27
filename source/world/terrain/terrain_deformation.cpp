@@ -11,6 +11,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../commands/console/console_commands.h"
 #include "../../core/thread_pool.h"
 #include "../../rhi/vertex.h"
+#include "../../car/car_tire_patches.h"
+#include <algorithm>
 #include <cmath>
 #include <mutex>
 #include <unordered_map>
@@ -40,7 +42,6 @@ namespace spartan
         constexpr float soil_n           = 0.8f;
         constexpr float soil_kc          = 4000.0f;   // N / m^(n + 1)
         constexpr float soil_kphi        = 900000.0f; // N / m^(n + 2)
-        constexpr float carcass_pressure = 30000.0f;  // Pa the sidewalls carry on top of the air
         constexpr float depth_max        = 0.25f;
         constexpr float load_min         = 150.0f;    // N, below this the tire is skimming
 
@@ -96,6 +97,23 @@ namespace spartan
         }
 
         atomic<bool> content_flag = false;
+
+        // ruts that left the window, 4 m squares in hundredths of a millimetre, about 60 km of tracks
+        constexpr int32_t chunk_size     = 64;
+        constexpr size_t chunk_count_max = 16384; // 128 MB
+        constexpr float chunk_unit       = 0.00001f;
+        struct Chunk
+        {
+            array<int16_t, chunk_size * chunk_size> cells = {};
+            uint64_t written = 0;
+        };
+        unordered_map<uint64_t, unique_ptr<Chunk>> archive; // under the state lock
+        uint64_t archive_clock = 0;
+
+        uint64_t chunk_key(int32_t x, int32_t z)
+        {
+            return (static_cast<uint64_t>(static_cast<uint32_t>(x)) << 32) | static_cast<uint32_t>(z);
+        }
 
         size_t cell_index(int32_t cx, int32_t cz)
         {
@@ -300,6 +318,102 @@ namespace spartan
             return in_window(s, cx, cz) ? s.cells[cell_index(cx, cz)] : 0.0f;
         }
 
+        // copies a world cell rectangle of the window into the archive
+        void archive_rect(const State& s, int32_t cx0, int32_t cz0, int32_t cx1, int32_t cz1)
+        {
+            if (cx1 < cx0 || cz1 < cz0)
+            {
+                return;
+            }
+
+            archive_clock++;
+            for (int32_t z = cz0 >> 6; z <= cz1 >> 6; z++)
+            {
+                for (int32_t x = cx0 >> 6; x <= cx1 >> 6; x++)
+                {
+                    const auto found = archive.find(chunk_key(x, z));
+                    Chunk* chunk     = found != archive.end() ? found->second.get() : nullptr;
+                    for (int32_t cz = max(cz0, z * chunk_size); cz <= min(cz1, z * chunk_size + chunk_size - 1); cz++)
+                    {
+                        for (int32_t cx = max(cx0, x * chunk_size); cx <= min(cx1, x * chunk_size + chunk_size - 1); cx++)
+                        {
+                            const int16_t value = static_cast<int16_t>(clamp(lroundf(s.cells[cell_index(cx, cz)] / chunk_unit), -32767l, 32767l));
+                            if (!chunk)
+                            {
+                                if (value == 0)
+                                {
+                                    continue;
+                                }
+                                chunk = archive.emplace(chunk_key(x, z), make_unique<Chunk>()).first->second.get();
+                            }
+                            chunk->cells[(cz & (chunk_size - 1)) * chunk_size + (cx & (chunk_size - 1))] = value;
+                            chunk->written = archive_clock;
+                        }
+                    }
+                }
+            }
+
+            // the oldest eighth makes room once the memory is full
+            if (archive.size() > chunk_count_max)
+            {
+                vector<uint64_t> ages;
+                ages.reserve(archive.size());
+                for (const auto& [key, chunk] : archive)
+                {
+                    ages.push_back(chunk->written);
+                }
+                const auto limit = ages.begin() + (archive.size() - chunk_count_max + chunk_count_max / 8);
+                nth_element(ages.begin(), limit, ages.end());
+                erase_if(archive, [oldest = *limit](const auto& entry) { return entry.second->written < oldest; });
+            }
+        }
+
+        // brings back the archived cells the window now covers and did not cover before
+        void restore_window(State& s, int32_t old_x, int32_t old_z)
+        {
+            if (archive.empty())
+            {
+                return;
+            }
+
+            const int32_t end_x = s.origin_x + res - 1;
+            const int32_t end_z = s.origin_z + res - 1;
+            for (int32_t z = s.origin_z >> 6; z <= end_z >> 6; z++)
+            {
+                for (int32_t x = s.origin_x >> 6; x <= end_x >> 6; x++)
+                {
+                    const auto found = archive.find(chunk_key(x, z));
+                    if (found == archive.end())
+                    {
+                        continue;
+                    }
+
+                    const Chunk& chunk = *found->second;
+                    Rect restored;
+                    for (int32_t cz = max(s.origin_z, z * chunk_size); cz <= min(end_z, z * chunk_size + chunk_size - 1); cz++)
+                    {
+                        for (int32_t cx = max(s.origin_x, x * chunk_size); cx <= min(end_x, x * chunk_size + chunk_size - 1); cx++)
+                        {
+                            const int16_t value = chunk.cells[(cz & (chunk_size - 1)) * chunk_size + (cx & (chunk_size - 1))];
+                            const bool was_here = cx >= old_x && cx < old_x + res && cz >= old_z && cz < old_z + res;
+                            if (value == 0 || was_here)
+                            {
+                                continue;
+                            }
+                            s.cells[cell_index(cx, cz)] = value * chunk_unit;
+                            restored.Merge(cx, cz, cx, cz);
+                        }
+                    }
+                    if (!restored.IsEmpty())
+                    {
+                        mark_dirty(s, restored.x0, restored.z0, restored.x1, restored.z1);
+                        s.content.Merge(restored.x0, restored.z0, restored.x1, restored.z1);
+                        content_flag.store(true, memory_order_relaxed);
+                    }
+                }
+            }
+        }
+
         // cell centres sit at (c + 0.5) * cell_size, the gpu texel centres sit at the same places
         float sample_locked(const State& s, float world_x, float world_z)
         {
@@ -464,6 +578,7 @@ namespace spartan
             clear_world_rect(s, s.content.x0, s.content.z0, s.content.x1, s.content.z1);
         }
         reset_content(s);
+        archive.clear();
     }
 
     void TerrainDeformation::SetFocus(const Vector3& position)
@@ -500,7 +615,26 @@ namespace spartan
         {
             s.origin_x = want_x;
             s.origin_z = want_z;
+            restore_window(s, want_x - dx, want_z - dz);
             return;
+        }
+
+        // everything that leaves is remembered before any of it is cleared, the two strips share a corner
+        const Rect held = s.content;
+        if (abs(dx) >= res || abs(dz) >= res)
+        {
+            archive_rect(s, held.x0, held.z0, held.x1, held.z1);
+        }
+        else
+        {
+            if (dx != 0)
+            {
+                archive_rect(s, max(dx > 0 ? s.origin_x : want_x + res, held.x0), held.z0, min(dx > 0 ? want_x - 1 : s.origin_x + res - 1, held.x1), held.z1);
+            }
+            if (dz != 0)
+            {
+                archive_rect(s, held.x0, max(dz > 0 ? s.origin_z : want_z + res, held.z0), held.x1, min(dz > 0 ? want_z - 1 : s.origin_z + res - 1, held.z1));
+            }
         }
 
         if (abs(dx) >= res || abs(dz) >= res)
@@ -551,50 +685,76 @@ namespace spartan
                 reset_content(s);
             }
         }
+        restore_window(s, want_x - dx, want_z - dz);
     }
 
-    float TerrainDeformation::Stamp(const TerrainDeformationStamp& stamp)
+    bool TerrainDeformation::SampleSoil(const Vector3& normal, const Vector3* points, int count, car::soil_sample* samples)
     {
-        stat_calls.fetch_add(1, memory_order_relaxed);
-        stat_load.store(stamp.load, memory_order_relaxed);
-        if (!IsEnabled() || !(stamp.load > load_min) || !(stamp.dt > 0.0f))
+        if (!IsEnabled() || !points || !samples || count <= 0)
         {
-            stat_rejected.fetch_add(1, memory_order_relaxed);
-            return 0.0f;
+            return false;
         }
 
         // rock and scree do not give, the soil softens in over the gentle slopes
-        const float slope_softness = smoothstep(0.707f, 0.906f, stamp.normal.y);
-        const float softness       = max(cvar_softness.GetValue(), 0.0f) * slope_softness;
-        if (softness <= 0.0f)
+        const float softness = max(cvar_softness.GetValue(), 0.0f) * smoothstep(0.707f, 0.906f, normal.y);
+        if (softness < 0.02f)
         {
-            return 0.0f;
+            return false;
         }
 
-        const float width    = clamp(stamp.width, 0.08f, 0.6f);
-        const float radius   = clamp(stamp.radius, 0.15f, 1.0f);
-        const float diameter = radius * 2.0f;
-        const Soil soil      = soil_at(get_sand_band(), stamp.position, stamp.normal.y);
-        const float give     = lerp_f(firm_give, 1.0f, soil.sand);
-
-        // rigid wheel sinkage, z = (3 W / ((3 - n) (kc + b kphi) sqrt(D)))^(2 / (2n + 1)), heavier, narrower
-        // and smaller wheels all sink further
-        const float k_wheel = soil.kc + width * soil.kphi;
-        const float z_rigid = powf(3.0f * stamp.load / ((3.0f - soil.n) * k_wheel * sqrtf(diameter)), 2.0f / (2.0f * soil.n + 1.0f));
-        // a pneumatic tire flattens once the soil pushes back harder than its air does, from there on the
-        // patch presses like a plate at inflation pressure, which is why aired down tires float
-        const float k_plate = soil.kc / width + soil.kphi;
-        const float p_tire  = max(stamp.pressure, 0.3f) * 100000.0f + carcass_pressure;
-        const float z_plate = powf(p_tire / k_plate, 1.0f / soil.n);
-        float depth         = min(z_rigid, z_plate) * softness * give;
-        depth               = min(depth, min(depth_max, radius * 0.5f));
-        if (!isfinite(depth) || depth < 0.002f)
+        // the force law is linear in depth, it matches bekker's plate at 10 cm
+        constexpr float plate_width = 0.25f;
+        constexpr float plate_depth = 0.1f;
+        const Soil soil    = soil_at(get_sand_band(), points[count / 2], normal.y);
+        const float give   = softness * lerp_f(firm_give, 1.0f, soil.sand);
+        const float stress = (soil.kc / plate_width + soil.kphi) * powf(plate_depth, soil.n - 1.0f) / give;
+        const float drag   = max(cvar_resistance.GetValue(), 0.0f);
+        for (int i = 0; i < count; i++)
         {
-            return 0.0f;
+            samples[i].depth  = 0.0f;
+            samples[i].stress = stress;
+            samples[i].drag   = drag;
         }
 
-        // the patch is the chord the sunk wheel cuts, the flattened tire never leaves less than that
-        const float patch_length = clamp(2.0f * sqrtf(max(depth * (diameter - depth), 0.0f)), 0.12f, 0.6f);
+        if (content_flag.load(memory_order_relaxed))
+        {
+            State& s = state();
+            lock_guard<mutex> guard(s.lock);
+            if (!s.cells.empty() && s.origin_valid)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    samples[i].depth = -sample_locked(s, points[i].x, points[i].z);
+                }
+            }
+        }
+        return true;
+    }
+
+    void TerrainDeformation::Stamp(const TerrainDeformationStamp& stamp)
+    {
+        stat_calls.fetch_add(1, memory_order_relaxed);
+        stat_load.store(stamp.load, memory_order_relaxed);
+        if (!IsEnabled() || !stamp.patches || stamp.row_count <= 0 || !(stamp.load > load_min) || !(stamp.dt > 0.0f))
+        {
+            stat_rejected.fetch_add(1, memory_order_relaxed);
+            return;
+        }
+
+        const float width  = clamp(stamp.width, 0.08f, 0.6f);
+        const Soil soil    = soil_at(get_sand_band(), stamp.position, stamp.normal.y);
+        const float give   = lerp_f(firm_give, 1.0f, soil.sand);
+
+        float depth = 0.0f, reach_forward = 0.0f;
+        for (int r = 0; r < stamp.row_count; r++)
+        {
+            for (float pressed : stamp.patches[r].pressed)
+            {
+                depth = max(depth, pressed);
+            }
+            const float strip_end = stamp.patches[r].strip_start + stamp.patches[r].strip_spacing * (car::tire_strip_nodes - 1);
+            reach_forward = max(reach_forward, max(fabsf(stamp.patches[r].strip_start), fabsf(strip_end)));
+        }
 
         Vector3 delta(stamp.position.x - stamp.position_previous.x, 0.0f, stamp.position.z - stamp.position_previous.z);
         const float travel = delta.Length();
@@ -605,45 +765,38 @@ namespace spartan
         Vector3 forward(stamp.forward.x, 0.0f, stamp.forward.z);
         if (forward.LengthSquared() < 1e-4f)
         {
-            forward = travel > 1e-3f ? delta / travel : Vector3::Forward;
+            forward = travel > 1e-3f && travel <= 5.0f ? delta / travel : Vector3::Forward;
         }
         forward.Normalize();
         const Vector3 right(forward.z, 0.0f, -forward.x);
-        const Vector3 motion  = travel > 1e-3f && travel <= 5.0f ? delta / travel : forward;
-
-        const Vector3 center  = (stamp.position + stamp.position_previous) * 0.5f;
-        const float along     = fabsf(delta.Dot(forward));
-        const float across    = fabsf(delta.Dot(right));
-        const float half_len  = patch_length * 0.5f + along * 0.5f;
-        const float half_wid  = width * 0.5f + across * 0.5f;
-        const float berm_wid  = width * 0.8f;
-        const float berm_high = depth * 0.45f;
-        const float reach     = half_wid + berm_wid;
 
         // wheelspin digs below the static sinkage, the tread throws soil out at its slip speed, a slip ratio
         // would read a creeping tire as spinning
-        const float ground_speed = fabsf(delta.Dot(forward)) / stamp.dt;
-        const float slip_speed   = fabsf(stamp.tread_speed) - ground_speed;
+        const float rolled     = delta.Dot(forward);
+        const float slip_speed = fabsf(stamp.tread_speed) - fabsf(rolled) / stamp.dt;
         // dry sand has no cohesion to resist the tread, a spinning tire buries itself in it
-        const float loose        = lerp_f(1.0f, 2.5f, soil.sand * (1.0f - soil.wet));
-        const float dig          = slip_speed > 1.0f ? min(slip_speed - 1.0f, 10.0f) * 0.004f * loose * give * stamp.dt : 0.0f;
+        const float loose      = lerp_f(1.0f, 2.5f, soil.sand * (1.0f - soil.wet));
+        const float dig        = slip_speed > 1.0f ? min(slip_speed - 1.0f, 10.0f) * 0.004f * loose * give * stamp.dt : 0.0f;
+        if (!isfinite(depth) || (depth < 0.0005f && dig <= 0.0f))
+        {
+            return;
+        }
+
+        const Vector3& center = stamp.position;
+        // half a cell more, so the outer rows read the floor of their own rut and not its wall
+        const float half_wid  = width * 0.5f + cell_size * 0.5f + fabsf(delta.Dot(right)) * 0.5f;
+        const float berm_wid  = width * 0.8f;
+        const float reach     = half_wid + berm_wid;
+        const float half_len  = max(reach_forward, 0.06f + fabsf(rolled));
+        const float half_dig  = 0.06f + fabsf(rolled) * 0.5f;
 
         State& s = state();
         lock_guard<mutex> guard(s.lock);
         if (!s.origin_valid)
         {
-            return 0.0f;
+            return;
         }
         ensure_cells(s);
-
-        // compaction work per metre is the integral of the bekker pressure over the fresh sinkage, only
-        // the leading edge cuts fresh soil, so the rear wheels following the fronts barely pay it
-        const Vector3 lead   = stamp.position + motion * (patch_length * 0.5f);
-        const float existing = max(-sample_locked(s, lead.x, lead.z), 0.0f);
-        const float fresh    = max(depth - existing, 0.0f);
-        const float speed    = travel / stamp.dt;
-        const float resistance = k_wheel * powf(fresh, soil.n + 1.0f) / (soil.n + 1.0f)
-            * max(cvar_resistance.GetValue(), 0.0f) * smoothstep(0.0f, 0.5f, speed);
 
         const float extent_x = fabsf(forward.x) * half_len + fabsf(right.x) * reach;
         const float extent_z = fabsf(forward.z) * half_len + fabsf(right.z) * reach;
@@ -653,7 +806,7 @@ namespace spartan
         const int32_t cz1 = min(static_cast<int32_t>(floorf((center.z + extent_z) / cell_size)), s.origin_z + res - 1);
         if (cx1 < cx0 || cz1 < cz0)
         {
-            return resistance;
+            return;
         }
 
         bool touched = false;
@@ -661,29 +814,28 @@ namespace spartan
         {
             for (int32_t cx = cx0; cx <= cx1; cx++)
             {
-                const float wx = (static_cast<float>(cx) + 0.5f) * cell_size - center.x;
-                const float wz = (static_cast<float>(cz) + 0.5f) * cell_size - center.z;
-                const float u  = wx * forward.x + wz * forward.z;
-                const float v  = fabsf(wx * right.x + wz * right.z);
+                const float wx     = (static_cast<float>(cx) + 0.5f) * cell_size - center.x;
+                const float wz     = (static_cast<float>(cz) + 0.5f) * cell_size - center.z;
+                const float u      = wx * forward.x + wz * forward.z;
+                const float across = wx * right.x + wz * right.z;
+                const float v      = fabsf(across);
                 if (fabsf(u) > half_len || v > reach)
                 {
                     continue;
                 }
 
+                // each cell takes the depth of the patch that stood on it, the soil ahead of the tire stays fresh
+                const float pressed = min(car::tire_pressed_depth(stamp.patches, stamp.row_count, width, u, across), depth_max);
                 float& h = s.cells[cell_index(cx, cz)];
                 if (v <= half_wid)
                 {
-                    // a flat floor, the walls round off over the outer part of the tread like the shoulders do
-                    const float t = v / half_wid;
-                    const float t2 = t * t;
-                    const float profile = 1.0f - t2 * t2 * t2;
-                    float target = -depth * profile;
-                    if (dig > 0.0f)
+                    float target = -pressed;
+                    if (dig > 0.0f && fabsf(u - rolled * 0.5f) <= half_dig)
                     {
-                        target = min(target, h - dig * profile);
+                        target = min(target, h - dig);
                     }
                     target = max(target, -depth_max);
-                    if (target < h)
+                    if (target < h && target < 0.0f)
                     {
                         h = target;
                         touched = true;
@@ -693,7 +845,7 @@ namespace spartan
                 {
                     // the displaced soil heaps up beside the tread
                     const float t    = (v - half_wid) / berm_wid;
-                    const float berm = berm_high * 4.0f * t * (1.0f - t);
+                    const float berm = pressed * 0.45f * 4.0f * t * (1.0f - t);
                     if (berm > h)
                     {
                         h = berm;
@@ -717,8 +869,6 @@ namespace spartan
             s.content.Merge(x0, z0, x1, z1);
             content_flag.store(true, memory_order_relaxed);
         }
-
-        return resistance;
     }
 
     void TerrainDeformation::SetSand(const TerrainDeformationSand& sand)

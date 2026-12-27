@@ -309,13 +309,19 @@ namespace spartan
             return entity->GetComponent<Terrain>() || (physics && physics->GetBodyType() == BodyType::Heightfield);
         }
 
-        float resolve_ground_offset(const PxRigidActor* actor, const PxVec3& point)
+        bool resolve_soil(const PxRigidActor* actor, const PxVec3& normal, const PxVec3* points, int count, car::soil_sample* samples)
         {
-            if (!TerrainDeformation::HasContent() || !is_deformable_ground(actor))
+            if (!TerrainDeformation::IsEnabled() || !is_deformable_ground(actor))
             {
-                return 0.0f;
+                return false;
             }
-            return TerrainDeformation::SampleOffset(point.x, point.z);
+            Vector3 places[car::tire_strip_nodes];
+            count = min(count, car::tire_strip_nodes);
+            for (int i = 0; i < count; i++)
+            {
+                places[i] = Vector3(points[i].x, points[i].y, points[i].z);
+            }
+            return TerrainDeformation::SampleSoil(Vector3(normal.x, normal.y, normal.z), places, count, samples);
         }
 
         mutex active_vehicles_mutex;
@@ -539,7 +545,7 @@ namespace spartan
             }
             sim->surface_resolver       = classify_ground_actor;
             sim->water_resolver         = resolve_water_depth;
-            sim->ground_offset_resolver = resolve_ground_offset;
+            sim->soil_resolver          = resolve_soil;
             if (!scene)
             {
                 scene = sim->get_body()->getScene();
@@ -630,7 +636,7 @@ namespace spartan
         // Classify each contact before its force is evaluated in this substep.
         VehicleState().vehicle_simulation->surface_resolver       = classify_ground_actor;
         VehicleState().vehicle_simulation->water_resolver         = resolve_water_depth;
-        VehicleState().vehicle_simulation->ground_offset_resolver = resolve_ground_offset;
+        VehicleState().vehicle_simulation->soil_resolver          = resolve_soil;
         const auto& environment = World::GetEnvironment();
         if (!VehicleState().vehicle_simulation->environment_enabled)
         {
@@ -659,13 +665,11 @@ namespace spartan
         car::Simulation* simulation = VehicleState().vehicle_simulation.get();
         const bool enabled          = TerrainDeformation::IsEnabled();
         const PxVec3 origin         = simulation->get_scene_origin();
-        const car::car_preset& spec = simulation->get_spec();
         const car::config& cfg      = simulation->get_config();
         const auto& multibody       = simulation->get_multibody_state();
         for (int i = 0; i < 4; ++i)
         {
             car::wheel& w = simulation->get_wheel_state(i);
-            w.soil_resistance = 0.0f;
             if (!enabled || !w.grounded || !is_deformable_ground(w.contact_actor))
             {
                 VehicleState().rut_previous_valid[i] = false;
@@ -697,12 +701,12 @@ namespace spartan
             stamp.forward           = Vector3(forward.x, forward.y, forward.z);
             stamp.normal            = Vector3(w.contact_normal.x, w.contact_normal.y, w.contact_normal.z);
             stamp.width             = cfg.wheel_width_for(i);
-            stamp.radius            = w.effective_radius > 0.05f ? w.effective_radius : cfg.wheel_radius_for(i);
             stamp.load              = w.tire_load;
-            stamp.pressure          = w.pressure_bar > 0.0f ? w.pressure_bar : car::reference_tire_pressure(spec, i);
-            stamp.tread_speed       = w.angular_velocity * stamp.radius;
+            stamp.patches           = w.patches;
+            stamp.row_count         = w.row_count;
+            stamp.tread_speed       = w.angular_velocity * cfg.wheel_radius_for(i);
             stamp.dt                = dt;
-            w.soil_resistance       = TerrainDeformation::Stamp(stamp);
+            TerrainDeformation::Stamp(stamp);
 
             VehicleState().rut_previous[i] = position;
         }
@@ -2831,7 +2835,7 @@ namespace spartan
         // cone tests are not conservative for the flattened contact patch.
         const BoundingBox local = part.source->GetSubMesh(part.submesh).root.aabb;
         const BoundingBox world = local * entity->GetMatrix();
-        const BoundingBox bounds(world.GetMin() - Vector3(0.06f), world.GetMax() + Vector3(0.06f));
+        const BoundingBox bounds(world.GetMin() - Vector3(0.12f), world.GetMax() + Vector3(0.12f));
         if (!render->HasBoundingBoxOverride() || !(render->GetBoundingBox() == bounds))
             render->SetBoundingBoxOverride(bounds);
     }
@@ -2904,7 +2908,7 @@ namespace spartan
         const Vector3 contact_world = PhysicsWorld::ToWorldPosition(from_px_vec3(state.contact_point));
         const Vector3 point = rotation.Conjugate() * (TransformVehiclePointToRender(contact_world) - hub);
         float distance = -normal.Dot(point);
-        grounded &= car::prepare_tire_contact_plane(normal, distance, radius);
+        grounded &= car::prepare_tire_contact_plane(normal, distance, radius, spec.tire_rim_radius);
 
         // Build immutable bindings once per wheel/size. Never modify cached
         // imported geometry: all four tires and all cars share those resources.
@@ -2928,7 +2932,7 @@ namespace spartan
             if (!pending || !matches_prepared_tire(*pending, surfaces))
                 pending = make_tire_parts(surfaces);
             if (!pending) return;
-            pending->cage.initialize(radius, width);
+            pending->cage.initialize(radius, width, spec.tire_rim_radius);
             const Matrix world_to_wheel = wheel_frame.Inverted();
             for (size_t i = 0; i < surfaces.size(); ++i)
             {

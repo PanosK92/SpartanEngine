@@ -1898,7 +1898,7 @@ namespace car
             // the tire compresses below its free radius at this pose.
             const float radius = cfg.wheel_radius_for(i);
             const float compression = tire_spring_deflection(design_corner_mass(i) * 9.81f,
-                loaded_tire_stiffness(spec, pressure), spec.tire_vertical_stiffness, radius);
+                loaded_tire_stiffness(spec, pressure), spec.tire_vertical_stiffness, radius, spec.tire_rim_radius);
             return radius - compression - wheel_offsets[i].y;
     }
 
@@ -2107,7 +2107,7 @@ namespace car
             for (int j = 0; j < 32; ++j)
             {
                 float angle = PxTwoPi * static_cast<float>(j % 16) / 16;
-                float radius = cfg.wheel_radius_for(wheel_index) * 0.78f;
+                float radius = spec.tire_rim_radius > 0.0f ? spec.tire_rim_radius + 0.01f : cfg.wheel_radius_for(wheel_index) * 0.78f;
                 rim_points[j] = PxVec3((j < 16 ? -1.0f : 1.0f) * cfg.wheel_width_for(wheel_index) * 0.46f, radius * cosf(angle), radius * sinf(angle));
             }
             PxConvexMeshDesc rim_desc;
@@ -2122,7 +2122,7 @@ namespace car
             rim->setFlag(PxShapeFlag::eSCENE_QUERY_SHAPE, false);
             rim->setSimulationFilterData(PxFilterData(0, 0, 2, multibody_collision_group()));
             rim->setContactOffset(0.005f);
-            rim->userData = &give;
+            rim->userData = &rim_give[wheel_index];
             corner.wheel_body->attachShape(*rim); rim->release();
             if (!attach_brake_shapes(wheel_index)) return false;
 
@@ -3619,15 +3619,20 @@ namespace car
                 }
             }
 
+            float axle_moment[2] = {}; // Nm about the car's long axis, from the shocks
             for (int i = 0; i < wheel_count; i++)
             {
                 suspension_corner& corner = multibody.corners[i];
-                PxVec3 top = body->getGlobalPose().transform(corner.chassis_shock_anchor);
+                // the frame twists between the axles and carries the shock mounts with it
+                const float mount_angle = frame_twist.angle * (is_front(i) ? 0.5f : -0.5f);
+                const float mount_rate = frame_twist.rate * (is_front(i) ? 0.5f : -0.5f);
+                const PxVec3 mount_arm(-corner.chassis_shock_anchor.y, corner.chassis_shock_anchor.x, 0.0f);
+                PxVec3 top = body->getGlobalPose().transform(corner.chassis_shock_anchor + mount_arm * mount_angle);
                 PxVec3 bottom = corner.upright->getGlobalPose().transform(corner.upright_shock_anchor);
                 PxVec3 delta = top - bottom;
                 float length = PxMax(delta.magnitude(), 0.001f);
                 PxVec3 direction = delta / length;
-                PxVec3 top_velocity = actor_point_velocity(body, top);
+                PxVec3 top_velocity = actor_point_velocity(body, top) + body->getGlobalPose().q.rotate(mount_arm * mount_rate);
                 PxVec3 bottom_velocity = actor_point_velocity(corner.upright, bottom);
                 float relative_speed = PxClamp((top_velocity - bottom_velocity).dot(direction), -spec.max_damper_velocity, spec.max_damper_velocity);
                 // Measure wheel travel at the hub in the moving chassis frame.
@@ -3679,6 +3684,8 @@ namespace car
                 PxVec3 force = direction * force_magnitude;
                 corner.forces.shock_on_chassis = force;
                 PxRigidBodyExt::addForceAtPos(*body, force, top, PxForceMode::eFORCE);
+                const PxVec3 local_force = body->getGlobalPose().q.rotateInv(force);
+                axle_moment[is_front(i) ? 0 : 1] += corner.chassis_shock_anchor.x * local_force.y - corner.chassis_shock_anchor.y * local_force.x;
                 PxRigidBodyExt::addForceAtPos(*corner.upright, -force, bottom, PxForceMode::eFORCE);
 
                 corner.shock_velocity = (length - corner.shock_length) / delta_time;
@@ -3691,6 +3698,18 @@ namespace car
                 wheels[i].compression_velocity = -corner.shock_velocity / PxMax(shock_travel, 0.01f);
                 spring_force[i] = force_magnitude;
             }
+
+            // The bars push their own end of the car too. Wheel rate times the travel difference is the
+            // force at each wheel, half a track away on either side.
+            const auto bar_moment = [&](int left, int right, float rate, float track)
+            {
+                const auto rise = [&](int i) { return (multibody.corners[i].shock_design_length - multibody.corners[i].shock_length) / PxMax(multibody.corners[i].design_motion_ratio, 0.1f); };
+                const float side = wheel_offsets[left].x < 0.0f ? -1.0f : 1.0f;
+                return side * rate * (rise(left) - rise(right)) * track * 0.5f;
+            };
+            axle_moment[0] += bar_moment(front_left, front_right, spec.front_arb_stiffness, fabsf(wheel_offsets[front_left].x - wheel_offsets[front_right].x));
+            axle_moment[1] += bar_moment(rear_left, rear_right, spec.rear_arb_stiffness, fabsf(wheel_offsets[rear_left].x - wheel_offsets[rear_right].x));
+            frame_twist.advance(axle_moment[0], axle_moment[1], spec.chassis_torsional_stiffness, body->getMassSpaceInertiaTensor().z, delta_time);
 
             // At design height the link travels pickup_ratio times wheel travel.
             // Virtual work converts wheel rate to torsion rate via (arm / ratio)^2.
@@ -3720,7 +3739,7 @@ namespace car
         return (surface >= 0 && surface < surface_count) ? scale[surface] : 1.0f;
     }
 
-    tire_probe_row Simulation::probe_tread_row(PxScene* scene, const PxVec3& row_center, const PxVec3& plane_down, const PxVec3& wheel_axis, const PxVec3& local_up, float row_radius, float ray_length, float max_penetration, int column_count, float arc, const PxQueryFilterData& filter)
+    tire_probe_row Simulation::probe_tread_row(PxScene* scene, const PxVec3& row_center, const PxVec3& plane_down, const PxVec3& wheel_axis, const PxVec3& local_up, float row_radius, float ray_length, float max_penetration, float approach, int column_count, float arc, const PxQueryFilterData& filter)
     {
             tire_probe_row row;
             float height_sum = 0.0f;
@@ -3772,15 +3791,6 @@ namespace car
                 if (!is_finite_vec(probe_point))
                 {
                     continue;
-                }
-                // soft ground gives under the tire, the collision surface stays put and the rut is read below it
-                if (ground_offset_resolver)
-                {
-                    const float offset = ground_offset_resolver(probe.block.actor, probe_point + scene_origin);
-                    if (std::isfinite(offset))
-                    {
-                        probe_point.y += offset;
-                    }
                 }
                 // perpendicular distance to the surface the probe found, this is the number the tire
                 // deflects against and it stays honest on a banked road where a vertical drop does not
@@ -3843,7 +3853,8 @@ namespace car
             const float compression = planar ? planar_tread_contact(row_center, wheel_axis, normal, row_radius, height, point)
                                              : row_radius - height;
             const float penetration = PxClamp(compression, 0.0f, max_penetration);
-            if (penetration <= 0.0f) return tire_probe_row();
+            // a row that lands within this step is kept, the 1000 Hz contact finds the moment it touches
+            if (!(compression > -PxMax(approach, 0.0f)) || compression == 0.0f) return tire_probe_row();
             if (!is_finite_vec(point))
             {
                 return tire_probe_row();
@@ -3851,6 +3862,7 @@ namespace car
 
             row.hit = true;
             row.penetration = penetration;
+            row.overlap = compression;
             row.normal = normal;
             row.point = point;
             return row;
@@ -3917,7 +3929,7 @@ namespace car
 
             float downward_speed    = wheel_actor ? PxMax(wheel_actor->getLinearVelocity().dot(local_down), 0.0f) : PxMax(body->getLinearVelocity().dot(local_down), 0.0f);
             float predicted_travel  = PxMax(downward_speed * dt, 0.005f);
-            float max_penetration   = PxMin(wheel_radius * 0.25f, 0.05f);
+            float max_penetration   = tire_compression_limit(wheel_radius, spec.tire_rim_radius);
             float ray_length        = wheel_radius + PxMax(0.08f, predicted_travel);
             float crown             = PxClamp(spec.tire_crown_drop, 0.0f, wheel_radius * 0.15f);
 
@@ -3928,7 +3940,7 @@ namespace car
                 float offset       = (static_cast<float>(r) + 0.5f) * rows_inverse - 0.5f;
                 float row_radius   = wheel_radius + crown * (1.0f / 3.0f - 4.0f * offset * offset);
                 out.row_centers[r] = wheel_center + wheel_axis * (offset * wheel_width);
-                out.rows[r]        = probe_tread_row(scene, out.row_centers[r], plane_down, wheel_axis, local_up, row_radius, ray_length, max_penetration, column_count, arc, filter);
+                out.rows[r]        = probe_tread_row(scene, out.row_centers[r], plane_down, wheel_axis, local_up, row_radius, ray_length, max_penetration, downward_speed * dt, column_count, arc, filter);
                 out.hit_count     += out.rows[r].hit ? 1 : 0;
             }
             out.valid = true;
@@ -3978,7 +3990,7 @@ namespace car
                 float downward_speed = wheel_actor ? PxMax(wheel_actor->getLinearVelocity().dot(local_down), 0.0f) : PxMax(body->getLinearVelocity().dot(local_down), 0.0f);
                 // predicted travel extends detection only and must never add tire penetration
                 float predicted_travel = PxMax(downward_speed * dt, 0.005f);
-                float max_penetration = PxMin(wheel_radius * 0.25f, 0.05f);
+                float max_penetration = tire_compression_limit(wheel_radius, spec.tire_rim_radius);
                 float ray_length = wheel_radius + PxMax(0.08f, predicted_travel);
                 float crown = PxClamp(spec.tire_crown_drop, 0.0f, wheel_radius * 0.15f);
 
@@ -3991,6 +4003,9 @@ namespace car
                     w.set_contact_surface(w.road_surface, 0.0f);
                 }
                 w.tire_load = 0.0f;
+                w.soil_sink = w.soil_resistance = 0.0f;
+                const bool contact_history = w.contact_history;
+                w.contact_history = false;
                 w.contact_actor = nullptr;
                 w.contact_normal = local_up;
                 w.row_count = row_count;
@@ -3998,6 +4013,7 @@ namespace car
                 {
                     w.row_load[r] = 0.0f;
                     w.contacts[r] = tire_probe_row();
+                    std::fill(std::begin(w.patches[r].pressed), std::end(w.patches[r].pressed), 0.0f);
                 }
                 sweep_distance[i] = ray_length - wheel_radius;
                 debug_sweep[i].origin = wheel_center;
@@ -4029,7 +4045,7 @@ namespace car
                         // camber still loads exactly as the single point model did before
                         float row_radius = wheel_radius + crown * (1.0f / 3.0f - 4.0f * offset * offset);
                         row_centers[r] = wheel_center + wheel_axis * (offset * wheel_width);
-                        rows[r] = probe_tread_row(scene, row_centers[r], plane_down, wheel_axis, local_up, row_radius, ray_length, max_penetration, column_count, arc, filter);
+                        rows[r] = probe_tread_row(scene, row_centers[r], plane_down, wheel_axis, local_up, row_radius, ray_length, max_penetration, downward_speed * dt, column_count, arc, filter);
                         hit_count += rows[r].hit ? 1 : 0;
                     }
                 }
@@ -4050,6 +4066,17 @@ namespace car
                 PxVec3 point_accumulator = PxVec3(0.0f);
                 float load_sum = 0.0f;
                 float deepest = 0.0f;
+
+                // The tire and the soil are far stiffer than the suspension, so they advance at 1000 Hz
+                // with the hub moving between them. The other loads on the hub are held for the step.
+                const int contact_steps = PxMax(static_cast<int>(ceilf(dt / tire_contact_step - 0.01f)), 1);
+                const float contact_dt = dt / static_cast<float>(contact_steps);
+                const float hub_mass = PxMax(wheel_actor ? cfg.wheel_mass + spec.upright_mass : cfg.mass * 0.25f, 1.0f);
+                float separating[max_tire_probe_rows] = {};
+                float row_impulse[max_tire_probe_rows] = {};
+                soil_strip strips[max_tire_probe_rows];
+                tire_patch_shape shapes[max_tire_probe_rows];
+                float hub_speed = 0.0f, tread_forward = 0.0f;
                 for (int r = 0; r < row_count; r++)
                 {
                     tire_probe_row& row = rows[r];
@@ -4065,20 +4092,108 @@ namespace car
                     {
                         probe_velocity -= actor_point_velocity(ground_actor, row.point);
                     }
-                    // damping only exists while the tread is actually squashed, applying it on a grazing
-                    // hit invents a force before the tire has touched anything
-                    float closing = probe_velocity.dot(row.normal);
-                    const float spring_force = tire_spring_force(row.penetration, radial_stiffness, spec.tire_vertical_stiffness, wheel_radius) * rows_inverse;
-                    const float tangent_stiffness = radial_stiffness + (row.penetration > max_penetration * 0.7f ? 4.0f * spec.tire_vertical_stiffness : 0.0f);
-                    // The tire damper alone cannot reverse normal velocity
-                    // in one step. Share the wheel impulse budget across rows.
-                    const float mass = PxMax(cfg.wheel_mass, 1.0f);
-                    const float row_damping = PxMin(loss_time * tangent_stiffness, mass / dt) * rows_inverse;
-                    row.load = PxClamp(spring_force - closing * row_damping, 0.0f, row_force_limit);
+                    separating[r] = probe_velocity.dot(row.normal);
+                    hub_speed += separating[r] / static_cast<float>(hit_count);
+
+                    PxVec3 along = wheel_axis.cross(row.normal);
+                    if (soil_resolver && along.normalize() > 1e-3f)
+                    {
+                        tread_forward = probe_velocity.dot(along);
+                        tire_patch_row& patches = w.patches[r];
+                        const float row_radius = wheel_radius + crown * (1.0f / 3.0f - 4.0f * PxSqr((static_cast<float>(r) + 0.5f) * rows_inverse - 0.5f));
+                        patches.arc = tire_patch_arc(row_radius, PxMax(row.overlap, 0.0f) + PxMax(-separating[r], 0.0f) * dt);
+                        soil_strip::place(patches, row_radius, tread_forward * dt);
+                        PxVec3 points[tire_strip_nodes];
+                        for (int n = 0; n < tire_strip_nodes; n++)
+                        {
+                            points[n] = row.point + scene_origin + along * (patches.strip_start + n * patches.strip_spacing);
+                        }
+                        row.soft = soil_resolver(row.actor, row.normal, points, tire_strip_nodes, strips[r].nodes);
+                        if (row.soft)
+                        {
+                            shapes[r].prepare(patches.arc, tread_forward, w.angular_velocity * row_radius, -separating[r]);
+                        }
+                    }
+                }
+
+                const float drift = contact_history ? PxClamp((hub_speed - w.contact_speed) / dt, -2000.0f, 2000.0f) : 0.0f;
+                float held_force = contact_history ? w.contact_force : -1.0f;
+                float speed = hub_speed, travelled = 0.0f, soil_drag = 0.0f;
+                for (int step = 0; step < contact_steps; step++)
+                {
+                    float step_force = 0.0f;
+                    for (int r = 0; r < row_count; r++)
+                    {
+                        tire_probe_row& row = rows[r];
+                        const float overlap = row.overlap - travelled;
+                        if (!row.hit || overlap <= 0.0f)
+                        {
+                            continue;
+                        }
+                        const float row_speed = separating[r] + speed - hub_speed;
+                        // damping only exists while the tread is actually squashed, applying it on a grazing
+                        // hit invents a force before the tire has touched anything
+                        float spring_force = 0.0f, damped_speed = row_speed;
+                        const auto tangent = [&](float deflection)
+                        {
+                            return radial_stiffness + (deflection > max_penetration * 0.7f ? 4.0f * spec.tire_vertical_stiffness : 0.0f);
+                        };
+                        if (row.soft)
+                        {
+                            const float row_radius = wheel_radius + crown * (1.0f / 3.0f - 4.0f * PxSqr((static_cast<float>(r) + 0.5f) * rows_inverse - 0.5f));
+                            const float shift = tread_forward * contact_dt * static_cast<float>(step);
+                            soil_sample soil[tire_patch_columns];
+                            strips[r].read(w.patches[r], shapes[r], row_radius, shift, soil);
+                            const soft_contact contact = solve_soft_row(w.patches[r], shapes[r], soil, row_radius, spec.tire_rim_radius, wheel_width * rows_inverse, overlap,
+                                radial_stiffness, spec.tire_vertical_stiffness, rows_inverse);
+                            strips[r].press(w.patches[r], shapes[r], row_radius, shift);
+                            spring_force = contact.force;
+                            row.penetration = contact.deflection;
+                            row.sink = contact.sink;
+                            soil_drag += contact.drag / static_cast<float>(contact_steps);
+                            // yielding soil takes part of the approach, the tire only damps its own share
+                            if (row_speed < 0.0f && contact.soil_rate > 0.0f)
+                            {
+                                damped_speed *= contact.soil_rate / (contact.soil_rate + tangent(contact.deflection) * rows_inverse);
+                            }
+                        }
+                        else
+                        {
+                            row.penetration = PxMin(overlap, max_penetration);
+                            spring_force = tire_spring_force(row.penetration, radial_stiffness, spec.tire_vertical_stiffness, wheel_radius, spec.tire_rim_radius) * rows_inverse;
+                        }
+                        if (spring_force <= 0.0f)
+                        {
+                            continue;
+                        }
+                        // The tire damper alone cannot reverse normal velocity
+                        // in one step. Share the wheel impulse budget across rows.
+                        const float mass = PxMax(cfg.wheel_mass, 1.0f);
+                        const float row_damping = PxMin(loss_time * tangent(row.penetration), mass / contact_dt) * rows_inverse;
+                        const float load = PxClamp(spring_force - damped_speed * row_damping, 0.0f, row_force_limit);
+                        row_impulse[r] += load * contact_dt;
+                        step_force += load;
+                    }
+                    if (held_force < 0.0f)
+                    {
+                        held_force = step_force;
+                    }
+                    speed += (drift + (step_force - held_force) / hub_mass) * contact_dt;
+                    travelled += speed * contact_dt;
+                }
+
+                for (int r = 0; r < row_count; r++)
+                {
+                    tire_probe_row& row = rows[r];
+                    row.load = row_impulse[r] / dt;
                     if (row.load <= 0.0f)
                     {
+                        row.hit = row.hit && row.overlap > 0.0f;
                         continue;
                     }
+                    // the tread stands on the floor of its rut
+                    row.point -= row.normal * row.sink;
+                    w.soil_sink = PxMax(w.soil_sink, row.sink);
 
                     total_force += row.normal * row.load;
                     point_accumulator += row.point * row.load;
@@ -4090,6 +4205,11 @@ namespace car
                         w.contact_actor = row.actor;
                     }
                 }
+                w.contact_speed = hub_speed;
+                w.contact_force = load_sum;
+                w.contact_history = true;
+                const float rolling = PxClamp(fabsf(tread_forward) / 0.5f, 0.0f, 1.0f);
+                w.soil_resistance = soil_drag * rolling * rolling * (3.0f - 2.0f * rolling);
 
                 if (load_sum <= 0.0f)
                 {
@@ -5619,7 +5739,7 @@ namespace car
             float radius = std::isfinite(raw_radius) && raw_radius > 0.0f ? PxMax(raw_radius, 0.05f) : 0.34f;
             radius -= tread_loss(wheels[wheel_index].wear_at(wheels[wheel_index].tread_phase));
             const float stiffness = loaded_tire_stiffness(spec, wheels[wheel_index].pressure_bar);
-            return tire_rolling_radius(radius, tire_load, spec.load_reference, stiffness, spec.tire_vertical_stiffness);
+            return tire_rolling_radius(radius, tire_load, spec.load_reference, stiffness, spec.tire_vertical_stiffness, spec.tire_rim_radius);
     }
 
 
@@ -6770,6 +6890,8 @@ namespace car
 #endif
             previous_axle_dt = 0;
             previous_axle_speed = 0;
+            frame_twist = {};
+            for (wheel& w : wheels) w.contact_history = false;
             braking_to_stop = false;
             staged_speed = 0;
             launch_control_active = false;
@@ -7608,6 +7730,7 @@ namespace car
         if (!pose.isFinite())
         {
             give.active = false;
+            for (contact_give& rim : rim_give) rim.active = false;
             return;
         }
         const float radius = PxMin(cfg.front_wheel_radius, cfg.rear_wheel_radius);
@@ -7641,6 +7764,11 @@ namespace car
         give.lift_force    = cfg.mass * 9.81f * contact_give_tuning::lift_g;
         give.dt            = dt;
         give.active        = true;
+        for (int i = 0; i < wheel_count; i++)
+        {
+            rim_give[i]            = give;
+            rim_give[i].soil_depth = wheels[i].grounded ? wheels[i].soil_sink : 0.0f;
+        }
     }
 
     void Simulation::tick(float dt)

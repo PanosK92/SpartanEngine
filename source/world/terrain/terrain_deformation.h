@@ -11,6 +11,12 @@ Commercial use requires written permission and negotiated payment terms.
 #include <vector>
 #include <cstdint>
 
+namespace car
+{
+    struct tire_patch_row;
+    struct soil_sample;
+}
+
 namespace spartan
 {
     // one loaded tire patch over one physics step, world space
@@ -21,9 +27,9 @@ namespace spartan
         math::Vector3 forward;          // wheel heading
         math::Vector3 normal;           // ground normal
         float width    = 0.25f;         // tread width, m
-        float radius   = 0.33f;         // m
         float load     = 0.0f;          // N
-        float pressure = 2.2f;          // inflation, bar gauge
+        const car::tire_patch_row* patches = nullptr; // what the tire solver pressed in this step
+        int row_count  = 0;
         float tread_speed = 0.0f;       // m/s, wheel spin times radius, tread outrunning the ground digs
         float dt       = 0.0f;
     };
@@ -63,7 +69,8 @@ namespace spartan
     //
     // the grid stores the signed offset of the real ground from the collision and render surface,
     // negative inside a rut, positive on the soil the tire pushed aside, cells that scroll out of
-    // the window are erased, nothing is saved, physics and rendering read the same numbers
+    // the window are archived and come back with it, nothing is saved to disk, physics and rendering
+    // read the same numbers
     //
     // physics stamps and samples from the simulation thread, the renderer collects uploads and
     // moves the window from the main thread, every access goes through one lock
@@ -77,12 +84,14 @@ namespace spartan
         static bool IsEnabled();
         static void Clear();
 
-        // recenters the window around a world position, erases what falls out of it
+        // recenters the window around a world position, remembers what falls out of it
         static void SetFocus(const math::Vector3& position);
 
-        // presses a tire into the ground, returns the compaction resistance in newtons, the
-        // force it takes to push a fresh rut, rolling in an existing one costs almost nothing
-        static float Stamp(const TerrainDeformationStamp& stamp);
+        // presses the solved tire patches into the ground
+        static void Stamp(const TerrainDeformationStamp& stamp);
+
+        // depth and strength of the soil under world space points, false where the ground is firm
+        static bool SampleSoil(const math::Vector3& normal, const math::Vector3* points, int count, car::soil_sample* samples);
 
         // the sand band the soil model reads, dry sand gives deep and slumping ruts, the swash packs it firm
         static void SetSand(const TerrainDeformationSand& sand);

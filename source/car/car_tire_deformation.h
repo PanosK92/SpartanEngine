@@ -32,45 +32,53 @@ namespace car
             (carcass + (1.0f - carcass) * std::max(pressure, 0.0f) / std::max(reference_pressure, 0.1f));
     }
 
-    inline float tire_compression_limit(float radius)
+    // A known rim gives the real sidewall height, a fifth of it is the folded rubber that is left when
+    // the tire bottoms out. Without one the travel is that of a low road tire.
+    inline float tire_compression_limit(float radius, float rim_radius = 0.0f)
     {
-        return std::min(radius * 0.25f, 0.05f);
+        return rim_radius > 0.0f ? std::max((radius - rim_radius) * 0.8f, 0.01f) : std::min(radius * 0.25f, 0.05f);
+    }
+
+    // where the bead sits as a fraction of the radius, everything inside it turns with the rim
+    inline float tire_bead_ratio(float radius, float rim_radius)
+    {
+        return rim_radius > 0.0f ? std::clamp(rim_radius / std::max(radius, 0.05f), 0.4f, 0.9f) : 0.73f;
     }
 
     // The cage and its skinned surface must use the same support plane.
     // In particular, a deep contact must not bypass the rim-supported travel
     // limit in a second projection after the cage has already been solved.
-    inline bool prepare_tire_contact_plane(spartan::math::Vector3& normal, float& distance, float radius)
+    inline bool prepare_tire_contact_plane(spartan::math::Vector3& normal, float& distance, float radius, float rim_radius = 0.0f)
     {
         const float length_squared = normal.LengthSquared();
         if (!normal.IsFinite() || !std::isfinite(length_squared) || length_squared <= 1e-12f ||
             !std::isfinite(distance)) return false;
         const float inverse_length = 1.0f / std::sqrt(length_squared);
         normal *= inverse_length;
-        distance = std::max(distance * inverse_length, radius - tire_compression_limit(radius));
+        distance = std::max(distance * inverse_length, radius - tire_compression_limit(radius, rim_radius));
         return true;
     }
     // A collapsed sidewall progressively transfers load toward the rigid rim.
     // This second spring prevents low inflation from exhausting the bounded
     // contact travel and allowing the wheel to fall through its support plane.
-    inline float tire_spring_force(float deflection, float stiffness, float reference_stiffness, float radius)
+    inline float tire_spring_force(float deflection, float stiffness, float reference_stiffness, float radius, float rim_radius = 0.0f)
     {
-        const float onset = tire_compression_limit(radius) * 0.7f;
+        const float onset = tire_compression_limit(radius, rim_radius) * 0.7f;
         return stiffness * deflection + 4.0f * reference_stiffness * std::max(deflection - onset, 0.0f);
     }
-    inline float tire_spring_deflection(float load, float stiffness, float reference_stiffness, float radius)
+    inline float tire_spring_deflection(float load, float stiffness, float reference_stiffness, float radius, float rim_radius = 0.0f)
     {
-        const float onset = tire_compression_limit(radius) * 0.7f;
+        const float onset = tire_compression_limit(radius, rim_radius) * 0.7f;
         const float bottom_out = 4.0f * reference_stiffness;
         const float deflection = load <= stiffness * onset ? load / stiffness :
             (load + bottom_out * onset) / (stiffness + bottom_out);
-        return std::clamp(deflection, 0.0f, tire_compression_limit(radius));
+        return std::clamp(deflection, 0.0f, tire_compression_limit(radius, rim_radius));
     }
 
     // Effective rolling radius describes distance per radian, not hub height.
     // MF-Tyre B, D and F are the means of the two flat-plank fits in
     // Table I.1 (see tools/car_validation). No centrifugal growth term.
-    inline float tire_rolling_radius(float radius, float load, float reference_load, float stiffness, float reference_stiffness)
+    inline float tire_rolling_radius(float radius, float load, float reference_load, float stiffness, float reference_stiffness, float rim_radius = 0.0f)
     {
         constexpr float b = (3.2036f + 3.2525f) * 0.5f;
         constexpr float d = (0.2743f + 0.2566f) * 0.5f;
@@ -79,7 +87,7 @@ namespace car
         const float ratio = std::max(load, 0.0f) / nominal;
         const float reduction = nominal / stiffness * (d * std::atan(b * ratio) + f * ratio);
         // Outside the measured range the rim still supports the tread.
-        const float compression = tire_spring_deflection(load, stiffness, reference_stiffness, radius);
+        const float compression = tire_spring_deflection(load, stiffness, reference_stiffness, radius, rim_radius);
         return radius - std::min(reduction, compression);
     }
 
@@ -96,7 +104,7 @@ namespace car
             float weight[8], tangent_weight[8], bitangent_weight[8];
         };
         std::array<V, node_count> displacement{};
-        float radius = 0, width = 0;
+        float radius = 0, width = 0, bead = 0.73f;
         static constexpr int contact_lanes = 9;
         struct contact_sample { V point; float radial = 0; };
         std::array<contact_sample, sectors * contact_lanes> contact_samples{};
@@ -104,10 +112,11 @@ namespace car
         std::array<bool, sectors> active_sectors{};
         static int index(int r, int x, int a) { return (r * lanes + x) * sectors + (a % sectors); }
 
-        void initialize(float r, float w)
+        void initialize(float r, float w, float rim_radius = 0.0f)
         {
             radius = r;
             width = w;
+            bead = tire_bead_ratio(r, rim_radius);
             contact_samples = {};
             for (int a = 0; a < sectors; ++a)
             {
@@ -121,7 +130,7 @@ namespace car
         void include_contact_vertex(V p)
         {
             const float radial = std::sqrt(p.y * p.y + p.z * p.z);
-            if (radial <= radius * 0.73f) return;
+            if (radial <= radius * bead) return;
             float angle = std::atan2(p.z, p.y);
             if (angle < 0) angle += spartan::math::pi_2;
             const int sector = int(angle * sectors / spartan::math::pi_2 + 0.5f) % sectors;
@@ -138,7 +147,7 @@ namespace car
             displacement.fill(V(0.0f));
             active_sectors.fill(false);
             if (!grounded) return;
-            const float span = radius * 0.27f;
+            const float span = radius * (1.0f - bead);
             // Small-slope parabolic membrane under inflation at rest.
             const float unloaded_bow = span * std::cbrt(3.0f / 64.0f * std::max(pressure_bar, 0.0f) *
                 100000.0f * width / std::max(reference_stiffness, 1.0f));
@@ -196,7 +205,7 @@ namespace car
         {
             const float radial = std::max(std::sqrt(p.y * p.y + p.z * p.z), 1e-6f);
             const float raw_x = (p.x / width + 0.5f) * (lanes - 1);
-            const float raw_r = (radial / radius - 0.73f) / 0.27f * (bands - 1);
+            const float raw_r = (radial / radius - bead) / (1.0f - bead) * (bands - 1);
             const float gx = std::clamp(raw_x, 0.0f, float(lanes - 1));
             const float gr = std::clamp(raw_r, 0.0f, float(bands - 1));
             float ga = std::atan2(p.z, p.y) * (sectors / spartan::math::pi_2);
@@ -205,7 +214,7 @@ namespace car
             const float u = gx - x, v = gr - r, t = ga - std::floor(ga);
             V dx(raw_x >= 0 && raw_x <= lanes - 1 ? (lanes - 1) / width : 0, 0, 0);
             V dr = V(0, p.y / radial, p.z / radial) *
-                (raw_r >= 0 && raw_r <= bands - 1 ? (bands - 1) / (radius * 0.27f) : 0);
+                (raw_r >= 0 && raw_r <= bands - 1 ? (bands - 1) / (radius * (1.0f - bead)) : 0);
             V da = V(0, -p.z, p.y) * (sectors / (spartan::math::pi_2 * radial * radial));
             binding result{};
             int n = 0;

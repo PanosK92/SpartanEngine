@@ -47,6 +47,7 @@ namespace physx
 #include "../logging/log.h"
 #include "../core/engine.h"
 #include "car_presets.h"
+#include "car_tire_patches.h"
 //==========================================
 
 // shared vehicle state telemetry and physx safety helpers
@@ -194,9 +195,12 @@ namespace car
         PxVec3        point       = PxVec3(0.0f);
         PxVec3        normal      = PxVec3(0.0f, 1.0f, 0.0f);
         PxRigidActor* actor       = nullptr;
-        float         penetration = 0.0f;
+        float         penetration = 0.0f; // squash of the tire
+        float         overlap     = 0.0f; // round tire below the untouched ground, negative while still above it
+        float         sink        = 0.0f; // soil pressed down under this row
         float         load        = 0.0f;
         bool          hit         = false;
+        bool          soft        = false;
         float         friction_scale = 1.0f;
         surface_type  surface = surface_asphalt;
         float         rolling_scale = 1.0f;
@@ -316,7 +320,13 @@ namespace car
         float        pressure_bar         = 2.2f;
         float        damage               = 0.0f;
         float        water_depth          = 0.0f; // metres; environment/bench can author standing water
-        float        soil_resistance      = 0.0f; // N, compacting a fresh rut in soft ground
+        float        soil_resistance      = 0.0f; // N, soil pushed ahead of the tread
+        float        soil_sink            = 0.0f; // m, deepest rut under the tire right now
+        tire_patch_row patches[max_tire_probe_rows];
+        // the 1000 Hz contact continues the hub motion of the previous step
+        float        contact_speed        = 0.0f; // m/s, hub away from the ground
+        float        contact_force        = 0.0f; // N, mean over the previous step
+        bool         contact_history      = false;
         float        dissipated_energy_j  = 0.0f;
 
         void set_contact_surface(surface_type road, float depth)

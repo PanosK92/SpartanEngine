@@ -5,6 +5,7 @@
 #include "car/car_inertia.h"
 #include "car/car_chassis_collision.h"
 #include <charconv>
+#include <chrono>
 #include "file_system/file_system.h"
 #include <physx/PxPhysicsAPI.h>
 #include "physics/physics_scene_config.h"
@@ -14,6 +15,7 @@
 #include <fstream>
 #include <map>
 #include <stdexcept>
+#include <vector>
 
 namespace fs = std::filesystem;
 using namespace physx;
@@ -3037,6 +3039,215 @@ struct fixture
         surface->release();
     }
 
+    // Drops a settled car onto flat ground. Squash is the hub's approach to the road below the free
+    // tire radius, so it reads the same whichever contact model carries the load.
+    // A flat bed of dry sand that keeps every mark, the engine's terrain field in small.
+    struct sand_bed
+    {
+        static constexpr float cell = 0.0625f;
+        static constexpr int size = 4096;
+        static inline std::vector<float> depth = std::vector<float>(size * size);
+        static float& read(int cx, int cz) { return depth[size_t(cz & (size - 1)) * size + (cx & (size - 1))]; }
+        static void clear() { std::fill(depth.begin(), depth.end(), 0.0f); }
+
+        static float at(float x, float z)
+        {
+            const float gx = x / cell - 0.5f, gz = z / cell - 0.5f;
+            const int x0 = int(floorf(gx)), z0 = int(floorf(gz));
+            const float tx = gx - x0, tz = gz - z0;
+            return (read(x0, z0) * (1 - tx) + read(x0 + 1, z0) * tx) * (1 - tz) + (read(x0, z0 + 1) * (1 - tx) + read(x0 + 1, z0 + 1) * tx) * tz;
+        }
+
+        static bool sample(const PxRigidActor*, const PxVec3&, const PxVec3* points, int count, car::soil_sample* samples)
+        {
+            for (int i = 0; i < count; ++i) samples[i] = {at(points[i].x, points[i].z), 1.21e6f, 1.0f};
+            return true;
+        }
+
+        static void press(const car::Simulation& vehicle, float dt)
+        {
+            for (int i = 0; i < car::wheel_count; ++i)
+            {
+                const car::wheel& w = vehicle.get_wheel_state(i);
+                if (!w.grounded) continue;
+                const auto* hub = vehicle.get_multibody_state().corners[i].wheel_body;
+                const PxVec3 forward = hub->getGlobalPose().q.rotate(PxVec3(1, 0, 0)).cross(PxVec3(0, 1, 0)).getNormalized(), right(forward.z, 0, -forward.x);
+                const float radius = vehicle.get_config().wheel_radius_for(i), width = vehicle.get_config().wheel_width_for(i);
+                const float travel = hub->getLinearVelocity().dot(forward) * dt, reach = radius + fabsf(travel);
+                const PxVec3 at = w.contact_point;
+                for (int cz = int(floorf((at.z - reach) / cell)); cz <= int(floorf((at.z + reach) / cell)); ++cz)
+                    for (int cx = int(floorf((at.x - reach) / cell)); cx <= int(floorf((at.x + reach) / cell)); ++cx)
+                    {
+                        const PxVec3 away((cx + 0.5f) * cell - at.x, 0, (cz + 0.5f) * cell - at.z);
+                        if (fabsf(away.dot(right)) > width * 0.5f + cell * 0.5f) continue;
+                        const float pressed = car::tire_pressed_depth(w.patches, w.row_count, width, away.dot(forward), away.dot(right));
+                        if (pressed <= 0) continue;
+                        float& value = read(cx, cz);
+                        value = PxMax(value, pressed);
+                    }
+            }
+        }
+    };
+
+    // Drops on dry sand, then drives over it. The second pass runs in the ruts of the first.
+    void sand(const car::car_preset& preset, const std::string& id, std::ostream& out) const
+    {
+        // the last drop lands on one front wheel
+        for (float height : {0.0f, 0.25f, 0.5f, 1.0f, 2.0f, -1.0f})
+        {
+            const PxQuat tilt = height < 0 ? PxQuat(0.2f, PxVec3(0, 0, 1)) * PxQuat(0.2f, PxVec3(1, 0, 0)) : PxQuat(PxIdentity);
+            sand_bed::clear();
+            car::Simulation vehicle;
+            initialize(vehicle, preset);
+            vehicle.soil_resolver = sand_bed::sample;
+            const auto& assembly = vehicle.get_multibody_state();
+            const auto lift = [&](PxRigidDynamic* actor)
+            {
+                PxTransform pose = PxTransform(tilt) * actor->getGlobalPose();
+                pose.p.y += fabsf(height);
+                actor->setGlobalPose(pose);
+            };
+            lift(vehicle.get_body());
+            for (int i = 0; i < assembly.actor_count; ++i)
+                if (assembly.actors[i]) lift(assembly.actors[i]);
+            float squash = 0, sink = 0, load = 0, twist = 0, moved = 0;
+            for (int i = 0; i * dt < 3; ++i)
+            {
+                step(vehicle);
+                sand_bed::press(vehicle, dt);
+                const car::wheel& w = vehicle.get_wheel_state(0);
+                for (int r = 0; r < w.row_count; ++r) squash = PxMax(squash, w.contacts[r].load > 0 ? w.contacts[r].penetration : 0.0f);
+                sink = PxMax(sink, w.soil_sink);
+                load = PxMax(load, w.tire_load);
+                twist = PxMax(twist, fabsf(vehicle.get_chassis_twist()));
+                if (i * dt > 2) moved = PxMax(moved, fabsf(vehicle.get_body()->getLinearVelocity().y));
+            }
+            out << id << ",drop," << height << ',' << squash * 1000 << ',' << sink * 1000 << ',' << load << ',' << twist * 57.29578f << ',' << moved << ",0,0,0\n";
+        }
+        sand_bed::clear();
+        // pass 0 is hard ground, for the cost of the sand
+        for (int pass = 0; pass <= 2; ++pass)
+        {
+            car::Simulation vehicle;
+            initialize(vehicle, preset);
+            if (pass > 0) vehicle.soil_resolver = sand_bed::sample;
+            float squash = 0, sink = 0, load = 0, twist = 0, drag = 0;
+            std::vector<float> cost;
+            int samples = 0;
+            for (int i = 0; i * dt < 10; ++i)
+            {
+                vehicle.set_throttle(i * dt > 1 ? 0.5f : 0.0f);
+                const auto start = std::chrono::steady_clock::now();
+                step(vehicle);
+                if (pass > 0) sand_bed::press(vehicle, dt);
+                if (i * dt > 2) cost.push_back(std::chrono::duration<float, std::micro>(std::chrono::steady_clock::now() - start).count());
+                const car::wheel& w = vehicle.get_wheel_state(0);
+                twist = PxMax(twist, fabsf(vehicle.get_chassis_twist()));
+                if (i * dt < 5) continue;
+                ++samples;
+                sink += w.soil_sink;
+                load += w.tire_load;
+                squash += w.contacts[w.row_count / 2].penetration;
+                for (int k = 0; k < car::wheel_count; ++k) drag += vehicle.get_wheel_state(k).soil_resistance;
+            }
+            std::nth_element(cost.begin(), cost.begin() + cost.size() / 2, cost.end());
+            out << id << ",drive," << pass << ',' << squash / samples * 1000 << ',' << sink / samples * 1000 << ',' << load / samples << ',' << twist * 57.29578f << ",0,"
+                << vehicle.get_body()->getLinearVelocity().magnitude() * 3.6f << ',' << drag / samples << ',' << cost[cost.size() / 2] << '\n';
+        }
+    }
+
+    // The published law, the patch balance and the frame spring, each against a known answer.
+    static void tire_patch_checks()
+    {
+        const auto fail = [](const char* what) { throw std::runtime_error(std::string("Tire patches: ") + what); };
+        const float half_pi = PxPi * 0.5f;
+        if (fabsf(car::granular_response(0, half_pi).lift - 1.0f) > 0.01f) fail("a flat plate pushed down is not the reference");
+        if (fabsf(car::granular_response(0, half_pi).drag) > 0.01f) fail("a flat plate pushed down drags");
+        if (car::granular_response(0.6f, 0.3f).drag <= 0) fail("a raised leading edge meets no resistance");
+
+        car::tire_patch_row row;
+        car::soil_sample soil[car::tire_patch_columns];
+        for (auto& s : soil) s = {0, 1.2e6f, 1};
+        const float radius = 0.4064f, rim = 0.2155f, overlap = 0.12f;
+        row.arc = car::tire_patch_arc(radius, overlap);
+        car::tire_patch_shape shape;
+        shape.prepare(row.arc, 0, 0, 1);
+        const auto first = car::solve_soft_row(row, shape, soil, radius, rim, 0.05f, overlap, 90000, 90000, 0.2f);
+        float sum = 0;
+        for (float value : row.load) sum += value;
+        if (fabsf(sum - first.force) > first.force * 0.02f) fail("the patches do not add up to the tire");
+        if (!(first.sink > 0.005f && first.deflection > 0.005f) || fabsf(first.sink + first.deflection - overlap) > 0.003f) fail("squash and sink do not fill the overlap");
+        const auto again = car::solve_soft_row(row, shape, soil, radius, rim, 0.05f, overlap, 90000, 90000, 0.2f);
+        if (fabsf(again.force - first.force) > first.force * 0.02f) fail("a held load keeps sinking");
+        const auto lifted = car::solve_soft_row(row, shape, soil, radius, rim, 0.05f, first.sink * 0.9f, 90000, 90000, 0.2f);
+        if (lifted.force > 0) fail("the sand sprang back");
+        for (auto& s : soil) s = {0, 1e10f, 1};
+        const auto firm = car::solve_soft_row(row, shape, soil, radius, rim, 0.05f, 0.04f, 90000, 90000, 0.2f);
+        const float expected = car::tire_spring_force(0.04f, 90000, 90000, radius, rim) * 0.2f;
+        if (fabsf(firm.force - expected) > expected * 0.02f) fail("rock does not match the hard road law");
+
+        car::chassis_torsion frame;
+        for (int i = 0; i < 4000; ++i) frame.advance(3000, -3000, 3000, 400, 0.005f);
+        if (fabsf(frame.angle * 57.29578f - 1.0f) > 0.01f) fail("3000 Nm on 3000 Nm per degree is not one degree");
+    }
+
+    void landing(const car::car_preset& preset, const std::string& id, std::ostream& out) const
+    {
+        for (float height : {0.0f, 0.25f, 0.5f, 1.0f, 2.0f})
+        {
+            car::Simulation vehicle;
+            initialize(vehicle, preset);
+            const auto& assembly = vehicle.get_multibody_state();
+            const auto lift = [&](PxRigidDynamic* actor)
+            {
+                PxTransform pose = actor->getGlobalPose();
+                pose.p.y += height;
+                actor->setGlobalPose(pose);
+            };
+            if (height > 0)
+            {
+                lift(vehicle.get_body());
+                for (int i = 0; i < assembly.actor_count; ++i)
+                    if (assembly.actors[i]) lift(assembly.actors[i]);
+            }
+
+            std::ofstream trace;
+            if (!traces.empty())
+            {
+                trace.open(traces / ("landing_" + std::to_string(int(height * 100)) + "cm.csv"));
+                trace << "t,fl_squash_mm,fl_load_n,rl_squash_mm,rl_load_n,body_y,body_vy\n";
+            }
+            float squash[2] = {}, load[2] = {}, peak_time = 0, rebound = 0;
+            const auto start = std::chrono::steady_clock::now();
+            int steps = 0;
+            for (; steps * dt < 3; ++steps)
+            {
+                step(vehicle);
+                float now[2] = {};
+                for (int axle = 0; axle < 2; ++axle)
+                {
+                    const int wheel = axle * 2;
+                    const float hub = assembly.corners[wheel].wheel_body->getGlobalPose().p.y;
+                    const float radius = vehicle.get_config().wheel_radius_for(wheel);
+                    now[axle] = PxMax(radius - hub, 0.0f);
+                    if (now[axle] > squash[axle])
+                    {
+                        squash[axle] = now[axle];
+                        if (axle == 0) peak_time = steps * dt;
+                    }
+                    load[axle] = PxMax(load[axle], vehicle.get_wheel_state(wheel).tire_load);
+                }
+                rebound = PxMax(rebound, vehicle.get_body()->getLinearVelocity().y);
+                if (trace.is_open())
+                    trace << steps * dt << ',' << now[0] * 1000 << ',' << vehicle.get_wheel_state(0).tire_load << ',' << now[1] * 1000 << ','
+                          << vehicle.get_wheel_state(2).tire_load << ',' << vehicle.get_body()->getGlobalPose().p.y << ',' << vehicle.get_body()->getLinearVelocity().y << '\n';
+            }
+            const float wall = std::chrono::duration<float, std::micro>(std::chrono::steady_clock::now() - start).count();
+            out << id << ',' << 1 / dt << ',' << height << ',' << squash[0] * 1000 << ',' << squash[1] * 1000 << ',' << load[0] << ',' << load[1] << ','
+                << peak_time << ',' << rebound << ',' << wall / steps << ',' << wall / (steps * dt) / 1e4f << '\n';
+        }
+    }
+
     // Each level gets a fresh assembly and identical pedal inputs. The lead-in
     // runs without assists so tire temperature and entry speed are comparable.
     void assists(const car::car_preset& preset, const std::string& id, std::ostream& out) const
@@ -3460,12 +3671,14 @@ try
     const bool rotation = argc >= 6 && std::string(argv[argc - 1]) == "--rotation";
     const bool assists = argc >= 6 && std::string(argv[argc - 1]) == "--assists";
     const bool obstacles = argc >= 6 && std::string(argv[argc - 1]) == "--obstacles";
-    const bool subset = road_load_only || launch_grid || straight || slide || rotation || assists || obstacles;
+    const bool landing = argc >= 6 && std::string(argv[argc - 1]) == "--landing";
+    const bool sand = argc >= 6 && std::string(argv[argc - 1]) == "--sand";
+    const bool subset = road_load_only || launch_grid || straight || slide || rotation || assists || obstacles || landing || sand;
     if (subset) --argc;
     const bool replay = !subset && argc == 8 && std::string(argv[6]) == "--replay" && std::string(argv[5]) != "-";
     const bool turn = !subset && argc == 10 && std::string(argv[6]) == "--turn" && std::string(argv[5]) != "-";
     if (!replay && !turn && argc != 5 && argc != 6 && argc != 12)
-        throw std::runtime_error("Expected catalogue, output directory, Hz, tire C, [car or - [air C, road C, Pa, wind X Y Z in m/s]] [--road-load | --launch-grid | --straight | --speed | --brakes | --dirt | --slide [TURN_RAD GAIN [PEDAL_SWING]] | --slide-grid | --rotation | --assists | --obstacles [--rigid] | --turn CSV KMH GEAR [--suspension FRONT_HZ REAR_HZ FRONT_ARB_N_M REAR_ARB_N_M]] [--setup FILE] [--hulls CSV]");
+        throw std::runtime_error("Expected catalogue, output directory, Hz, tire C, [car or - [air C, road C, Pa, wind X Y Z in m/s]] [--road-load | --launch-grid | --straight | --speed | --brakes | --dirt | --slide [TURN_RAD GAIN [PEDAL_SWING]] | --slide-grid | --rotation | --assists | --obstacles [--rigid] | --landing | --sand | --turn CSV KMH GEAR [--suspension FRONT_HZ REAR_HZ FRONT_ARB_N_M REAR_ARB_N_M]] [--setup FILE] [--hulls CSV]");
     if (suspension && !turn) throw std::runtime_error("Suspension overrides require a steering trace");
     if (replay && !setups.empty()) throw std::runtime_error("Replay requires the original vehicle setup");
     const bool single = argc > 5 && std::string(argv[5]) != "-";
@@ -3524,7 +3737,7 @@ try
             throw std::runtime_error("Invalid air or road temperature, pressure or wind");
     }
     std::ofstream output, coast, engine_map;
-    if (!turn && !replay && !launch_grid && !straight && !slide && !rotation && !assists && !obstacles && (road_load_only || single))
+    if (!turn && !replay && !launch_grid && !straight && !slide && !rotation && !assists && !obstacles && !landing && !sand && (road_load_only || single))
     {
         coast.exceptions(std::ios::badbit | std::ios::failbit);
         coast.open(fs::path(argv[2]) / "road_load.csv");
@@ -3560,6 +3773,19 @@ try
         output.exceptions(std::ios::badbit | std::ios::failbit);
         output.open(fs::path(argv[2]) / (rigid ? "obstacles_rigid.csv" : "obstacles.csv"));
         output << "car,obstacle,target_kmh,entry_kmh,lowest_kmh,after_half_s_kmh,exit_kmh,worst_step_loss_kmh,rise_m,climb_ms,pitch_deg,travel_m\n";
+    }
+    else if (landing)
+    {
+        output.exceptions(std::ios::badbit | std::ios::failbit);
+        output.open(fs::path(argv[2]) / "landing.csv");
+        output << "car,hz,drop_m,front_squash_mm,rear_squash_mm,front_load_n,rear_load_n,front_peak_s,rebound_ms,us_per_step,cpu_percent_of_realtime\n";
+    }
+    else if (sand)
+    {
+        rig.tire_patch_checks();
+        output.exceptions(std::ios::badbit | std::ios::failbit);
+        output.open(fs::path(argv[2]) / "sand.csv");
+        output << "car,test,drop_m_or_pass,squash_mm,sink_mm,load_n,twist_deg,settled_mps,speed_kmh,soil_drag_n,us_per_step\n";
     }
     else if (launch_grid)
     {
@@ -3692,6 +3918,10 @@ try
                 rig.assists(preset, id, output);
             else if (obstacles)
                 rig.obstacles(preset, id, output);
+            else if (landing)
+                rig.landing(preset, id, output);
+            else if (sand)
+                rig.sand(preset, id, output);
             else if (brakes)
             {
                 output << id << ',' << preset.mass << ',' << hz;

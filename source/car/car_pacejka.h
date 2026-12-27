@@ -231,7 +231,7 @@ namespace car
 
     inline float patch_half_length(const car_preset& preset, float radius, float tire_load, float radial)
     {
-        float deflection = tire_spring_deflection(tire_load, radial, preset.tire_vertical_stiffness, radius);
+        float deflection = tire_spring_deflection(tire_load, radial, preset.tire_vertical_stiffness, radius, preset.tire_rim_radius);
         // the chord of a circle cut this deep is sqrt of two r d, a real belt lifts off before the
         // chord ends so the length that actually carries tread force is root two shorter
         return PxMax(sqrtf(radius * deflection), 0.005f);
@@ -277,7 +277,7 @@ namespace car
         const float section_area = 2.0f * PxSqr(params.patch_half_length) * section;
         const float lateral_width = lateral_width_factor(width_ratio, preset.tire_belt_compliance_share);
         float scale = PxMax(stiffness_scale, 0.05f);
-        float reference_deflection = tire_spring_deflection(preset.load_reference, PxMax(preset.tire_vertical_stiffness, 1.0f), preset.tire_vertical_stiffness, radius);
+        float reference_deflection = tire_spring_deflection(preset.load_reference, PxMax(preset.tire_vertical_stiffness, 1.0f), preset.tire_vertical_stiffness, radius, preset.tire_rim_radius);
         float patch_ratio = params.patch_half_length / PxMax(sqrtf(radius * reference_deflection), 0.005f);
         params.stiffness_long = PxMax(preset.tread_stiffness_long * (section_area * width_ratio) * scale, 1.0f);
         const float twist = carcass_twist_factor(preset.tire_carcass_twist, lateral_width * patch_ratio * patch_ratio * patch_ratio);

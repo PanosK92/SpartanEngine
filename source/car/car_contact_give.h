@@ -29,6 +29,7 @@ namespace car
         float step_height       = 0.0f; // tallest obstacle that is ridden over, metres
         float dt                = 0.0f;
         float lift_force        = 0.0f; // N, shared by the contacts of a pair
+        float soil_depth        = 0.0f; // metres the ground gave way, its collision surface stays where it was
         bool active             = false;
     };
 
@@ -108,8 +109,21 @@ namespace car
         const PxTransform& obstacle_pose = pair.transform[1 - car_index];
         const float side                 = car_index == 0 ? 1.0f : -1.0f; // contact normals push actor 0
         const PxU32 count                = pair.contacts.size();
+        const bool soil                  = give.soil_depth > 0.0f && obstacle.getType() == PxGeometryType::eHEIGHTFIELD;
         for (PxU32 i = 0; i < count; i++)
         {
+            // a rim follows its tire down into the rut
+            if (soil)
+            {
+                const float above = pair.contacts.getSeparation(i) + give.soil_depth;
+                if (above > 0.0f)
+                {
+                    pair.contacts.ignore(i);
+                    continue;
+                }
+                pair.contacts.setSeparation(i, above);
+            }
+
             const PxVec3 push   = pair.contacts.getNormal(i) * side;
             const float push_up = push.dot(give.body.normal);
             if (push_up < -tuning::supporting) // the car is on its roof or under something

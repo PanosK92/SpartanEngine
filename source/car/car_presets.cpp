@@ -378,6 +378,8 @@ namespace car
             require(finite_range(preset.tire_camber_reduction_moment, 0.0f, 1.0f), "tire_camber_reduction_moment");
             require(finite_range(preset.center_diff_coupling, 0.0f, 100000.0f), "center_diff_coupling");
             require(finite_range(preset.tire_vertical_stiffness, 10000.0f, 1000000.0f), "tire_vertical_stiffness");
+            require(preset.tire_rim_radius == 0 || (preset.tire_rim_radius >= 0.1f && preset.tire_rim_radius <= std::min(preset.front_wheel_radius, preset.rear_wheel_radius) - 0.02f), "tire_rim_radius");
+            require(finite_range(preset.chassis_torsional_stiffness, 300.0f, 200000.0f), "chassis_torsional_stiffness");
             require(finite_range(preset.tire_relaxation_length, 0.01f, 5.0f), "tire_relaxation_length");
             require(finite_range(preset.tire_lateral_response_time, 0.0f, 1.0f), "tire_lateral_response_time");
             require(finite_range(preset.tire_pressure, 0.5f, 6.0f) && finite_range(preset.tire_pressure_optimal, 0.5f, 6.0f), "tire_pressure");
@@ -823,6 +825,8 @@ namespace car
                 { "front_toe",                        &car_preset::front_toe },
                 { "rear_toe",                         &car_preset::rear_toe },
                 { "tire_vertical_stiffness",          &car_preset::tire_vertical_stiffness },
+                { "tire_rim_radius",                  &car_preset::tire_rim_radius },
+                { "chassis_torsional_stiffness",      &car_preset::chassis_torsional_stiffness },
                 { "tire_carcass_stiffness_fraction",  &car_preset::tire_carcass_stiffness_fraction },
                 { "tire_cross_scrub_loss",             &car_preset::tire_cross_scrub_loss },
                 { "tire_belt_compliance_share",        &car_preset::tire_belt_compliance_share },
