@@ -555,7 +555,9 @@ static const float grass_far_undergrowth    = 0.36f; // how thick the carpet sta
 float grass_far_solid(float distance)
 {
     float4 fade = buffer_frame.grass_far_fade;
-    return buffer_frame.grass_far_tint.w > 0.0f ? smoothstep(min(fade.x * 2.0f, fade.y * 0.3f), max(fade.y * 0.65f, 1.0f), distance) : 0.0f;
+    // short blade rings must not pull it closer, up to here the scanned ground still shows its own detail
+    float start = min(fade.x * 2.0f, fade.y * 0.3f);
+    return buffer_frame.grass_far_tint.w > 0.0f ? smoothstep(start, max(fade.y * 0.65f, 110.0f), distance) : 0.0f;
 }
 
 // the clearing is the heart of the bare ground between pockets, as fractions of the pocket threshold in the
@@ -1570,7 +1572,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         // canopy only as blade density fades, retaining some of the scan.
         float3 grass_view_dir = -camera_to_pixel / max(distance, 1e-4f);
         float  grass_ring     = 0.0f;
-        float  grass_cover    = grass_far_cover(vertex.normal, grass_view_dir, distance, grass_ground.density, grass_ring) * (0.70f * grass_ring);
+        float  grass_cover    = grass_far_cover(vertex.normal, grass_view_dir, distance, grass_ground.density, grass_ring) * (0.90f * sqrt(grass_ring));
         // Past the blades nothing else hides the soil, so any ground they would have
         // grown on closes up. Snow and sand still lie over it.
         [branch]
@@ -1605,6 +1607,18 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             terrain = terrain_evaluate(
                 material, pick, analysis, position_shaded, vertex.normal, uv, duvdx, duvdy, dpdx, dpdy, distance
             );
+
+            // the blend below keeps part of the soil normal and all of its occlusion, so they have to reach the
+            // values of the closed carpet before it takes over or the switch draws a hard line
+            [branch]
+            if (material.terrain_wetness <= 0.0f && material.terrain_debug_view() == terrain_debug_off)
+            {
+                float closing     = smoothstep(0.4f, 0.995f, grass_cover);
+                terrain.normal    = normalize(lerp(terrain.normal, vertex.normal, closing));
+                terrain.occlusion = lerp(terrain.occlusion, 1.0f, closing);
+                terrain.height    = lerp(terrain.height, 0.5f, closing);
+                terrain.sand     *= 1.0f - closing;
+            }
         }
 
         // the layer albedo already carries the layer colour, the path tracer does the same
@@ -1683,7 +1697,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 
             // Base meadow colour + sunlit hummock tips + dark evergreen scrub cushions
             float3 far_col      = grass_far_color(position_world, grass_ndv, grass_ring);
-            far_col            *= lerp(0.86f, 1.18f, far_tuft * 0.55f + far_clump * 0.45f);
+            far_col            *= lerp(0.76f, 1.27f, far_tuft * 0.55f + far_clump * 0.45f);
             // low angles catch the lit tips instead of the shade between them, which is what makes a hill look furry
             float  tip_graze    = 1.0f - grass_ndv;
             far_col            *= 1.0f + 0.30f * grass_solid * tip_graze * tip_graze * tip_graze;
@@ -1691,7 +1705,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             scrub_mask          = lerp(0.22f * grass_ring, scrub_mask, shrub_atten);
             float3 scrub_col    = float3(0.048f, 0.094f, 0.022f) * lerp(0.85f, 1.18f, scrub_n);
             // the closed carpet shows them at full strength, so they have to stay a hint there
-            scrub_mask         *= lerp(1.0f, 0.42f, grass_solid);
+            scrub_mask         *= lerp(1.0f, 0.62f, grass_solid);
             far_col             = lerp(far_col, scrub_col, scrub_mask * 0.50f);
 
             // Subtle mid-to-far wildflower drift flecks inside lush meadows so blooms hand off softly past the flower rings
@@ -1713,7 +1727,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             float  far_rough    = lerp(0.62f, 0.86f, lerp(far_clump, 0.88f, scrub_mask * 0.6f));
 
             albedo.rgb = lerp(albedo.rgb, far_col, grass_cover);
-            normal     = normalize(lerp(normal, canopy_n, grass_cover * lerp(lerp(0.35f, 0.82f, grass_ring), 0.45f, grass_solid)));
+            normal     = normalize(lerp(normal, canopy_n, grass_cover * lerp(lerp(0.35f, 0.82f, grass_ring), 0.70f, grass_solid)));
             roughness  = lerp(roughness, far_rough, grass_cover);
             metalness *= 1.0f - grass_cover;
             occlusion *= lerp(1.0f, far_occ, grass_cover);

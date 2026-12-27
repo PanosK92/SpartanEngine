@@ -326,13 +326,15 @@ float tree_wind_response()
 // smooth world-space value noise for coherent botanical tint, arch, micro-gust eddies, and wildflower species drifts
 float foliage_value_noise(float2 p)
 {
-    float2 i = floor(p);
+    // Integer corners, a float hash reads raw bits and the compiler can fuse the + 1 into its multiply,
+    // neighbouring cells then disagree about the corner they share and the field steps on every cell edge
+    uint2  i = (uint2)(int2)floor(p);
     float2 f = frac(p);
     f = f * f * (3.0f - 2.0f * f);
-    float a = hash(i);
-    float b = hash(i + float2(1.0f, 0.0f));
-    float c = hash(i + float2(0.0f, 1.0f));
-    float d = hash(i + float2(1.0f, 1.0f));
+    float a = hash_unit(hash_mix(i.x * 374761393u + i.y * 668265263u));
+    float b = hash_unit(hash_mix((i.x + 1u) * 374761393u + i.y * 668265263u));
+    float c = hash_unit(hash_mix(i.x * 374761393u + (i.y + 1u) * 668265263u));
+    float d = hash_unit(hash_mix((i.x + 1u) * 374761393u + (i.y + 1u) * 668265263u));
     return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
 }
 
