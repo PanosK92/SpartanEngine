@@ -20,8 +20,6 @@ static const float rt_gi_max_trace_dist = 80.0f;
 // Hit distances saturate here. Parallax is negligible beyond it, and averaging a
 // longer miss with a nearby wall would describe neither.
 static const float rt_gi_max_hit_dist   = 80.0f;
-// Frames a probe without history leans on the world cache.
-static const float rt_gi_seed_frames    = 6.0f;
 // Samples a parked probe averages per direction, and how many it needs before it may skip frames.
 static const float rt_gi_max_samples     = 48.0f;
 static const float rt_gi_settled_samples = 10.0f;
@@ -158,26 +156,6 @@ float2 rt_gi_hemi_encode_local(float3 local_dir)
     return saturate(u * 0.5f + 0.5f);
 }
 
-// The sky fraction shares its channel with the seed countdown of a new probe.
-float2 rt_gi_pack_coverage(float2 coverage, float seed)
-{
-    return float2(saturate(coverage.x) + 2.0f * seed, saturate(coverage.y));
-}
-
-float2 rt_gi_unpack_coverage(float2 packed, out float seed)
-{
-    seed = floor(packed.x * 0.5f);
-    return float2(saturate(packed.x - 2.0f * seed), packed.y);
-}
-
-// Parallel surfaces a few centimetres apart, a slat and the wall behind it, receive different
-// light. One when both points share a plane, falling to a floor that keeps rough ground filterable.
-float rt_gi_coplanar(float plane_err, float tolerance, float floor_weight)
-{
-    float rel = plane_err * rcp(tolerance);
-    return lerp(floor_weight, 1.0f, exp2(-rel * rel));
-}
-
 // bilateral weight between a receiver surface and a probe: rejects across walls, corners and depth jumps
 float rt_gi_probe_bilateral_weight(float3 pos, float3 normal, float cam_dist, RtGiProbe probe)
 {
@@ -195,7 +173,7 @@ float rt_gi_probe_bilateral_weight(float3 pos, float3 normal, float cam_dist, Rt
     float  plane_tol = max(0.025f, cam_dist * 0.012f);
     float  dist_tol  = max(0.40f, cam_dist * 0.14f);
 
-    float w_plane  = exp2(-plane_err * rcp(plane_tol)) * rt_gi_coplanar(plane_err, max(0.015f, cam_dist * 0.005f), 0.01f);
+    float w_plane  = exp2(-plane_err * rcp(plane_tol));
     float w_dist   = exp2(-dist * rcp(dist_tol));
     float w_normal = pow(saturate(normal_dot), 4.0f);
     return w_plane * w_dist * w_normal;

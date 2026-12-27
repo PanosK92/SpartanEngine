@@ -124,7 +124,7 @@ flowchart TD
 
 #### From a pixel to a light probe
 
-1. **Choose a screen location.** [Probe placement](../data/shaders/rt_gi_probe_place.hlsl) starts with one sample per 16×16 tile of the render image. Near a silhouette, the nearest probes might all land on the background. Aether checks 8×8 subtiles and adds probes where the existing ones miss a surface.
+1. **Choose a screen location.** [Probe placement](../data/shaders/rt_gi_probe_place.hlsl) starts with one sample per 16×16 tile of the render image. Near a silhouette, the nearest probes might all land on the background. Aether tests five points in each 8×8 subtile and adds a probe at the first one the existing probes cannot explain, so narrow ledges are covered too.
 2. **Find the surface in 3D.** The depth buffer gives the distance needed to reconstruct the visible point. The geometric normal tells the probe which way to face. A floor probe looks up, a ceiling probe looks down and a wall probe looks into the room.
 3. **Gather incoming light.** [Probe tracing](../data/shaders/rt_gi_probe_trace.hlsl) divides the outward hemisphere into 64 direction cells. More rays point near the surface normal, where light contributes most to diffuse shading. Each updated cell normally traces one ray. Where earlier rays alternated between a small emitter and its surroundings, Aether samples multiple parts of the cell and averages them. Rays can hit geometry outside the camera view.
 
@@ -147,6 +147,12 @@ A probe on the block sends a ray toward the red wall. At the hit, Aether combine
 A rotating subset of probes traces an extra bounce at eligible hits. One in eight probes gets a chance to seed low-confidence cells. One in 32 continues refreshing populated cells. Filtered screen probes and reflection rays also update the cache. Repeated updates carry light farther through the room, so the effective bounce depth varies with coverage and time. A sudden change in lighting can take several frames to propagate.
 
 [Integration](../data/shaders/rt_gi_integrate.hlsl) blends nearby probes that match each pixel's surface and adds short-range visibility for contact shadows. [Temporal accumulation](../data/shaders/rt_gi_temporal.hlsl) and [edge-aware filtering](../data/shaders/rt_gi_denoise.hlsl) reduce noise. Fast camera moves can briefly reveal uneven lighting where few samples are available.
+
+#### How the light stays steady
+
+- **Parked probes count their samples.** While the camera is still, each direction averages more rays the longer its probe stays in place. Once it has enough, it traces on only some frames.
+- **Real changes shorten the average.** If most directions of a probe brighten or darken together, Aether treats it as a light change and reacts faster. Random noise cancels out across the directions and does not trigger this.
+- **Pixels keep their history in motion.** When reprojection finds the same surface in the previous frame, its lighting is kept even during a fast pan. Poor matches shorten the history, and newly revealed pixels start again from their neighbors.
 
 #### Inspect Aether
 

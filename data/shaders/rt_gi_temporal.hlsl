@@ -329,8 +329,11 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float3 dyn_clamped  = clamp(prev_rgb, max(mean - dyn_bound, 0.0f), mean + dyn_bound);
         float3 clamped_prev = lerp(prev_rgb, dyn_clamped, leaf ? shadow_react : max(dynamic_response, shadow_react * (1.0f - 0.80f * is_static_px)));
 
-        float static_max_age = lerp(k_max_history_frames, lerp(6.0f, 15.0f, support), motion_t);
-        float static_alpha   = lerp(0.018f, lerp(0.28f, 0.085f, support), motion_t);
+        // Light on a surface does not change because the camera moves. When reprojection finds the same
+        // surface its history is as good as a parked one, so only poor matches shorten it.
+        float matched        = smoothstep(0.15f, 0.65f, support);
+        float static_max_age = lerp(k_max_history_frames, lerp(6.0f, 48.0f, matched), motion_t);
+        float static_alpha   = lerp(0.018f, lerp(0.28f, 0.026f, matched), motion_t);
         float responsive     = max(dynamic_response, shadow_react * lerp(1.0f, 0.15f, is_static_px));
         if (leaf)
         {

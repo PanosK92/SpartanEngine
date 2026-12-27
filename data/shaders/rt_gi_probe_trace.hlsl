@@ -269,8 +269,6 @@ RtGiHistoryTap rt_gi_history_tap(RtGiProbe probe, uint index, float2 prev_px_unj
         if (plane_err > plane_tol || dist > dist_tol)
             return tap;
         w_geom = exp2(-plane_err * rcp(plane_tol)) * exp2(-dist * rcp(dist_tol)) * pow(saturate(ndot), 8.0f);
-        // A slat must not inherit the light of the wall behind it.
-        w_geom *= rt_gi_coplanar(plane_err, plane_tol * 0.15f, 0.01f);
     }
 
     float w_bi = (dx == 0 ? (1.0f - frac_pt.x) : frac_pt.x) * (dy == 0 ? (1.0f - frac_pt.y) : frac_pt.y);
@@ -425,9 +423,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         }
     }
 
-    // A slat or a ledge is often one probe wide. As the view moves, the uniform grid lands on it where
-    // an adaptive probe stood before, so uniform probes search those too or they start from nothing.
-    if (reproj_valid && locked_prev_idx == rt_gi_probe_invalid && (probe_index >= uniform_count || (have_grid && !is_stationary)))
+    if (reproj_valid && locked_prev_idx == rt_gi_probe_invalid && probe_index >= uniform_count)
     {
         if (cell_idx == 0u)
         {
@@ -481,7 +477,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                 float3 diff      = probe.position - cp.position;
                 float  dist      = length(diff);
                 float  plane_err = max(abs(dot(diff, probe.normal)), abs(dot(diff, cp.normal)));
-                if (plane_err > (leaf ? plane_tol : plane_tol * 0.20f) || dist > dist_tol)
+                if (plane_err > plane_tol || dist > dist_tol)
                     continue;
                 score_metric = dist * 256.0f;
             }
@@ -575,9 +571,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         if (history.a > 0.0f && all(isfinite(history)))
         {
             tex_uav[atlas_px] = history;
-            float seed_left;
-            float2 kept = rt_gi_unpack_coverage(tex3[prev_origin + local_id.xy].rg, seed_left);
-            tex_uav2[atlas_px] = float4(rt_gi_pack_coverage(kept, max(seed_left - 1.0f, 0.0f)), prev_memory);
+            tex_uav2[atlas_px] = float4(tex3[prev_origin + local_id.xy].rg, prev_memory);
             return;
         }
     }
@@ -661,7 +655,6 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     // lumen-style probe-space temporal filter (TemporalFilterProbes):
     // uses exact locked match for stationary uniform & adaptive probes, and unbiased 2x2 uniform reprojection in motion
     float prev_wsum = 0.0f;
-    float prev_seed = 0.0f;
     float samples   = 1.0f;
     float fast_luma = -1.0f;
     if (reproj_valid)
@@ -703,7 +696,6 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                 prev_s = tex4.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), prev_uv, 0.0f);
                 prev_coverage = tex3.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), prev_uv, 0.0f).rg;
             }
-            prev_coverage = rt_gi_unpack_coverage(prev_coverage, prev_seed);
             float prev_d = abs(prev_s.a);
             if (prev_d > 0.0f && !any(isnan(prev_s)) && !any(isinf(prev_s)))
             {
@@ -743,8 +735,6 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                     prev_coverage = tex3.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), prev_uv, 0.0f).rg;
                 }
 
-                float tap_seed;
-                prev_coverage = rt_gi_unpack_coverage(prev_coverage, tap_seed);
                 float prev_d = abs(prev_s.a);
                 if (prev_d <= 0.0f || any(isnan(prev_s)) || any(isinf(prev_s)))
                     continue;
@@ -763,7 +753,6 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
                     prev_dist_sum += prev_d * w;
                     prev_coverage_sum += prev_coverage * w;
                     prev_wsum     += w;
-                    prev_seed      = max(prev_seed, tap_seed);
                 }
             }
         }
@@ -847,6 +836,5 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     }
 
     tex_uav[atlas_px] = validate_output(float4(final_rad, final_dist));
-    float seed_now = prev_wsum <= 1e-3f ? rt_gi_seed_frames : max(prev_seed - 1.0f, 0.0f);
-    tex_uav2[atlas_px] = float4(rt_gi_pack_coverage(coverage, seed_now), samples, fast_luma >= 0.0f ? fast_luma : luminance(final_rad));
+    tex_uav2[atlas_px] = float4(saturate(coverage), samples, fast_luma >= 0.0f ? fast_luma : luminance(final_rad));
 }
