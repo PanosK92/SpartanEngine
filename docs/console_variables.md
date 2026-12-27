@@ -75,9 +75,19 @@ Use `r.ray_traced_gi_debug` to inspect Aether's irradiance (1), probes (2), worl
 
 Split RC requires inline ray tracing and 32-lane waves. D3D12 uses DXR 1.1 and Shader Model 6.6 wave size control. Vulkan requires ray queries, full 32-lane compute subgroups, 14 dynamic storage buffer bindings and a storage buffer range of at least 256 MiB or 32 bytes per render pixel, whichever is larger. Metal uses hardware ray tracing.
 
-Reflections use `r.ray_traced_reflections` (0 Off, 1 On, 2 Split RC). On works on every GPU. GPUs with ray tracing trace every reflection. Others use AMD FidelityFX SSSR's screen space march, and the sky fills in what the screen cannot show. Start with `--no-ray-tracing` (D3D12) to see the second case. Split RC shares one field when selected for both GI and reflections. See the [Split Radiance Cascades reference implementation](https://github.com/entropylost/chandra).
+Render Options → Lighting → Reflections controls specular GI independently of diffuse GI. `r.ray_traced_reflections` selects Off (0), Ray Traced (1) or Split RC (2) on supported GPUs. On GPUs without ray tracing, mode 1 appears as Screen Space and uses AMD FidelityFX SSSR with sky fallback. Start with `--no-ray-tracing` (D3D12) to see the second case. Split RC shares one field when selected for both GI and reflections. See the [Split Radiance Cascades reference implementation](https://github.com/entropylost/chandra).
 
-The denoiser is picked automatically and not saved. For debugging, `r.reflection_denoiser` selects Off (0), NVIDIA NRD (1) or AMD FidelityFX (2). Windows D3D12 and Vulkan builds default to NRD. GPUs without ray tracing use FidelityFX. Builds without NRD, including macOS, default to FidelityFX and switch an NRD selection to FidelityFX. Off stays off. The upscaler is independent. `r.fidelityfx_reflections_stability` controls the FidelityFX history weight (0.1 to 1, default 0.8).
+**Reflection quality** (`r.reflection_quality`) applies to ray-traced reflections only. Auto (0) preserves the existing `r.rt_half_res` and `r.rt_half_res_checkerboard` behavior. Choosing a specific quality leaves shadow resolution unchanged. Half scales both axes by approximately 0.707 to preserve the aspect ratio.
+
+| Quality | Reflection pixels | Primary ray rate with checkerboarding |
+| --- | --- | --- |
+| Quarter (1) | 25% | 1/8 |
+| Half (2) | 50% | 1/4 |
+| Full (3) | 100% | 1/2 |
+
+At 1920 × 1200, Quarter traces a 480 × 600 checkerboard launch and denoises at 960 × 600. Turning off `r.ray_traced_reflections_checkerboard` traces every reflection pixel. Sequencer playback and export also disable checkerboarding.
+
+With Ray Traced selected, Reflection denoiser (`r.reflection_denoiser`) selects Off (0), NVIDIA NRD (1) or AMD FidelityFX (2). Windows D3D12 and Vulkan builds default to NRD. GPUs without ray tracing use FidelityFX. Builds without NRD, including macOS, default to FidelityFX and switch an NRD selection to FidelityFX. Off stays off. The editor saves the denoiser and temporal stability settings independently of the upscaler. `r.fidelityfx_reflections_stability` controls the FidelityFX history weight (0.1 to 1, default 0.8).
 
 **RT sun shadows** (`r.ray_traced_sun_shadows`) and **RT local shadows** (`r.ray_traced_local_shadows`) are independent in Render Options → Lighting. Both default to 1 on ray-tracing devices. They control direct lighting and shadow visibility at indirect hits, including Split RC primary and multibounce hits. Each light still needs its Shadows flag. Changing either setting refreshes the field.
 

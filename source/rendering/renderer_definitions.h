@@ -192,6 +192,14 @@ namespace spartan
         Max,
     };
 
+    enum class Renderer_ReflectionQuality : uint32_t
+    {
+        Auto,
+        Quarter,
+        Half,
+        Full
+    };
+
     enum class Renderer_AntiAliasing_Upsampling : uint32_t
     {
         AA_Off_Upscale_Linear,
@@ -772,12 +780,17 @@ namespace spartan
         nrd_in_viewz,
         nrd_in_diff_radiance,
         nrd_out_diff_radiance,
-        // nrd screen (render sized, reflections + shadows)
+        // Reflection denoiser inputs and output
         nrd_screen_mv,
         nrd_screen_normal_roughness,
         nrd_screen_viewz,
         nrd_in_spec_radiance,
         nrd_out_spec_radiance,
+        // SIGMA can reuse the reflection guides at matching resolutions.
+        nrd_shadow_mv,
+        nrd_shadow_normal_roughness,
+        nrd_shadow_viewz,
+        nrd_shadow_translucency,
         nrd_in_penumbra,
         nrd_out_shadow,
         nrd_out_shadow_local,

@@ -99,7 +99,7 @@ namespace spartan
         // diagnostic views are temporary, persisting them poisons the next launch
         bool is_persisted_cvar(string_view name)
         {
-            return name != "r.ray_traced_shadows" && name != "r.reflection_denoiser" && name != "r.fidelityfx_reflections_stability" && name != "r.meshlet_visualize" && name != "r.cluster_visualize" && name != "r.fog.debug" && name != "r.watermark" && !name.starts_with("car.dirt") && name != "car.scratch" && !name.starts_with("showroom.");
+            return name != "r.ray_traced_shadows" && name != "r.meshlet_visualize" && name != "r.cluster_visualize" && name != "r.fog.debug" && name != "r.watermark" && !name.starts_with("car.dirt") && name != "car.scratch" && !name.starts_with("showroom.");
         }
 
         // spartan.xml sections, in file order, a cvar lands in the first section whose name list contains it
@@ -119,7 +119,7 @@ namespace spartan
                   { "r.hdr", "r.gamma", "r.vsync", "r.tonemapping", "r.resolution_output_match_viewport", "r.resolution_scale", "r.dynamic_resolution", "r.antialiasing_upsampling", "r.dlss_reactivity", "r.variable_rate_shading" } },
                 { "LIGHTING - ambient occlusion, ray tracing and global illumination",
                   { "r.ssao", "r.ray_traced_sun_shadows", "r.ray_traced_local_shadows", "r.ray_traced_reflections",
-                    "r.ray_traced_gi", "r.rt_light_culling",
+                    "r.reflection_quality", "r.reflection_denoiser", "r.fidelityfx_reflections_stability", "r.ray_traced_gi", "r.rt_light_culling",
                     "r.split_rc.enabled", "r.split_rc.ray_rate", "r.split_rc.ray_mips", "r.split_rc.multibounce",
                     "r.split_rc.contact", "r.split_rc.specular", "r.split_rc.interval", "r.split_rc.previous_reflections",
                     "r.restir_pt", "r.restir_pt_emissive_pool", "r.restir_pt_scale", "r.restir_pt_reference" } },

@@ -45,7 +45,7 @@ namespace spartan
             "Trace and shade half the reflection pixels in a checkerboard and reconstruct the rest");
 
         TConsoleVar<bool> cvar_rt_half_res_checkerboard("r.rt_half_res_checkerboard", false,
-            "Allow the shadow and reflection checkerboard settings to apply at half resolution too");
+            "Allow checkerboarding on reduced-resolution shadows and Auto reflections");
 
         TConsoleVar<bool> cvar_rt_gi_half_res("r.rt_gi_half_res", false,
             "Halve the GI probe grid on each axis and reuse SSAO for contacts, with full-resolution integration");
@@ -310,11 +310,12 @@ namespace spartan
             return;
         }
 
-        const bool half_resolution = tex_reflections->GetWidth() < static_cast<uint32_t>(GetResolutionRender().x);
-        const bool checkerboard    = !force_full_rate_reflections.load(memory_order_relaxed) &&
+        const bool reduced      = tex_reflections->GetWidth() < static_cast<uint32_t>(GetResolutionRender().x);
+        const bool automatic    = !ray_tracing || cvar_reflection_quality.GetValueAs<Renderer_ReflectionQuality>() == Renderer_ReflectionQuality::Auto;
+        const bool checkerboard = !force_full_rate_reflections.load(memory_order_relaxed) &&
             cvar_ray_traced_reflections_checkerboard.GetValueAs<bool>() &&
-            (!half_resolution || cvar_rt_half_res_checkerboard.GetValueAs<bool>());
-        RHI_VendorTechnology::Reflections_Prepare(filter, tex_reflections, checkerboard, half_resolution);
+            (!automatic || !reduced || cvar_rt_half_res_checkerboard.GetValueAs<bool>());
+        RHI_VendorTechnology::Reflections_Prepare(filter, tex_reflections, checkerboard, reduced);
 
         // without ray tracing the reflections come from the screen, already lit
         if (!ray_tracing)

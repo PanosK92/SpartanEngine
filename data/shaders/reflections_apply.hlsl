@@ -206,11 +206,12 @@ float3 ocean_whitewater_light(Surface surface, uint2 pixel)
     return tex3.Load(int3(pixel, 0)).rgb + sh_irradiance_l2(surface.normal, sky_sh, 1.0f) * INV_PI;
 }
 
-// Shared 6x6 half-res raw depth cache per 8x8 full-res thread group (36 loads instead of 256 per tile).
-groupshared float gs_half_depth[36];
+// An 8x8 output tile needs up to 6x6 depth taps at Quarter and 7x7 at Half,
+// including the extra texel on the far edge of the bilinear footprint.
+groupshared float gs_reflection_depth[8][8];
 
 // Direct load when reflections match frame resolution; fast hardware bilinear on continuous surfaces (tested from LDS depth),
-// depth-and-normal-aware 2x2 bilateral upsample only on silhouette depth discontinuities when half-res.
+// depth-and-normal-aware 2x2 bilateral upsample only on silhouette depth discontinuities at reduced resolution.
 float3 sample_reflection_bilateral(uint2 thread_xy, float2 uv, float2 resolution_out, uint2 ref_res, int2 tile_origin, float depth, float3 normal, float3 preloaded_bilinear, bool has_preloaded)
 {
     if (all(ref_res == uint2(resolution_out)))
@@ -220,16 +221,12 @@ float3 sample_reflection_bilateral(uint2 thread_xy, float2 uv, float2 resolution
 
     float2 fcoord  = uv * float2(ref_res) - 0.5f;
     int2   base    = int2(floor(fcoord));
-    int2   l00     = clamp(base - tile_origin,              int2(0, 0), int2(5, 5));
-    int2   l10     = clamp(base + int2(1, 0) - tile_origin, int2(0, 0), int2(5, 5));
-    int2   l01     = clamp(base + int2(0, 1) - tile_origin, int2(0, 0), int2(5, 5));
-    int2   l11     = clamp(base + int2(1, 1) - tile_origin, int2(0, 0), int2(5, 5));
-
+    int2   local = clamp(base - tile_origin, int2(0, 0), int2(6, 6));
     float4 tap_d = float4(
-        gs_half_depth[l00.y * 6 + l00.x],
-        gs_half_depth[l10.y * 6 + l10.x],
-        gs_half_depth[l01.y * 6 + l01.x],
-        gs_half_depth[l11.y * 6 + l11.x]
+        gs_reflection_depth[local.y    ][local.x    ],
+        gs_reflection_depth[local.y    ][local.x + 1],
+        gs_reflection_depth[local.y + 1][local.x    ],
+        gs_reflection_depth[local.y + 1][local.x + 1]
     );
     // In reverse-Z (d ~ near/z), |d_tap - d_center| / d_center closely matches relative linear depth error with zero divisions.
     float4 rel_d = abs(tap_d - depth);
@@ -296,13 +293,13 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
     int2 tile_origin = int2(floor(((float2(group_id.xy * uint2(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y)) + 0.5f) / resolution_out) * float2(ref_res) - 0.5f));
     if (any(ref_res != uint2(resolution_out)))
     {
-        uint local_idx = group_thread_id.y * THREAD_GROUP_COUNT_X + group_thread_id.x;
-        if (local_idx < 36u)
+        uint edge = any(ref_res * 2u > uint2(resolution_out)) ? 7u : 6u;
+        if (all(group_thread_id.xy < edge))
         {
-            int2   tap      = clamp(tile_origin + int2(local_idx % 6u, local_idx / 6u), int2(0, 0), int2(ref_res) - 1);
+            int2   tap      = clamp(tile_origin + int2(group_thread_id.xy), int2(0, 0), int2(ref_res) - 1);
             float2 tap_uv   = (float2(tap) + 0.5f) / float2(ref_res);
             uint2  gb_coord = min(uint2(tap_uv * resolution_out), active_resolution - 1u);
-            gs_half_depth[local_idx] = tex_depth.Load(int3(gb_coord, 0)).r;
+            gs_reflection_depth[group_thread_id.y][group_thread_id.x] = tex_depth.Load(int3(gb_coord, 0)).r;
         }
         GroupMemoryBarrierWithGroupSync();
     }

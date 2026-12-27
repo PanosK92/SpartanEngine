@@ -727,11 +727,25 @@ namespace
 
             if (deferred)
             {
-                cvar_toggle("Reflections", "r.ray_traced_reflections",
-                    "Your GPU does the best it can. With ray tracing, every reflection is traced. Without it, reflections come from the screen and the sky fills in the rest.");
-                if (section_unfiltered() && cvar_ray_traced_reflections.GetValue() != 0.0f && ensure_rows())
+                cvar_combo("Reflections", "r.ray_traced_reflections",
+                    split_supported ? vector<string>{ "Off", "Ray Traced", "Split RC" } : vector<string>{ "Off", rt_supported ? "Ray Traced" : "Screen Space" },
+                    "Off keeps environment reflections. Ray Traced includes off-screen surfaces. Split RC reuses the shared probes without extra reflection rays. "
+                    "GPUs without ray tracing use screen-space reflections.", "Specular GI Ray Traced Split RC Screen Space");
+                if (rt_supported && cvar_ray_traced_reflections.GetValue() == 1.0f)
                 {
-                    row_note(cvar_ray_traced_reflections.GetValue() == 2.0f ? "Split RC" : rt_supported ? "Ray traced" : "Screen space", style::color_text_faint);
+                    cvar_combo("Reflection quality", "r.reflection_quality", { "Auto", "Quarter", "Half", "Full" },
+                        "Sets the fraction of render pixels used for RT reflections. With checkerboarding, Quarter traces 1 in 8 pixels, Half 1 in 4 and Full 1 in 2. "
+                        "Auto follows the existing RT resolution and checkerboard settings. Shadow resolution stays unchanged.",
+                        "Auto Quarter Half Full resolution checkerboard", 1);
+                    cvar_combo("Reflection denoiser", "r.reflection_denoiser", { "Off", "NVIDIA NRD", "AMD FidelityFX" },
+                        "Filter ray-traced reflections independently of the upscaler. If NRD is unavailable, selecting it uses AMD FidelityFX.",
+                        "NVIDIA NRD AMD FidelityFX", 1);
+                    if (cvar_get("r.reflection_denoiser") == static_cast<float>(RHI_VendorTechnology::ReflectionDenoiser::FidelityFx))
+                    {
+                        cvar_slider("Temporal stability", "r.fidelityfx_reflections_stability",
+                            "Higher values retain more reflection history to reduce flicker. Lower values respond faster to movement and lighting changes.",
+                            0.1f, 1.0f, "%.0f%%", 100.0f, 0.0f, 2);
+                    }
                 }
                 ImGui::BeginDisabled(!rt_supported);
                 cvar_toggle("RT sun shadows", "r.ray_traced_sun_shadows",

@@ -1750,16 +1750,8 @@ namespace spartan
             Engine::LogStartupStep("renderer: shaders queued");
         }));
 
-        // the driver spends a few hundred milliseconds creating the swapchain, the render targets below don't need it so they overlap
-        void* window_sdl                = Window::GetHandleSDL();
-        const uint32_t window_width     = Window::GetWidthInPixels();
-        const uint32_t window_height    = Window::GetHeightInPixels();
-        const RHI_Present_Mode present  = cvar_vsync.GetValueAs<bool>() ? RHI_Present_Mode::Fifo : RHI_Present_Mode::Immediate;
-        const bool hdr                  = Display::GetHdr();
-        future<void> swapchain_future   = ThreadPool::RunDetached([=]()
-        {
-            RHI_Device::CreateSwapChain(window_sdl, window_width, window_height, present, swap_chain_buffer_count, hdr, "renderer");
-        });
+        const RHI_Present_Mode present = cvar_vsync.GetValueAs<bool>() ? RHI_Present_Mode::Fifo : RHI_Present_Mode::Immediate;
+        auto swapchain_future = RHI_VendorTechnology::BeginSwapChainCreation(present, swap_chain_buffer_count);
 
         ThreadPool::AddTask([shaders_future]()
         {
@@ -2631,7 +2623,8 @@ namespace spartan
             (rt_half_bits << 6) |
             ((cvar_ray_traced_gi.GetValue() == 1.0f) << 8) |
             (IsPathTracingActive() << 9) |
-            (IsStereoView() << 10);
+            (IsStereoView() << 10) |
+            (cvar_reflection_quality.GetValueAs<uint32_t>() << 11);
         const float    restir_scale_new = cvar_restir_pt_scale.GetValue();
 
         if (options_hash_new != options_hash || restir_scale_new != restir_scale_old)

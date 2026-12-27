@@ -756,51 +756,8 @@ namespace spartan
             m_pass_state.ssao_history.Reset();
         }
         
-        // a secondary view is absent from the tlas and never traces, it only needs the raster targets
-        // gate auto half-res on the actual render height (not output height) so upscaled views (e.g. 540p-1080p render -> 4K output) are never double-subsampled
-        const bool can_trace     = RHI_Device::Caps().ray_tracing && !is_secondary_target_set();
-        const bool rt_half       = should_use_half_res(cvar_rt_half_res.GetValue(), height);
-        const uint32_t rt_width  = rt_half ? max(width / 2, 1u) : width;
-        const uint32_t rt_height = rt_half ? max(height / 2, 1u) : height;
-
-        // recreate rt and nrd screen targets if r.rt_half_res changed at runtime
-        if (!is_secondary_target_set())
-        {
-            if (auto& tex_reflections = at(view_targets(), Renderer_RenderTarget::reflections))
-            {
-                if (tex_reflections->GetWidth() != rt_width || tex_reflections->GetHeight() != rt_height)
-                {
-                    if (Renderer::view().frame.frame > 1)
-                    {
-                        RHI_Device::QueueWaitAll(true);
-                    }
-                    at(view_targets(), Renderer_RenderTarget::reflections)                 = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "reflections");
-                    at(view_targets(), Renderer_RenderTarget::nrd_screen_viewz)            = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R32_Float,         flags, "nrd_screen_viewz");
-                    at(view_targets(), Renderer_RenderTarget::nrd_in_spec_radiance)        = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_in_spec_radiance");
-                    at(view_targets(), Renderer_RenderTarget::nrd_out_spec_radiance)       = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_out_spec_radiance");
-                    if (can_trace)
-                    {
-                        at(view_targets(), Renderer_RenderTarget::ray_traced_shadows)          = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "ray_traced_shadows");
-                        at(view_targets(), Renderer_RenderTarget::ray_traced_shadows_local)    = make_shared<RHI_Texture>(RHI_Texture_Type::Type2DArray, rt_width, rt_height, nrd_local_shadow_max, 1, RHI_Format::R16G16B16A16_Float, flags, "ray_traced_shadows_local");
-                        at(view_targets(), Renderer_RenderTarget::nrd_screen_mv)               = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_screen_mv");
-                        at(view_targets(), Renderer_RenderTarget::nrd_screen_normal_roughness) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R10G10B10A2_Unorm, flags, "nrd_screen_normal_roughness");
-                        at(view_targets(), Renderer_RenderTarget::nrd_in_penumbra)             = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R32_Float,         flags, "nrd_in_penumbra");
-                        at(view_targets(), Renderer_RenderTarget::nrd_out_shadow)              = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_out_shadow");
-                        at(view_targets(), Renderer_RenderTarget::nrd_out_shadow_local)        = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_out_shadow_local");
-                        at(view_targets(), Renderer_RenderTarget::sun_shadow_history)          = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "sun_shadow_history");
-                    }
-                    at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_position) = nullptr;
-                    at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_normal)   = nullptr;
-                    at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_albedo)   = nullptr;
-                    at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_emissive) = nullptr;
-                    m_pass_state.cleared_reflections    = false;
-                    m_pass_state.cleared_rt_reflections = false;
-                    m_pass_state.cleared_rt_shadows     = false;
-                }
-            }
-        }
-
-        // ray traced reflections gbuffer, concurrent sharing so rt reflections can run on the compute queue
+        const bool rt_supported        = RHI_Device::Caps().ray_tracing;
+        const bool can_trace           = rt_supported && !is_secondary_target_set();
         const bool need_restir         = can_trace && !IsStereoView() && !IsPathTracingActive() && cvar_restir_pt.GetValueAs<bool>();
         const bool deferred            = can_trace && !need_restir && !IsPathTracingActive();
         const bool need_rt_reflections = deferred && cvar_ray_traced_reflections.GetValue() == 1.0f;
@@ -847,7 +804,7 @@ namespace spartan
         }
 
         // screen space reflections, only for gpus without ray tracing, last frame's lit scene and the closest depth pyramid they march
-        const bool need_ssr = !RHI_Device::Caps().ray_tracing && cvar_ray_traced_reflections.GetValue() == 1.0f &&
+        const bool need_ssr = !rt_supported && cvar_ray_traced_reflections.GetValue() == 1.0f &&
                               !is_secondary_target_set() && !IsStereoView() && !IsPathTracingActive();
         if (need_ssr && !at(view_targets(), Renderer_RenderTarget::reflections_scene))
         {
@@ -863,21 +820,105 @@ namespace spartan
             m_pass_state.reflections_scene_frame = 0;
         }
 
-        if (need_rt_reflections && !at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_position))
+        // Both initial creation and live quality changes come through here. Only
+        // replace targets that changed size so shadow history survives a reflection resize.
+        using Target = Renderer_RenderTarget;
+        auto& targets = view_targets();
+        auto ensure = [&](Target slot, uint32_t w, uint32_t h, RHI_Format format, const char* name, uint32_t layers = 1u)
         {
-            at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_position) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R32G32B32A32_Float, flags, "gbuffer_reflections_position");
-            at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_normal)   = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "gbuffer_reflections_normal");
-            at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_albedo)   = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R8G8B8A8_Unorm,     flags, "gbuffer_reflections_albedo");
-            at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_emissive) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "gbuffer_reflections_emissive");
-        }
-        else if (!need_rt_reflections && at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_position))
+            auto& texture = at(targets, slot);
+            if (texture && texture->GetWidth() == w && texture->GetHeight() == h)
+                return false;
+
+            auto type = layers == 1 ? RHI_Texture_Type::Type2D : RHI_Texture_Type::Type2DArray;
+            texture = make_shared<RHI_Texture>(type, w, h, layers, 1, format, flags, name);
+            return true;
+        };
+
+        const bool half_axes = !is_secondary_target_set() && should_use_half_res(cvar_rt_half_res.GetValue(), height);
+        const uint32_t auto_width  = half_axes ? max(width / 2, 1u) : width;
+        const uint32_t auto_height = half_axes ? max(height / 2, 1u) : height;
+        const uint32_t sw = rt_supported ? auto_width : 1u;
+        const uint32_t sh = rt_supported ? auto_height : 1u;
+        const auto rgba = RHI_Format::R16G16B16A16_Float;
+        if (ensure(Target::ray_traced_shadows, sw, sh, rgba, "ray_traced_shadows"))
         {
-            at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_position) = nullptr;
-            at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_normal)   = nullptr;
-            at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_albedo)   = nullptr;
-            at(view_targets(), Renderer_RenderTarget::gbuffer_reflections_emissive) = nullptr;
+            ensure(Target::ray_traced_shadows_local, sw, sh, rgba, "ray_traced_shadows_local", nrd_local_shadow_max);
+            m_pass_state.cleared_rt_shadows = false;
         }
-        
+
+        // Quality names refer to pixel count. Scaling each axis by sqrt(1/2)
+        // preserves the aspect ratio at Half. Checkerboarding is applied later.
+        const auto quality = need_rt_reflections ? cvar_reflection_quality.GetValueAs<Renderer_ReflectionQuality>() : Renderer_ReflectionQuality::Auto;
+        auto reflection_size = [quality](uint32_t size, uint32_t automatic)
+        {
+            switch (quality)
+            {
+                case Renderer_ReflectionQuality::Quarter: return max(size / 2, 1u);
+                case Renderer_ReflectionQuality::Half:    return max(1u, static_cast<uint32_t>(roundf(size * 0.70710678f)));
+                case Renderer_ReflectionQuality::Full:    return size;
+                default:                                 return automatic;
+            }
+        };
+        const uint32_t rw = reflection_size(width, auto_width);
+        const uint32_t rh = reflection_size(height, auto_height);
+        const bool resized = ensure(Target::reflections, rw, rh, rgba, "reflections");
+        if (resized)
+        {
+            m_pass_state.cleared_reflections    = false;
+            m_pass_state.cleared_rt_reflections = false;
+        }
+
+        if (need_rt_reflections)
+        {
+            ensure(Target::gbuffer_reflections_position, rw, rh, RHI_Format::R32G32B32A32_Float, "gbuffer_reflections_position");
+            ensure(Target::gbuffer_reflections_normal,   rw, rh, rgba, "gbuffer_reflections_normal");
+            ensure(Target::gbuffer_reflections_albedo,   rw, rh, RHI_Format::R8G8B8A8_Unorm, "gbuffer_reflections_albedo");
+            ensure(Target::gbuffer_reflections_emissive, rw, rh, rgba, "gbuffer_reflections_emissive");
+        }
+        else
+        {
+            at(targets, Target::gbuffer_reflections_position).reset();
+            at(targets, Target::gbuffer_reflections_normal).reset();
+            at(targets, Target::gbuffer_reflections_albedo).reset();
+            at(targets, Target::gbuffer_reflections_emissive).reset();
+        }
+
+        if (!is_secondary_target_set())
+        {
+            if (resized || (!need_rt_reflections && !need_ssr))
+                m_pass_state.reflection_filter = {};
+
+            // FidelityFX also uses these three targets for reconstruction and history.
+            ensure(Target::nrd_screen_viewz,      rw, rh, RHI_Format::R32_Float, "nrd_screen_viewz");
+            ensure(Target::nrd_in_spec_radiance,  rw, rh, rgba, "nrd_in_spec_radiance");
+            ensure(Target::nrd_out_spec_radiance, rw, rh, rgba, "nrd_out_spec_radiance");
+        }
+
+        if (can_trace && RHI_VendorTechnology::Denoise_IsSupported(Denoise_Signal::Shadows))
+        {
+            ensure(Target::nrd_screen_mv,               rw, rh, rgba, "nrd_screen_mv");
+            ensure(Target::nrd_screen_normal_roughness, rw, rh, RHI_Format::R10G10B10A2_Unorm, "nrd_screen_normal_roughness");
+            ensure(Target::nrd_in_penumbra,             sw, sh, RHI_Format::R32_Float, "nrd_in_penumbra");
+            ensure(Target::nrd_out_shadow,              sw, sh, rgba, "nrd_out_shadow");
+            ensure(Target::nrd_out_shadow_local,        sw, sh, rgba, "nrd_out_shadow_local");
+            ensure(Target::sun_shadow_history,          sw, sh, rgba, "sun_shadow_history");
+
+            // SIGMA finishes before reflection denoising. Share its scratch textures
+            // only when the two denoisers operate at the same resolution.
+            auto guide = [&](Target shadow, Target reflection, const char* name)
+            {
+                if (sw == rw && sh == rh)
+                    at(targets, shadow) = at(targets, reflection);
+                else
+                    ensure(shadow, sw, sh, at(targets, reflection)->GetFormat(), name);
+            };
+            guide(Target::nrd_shadow_mv,               Target::nrd_screen_mv,               "nrd_shadow_mv");
+            guide(Target::nrd_shadow_normal_roughness, Target::nrd_screen_normal_roughness, "nrd_shadow_normal_roughness");
+            guide(Target::nrd_shadow_viewz,            Target::nrd_screen_viewz,            "nrd_shadow_viewz");
+            guide(Target::nrd_shadow_translucency,     Target::nrd_in_spec_radiance,        "nrd_shadow_translucency");
+        }
+
         // restir, allocate or free both the reservoirs and the output ring together so the feature is fully on or fully off
         float restir_scale        = cvar_restir_pt_scale.GetValue();
         static float last_restir_scale = -1.0f;
@@ -1202,6 +1243,10 @@ namespace spartan
             at(view_targets(), Renderer_RenderTarget::nrd_screen_viewz)                = nullptr;
             at(view_targets(), Renderer_RenderTarget::nrd_in_spec_radiance)            = nullptr;
             at(view_targets(), Renderer_RenderTarget::nrd_out_spec_radiance)           = nullptr;
+            at(view_targets(), Renderer_RenderTarget::nrd_shadow_mv)                   = nullptr;
+            at(view_targets(), Renderer_RenderTarget::nrd_shadow_normal_roughness)     = nullptr;
+            at(view_targets(), Renderer_RenderTarget::nrd_shadow_viewz)                = nullptr;
+            at(view_targets(), Renderer_RenderTarget::nrd_shadow_translucency)         = nullptr;
             at(view_targets(), Renderer_RenderTarget::nrd_in_penumbra)                 = nullptr;
             at(view_targets(), Renderer_RenderTarget::nrd_out_shadow)                  = nullptr;
             at(view_targets(), Renderer_RenderTarget::nrd_out_shadow_local)            = nullptr;
@@ -1339,35 +1384,7 @@ namespace spartan
             // the diffuse light after it has travelled under the surface, written only while a diffusion profile is on screen
             at(view_targets(), Renderer_RenderTarget::light_diffuse_scattered) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width_render, height_render, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "light_diffuse_scattered");
 
-            const bool rt_supported      = RHI_Device::Caps().ray_tracing;
-            const bool rt_half           = !is_secondary_target_set() && should_use_half_res(cvar_rt_half_res.GetValue(), height_render);
-            // reflections run on every gpu, on screen when it has no ray tracing
-            const uint32_t reflections_width  = rt_half ? max(width_render / 2, 1u) : width_render;
-            const uint32_t reflections_height = rt_half ? max(height_render / 2, 1u) : height_render;
-            const uint32_t rt_width      = rt_supported ? reflections_width : 1;
-            const uint32_t rt_height     = rt_supported ? reflections_height : 1;
             at(view_targets(), Renderer_RenderTarget::sss)                      = make_shared<RHI_Texture>(RHI_Texture_Type::Type2DArray, width_render, height_render, 4, 1, RHI_Format::R16_Float,          RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "sss");
-            at(view_targets(), Renderer_RenderTarget::reflections)              = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      reflections_width, reflections_height, 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "reflections");
-            at(view_targets(), Renderer_RenderTarget::ray_traced_shadows)       = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D,      rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "ray_traced_shadows");
-            at(view_targets(), Renderer_RenderTarget::ray_traced_shadows_local) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2DArray, rt_width, rt_height, nrd_local_shadow_max, 1, RHI_Format::R16G16B16A16_Float, RHI_Texture_Uav | RHI_Texture_Srv | RHI_Texture_ClearBlit | RHI_Texture_ConcurrentSharing, "ray_traced_shadows_local");
-
-            // the reflection denoiser works in these with and without ray tracing
-            at(view_targets(), Renderer_RenderTarget::nrd_screen_viewz)            = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, reflections_width, reflections_height, 1, 1, RHI_Format::R32_Float,         flags, "nrd_screen_viewz");
-            at(view_targets(), Renderer_RenderTarget::nrd_in_spec_radiance)        = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, reflections_width, reflections_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_in_spec_radiance");
-            at(view_targets(), Renderer_RenderTarget::nrd_out_spec_radiance)       = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, reflections_width, reflections_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_out_spec_radiance");
-
-            if (rt_supported)
-            {
-                // nrd screen guides and signals for reflections (reblur specular) and shadows (sigma)
-                // must share one resolution: both presets use the same nrd pool_screen
-                at(view_targets(), Renderer_RenderTarget::nrd_screen_mv)               = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_screen_mv");
-                at(view_targets(), Renderer_RenderTarget::nrd_screen_normal_roughness) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R10G10B10A2_Unorm, flags, "nrd_screen_normal_roughness");
-                at(view_targets(), Renderer_RenderTarget::nrd_in_penumbra)             = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R32_Float,         flags, "nrd_in_penumbra");
-                // sigma_shadow_translucency writes the shadow in x and the glass colour in yzw
-                at(view_targets(), Renderer_RenderTarget::nrd_out_shadow)              = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_out_shadow");
-                at(view_targets(), Renderer_RenderTarget::nrd_out_shadow_local)        = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "nrd_out_shadow_local");
-                at(view_targets(), Renderer_RenderTarget::sun_shadow_history)          = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, rt_width, rt_height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "sun_shadow_history");
-            }
         };
 
         // gated by cvar_restir_pt so disabling restir frees the output ring as well as the reservoir slots managed by UpdateOptionalRenderTargets

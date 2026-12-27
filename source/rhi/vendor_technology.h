@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 #pragma once
 
 //= INCLUDES ===============
+#include <future>
 #include "../math/vector2.h"
 #include "../math/vector3.h"
 #include "definitions.h"
@@ -35,6 +36,7 @@ namespace spartan
     {
     public:
         static void Initialize();
+        static std::future<void> BeginSwapChainCreation(RHI_Present_Mode present, uint32_t buffer_count);
         static void Shutdown();
         static void Tick(Cb_Frame* cb_frame, const math::Vector2& resolution_render, const math::Vector2& resolution_output, const float resolution_scale);
         static void ResetHistory();

@@ -8,10 +8,35 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "vendor_technology.h"
 #include "device.h"
+#include "../core/thread_pool.h"
+#include "../core/window.h"
+#include "../display/display.h"
 #include "../rendering/renderer_internal.h"
 
 namespace spartan
 {
+    std::future<void> RHI_VendorTechnology::BeginSwapChainCreation(RHI_Present_Mode present, uint32_t buffer_count)
+    {
+        void* window          = Window::GetHandleSDL();
+        const uint32_t width  = Window::GetWidthInPixels();
+        const uint32_t height = Window::GetHeightInPixels();
+        const bool hdr        = Display::GetHdr();
+        auto create = [=]()
+        {
+            RHI_Device::CreateSwapChain(window, width, height, present, buffer_count, hdr, "renderer");
+        };
+
+        // Overlap driver startup with render target creation where the window system allows it.
+        if (RHI_Device::GetApiType() != RHI_Api_Type::Metal)
+            return ThreadPool::RunDetached(create);
+
+        // SDL creates a Cocoa view for Metal, so run on the main thread and return a ready future.
+        std::packaged_task<void()> task(create);
+        auto result = task.get_future();
+        task();
+        return result;
+    }
+
     Renderer_AntiAliasing_Upsampling RHI_VendorTechnology::DefaultUpscaler()
     {
         using Method = Renderer_AntiAliasing_Upsampling;
@@ -411,15 +436,14 @@ namespace spartan
         using Target = Renderer_RenderTarget;
         const bool is_local           = request.shadow_slot != 0;
         const uint32_t slice          = is_local ? request.shadow_slot - 1 : 0;
-        RHI_Texture* tex_mv           = GetRenderTarget(Target::nrd_screen_mv);
-        RHI_Texture* tex_normal       = GetRenderTarget(Target::nrd_screen_normal_roughness);
-        RHI_Texture* tex_view_z       = GetRenderTarget(Target::nrd_screen_viewz);
+        RHI_Texture* tex_mv           = GetRenderTarget(Target::nrd_shadow_mv);
+        RHI_Texture* tex_normal       = GetRenderTarget(Target::nrd_shadow_normal_roughness);
+        RHI_Texture* tex_view_z       = GetRenderTarget(Target::nrd_shadow_viewz);
         RHI_Texture* tex_in           = GetRenderTarget(Target::nrd_in_penumbra);
         // SIGMA reads last frame's sun output during stabilization. All spatial-only
         // local light passes can reuse a separate scratch texture.
         RHI_Texture* tex_out          = GetRenderTarget(is_local ? Target::nrd_out_shadow_local : Target::nrd_out_shadow);
-        // SIGMA borrows the reflection denoiser's input until the shadow pass ends.
-        RHI_Texture* tex_translucency = GetRenderTarget(Target::nrd_in_spec_radiance);
+        RHI_Texture* tex_translucency = GetRenderTarget(Target::nrd_shadow_translucency);
         if (!request.input || !request.output || !request.shadow_history || !tex_mv || !tex_normal || !tex_view_z || !tex_in || !tex_out || !tex_translucency)
             return false;
 
