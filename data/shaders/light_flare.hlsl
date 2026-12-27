@@ -68,10 +68,10 @@ PixelInput main_vs(uint vertex_id : SV_VertexID)
     };
 
     PixelInput output;
-    const float2 corner     = positions[vertex_id];
+    const float2 corner     = positions[vertex_id % 6u];
     const float disc_size   = max(pass_float(pass_light_flare::disc_size), 1.0f);
     const float2 resolution = max(get_render_resolution_active(), float2(1.0f, 1.0f));
-    output.light_index      = pass_uint(pass_light_flare::light_index);
+    output.light_index      = vertex_id / 6u + 1u; // the first light is the sun
     output.visible          = output.light_index > 0u && output.light_index < buffer_frame.cluster_light_count ? 1.0f : 0.0f;
 
     LightParameters light = light_parameters[min(output.light_index, max(buffer_frame.cluster_light_count, 1u) - 1u)];

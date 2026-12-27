@@ -20,6 +20,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "roads/road_details.h"
 #include "roads/street_fit.h"
 #include "roads/street_snap.h"
+#include "roads/street_lamps.h"
 #include "../core/progress_tracker.h"
 #include "../input/input.h"
 #include "../profiling/profiler.h"
@@ -216,6 +217,7 @@ namespace spartan::world_systems
             progress.SetDetail("Roadside details and guardrails");
             if (!road_details::PrepareWorld()) return false;
             street_fit::UpdatePaving();
+            street_lamps::Update();
             progress.SetDetail("Preparing player animation");
             return player_body::FinishPreparation();
         };
@@ -230,6 +232,7 @@ namespace spartan::world_systems
             road_details::Clear();
             street_fit::Clear();
             street_snap::Clear();
+            street_lamps::Clear();
             breakable_trees::Clear();
             vegetation_interaction::Clear();
             config = {};
@@ -260,6 +263,7 @@ namespace spartan::world_systems
             road_details::Tick(dt);
             street_snap::Tick(dt);
             street_fit::Tick(dt);
+            street_lamps::Tick(dt);
             SP_PROFILE_CPU_END();
             if (!Engine::IsFlagSet(EngineMode::Paused))
             {

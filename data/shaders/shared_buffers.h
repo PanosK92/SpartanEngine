@@ -658,8 +658,7 @@ namespace pass_light_flare
     static const SHARED_UINT disc_size       = 3; // float, pixels
     static const SHARED_UINT max_size        = 4; // float, pixels
     static const SHARED_UINT occlusion       = 5; // bool
-    static const SHARED_UINT light_index     = 6; // uint
-    static const SHARED_UINT fade_length     = 7; // float
+    static const SHARED_UINT fade_length     = 6; // float
 }
 
 // fog_froxel.hlsl and fog_medium.hlsl

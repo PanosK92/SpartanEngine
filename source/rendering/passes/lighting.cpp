@@ -953,7 +953,7 @@ namespace spartan
             pass.Set(pass_rt_gi::grid_height, grid_h);
             pass.Set(pass_rt_gi::max_adaptive_probes, max_adaptive);
             pass.Set(pass_rt_gi::atlas_probes_x, atlas_probes_x);
-            pass.Set(pass_rt_gi::light_count, m_count_shading_lights);
+            pass.Set(pass_rt_gi::light_count, m_count_bounce_lights);
             pass.Set(pass_rt_gi::mip_count, sky_mip_count);
             pass.Set(pass_rt_gi::prev_frame_valid, probe_hist_valid);
             pass.Dispatch(atlas_probes_x, probe_groups_y, 1u);
@@ -1796,11 +1796,8 @@ namespace spartan
         pass.Set(pass_light_flare::occlusion, occlusion);
         pass.Set(pass_light_flare::fade_length, fade_length);
 
-        for (uint32_t i = 1; i < m_count_active_lights; i++)
-        {
-            pass.Set(pass_light_flare::light_index, i);
-            pass.Draw(6);
-        }
+        // one quad per light, the vertex id picks the light
+        pass.Draw(6 * (m_count_active_lights - 1));
     }
 
     void Renderer::Pass_Fog(uint32_t eye)

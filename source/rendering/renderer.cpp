@@ -6231,6 +6231,10 @@ namespace spartan
         // passes do not iterate over hundreds of distant 2 km flare-only streetlights.
         static vector<Light*> flare_only_lights;
         flare_only_lights.clear();
+        // every bounce ray walks its lights one by one, a street of lamps far away adds nothing to it but time
+        const float bounce_light_distance = 150.0f;
+        static vector<Light*> far_lights;
+        far_lights.clear();
 
         for (Entity* entity : light_entities())
         {
@@ -6294,8 +6298,28 @@ namespace spartan
                     continue;
                 }
     
+                if (camera && !retain_transport_lights)
+                {
+                    const float reach = bounce_light_distance + light_component->GetRange();
+                    if (Vector3::DistanceSquared(light_component->GetEntity()->GetPosition(), camera_pos) > reach * reach)
+                    {
+                        far_lights.push_back(light_component);
+                        continue;
+                    }
+                }
+
                 fill_light(light_component);
             }
+        }
+
+        m_count_bounce_lights = m_count_active_lights;
+        for (Light* light_component : far_lights)
+        {
+            if (m_count_active_lights >= rhi_max_array_size)
+            {
+                break;
+            }
+            fill_light(light_component);
         }
 
         m_count_shading_lights = m_count_active_lights;
@@ -6393,6 +6417,7 @@ namespace spartan
             sun.flags             = 1 << 0; // directional, deliberately without shadows or volumetrics
             m_count_active_lights  = 1;
             m_count_shading_lights = 1;
+            m_count_bounce_lights  = 1;
         }
 
         // gpu upload

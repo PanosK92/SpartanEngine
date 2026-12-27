@@ -66,6 +66,21 @@ namespace spartan::scripting
             world_systems::GetMutableConfig().traffic_rules = std::move(rules);
         };
 
+        table["SetStreetLamps"] = [](luau::Table settings)
+        {
+            world_systems::StreetLamps rules;
+            rules.prefab = settings.get_or("prefab", std::string{});
+            auto number = [&](const char* name, float fallback, float minimum, float maximum)
+            {
+                const float value = settings.get_or(name, float(fallback));
+                return std::isfinite(value) ? std::clamp(value, minimum, maximum) : fallback;
+            };
+            rules.spacing = number("spacing", rules.spacing, 10, 200);
+            rules.both_sides_width = number("both_sides_width", rules.both_sides_width, 0, 100);
+            rules.lights = std::clamp(settings.get_or("lights", 256), 0, 4096);
+            world_systems::GetMutableConfig().street_lamps = std::move(rules);
+        };
+
         table["SetTrafficFleet"] = [](luau::Table entries)
         {
             auto& fleet = world_systems::GetMutableConfig().traffic_fleet;

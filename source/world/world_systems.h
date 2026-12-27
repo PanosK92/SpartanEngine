@@ -63,6 +63,15 @@ namespace spartan::world_systems
         int signal_cross = 1;
     };
 
+    // Lamps along every built-up road, see roads/street_lamps.h.
+    struct StreetLamps
+    {
+        std::string prefab; // empty for worlds without them
+        float spacing          = 30.0f;
+        float both_sides_width = 10.0f; // roads this wide have a row on each side, the rest alternate
+        int lights             = 256;   // real lights shared by the nearest lamps
+    };
+
     // Green wood fallback for worlds without tree material overrides.
     struct TreeWood
     {
@@ -111,6 +120,7 @@ namespace spartan::world_systems
         std::unordered_map<std::string, MarinePopulation> marine_populations;
         std::vector<TrafficVehicle> traffic_fleet;
         TrafficRules traffic_rules;
+        StreetLamps street_lamps;
         std::vector<TreeWoodRule> tree_wood_rules;
         std::vector<CourseOption> course_options;
         bool ambient_atmosphere = false;
