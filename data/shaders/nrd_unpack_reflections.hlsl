@@ -77,73 +77,6 @@ float3 mirror_radiance(uint2 pixel, uint2 resolution, uint2 active_resolution, b
     return count > 0.0f ? max(sum, 0.0f) / count : fallback;
 }
 
-// A driven car or a cabin sits still on screen while the light around it changes, so the denoiser keeps averaging
-// light that is long gone. nrd_pack_reflections.hlsl marks the same pixels as camera attached.
-bool rides_with_camera(uint2 pixel, uint2 resolution, uint2 active_resolution, float depth)
-{
-    float2 uv          = (pixel + 0.5f) / float2(resolution);
-    float2 screen_uv   = render_uv_to_screen_uv(uv);
-    float3 position_ws = get_position(depth, screen_uv);
-    float4 prev_clip   = mul(float4(position_ws, 1.0f), get_view_projection_previous_unjittered());
-    if (prev_clip.w <= 1e-4f)
-        return false;
-
-    float4 velocity       = tex_velocity.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0);
-    float2 mv             = velocity.xy * float2(-0.5f, 0.5f);
-    float2 prev_uv_static = prev_clip.xy / prev_clip.w * float2(0.5f, -0.5f) + 0.5f;
-    float2 mv_static      = prev_uv_static - (screen_uv - buffer_frame.taa_jitter_current * float2(0.5f, -0.5f));
-    float  dyn_px         = length((mv - mv_static) * float2(active_resolution));
-    float  attached_px    = length(mv * float2(active_resolution));
-    return dyn_px > 0.6f && attached_px < 2.0f;
-}
-
-// limits the denoised radiance to the range of the rays traced around the pixel this frame, steady light stays
-// inside that range and keeps its history, light that went away does not
-float3 limit_to_current_rays(uint2 pixel, uint2 resolution, uint2 active_resolution, bool checkerboard, float3 radiance)
-{
-    float2 uv    = (pixel + 0.5f) / float2(resolution);
-    float  depth = tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0).r;
-    if (depth <= 0.0f || !rides_with_camera(pixel, resolution, active_resolution, depth))
-        return radiance;
-
-    float  view_z  = linearize_depth(depth);
-    float3 normal  = get_normal(uv);
-    int2   source  = checkerboard ? int2(pixel.x / 2u, pixel.y) : int2(pixel);
-    int2   spacing = checkerboard ? int2(1, 2) : int2(2, 2);
-    int2   limit   = int2(checkerboard ? (active_resolution.x + 1u) / 2u : active_resolution.x, active_resolution.y) - 1;
-    float3 sum     = 0.0f;
-    float3 squares = 0.0f;
-    float  count   = 0.0f;
-    [loop]
-    for (int y = -2; y <= 2; y++)
-    {
-        [loop]
-        for (int x = -2; x <= 2; x++)
-        {
-            int2  tap    = clamp(source + int2(x, y) * spacing, int2(0, 0), limit);
-            uint2 tap_px = checkerboard ? reflections_checkerboard_pixel(uint2(tap)) : uint2(tap);
-            if (any(tap_px >= active_resolution))
-                continue;
-
-            float2 tap_uv    = (tap_px + 0.5f) / float2(resolution);
-            float  tap_depth = tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), tap_uv, 0).r;
-            if (tap_depth <= 0.0f || abs(linearize_depth(tap_depth) - view_z) > view_z * 0.05f || dot(get_normal(tap_uv), normal) < 0.9f)
-                continue;
-
-            float3 ray = unpack_radiance(tex2[uint2(tap)]);
-            sum       += ray;
-            squares   += ray * ray;
-            count     += 1.0f;
-        }
-    }
-    if (count < 6.0f)
-        return radiance;
-
-    float3 mean  = sum / count;
-    float3 range = sqrt(max(squares / count - mean * mean, 0.0f)) * 2.0f + mean * 0.25f;
-    return clamp(radiance, max(mean - range, 0.0f), mean + range);
-}
-
 [numthreads(8, 8, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID)
 {
@@ -160,7 +93,5 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float3 radiance = unpack_radiance(tex[source]);
     if (is_perfect_mirror(thread_id.xy, resolution))
         radiance = mirror_radiance(thread_id.xy, resolution, active_resolution, pass_bool(pass_nrd_reflections::packed_input), radiance);
-    else if (!pass_bool(pass_nrd_reflections::checkerboard))
-        radiance = limit_to_current_rays(thread_id.xy, resolution, active_resolution, pass_bool(pass_nrd_reflections::packed_input), radiance);
     tex_uav[thread_id.xy] = float4(radiance, 1.0f);
 }

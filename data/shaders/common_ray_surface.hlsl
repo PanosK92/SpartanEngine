@@ -37,7 +37,6 @@ struct RaySurface
     float  metallic;
     float3 emission;
     float  alpha;
-    float  triangle_area;
     uint   material_index;
     bool   front_face;
     bool   hit;
@@ -338,7 +337,6 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
     surface.metallic         = saturate(metallic);
     surface.emission         = emission;
     surface.alpha            = saturate(alpha);
-    surface.triangle_area    = 0.5f * face_length;
     surface.material_index   = material_index;
     return surface;
 }
