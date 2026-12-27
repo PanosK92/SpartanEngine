@@ -1788,7 +1788,6 @@ namespace spartan
         if (cvar_frame_generation.GetValueAs<bool>())
         {
             RHI_Device::GetSwapChain()->SetFrameGeneration(true);
-            ConsoleRegistry::Get().SetValueFromString("r.frame_generation", RHI_Device::GetSwapChain()->GetFrameGeneration() ? "1" : "0");
         }
         Engine::LogStartupStep("renderer: swapchain");
 
@@ -4525,6 +4524,7 @@ namespace spartan
         if (camera_cut)
         {
             RHI_VendorTechnology::FSR_ResetHistory();
+            RHI_FrameGeneration::ResetHistory();
             m_taau_reset_history = true;
             m_pass_state.ResetCameraHistory();
         }

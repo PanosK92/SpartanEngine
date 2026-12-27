@@ -15,7 +15,7 @@ local SEVEN_ZIP_CACHE  = path.join(PROJECT_ROOT, "third_party", "lzma_sdk", "bin
 local SEVEN_ZIP_URL    = "https://www.7-zip.org/a/7zr.exe"
 
 local LIBRARY_URL      = "https://www.dropbox.com/scl/fi/byrj4cytjj9krvm49pto6/libraries.7z?rlkey=w7axjqiqdooded5tpovg80nn2&dl=1"
-local LIBRARY_HASH     = "f7b452e04879967408109f95c7dfba1dbd86ea8358b2a805edb825e7bcdfcbf4"
+local LIBRARY_HASH     = "252ae37ad1939ecfe7d1f39938084820ab7cd64cae8871cbd3e40b1ed66548c6"
 
 local LINUX_LIBRARIES_DIR     = path.join(LIBRARIES_DIR, "linux")
 local LINUX_RUNTIME_LIBRARIES = { "libdxcompiler.so", "libdxil.so" }
@@ -26,60 +26,87 @@ local RUNTIME_DLLS     = {
     path.join(LIBRARIES_DIR, "dxcompiler.dll"),
     path.join(LIBRARIES_DIR, "libxess.dll"),
     path.join(LIBRARIES_DIR, "nvngx_dlss.dll"),
-    path.join(LIBRARIES_DIR, "amd_fidelityfx_dx12.dll"),
-    path.join(LIBRARIES_DIR, "amd_fidelityfx_vk.dll"),
+    path.join(LIBRARIES_DIR, "nvngx_dlssd.dll"),
+    path.join(LIBRARIES_DIR, "nvngx_dlssg.dll"),
+    path.join(LIBRARIES_DIR, "sl.interposer.dll"),
+    path.join(LIBRARIES_DIR, "sl.common.dll"),
+    path.join(LIBRARIES_DIR, "sl.dlss_g.dll"),
+    path.join(LIBRARIES_DIR, "sl.reflex.dll"),
+    path.join(LIBRARIES_DIR, "sl.pcl.dll"),
+    path.join(LIBRARIES_DIR, "libxess_fg.dll"),
+    path.join(LIBRARIES_DIR, "libxell.dll"),
+    path.join(LIBRARIES_DIR, "amd_fidelityfx_framegeneration_dx12.dll"),
+    path.join(LIBRARIES_DIR, "amd_fidelityfx_framegeneration_vk.dll"),
     path.join(LIBRARIES_DIR, "amd_fidelityfx_loader_dx12.dll"),
     path.join(LIBRARIES_DIR, "amd_fidelityfx_loader_vk.dll"),
     path.join(LIBRARIES_DIR, "amd_fidelityfx_upscaler_dx12.dll"),
     path.join(LIBRARIES_DIR, "amd_fidelityfx_upscaler_vk.dll"),
 }
 
+-- Runtimes of earlier versions, removed so game builds stop shipping them.
+local RETIRED_DLLS     = { "amd_fidelityfx_dx12.dll", "amd_fidelityfx_vk.dll" }
+
+-- DLSS and XeSS frame generation and DLSS Ray Reconstruction only have a D3D12 path in the engine.
+local function is_d3d12_only(name)
+    return name == "nvngx_dlssd.dll" or name:match("^sl%.") or name == "nvngx_dlssg.dll" or name == "libxess_fg.dll" or name == "libxell.dll"
+end
+
 -- An untargeted setup stages both native upscaler runtimes. Targeted generation
 -- keeps the other backends' installed SDK files intact during extraction.
 local function needs_vendor_file(name)
     if ARG_API_GRAPHICS == "webgpu" then
         return not (name:match("^amd_fidelityfx_") or name:match("^libxess%.")
-            or name:match("^nvsdk_ngx_") or name == "nvngx_dlss.dll")
+            or name:match("^nvsdk_ngx_") or name == "nvngx_dlss.dll" or is_d3d12_only(name))
     elseif ARG_API_GRAPHICS == "vulkan" then
-        return not name:match("_dx12%.dll$")
+        return not (name:match("_dx12%.dll$") or is_d3d12_only(name))
     elseif ARG_API_GRAPHICS == "d3d12" then
         return not name:match("_vk%.dll$")
     end
     return true
 end
 
--- FidelityFX SDK 1.1.4 signed runtime, fsr 3.1 frame generation; ffx api headers are vendored in third_party/fidelityfx.
-local FIDELITYFX_VERSION = "1.1.4"
-local FIDELITYFX_URL = "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v" .. FIDELITYFX_VERSION .. "/PrebuiltSignedDLL/"
-local FIDELITYFX_FILES = {
-    { name = "amd_fidelityfx_dx12.dll", sha256 = "12a5081257ec95b0b53ad51b4a87fb3c03f97fe0bbb59f9496968f8d50ef93a6" },
-    { name = "amd_fidelityfx_vk.dll",   sha256 = "a1624cc4238fef046f30c4d80ce3f47be63fc5f5373f49e3ee9edb9960f54c78" },
-}
-
--- FSR SDK 2.4.0 upscaling only; retain the existing cross-vendor frame generation runtime.
-local FSR_UPSCALING_VERSION = "2.4.0"
-local FSR_UPSCALING_URL = "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v" .. FSR_UPSCALING_VERSION .. "/Kits/FidelityFX/signedbin/"
-local FSR_UPSCALING_FILES = {
+-- FSR SDK signed runtimes, upscaling and frame generation; headers are vendored in third_party/fidelityfx.
+local FSR_VERSION = "2.4.0"
+local FSR_URL = "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v" .. FSR_VERSION .. "/Kits/FidelityFX/signedbin/"
+local FSR_FILES = {
+    { name = "amd_fidelityfx_framegeneration_dx12.dll", sha256 = "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6" },
+    { name = "amd_fidelityfx_framegeneration_vk.dll", sha256 = "d002dabff8c5e71eaa715fc99438cd4dc81230262a7897b16bc402efec3498b4" },
     { name = "amd_fidelityfx_loader_dx12.dll", sha256 = "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb" },
     { name = "amd_fidelityfx_loader_vk.dll", sha256 = "38a56a01fb3565c0757d9f5c1e4e69de4b65e5f2e5769b323b200dc1f142bab9" },
     { name = "amd_fidelityfx_upscaler_dx12.dll", sha256 = "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace" },
     { name = "amd_fidelityfx_upscaler_vk.dll", sha256 = "4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7" },
 }
 
--- DLSS 4.5 Super Resolution; headers are vendored in third_party/dlss.
+-- DLSS 4.5 Super Resolution and Ray Reconstruction; headers are vendored in third_party/dlss.
 local DLSS_VERSION = "310.9.16"
 local DLSS_URL = "https://raw.githubusercontent.com/NVIDIA/DLSS/v" .. DLSS_VERSION .. "/lib/Windows_x86_64/"
 -- Keep the KHR static MT/MTd libraries used by both graphics backends.
 local DLSS_FILES = {
     { source = "rel/nvngx_dlss.dll", destination = "nvngx_dlss.dll",
       sha256 = "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e" },
+    { source = "rel/nvngx_dlssd.dll", destination = "nvngx_dlssd.dll",
+      sha256 = "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee" },
     { source = "khr/x64/nvsdk_ngx_khr_s.lib", destination = "nvsdk_ngx_s.lib",
       sha256 = "2534d5fb31a38a7b37b11869272915d1f18c4b484ffd61a0b36956bab9ab739e" },
     { source = "khr/x64/nvsdk_ngx_khr_s_dbg.lib", destination = "nvsdk_ngx_s_dbg.lib",
       sha256 = "f2b62b2d2f4322cd6e267f9bdf814194a85ce3e9243f3432af6d95240b55e901" },
 }
 
--- xess-sr overlay from github so upscaler stays current without libraries.7z churn
+-- Streamline carries DLSS frame generation and Reflex; headers are vendored in third_party/dlss/streamline.
+local STREAMLINE_VERSION = "2.14.16"
+local STREAMLINE_URL     = "https://github.com/NVIDIA-RTX/Streamline/releases/download/v" .. STREAMLINE_VERSION .. "/streamline-sdk-v" .. STREAMLINE_VERSION .. ".zip"
+local STREAMLINE_HASH    = "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b"
+local STREAMLINE_ZIP     = path.join(PROJECT_ROOT, "third_party", "streamline_sdk.zip")
+local STREAMLINE_FILES   = {
+    { name = "nvngx_dlssg.dll",   sha256 = "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7" },
+    { name = "sl.common.dll",     sha256 = "38eea3b4209afc455636ea372b5933d65fcc13becec6c84d101dcfc4d8648f75" },
+    { name = "sl.dlss_g.dll",     sha256 = "3ed9538df724993bea8a050195a6a78b9c8c8a566d5b05ade477aab3c390e90f" },
+    { name = "sl.interposer.dll", sha256 = "b1d7395aebd7b9722841d64dcf7433680020b6a8e421f851c16d5ba0c2182edf" },
+    { name = "sl.pcl.dll",        sha256 = "5698c38e722318681f215c9fe68e45b9bedd51378acc699d8eee26e961e57770" },
+    { name = "sl.reflex.dll",     sha256 = "443577e869352436ff7ec8f4d9c90418d3e95368436ce219261e0f4f07a38122" },
+}
+
+-- xess overlay from github so upscaler stays current without libraries.7z churn
 local XESS_VERSION     = "3.0.2"
 local XESS_DIR         = path.join(PROJECT_ROOT, "third_party", "xess")
 local XESS_STAMP       = path.join(XESS_DIR, "version.txt")
@@ -635,13 +662,15 @@ local function ensure_xess_sdk()
 
     local required = {
         path.join(XESS_DIR, "xess", "xess.h"),
-        path.join(LIBRARIES_DIR, "libxess.lib"),
-        path.join(LIBRARIES_DIR, "libxess.dll"),
+        path.join(XESS_DIR, "xess_fg", "xefg_swapchain_d3d12.h"),
+        path.join(XESS_DIR, "xell", "xell_d3d12.h"),
     }
 
     local present = read_text(XESS_STAMP) == XESS_VERSION
         and compute_sha256(path.join(LIBRARIES_DIR, "libxess.dll")) == "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7"
         and compute_sha256(path.join(LIBRARIES_DIR, "libxess.lib")) == "5e16bf3745358b54ecfb52f04bc4327536409f981a317819005075f57e0be813"
+        and compute_sha256(path.join(LIBRARIES_DIR, "libxess_fg.dll")) == "ec5e0c65e075570c6ede72618bb666d0be0c2e10b2ea9762c0fe8cb8e375ab27"
+        and compute_sha256(path.join(LIBRARIES_DIR, "libxell.dll")) == "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7"
     if present then
         for _, p in ipairs(required) do
             if not file_exists(p) then
@@ -686,9 +715,13 @@ local function ensure_xess_sdk()
     end
 
     os.mkdir(XESS_DIR)
-    copy_dir(path.join(sdk_root, "inc", "xess"), path.join(XESS_DIR, "xess"))
+    for _, folder in ipairs({ "xess", "xess_fg", "xell" }) do
+        copy_dir(path.join(sdk_root, "inc", folder), path.join(XESS_DIR, folder))
+    end
     copy_file(path.join(sdk_root, "lib", "libxess.lib"), path.join(LIBRARIES_DIR, "libxess.lib"))
-    copy_file(path.join(sdk_root, "bin", "libxess.dll"), path.join(LIBRARIES_DIR, "libxess.dll"))
+    for _, name in ipairs({ "libxess.dll", "libxess_fg.dll", "libxell.dll" }) do
+        copy_file(path.join(sdk_root, "bin", name), path.join(LIBRARIES_DIR, name))
+    end
 
     local f = io.open(XESS_STAMP, "wb")
     f:write(XESS_VERSION)
@@ -707,10 +740,13 @@ local function ensure_dlss_sdk()
     end
 
     -- Check actual files: extracting libraries.7z can overwrite a newer SDK.
+    local checked    = 0
     local downloaded = 0
     for _, entry in ipairs(DLSS_FILES) do
         local destination = path.join(LIBRARIES_DIR, entry.destination)
-        if compute_sha256(destination) ~= entry.sha256 then
+        local needed      = needs_vendor_file(entry.destination)
+        checked           = checked + (needed and 1 or 0)
+        if needed and compute_sha256(destination) ~= entry.sha256 then
             local temporary = destination .. ".tmp"
             local result, code = download_with_progress(DLSS_URL .. entry.source, temporary, "DLSS " .. entry.destination)
             if result ~= "OK" or compute_sha256(temporary) ~= entry.sha256 then
@@ -723,10 +759,55 @@ local function ensure_dlss_sdk()
         end
     end
     if downloaded > 0 then
-        ui.item_ok("NVIDIA DLSS " .. DLSS_VERSION, string.format("%d/%d files updated", downloaded, #DLSS_FILES))
+        ui.item_ok("NVIDIA DLSS " .. DLSS_VERSION, string.format("%d/%d files updated", downloaded, checked))
     else
-        ui.item_cached("NVIDIA DLSS " .. DLSS_VERSION, string.format("%d files verified", #DLSS_FILES))
+        ui.item_cached("NVIDIA DLSS " .. DLSS_VERSION, string.format("%d files verified", checked))
     end
+end
+
+local function ensure_streamline_sdk()
+    if not is_windows() then
+        ui.item_skip("NVIDIA Streamline SDK", "Windows only")
+        return
+    end
+
+    local function is_current()
+        for _, entry in ipairs(STREAMLINE_FILES) do
+            if compute_sha256(path.join(LIBRARIES_DIR, entry.name)) ~= entry.sha256 then
+                return false
+            end
+        end
+        return true
+    end
+
+    if is_current() then
+        ui.item_cached("NVIDIA Streamline " .. STREAMLINE_VERSION, string.format("%d files verified", #STREAMLINE_FILES))
+        return
+    end
+
+    local result, code = download_with_progress(STREAMLINE_URL, STREAMLINE_ZIP, "NVIDIA Streamline " .. STREAMLINE_VERSION)
+    if result ~= "OK" or compute_sha256(STREAMLINE_ZIP) ~= STREAMLINE_HASH then
+        os.remove(STREAMLINE_ZIP)
+        error(string.format("streamline download or checksum failed: %s (http %s)", tostring(result), tostring(code)))
+    end
+
+    local extract_root = path.join(PROJECT_ROOT, "third_party", "streamline_extract")
+    if os.isdir(extract_root) then
+        os.rmdir(extract_root)
+    end
+    extract_zip(STREAMLINE_ZIP, extract_root, "NVIDIA Streamline archive")
+
+    -- bin/x64 also has a development folder with an overlay, only the signed production files ship
+    for _, entry in ipairs(STREAMLINE_FILES) do
+        copy_file(path.join(extract_root, "bin", "x64", entry.name), path.join(LIBRARIES_DIR, entry.name))
+    end
+    os.rmdir(extract_root)
+    os.remove(STREAMLINE_ZIP)
+
+    if not is_current() then
+        error("unexpected streamline sdk archive layout")
+    end
+    ui.item_ok("NVIDIA Streamline " .. STREAMLINE_VERSION, string.format("%d files installed", #STREAMLINE_FILES))
 end
 
 local function ensure_fidelityfx_sdk()
@@ -762,8 +843,7 @@ local function ensure_fidelityfx_sdk()
             ui.item_cached(label .. " " .. version, string.format("%d %s verified", checked, noun))
         end
     end
-    ensure_runtime("AMD FidelityFX FG", FIDELITYFX_VERSION, FIDELITYFX_URL, FIDELITYFX_FILES)
-    ensure_runtime("AMD FSR Upscaler", FSR_UPSCALING_VERSION, FSR_UPSCALING_URL, FSR_UPSCALING_FILES)
+    ensure_runtime("AMD FSR", FSR_VERSION, FSR_URL, FSR_FILES)
 end
 
 local function ensure_steamworks()
@@ -869,6 +949,9 @@ function setup.run()
     else
         ensure_xess_sdk()
         ensure_dlss_sdk()
+        if ARG_API_GRAPHICS ~= "vulkan" then
+            ensure_streamline_sdk()
+        end
         ensure_fidelityfx_sdk()
     end
 
@@ -893,6 +976,11 @@ function setup.run()
         if needs_vendor_file(path.getname(dll)) then
             table.insert(needed_dlls, dll)
         end
+    end
+
+    for _, name in ipairs(RETIRED_DLLS) do
+        os.remove(path.join(LIBRARIES_DIR, name))
+        os.remove(path.join(RUNTIME_DIR, name))
     end
 
     local prog    = ui.create_progress("Vendor runtimes")

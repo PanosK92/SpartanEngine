@@ -41,11 +41,13 @@ namespace spartan::d3d12_descriptors
     D3D12_CPU_DESCRIPTOR_HANDLE GetRtvHandle(uint32_t index);
 }
 
-// forward declarations from d3d12_framegeneration.cpp
+// forward declarations from frame_generation.cpp
 namespace spartan::frame_generation_d3d12
 {
-    IDXGISwapChain4* swapchain_create(HWND hwnd, DXGI_SWAP_CHAIN_DESC1* desc, IDXGIFactory* factory, ID3D12CommandQueue* queue);
+    IDXGISwapChain3* swapchain_create(HWND hwnd, DXGI_SWAP_CHAIN_DESC1* desc, IDXGIFactory4* factory, ID3D12CommandQueue* queue);
     void swapchain_release(IDXGISwapChain3* swapchain);
+    void before_present(IDXGISwapChain3* swapchain);
+    void after_present(IDXGISwapChain3* swapchain);
 }
 
 namespace spartan
@@ -295,12 +297,15 @@ namespace spartan
             return;
         }
 
-        // the ffx frame generation swapchain stands in for the dxgi one, falls back to dxgi when the runtime refuses
+        // the vendor's swapchain stands in for the dxgi one, falls back to dxgi when the runtime refuses
         if (m_frame_generation)
         {
-            IDXGISwapChain4* swapchain_fg = frame_generation_d3d12::swapchain_create(hwnd, &swap_chain_desc, factory.Get(), command_queue);
-            m_rhi_swapchain               = static_cast<IDXGISwapChain3*>(swapchain_fg);
-            m_frame_generation            = swapchain_fg != nullptr;
+            // the vendors only support the flip model, whatever the adapter
+            const DXGI_SWAP_EFFECT swap_effect = swap_chain_desc.SwapEffect;
+            swap_chain_desc.SwapEffect         = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+            m_rhi_swapchain                    = frame_generation_d3d12::swapchain_create(hwnd, &swap_chain_desc, factory.Get(), command_queue);
+            m_frame_generation                 = m_rhi_swapchain != nullptr;
+            swap_chain_desc.SwapEffect         = swap_effect;
         }
 
         // create swap chain
@@ -545,7 +550,9 @@ namespace spartan
         HRESULT result = S_OK;
         {
             ScopedTimeBlock time_block("frame_present");
+            frame_generation_d3d12::before_present(static_cast<IDXGISwapChain3*>(m_rhi_swapchain));
             result = static_cast<IDXGISwapChain3*>(m_rhi_swapchain)->Present(sync_interval, flags);
+            frame_generation_d3d12::after_present(static_cast<IDXGISwapChain3*>(m_rhi_swapchain));
         }
         frame_latency_presented(static_cast<IDXGISwapChain3*>(m_rhi_swapchain));
         if (SUCCEEDED(result))
@@ -688,18 +695,15 @@ namespace spartan
 
     void RHI_SwapChain::SetFrameGeneration(const bool enabled)
     {
-        if (enabled && !RHI_FrameGeneration::IsSupported())
-        {
-            SP_LOG_WARNING("FSR frame generation is not supported on this system");
-            return;
-        }
-
-        if (m_frame_generation == enabled)
+        // the selected upscaler decides the vendor, one without frame generation leaves a plain swapchain
+        const bool wanted         = enabled && RHI_FrameGeneration::IsSupported();
+        const bool vendor_changed = wanted && RHI_FrameGeneration::GetActiveVendor() != RHI_FrameGeneration::GetSelectedVendor();
+        if (m_frame_generation == wanted && !vendor_changed)
         {
             return;
         }
 
-        m_frame_generation = enabled;
+        m_frame_generation = wanted;
 
         if (m_rhi_swapchain)
         {

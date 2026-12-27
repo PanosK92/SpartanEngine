@@ -12,7 +12,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 namespace spartan
 {
-    // fsr frame generation is a dxgi/vulkan swapchain replacement, metal has no equivalent here
+    // the vendors replace a dxgi or vulkan swapchain, metal has no equivalent here
     void RHI_FrameGeneration::Shutdown()
     {
     }
@@ -25,6 +25,11 @@ namespace spartan
     bool RHI_FrameGeneration::IsActive()
     {
         return false;
+    }
+
+    RHI_FrameGeneration_Vendor RHI_FrameGeneration::GetActiveVendor()
+    {
+        return RHI_FrameGeneration_Vendor::None;
     }
 
     void RHI_FrameGeneration::OnSwapChainRecreate()

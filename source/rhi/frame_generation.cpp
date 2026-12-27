@@ -10,6 +10,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "frame_generation.h"
 #include "texture.h"
 #include "command_list.h"
+#include "../rendering/renderer_internal.h"
 #include <atomic>
 //=============================
 
@@ -31,6 +32,39 @@ namespace spartan
         Rectangle generation_rect;
         float letterbox_aspect = 0.0f;
         atomic<uint64_t> generated_frames = 0;
+        atomic<bool> history_reset = true;
+    }
+
+    RHI_FrameGeneration_Vendor RHI_FrameGeneration::GetSelectedVendor()
+    {
+        switch (cvar_antialiasing_upsampling.GetValueAs<Renderer_AntiAliasing_Upsampling>())
+        {
+            case Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss: return RHI_FrameGeneration_Vendor::Dlss;
+            case Renderer_AntiAliasing_Upsampling::AA_Xess_Upscale_Xess: return RHI_FrameGeneration_Vendor::Xess;
+            case Renderer_AntiAliasing_Upsampling::AA_Fsr_Upscale_Fsr:   return RHI_FrameGeneration_Vendor::Fsr;
+            default:                                                     return RHI_FrameGeneration_Vendor::None;
+        }
+    }
+
+    const char* RHI_FrameGeneration::GetVendorName(const RHI_FrameGeneration_Vendor vendor)
+    {
+        switch (vendor)
+        {
+            case RHI_FrameGeneration_Vendor::Dlss: return "DLSS";
+            case RHI_FrameGeneration_Vendor::Xess: return "XeSS";
+            case RHI_FrameGeneration_Vendor::Fsr:  return "FSR";
+            default:                               return "none";
+        }
+    }
+
+    void RHI_FrameGeneration::ResetHistory()
+    {
+        history_reset.store(true, memory_order_relaxed);
+    }
+
+    bool RHI_FrameGeneration::ConsumeHistoryReset()
+    {
+        return history_reset.exchange(false, memory_order_relaxed);
     }
 
     uint64_t RHI_FrameGeneration::GetGeneratedFrameCount()

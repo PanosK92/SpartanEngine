@@ -74,10 +74,10 @@ echo   %C_CYAN%│%C_RST%  %C_MUTED%SELECT GRAPHICS BACKEND%C_RST%              
 echo   %C_CYAN%├────────────────────────────────────────────────────────────────────────┤%C_RST%
 echo   %C_CYAN%│%C_RST%                                                                        %C_CYAN%│%C_RST%
 echo   %C_CYAN%│%C_RST%   %C_BOLD%%C_ACCENT%[1]%C_RST%  %C_BOLD%%C_TEXT%Visual Studio 2026 · DirectX 12%C_RST%   %C_OK%recommended ^(Windows^)%C_RST%         %C_CYAN%│%C_RST%
-echo   %C_CYAN%│%C_RST%        %C_MUTED%Agility SDK, cross-vendor RT, DLSS 4.5, FSR 3.1, XeSS 3%C_RST%         %C_CYAN%│%C_RST%
+echo   %C_CYAN%│%C_RST%        %C_MUTED%Agility SDK, cross-vendor RT, DLSS 4.5, FSR 4.1, XeSS 3%C_RST%         %C_CYAN%│%C_RST%
 echo   %C_CYAN%│%C_RST%                                                                        %C_CYAN%│%C_RST%
 echo   %C_CYAN%│%C_RST%   %C_BOLD%%C_ACCENT%[2]%C_RST%  %C_BOLD%%C_TEXT%Visual Studio 2026 · Vulkan%C_RST%                                     %C_CYAN%│%C_RST%
-echo   %C_CYAN%│%C_RST%        %C_MUTED%Cross-vendor RT, DLSS 4.5, FSR 3.1, XeSS 3%C_RST%                      %C_CYAN%│%C_RST%
+echo   %C_CYAN%│%C_RST%        %C_MUTED%Cross-vendor RT, DLSS 4.5, FSR 4.1, XeSS 3%C_RST%                      %C_CYAN%│%C_RST%
 echo   %C_CYAN%│%C_RST%                                                                        %C_CYAN%│%C_RST%
 echo   %C_CYAN%│%C_RST%   %C_BOLD%%C_ACCENT%[3]%C_RST%  %C_BOLD%%C_TEXT%Visual Studio 2026 · WebGPU%C_RST%                                     %C_CYAN%│%C_RST%
 echo   %C_CYAN%│%C_RST%        %C_MUTED%Google Dawn native  ^(browser build: tools\web_build.py^)%C_RST%          %C_CYAN%│%C_RST%

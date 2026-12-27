@@ -111,6 +111,13 @@ namespace spartan
         // False when no real filter exists for the signal, so guides are not worth rendering.
         static bool Denoise_IsSupported(Denoise_Signal signal);
 
+        // DLSS Ray Reconstruction denoises and upscales in one pass. While it is active, reflections and
+        // shadows reach it noisy. Needs the DLSS upscaler, D3D12 and ray traced reflections or shadows, ReSTIR keeps NRD.
+        static bool RayReconstruction_IsSupported();
+        static bool RayReconstruction_IsActive();
+        static bool RayReconstruction_PrepareGuides();
+        static bool RayReconstruction_Dispatch(RHI_Texture* color, RHI_Texture* depth, RHI_Texture* velocity, RHI_Texture* output);
+
         // Release ReSTIR's denoiser after the queues using its history have finished.
         static void Denoise_ReleaseGi();
 
@@ -162,6 +169,18 @@ namespace spartan
         );
 
     private:
+        // Decided once per frame in Tick, tracing and upscaling must agree on who denoises.
+        static bool RayReconstruction_IsWanted();
+        static void RayReconstruction_ReleaseGuides();
+        struct RayReconstructionGuides
+        {
+            std::shared_ptr<RHI_Texture> diffuse_albedo;
+            std::shared_ptr<RHI_Texture> specular_albedo;
+            std::shared_ptr<RHI_Texture> normal_roughness;
+            std::shared_ptr<RHI_Texture> hit_distance;
+        };
+        static RayReconstructionGuides m_ray_reconstruction_guides;
+
         static bool Denoise_Gi(const DenoiseRequest& request);
         static bool Denoise_Shadows(const DenoiseRequest& request);
         static bool Denoise_Reflections(const DenoiseRequest& request);

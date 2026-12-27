@@ -11,6 +11,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "core/timer.h"
 #include "rhi/device.h"
 #include "rhi/vendor_technology.h"
+#include "rhi/frame_generation.h"
 #include "rendering/renderer.h"
 #include "world/world.h"
 #include "../imgui/imgui_extension.h"
@@ -730,6 +731,19 @@ namespace
             }
             ImGui::EndDisabled();
 
+            // one denoiser for every ray traced effect, it lives in the upscaler so it follows it
+            const bool ray_reconstruction_selectable = cvar_antialiasing_upsampling.GetValueAs<Renderer_AntiAliasing_Upsampling>() == Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss;
+            const bool ray_reconstruction = RHI_VendorTechnology::RayReconstruction_IsActive();
+            if (rt_supported && mode <= gi_split && RHI_VendorTechnology::RayReconstruction_IsSupported())
+            {
+                ImGui::BeginDisabled(!ray_reconstruction_selectable);
+                cvar_combo("Denoiser", "r.ray_reconstruction", { "Standard", "NVIDIA Ray Reconstruction" },
+                    "Standard filters each ray-traced effect on its own. NVIDIA Ray Reconstruction replaces those filters and denoises reflections and shadows "
+                    "together while DLSS upscales. It needs the DLSS upscaler and traces every pixel, so it costs more.",
+                    "DLSS Ray Reconstruction NRD denoiser");
+                ImGui::EndDisabled();
+            }
+
             const bool deferred = mode <= gi_split;
             ImGui::BeginDisabled(!deferred || (mode == gi_split && Renderer::WantsSplitRc()));
             cvar_toggle("Ambient occlusion", "r.ssao", "Screen-space ambient occlusion is bypassed for Split RC GI and path tracing.");
@@ -747,6 +761,7 @@ namespace
                         "Share of render pixels used for ray-traced reflections. Lower is faster and softer. "
                         "Auto follows r.rt_half_res, which by default drops to Quarter above 1440p.",
                         "Auto Quarter Half Full resolution", 1);
+                    ImGui::BeginDisabled(ray_reconstruction);
                     cvar_toggle("Reflection checkerboard", "r.ray_traced_reflections_checkerboard",
                         "Trace half of the reflection pixels each frame and rebuild the rest. Switch off to trace every reflection pixel, at about twice the rays. "
                         "When Auto lowers the resolution, this also needs r.rt_half_res_checkerboard.", 1);
@@ -759,6 +774,7 @@ namespace
                             "Higher values retain more reflection history to reduce flicker. Lower values respond faster to movement and lighting changes.",
                             0.1f, 1.0f, "%.0f%%", 100.0f, 0.0f, 2);
                     }
+                    ImGui::EndDisabled();
                 }
                 ImGui::BeginDisabled(!rt_supported);
                 cvar_toggle("RT sun shadows", "r.ray_traced_sun_shadows",
@@ -772,9 +788,11 @@ namespace
                         "Share of render pixels used for ray-traced sun and local shadows. Lower is faster and softer. "
                         "Auto follows r.rt_half_res, which by default drops to Quarter above 1440p.",
                         "Auto Quarter Half Full resolution", 1);
+                    ImGui::BeginDisabled(ray_reconstruction);
                     cvar_toggle("Shadow checkerboard", "r.ray_traced_shadows_checkerboard",
                         "Trace a quarter of the shadow pixels each frame, rebuild the rest and retrace shadow edges. Switch off to trace every shadow pixel. "
                         "When Auto lowers the resolution, this also needs r.rt_half_res_checkerboard.", 1);
+                    ImGui::EndDisabled();
                 }
             }
             else
@@ -940,15 +958,15 @@ namespace
             snprintf(rate, sizeof(rate), type == FpsLimitType::Unlocked ? "unlocked" : "%.0f fps", Timer::GetFpsLimit());
         }
         string summary = string(cvar_hdr.GetValueAs<bool>() ? "HDR" : "SDR") + separator + rate;
-        if (cvar_frame_generation.GetValueAs<bool>())
+        if (RHI_FrameGeneration::IsActive())
         {
-            summary += separator + string("FG");
+            summary += separator + string(RHI_FrameGeneration::GetVendorName(RHI_FrameGeneration::GetActiveVendor())) + " FG";
         }
         if (section_begin("Display", summary))
         {
             cvar_toggle("HDR", "r.hdr", "High dynamic range output on HDR displays. When off, output is SDR with the sRGB transfer.");
             cvar_toggle("VSync", "r.vsync", "Synchronise presentation with the monitor refresh, removes tearing and caps the frame rate to it.");
-            cvar_toggle("Frame generation", "r.frame_generation", "AMD FSR 3.1 frame generation, presents an interpolated frame between every two rendered ones. Works on any GPU vendor, D3D12 and Vulkan. Pair it with an upscaler and a base frame rate of 60+ for the best latency and quality.");
+            cvar_toggle("Frame generation", "r.frame_generation", "Presents an interpolated frame between every two rendered ones, with the frame generation of the selected upscaler: DLSS, XeSS or FSR on D3D12, FSR on Vulkan. Stays off with any other upscaler. Works best from a base frame rate of 60+.");
 
             if (row_begin("Frame rate limit", "Caps how often frames are produced. Follows the monitor while VSync is on."))
             {

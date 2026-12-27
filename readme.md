@@ -182,13 +182,14 @@ Geometry, materials, textures, lights, transforms and bounds live in persistent,
 </details>
 
 <details>
-<summary><b>Performance, camera and post-processing</b> &nbsp;·&nbsp; <sub>DLSS 4.5, XeSS, FSR 4 upscaling, FSR 3.1 frame generation, TAAU, VRS, GT7 tonemapping, HDR10</sub></summary>
+<summary><b>Performance, camera and post-processing</b> &nbsp;·&nbsp; <sub>DLSS 4.5, XeSS and FSR 4 upscaling with matching frame generation, Ray Reconstruction, TAAU, VRS, GT7 tonemapping, HDR10</sub></summary>
 
 <br/>
 
-- **NVIDIA DLSS 4.5** Super Resolution (SDK 310.9.1) and **Intel XeSS** 2.0.2 (SDK 3.0.2)
-- **AMD FSR upscaling** (FSR SDK 2.4.0) on Windows with Vulkan and D3D12. Select AMD FSR in Renderer Options (or `r.antialiasing_upsampling 5`). The SDK selects FSR 4.1.2 on supported Radeon GPUs and FSR 3.1 on other supported GPUs. Run dependency setup to fetch the signed loader and upscaler DLLs. Frame generation retains its existing, separate SDK.
-- **AMD FSR 3.1 frame generation** (FidelityFX SDK 1.1.4) on Vulkan and D3D12, works on any vendor's GPU, with frame-generation-aware fps, latency and frame rate limiting
+- **NVIDIA DLSS 4.5** Super Resolution (SDK 310.9.16) and **Intel XeSS** 2.0.2 (SDK 3.0.2)
+- **AMD FSR upscaling** (FSR SDK 2.4.0) on Windows with Vulkan and D3D12. Select AMD FSR in Renderer Options (or `r.antialiasing_upsampling 5`). The SDK selects FSR 4.1.2 on supported Radeon GPUs and FSR 3.1 on other supported GPUs. Run dependency setup to fetch the signed DLLs.
+- **Frame generation** (`r.frame_generation`) from the selected upscaler's vendor: DLSS (Streamline 2.14.16), XeSS or FSR on D3D12, FSR on Vulkan. It adds one generated frame per rendered frame, with frame-generation-aware fps, latency and frame rate limiting
+- **NVIDIA DLSS Ray Reconstruction** (`r.ray_reconstruction`) denoises ray-traced reflections and shadows while DLSS upscales, D3D12 only
 - **TAAU**: temporal anti-aliasing with built-in upsampling, Halton jitter and variance-clipped history
 - **Variable rate shading** and **dynamic resolution scaling**
 - **Foliage impostors** let the virtualized geometry system draw distant trees with textured cards that preserve their silhouettes.

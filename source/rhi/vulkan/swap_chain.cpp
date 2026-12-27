@@ -811,15 +811,11 @@ namespace spartan
 
     void RHI_SwapChain::SetFrameGeneration(const bool enabled)
     {
-        if (enabled && !RHI_FrameGeneration::IsSupported())
+        // the selected upscaler decides the vendor, on vulkan only fsr has a swapchain
+        const bool wanted = enabled && RHI_FrameGeneration::IsSupported();
+        if (m_frame_generation != wanted)
         {
-            SP_LOG_WARNING("FSR frame generation is not supported on this system");
-            return;
-        }
-
-        if (m_frame_generation != enabled)
-        {
-            m_frame_generation = enabled;
+            m_frame_generation = wanted;
             m_is_dirty         = true;
         }
     }

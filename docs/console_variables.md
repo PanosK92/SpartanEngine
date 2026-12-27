@@ -91,6 +91,8 @@ At 1920 × 1200, Quarter reflections trace a 480 × 600 checkerboard launch and 
 
 With Ray Traced selected, Reflection denoiser (`r.reflection_denoiser`) selects Off (0), NVIDIA NRD (1) or AMD FidelityFX (2). Windows D3D12 and Vulkan builds default to NRD. GPUs without ray tracing use FidelityFX. Builds without NRD, including macOS, default to FidelityFX and switch an NRD selection to FidelityFX. Off stays off. The editor saves the denoiser and temporal stability settings independently of the upscaler. `r.fidelityfx_reflections_stability` controls the FidelityFX history weight (0.1 to 1, default 0.8).
 
+`r.ray_reconstruction 1` (default 0) hands ray-traced reflections and shadows to NVIDIA DLSS Ray Reconstruction instead. It needs DirectX 12 and the DLSS upscaler (`r.antialiasing_upsampling 4`). While it is active, the reflection denoiser and both checkerboard settings have no effect. ReSTIR PT keeps its own denoiser.
+
 **RT sun shadows** (`r.ray_traced_sun_shadows`) and **RT local shadows** (`r.ray_traced_local_shadows`) are independent in Render Options → Lighting. Both default to 1 on ray-tracing devices. They control direct lighting and shadow visibility at indirect hits, including Split RC primary and multibounce hits. Each light still needs its Shadows flag. Changing either setting refreshes the field.
 
 | Sun | Local | Direct lighting | Shadow rays at Split RC hits |
@@ -123,6 +125,8 @@ Related controls include `r.ssao`, `r.rt_light_culling`, `r.restir_pt_async`, `r
 ### Renderer: resolution, upscaling and output
 
 `r.antialiasing_upsampling` (none, FXAA, TAAU, XeSS, DLSS, FSR), `r.dlss_reactivity`, `r.frame_generation`, `r.resolution_scale`, `r.dynamic_resolution`, `r.variable_rate_shading`, `r.hdr`, `r.gamma`, `r.vsync`.
+
+`r.frame_generation 1` uses the frame generation of the selected upscaler: DLSS, XeSS or FSR on DirectX 12, FSR on Vulkan. It does nothing with other anti-aliasing modes.
 
 ### Renderer: geometry and culling
 

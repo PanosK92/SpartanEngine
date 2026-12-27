@@ -20,10 +20,12 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../world/components/camera.h"
 #ifdef _WIN32
 SP_WARNINGS_OFF
-#include <ffx_api/ffx_api.h>
-#include <ffx_api/ffx_api_loader.h>
-#include <ffx_api/ffx_framegeneration.h>
-#include <ffx_api/vk/ffx_api_vk.h>
+// amd's loader checks PLATFORM_WINDOWS rather than the compiler's _WIN32
+#define PLATFORM_WINDOWS
+#include <api/include/ffx_api_loader.h>
+#undef PLATFORM_WINDOWS
+#include <framegeneration/include/ffx_framegeneration.h>
+#include <framegeneration/include/vk/ffx_api_framegeneration_vk.h>
 SP_WARNINGS_ON
 #endif
 //====================================
@@ -42,6 +44,8 @@ namespace spartan::frame_generation_vk_queues
     void* acquire_queue();
     uint32_t acquire_family();
 }
+
+// fsr is the only vendor here, streamline's vulkan path needs its own instance and device layer and xess frame generation is d3d12 only
 
 namespace spartan
 {
@@ -88,7 +92,7 @@ namespace spartan
                 return false;
             }
 
-            module = LoadLibraryW(L"amd_fidelityfx_vk.dll");
+            module = LoadLibraryW(L"amd_fidelityfx_framegeneration_vk.dll");
             if (module)
             {
                 ffxLoadFunctions(&ffx, module);
@@ -96,7 +100,7 @@ namespace spartan
 
             if (!module || !ffx.CreateContext || !ffx.DestroyContext || !ffx.Configure || !ffx.Query || !ffx.Dispatch)
             {
-                SP_LOG_WARNING("FSR frame generation is unavailable, amd_fidelityfx_vk.dll is missing, run the setup to download it");
+                SP_LOG_WARNING("FSR frame generation is unavailable, amd_fidelityfx_framegeneration_vk.dll is missing, run the setup to download it");
                 if (module)
                 {
                     FreeLibrary(module);
@@ -105,7 +109,7 @@ namespace spartan
                 return false;
             }
 
-            SP_LOG_INFO("FSR frame generation runtime loaded (amd_fidelityfx_vk.dll)");
+            SP_LOG_INFO("FSR frame generation runtime loaded (amd_fidelityfx_framegeneration_vk.dll)");
             return true;
         }
 
@@ -230,9 +234,14 @@ namespace spartan
             backend_desc.vkPhysicalDevice       = RHI_Context::device_physical;
             backend_desc.vkDeviceProcAddr       = vkGetDeviceProcAddr;
 
+            ffxCreateContextDescFrameGenerationVersion version_desc = {};
+            version_desc.header.type                                = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION_VERSION;
+            version_desc.header.pNext                               = &backend_desc.header;
+            version_desc.version                                    = FFX_FRAMEGENERATION_VERSION;
+
             ffxCreateContextDescFrameGeneration desc = {};
             desc.header.type                         = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;
-            desc.header.pNext                        = &backend_desc.header;
+            desc.header.pNext                        = &version_desc.header;
             desc.flags                               = FFX_FRAMEGENERATION_ENABLE_DEPTH_INVERTED;
             desc.flags                              |= params.hdr ? FFX_FRAMEGENERATION_ENABLE_HIGH_DYNAMIC_RANGE : 0;
             desc.displaySize                         = { params.display_width, params.display_height };
@@ -280,8 +289,13 @@ namespace spartan
 
             VkSwapchainKHR vk_swapchain = static_cast<VkSwapchainKHR>(*swapchain);
 
+            ffxCreateContextDescFrameGenerationSwapChainVersionVK version_desc = {};
+            version_desc.header.type                                           = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_VERSION_VK;
+            version_desc.version                                               = FFX_FRAMEGENERATION_SWAPCHAIN_VK_VERSION;
+
             ffxCreateContextDescFrameGenerationSwapChainVK desc = {};
             desc.header.type                   = FFX_API_CREATE_CONTEXT_DESC_TYPE_FGSWAPCHAIN_VK;
+            desc.header.pNext                  = &version_desc.header;
             desc.physicalDevice                = RHI_Context::device_physical;
             desc.device                        = RHI_Context::device;
             desc.swapchain                     = &vk_swapchain;
@@ -290,6 +304,8 @@ namespace spartan
             desc.createInfo.oldSwapchain       = VK_NULL_HANDLE;
             desc.gameQueue.queue               = static_cast<VkQueue>(RHI_Device::GetQueueRhiResource(RHI_Queue_Type::Graphics));
             desc.gameQueue.familyIndex         = RHI_Device::GetQueueIndex(RHI_Queue_Type::Graphics);
+            desc.asyncComputeQueue.queue       = static_cast<VkQueue>(RHI_Device::GetQueueRhiResource(RHI_Queue_Type::Compute));
+            desc.asyncComputeQueue.familyIndex = RHI_Device::GetQueueIndex(RHI_Queue_Type::Compute);
             desc.presentQueue.queue            = static_cast<VkQueue>(frame_generation_vk_queues::present_queue());
             desc.presentQueue.familyIndex      = frame_generation_vk_queues::present_family();
             desc.imageAcquireQueue.queue       = static_cast<VkQueue>(frame_generation_vk_queues::acquire_queue());
@@ -317,12 +333,10 @@ namespace spartan
         // recreation while the swapchain context lives, size, vsync and hdr changes
         VkResult swapchain_recreate(void** swapchain, const VkSwapchainCreateInfoKHR& create_info)
         {
-            functions.pOutDestroySwapchainFFXAPI(RHI_Context::device, swapchain_fg, nullptr, context_swapchain);
-            swapchain_fg = VK_NULL_HANDLE;
-
+            // recreates in place, the handle in and out is the existing frame generation swapchain
             VkSwapchainCreateInfoKHR info = create_info;
             info.oldSwapchain             = VK_NULL_HANDLE;
-            VkResult result               = functions.pOutCreateSwapchainFFXAPI(RHI_Context::device, &info, nullptr, &swapchain_fg, context_swapchain);
+            VkResult result               = functions.pOutCreateSwapchainFFXAPI(RHI_Context::device, &info, nullptr, &swapchain_fg, swapchain_fg);
             *swapchain                    = swapchain_fg;
             return result;
         }
@@ -335,7 +349,16 @@ namespace spartan
             }
 
             context_fg_destroy();
+            ffxDispatchDescFrameGenerationSwapChainWaitForPresentsVK wait = {};
+            wait.header.type = FFX_API_DISPATCH_DESC_TYPE_FGSWAPCHAIN_WAIT_FOR_PRESENTS_VK;
+            ffx.Dispatch(&context_swapchain, &wait.header);
+
+            // the swapchain is its own handle since sdk 2, it goes after the context
             ffx.DestroyContext(&context_swapchain, nullptr);
+            if (functions.pOutDestroySwapchainFFXAPI && swapchain_fg)
+            {
+                functions.pOutDestroySwapchainFFXAPI(RHI_Context::device, swapchain_fg, nullptr, swapchain_fg);
+            }
             context_swapchain = nullptr;
             swapchain_fg      = VK_NULL_HANDLE;
             functions         = {};
@@ -398,7 +421,7 @@ namespace spartan
     bool RHI_FrameGeneration::IsSupported()
     {
     #ifdef _WIN32
-        return load();
+        return GetSelectedVendor() == RHI_FrameGeneration_Vendor::Fsr && load();
     #else
         return false;
     #endif
@@ -411,6 +434,11 @@ namespace spartan
     #else
         return false;
     #endif
+    }
+
+    RHI_FrameGeneration_Vendor RHI_FrameGeneration::GetActiveVendor()
+    {
+        return IsActive() ? RHI_FrameGeneration_Vendor::Fsr : RHI_FrameGeneration_Vendor::None;
     }
 
     void RHI_FrameGeneration::OnSwapChainRecreate()
@@ -469,25 +497,22 @@ namespace spartan
         const Cb_Frame& frame = Renderer::view().frame;
         Entity* entity        = camera->GetEntity();
 
-        ffxDispatchDescFrameGenerationPrepareCameraInfo camera_info = {};
-        camera_info.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_CAMERAINFO;
-        const Vector3 position  = entity->GetPosition();
-        const Vector3 up        = entity->GetUp();
-        const Vector3 right     = entity->GetRight();
-        const Vector3 forward   = entity->GetForward();
-        memcpy(camera_info.cameraPosition, &position, sizeof(float) * 3);
-        memcpy(camera_info.cameraUp, &up, sizeof(float) * 3);
-        memcpy(camera_info.cameraRight, &right, sizeof(float) * 3);
-        memcpy(camera_info.cameraForward, &forward, sizeof(float) * 3);
-
-        ffxDispatchDescFrameGenerationPrepare prepare = {};
-        prepare.header.type             = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE;
-        prepare.header.pNext            = &camera_info.header;
+        ffxDispatchDescFrameGenerationPrepareV2 prepare = {};
+        prepare.header.type             = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_V2;
+        const Vector3 position          = entity->GetPosition();
+        const Vector3 up                = entity->GetUp();
+        const Vector3 right             = entity->GetRight();
+        const Vector3 forward           = entity->GetForward();
+        memcpy(prepare.cameraPosition, &position, sizeof(float) * 3);
+        memcpy(prepare.cameraUp, &up, sizeof(float) * 3);
+        memcpy(prepare.cameraRight, &right, sizeof(float) * 3);
+        memcpy(prepare.cameraForward, &forward, sizeof(float) * 3);
+        prepare.reset                   = ConsumeHistoryReset();
         prepare.frameID                 = frame_id;
         prepare.commandList             = cmd_list->GetRhiResource();
         prepare.renderSize              = { render_width, render_height };
-        prepare.jitterOffset.x          = -jitter.x * 0.5f * static_cast<float>(render_width);
-        prepare.jitterOffset.y          =  jitter.y * 0.5f * static_cast<float>(render_height);
+        prepare.jitterOffset.x          =  jitter.x * 0.5f * static_cast<float>(render_width);
+        prepare.jitterOffset.y          = -jitter.y * 0.5f * static_cast<float>(render_height);
         // engine velocity is unjittered ndc curr minus prev with y up, ffx wants prev minus curr in pixels with y down
         prepare.motionVectorScale.x     = -0.5f * static_cast<float>(render_width);
         prepare.motionVectorScale.y     =  0.5f * static_cast<float>(render_height);

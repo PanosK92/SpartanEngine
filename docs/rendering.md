@@ -42,7 +42,7 @@ Before recording, `Renderer::Tick` streams textures, uploads changed geometry an
 9. **ReSTIR PT** (`r.restir_pt`) uses opaque and transparent G-buffer surfaces to initialize paths, resamples their direct and indirect contributions across frames and neighboring pixels, and composites the denoised lighting with visible emission and sky. Selecting this mode in Render Options bypasses the hybrid surface lighting passes. The saved hybrid settings apply again when switching back.
 10. Cloud composition, light flares and volumetric fog follow surface lighting.
 11. **Particles**.
-12. **Anti-aliasing and upscaling**: TAAU, DLSS, XeSS or FSR.
+12. **Anti-aliasing and upscaling**: TAAU, DLSS, XeSS or FSR. With DLSS on DirectX 12, Ray Reconstruction can also denoise ray-traced reflections and shadows in this step.
 13. **Post-processing**: depth of field, motion blur, lens rain, auto exposure, bloom, tonemapping, then dithering, sharpening (CAS), film grain, VHS, chromatic aberration and the cinematic overlay.
 
 With XR active, lighting through post-processing runs once per eye.
@@ -73,7 +73,7 @@ To add a pass, declare it in `renderer.h`, register its shader in `Renderer::Cre
 
 The backend is chosen at build time by the `API_GRAPHICS_*` define; [`implementation.h`](../source/rhi/implementation.h) maps it to backend headers. Only the selected backend folder is compiled.
 
-Also in the RHI: `RHI_TextureStreaming` (mip residency within a memory budget), `RHI_VendorTechnology` (DLSS, XeSS), `RHI_Fsr` (FSR upscaling), `RHI_FrameGeneration` (FSR 3.1 frame generation), `RHI_Nrd` (NVIDIA Real-time Denoisers for ReSTIR).
+Also in the RHI: `RHI_TextureStreaming` (mip residency within a memory budget), `RHI_VendorTechnology` (DLSS, XeSS and FSR upscaling, DLSS Ray Reconstruction, NVIDIA Real-time Denoisers), `RHI_FrameGeneration` (DLSS, XeSS and FSR frame generation).
 
 ## Shaders
 
@@ -237,7 +237,19 @@ Create materials in the editor, with `Material.New()` in [Luau](scripting.md), o
 
 ## Upscaling and frame generation
 
-Selected with `r.antialiasing_upsampling`: none, FXAA, TAAU, XeSS, DLSS or FSR. FSR 4 is chosen automatically on supported Radeon GPUs and FSR 3.1 elsewhere. FSR 3.1 frame generation (`r.frame_generation`) works on any vendor's GPU on Vulkan and DirectX 12. Dynamic resolution (`r.dynamic_resolution`) and variable rate shading (`r.variable_rate_shading`) are independent of the upscaler.
+Selected with `r.antialiasing_upsampling`: none, FXAA, TAAU, XeSS, DLSS or FSR. FSR 4 is chosen automatically on supported Radeon GPUs and FSR 3.1 elsewhere. Dynamic resolution (`r.dynamic_resolution`) and variable rate shading (`r.variable_rate_shading`) are independent of the upscaler.
+
+Frame generation (`r.frame_generation`) uses the technology of the selected upscaler and presents one generated frame after every rendered one. It stays off with the other anti-aliasing modes.
+
+| Upscaler | DirectX 12 | Vulkan |
+|---|---|---|
+| DLSS | DLSS frame generation | Not available |
+| XeSS | XeSS frame generation | Not available |
+| FSR | FSR frame generation | FSR frame generation |
+
+NVIDIA pauses DLSS frame generation while the window is not focused.
+
+DLSS Ray Reconstruction (`r.ray_reconstruction`, or Render Options → Lighting → Denoiser) replaces the reflection and shadow denoisers with one NVIDIA model that also upscales. It needs DirectX 12, the DLSS upscaler and ray-traced reflections or shadows. ReSTIR PT and reference path tracing keep their own denoisers. If it cannot start, the engine logs a warning and uses the regular denoisers.
 
 ## Debugging
 

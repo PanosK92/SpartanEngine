@@ -94,12 +94,11 @@ namespace spartan
                 return;
             }
 
+            // the setting stays on without a vendor upscaler, so frame generation returns with the next one and the order settings load in doesn't matter
             const bool enabled = get<float>(value) != 0.0f;
-            if (enabled && !RHI_FrameGeneration::IsSupported())
+            if (enabled && RHI_FrameGeneration::GetSelectedVendor() == RHI_FrameGeneration_Vendor::None)
             {
-                SP_LOG_WARNING("FSR frame generation is not supported on this system");
-                *ConsoleRegistry::Get().Find("r.frame_generation")->m_value_ptr = 0.0f;
-                return;
+                SP_LOG_INFO("Frame generation starts once DLSS, XeSS or FSR is the upscaler");
             }
 
             swapchain->SetFrameGeneration(enabled);
@@ -273,6 +272,12 @@ namespace spartan
                 RHI_VendorTechnology::ResetHistory();
                 Renderer::ResetTaauHistory();
             }
+
+            // frame generation comes from the upscaler's vendor
+            if (RHI_SwapChain* swapchain = RHI_Device::GetSwapChain())
+            {
+                swapchain->SetFrameGeneration(cvar_frame_generation.GetValueAs<bool>());
+            }
         }
 
         void on_performance_metrics_change(const CVarVariant& value)
@@ -361,12 +366,13 @@ namespace spartan
     // quality settings                                                                               
     TConsoleVar<float> cvar_tonemapping                    ("r.tonemapping",                    4.0f,   "tonemapping algorithm index");
     TConsoleVar<float> cvar_antialiasing_upsampling        ("r.antialiasing_upsampling",        static_cast<float>(Renderer_AntiAliasing_Upsampling::AA_Taau_Upscale_Taau), "aa/upsampling method index", on_antialiasing_change);
+    TConsoleVar<float> cvar_ray_reconstruction             ("r.ray_reconstruction",             0.0f,   "NVIDIA DLSS Ray Reconstruction denoises ray traced reflections and shadows while upscaling, needs the DLSS upscaler and Direct3D 12, ReSTIR PT keeps its own denoiser");
     TConsoleVar<float> cvar_dlss_reactivity                ("r.dlss_reactivity",                1.0f,   "shared temporal upscaler current-frame bias on disocclusion; particles add coverage rejection");
     // display                                                                                        
     TConsoleVar<float> cvar_hdr                            ("r.hdr",                            0.0f,   "enable hdr output", on_hdr_change);
     TConsoleVar<float> cvar_gamma                          ("r.gamma",                          2.2f,   "legacy display gamma metadata; SDR output uses the fixed sRGB transfer");
     TConsoleVar<float> cvar_vsync                          ("r.vsync",                          0.0f,   "vertical sync", on_vsync_change);
-    TConsoleVar<float> cvar_frame_generation               ("r.frame_generation",               0.0f,   "amd fsr 3.1 frame generation, presents a generated frame between every two rendered ones, works on any vendor", on_frame_generation_change);
+    TConsoleVar<float> cvar_frame_generation               ("r.frame_generation",               0.0f,   "presents a generated frame between every two rendered ones, uses the frame generation of the selected upscaler (dlss, xess or fsr on d3d12, fsr on vulkan) and stays off with the others", on_frame_generation_change);
     // resolution                                                                                       
     TConsoleVar<float> cvar_variable_rate_shading          ("r.variable_rate_shading",          0.0f,   "variable rate shading", on_vrs_change);
     TConsoleVar<float> cvar_mesh_shaders                   ("r.mesh_shaders",                   1.0f,   "mesh shaders for opaque/alpha visibility+gbuffer, on by default and falls back to vertex pull when the device or the shaders are unavailable", on_mesh_shaders_change);

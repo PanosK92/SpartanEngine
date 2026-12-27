@@ -11,5 +11,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../../rhi/d3d12/barriers.cpp"
 #include "../../../rhi/d3d12/blit_graphics.cpp"
 #include "../../../rhi/d3d12/frame_generation.cpp"
+#include "../../../rhi/d3d12/frame_generation_dlss.cpp"
+#include "../../../rhi/d3d12/frame_generation_fsr.cpp"
+#include "../../../rhi/d3d12/frame_generation_xess.cpp"
 #include "../../../rhi/d3d12/swap_chain.cpp"
 #include "../../../rhi/d3d12/xr_bindings.cpp"

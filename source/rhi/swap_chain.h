@@ -43,7 +43,7 @@ namespace spartan
         void SetVsync(const bool enabled);
         bool GetVsync();
 
-        // fsr frame generation, recreates the swapchain as the ffx frame generation swapchain
+        // frame generation of the selected upscaler's vendor, recreates the swapchain as the vendor's own, call again after the upscaler changes
         void SetFrameGeneration(const bool enabled);
         bool GetFrameGeneration() const { return m_frame_generation; }
 

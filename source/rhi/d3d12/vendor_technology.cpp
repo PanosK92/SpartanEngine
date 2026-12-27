@@ -18,6 +18,7 @@ SP_WARNINGS_OFF
 #include "NRDIntegration.hpp"
 #include "nvsdk_ngx.h"
 #include "nvsdk_ngx_helpers.h"
+#include "nvsdk_ngx_helpers_dlssd_d3d.h"
 // amd's loader checks PLATFORM_WINDOWS rather than the compiler's _WIN32
 #define PLATFORM_WINDOWS
 #include <api/include/ffx_api_loader.h>
@@ -213,8 +214,19 @@ namespace spartan
         const wchar_t* dll_dir                = nullptr;
         NVSDK_NGX_PerfQuality_Value quality   = NVSDK_NGX_PerfQuality_Value_Balanced;
 
+        // ray reconstruction replaces the super resolution feature while it is active
+        NVSDK_NGX_Handle* rr_handle           = nullptr;
+        bool rr_available                     = false;
+        bool rr_active                        = false;
+        bool rr_failed                        = false;
+
         void feature_destroy()
         {
+            if (rr_handle)
+            {
+                NVSDK_NGX_D3D12_ReleaseFeature(rr_handle);
+                rr_handle = nullptr;
+            }
             if (handle)
             {
                 NVSDK_NGX_D3D12_ReleaseFeature(handle);
@@ -291,6 +303,18 @@ namespace spartan
             if (!available)
             {
                 SP_LOG_WARNING("DLSS super sampling unavailable, needs_driver=%u, init_result=0x%x", needs_driver, static_cast<unsigned int>(init_result));
+            }
+
+            unsigned int rr = 0;
+            NVSDK_NGX_Parameter_GetUI(parameters, NVSDK_NGX_Parameter_SuperSamplingDenoising_Available, &rr);
+            rr_available = rr != 0;
+            if (!rr_available)
+            {
+                needs_driver = 0;
+                init_result  = 0;
+                NVSDK_NGX_Parameter_GetUI(parameters, NVSDK_NGX_Parameter_SuperSamplingDenoising_NeedsUpdatedDriver, &needs_driver);
+                NVSDK_NGX_Parameter_GetI(parameters, NVSDK_NGX_Parameter_SuperSamplingDenoising_FeatureInitResult, &init_result);
+                SP_LOG_INFO("DLSS ray reconstruction unavailable, needs_driver=%u, init_result=0x%x", needs_driver, static_cast<unsigned int>(init_result));
             }
         }
 
@@ -581,6 +605,101 @@ namespace spartan
                 create_failed = true;
             }
         }
+
+        void rr_create(ID3D12GraphicsCommandList* cmd_list)
+        {
+            if (!sdk_ready || rr_handle || rr_failed || !cmd_list || common::resolution_render_max_width == 0)
+            {
+                return;
+            }
+
+            const bool dynamic_res = cvar_dynamic_resolution.GetValue();
+            const uint32_t in_w    = dynamic_res ? common::resolution_render_max_width  : common::resolution_render_width;
+            const uint32_t in_h    = dynamic_res ? common::resolution_render_max_height : common::resolution_render_height;
+
+            // its quality modes accept their own render sizes
+            mode_range_t selected;
+            uint32_t selected_distance = numeric_limits<uint32_t>::max();
+            for (const NVSDK_NGX_PerfQuality_Value mode : modes)
+            {
+                mode_range_t range;
+                range.quality               = mode;
+                unsigned int optimal_height = 0;
+                float sharpness             = 0.0f;
+                const NVSDK_NGX_Result result = NGX_DLSSD_GET_OPTIMAL_SETTINGS(
+                    parameters,
+                    common::resolution_output_width,
+                    common::resolution_output_height,
+                    mode,
+                    &range.optimal_width, &optimal_height,
+                    &range.max_width, &range.max_height,
+                    &range.min_width, &range.min_height,
+                    &sharpness
+                );
+                range.valid = NVSDK_NGX_SUCCEED(result) && range.optimal_width != 0 && range.max_width != 0;
+                if (!mode_accepts(range, in_w, in_h) || !mode_accepts(range, common::resolution_render_width, common::resolution_render_height))
+                {
+                    continue;
+                }
+
+                const uint32_t width    = common::resolution_render_width;
+                const uint32_t distance = range.optimal_width > width ? range.optimal_width - width : width - range.optimal_width;
+                if (distance < selected_distance)
+                {
+                    selected          = range;
+                    selected_distance = distance;
+                }
+            }
+            if (!selected.valid)
+            {
+                SP_LOG_WARNING("DLSS ray reconstruction has no quality mode for render %ux%u and output %ux%u, using the regular denoisers",
+                    in_w, in_h, common::resolution_output_width, common::resolution_output_height);
+                rr_failed = true;
+                return;
+            }
+            feature_mode      = selected;
+            feature_in_width  = in_w;
+            feature_in_height = in_h;
+
+            // preset e, the default model leaves worm shaped noise in dim glossy reflections
+            const char* preset_names[] =
+            {
+                NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_DLAA,
+                NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Quality,
+                NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Balanced,
+                NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Performance,
+                NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_UltraPerformance
+            };
+            for (const char* preset_name : preset_names)
+            {
+                NVSDK_NGX_Parameter_SetUI(parameters, preset_name, NVSDK_NGX_RayReconstruction_Hint_Render_Preset_E);
+            }
+
+            NVSDK_NGX_DLSSD_Create_Params create = {};
+            create.InDenoiseMode        = NVSDK_NGX_DLSS_Denoise_Mode_DLUnified;
+            create.InRoughnessMode      = NVSDK_NGX_DLSS_Roughness_Mode_Packed;
+            create.InUseHWDepth         = NVSDK_NGX_DLSS_Depth_Type_HW;
+            create.InWidth              = in_w;
+            create.InHeight             = in_h;
+            create.InTargetWidth        = common::resolution_output_width;
+            create.InTargetHeight       = common::resolution_output_height;
+            create.InPerfQualityValue   = selected.quality;
+            create.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR |
+                                          NVSDK_NGX_DLSS_Feature_Flags_MVLowRes |
+                                          NVSDK_NGX_DLSS_Feature_Flags_DepthInverted |
+                                          NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
+
+            const NVSDK_NGX_Result result = NGX_D3D12_CREATE_DLSSD_EXT(cmd_list, 1, 1, &rr_handle, parameters, &create);
+            if (NVSDK_NGX_FAILED(result))
+            {
+                SP_LOG_WARNING("DLSS ray reconstruction creation failed: 0x%x, using the regular denoisers", static_cast<unsigned int>(result));
+                rr_handle = nullptr;
+                rr_failed = true;
+                return;
+            }
+            SP_LOG_INFO("DLSS ray reconstruction %ux%u -> %ux%u, quality %d", in_w, in_h,
+                common::resolution_output_width, common::resolution_output_height, static_cast<int>(selected.quality));
+        }
     }
 
     namespace nvidia
@@ -863,6 +982,7 @@ namespace spartan
         intel::context_destroy();
         dlss::sdk_shutdown();
         nvidia::context_destroy();
+        RayReconstruction_ReleaseGuides();
     #endif
     }
 
@@ -896,6 +1016,7 @@ namespace spartan
             // destroy xess on resize and recreate lazily on first XeSS use so startup/dlss users pay zero xess init stall
             intel::context_destroy();
             dlss::feature_destroy();
+            dlss::rr_failed       = false;
             common::reset_history = true;
             nvidia::request_history_reset();
             nvidia::context_destroy();
@@ -907,12 +1028,29 @@ namespace spartan
             intel::context_create();
             common::reset_history = true;
         }
-        else if (dlss::handle && (!dlss::mode_accepts(dlss::feature_mode, common::resolution_render_width, common::resolution_render_height) ||
+        else if ((dlss::handle || dlss::rr_handle) && (!dlss::mode_accepts(dlss::feature_mode, common::resolution_render_width, common::resolution_render_height) ||
                                   (!cvar_dynamic_resolution.GetValue() && (dlss::feature_in_width != common::resolution_render_width || dlss::feature_in_height != common::resolution_render_height))))
         {
             // the resolution scale changed (when drs is off) or left the subrect range of the mode the feature was created with
             RHI_Device::QueueWaitAll();
             dlss::feature_destroy();
+            common::reset_history = true;
+        }
+
+        if (!cvar_ray_reconstruction.GetValueAs<bool>())
+        {
+            dlss::rr_failed = false;
+        }
+        const bool ray_reconstruction = !dlss::rr_failed && RayReconstruction_IsWanted();
+        if (ray_reconstruction != dlss::rr_active)
+        {
+            // only one of the two holds its history and memory, the other side starts clean
+            RHI_Device::QueueWaitAll();
+            dlss::rr_active = ray_reconstruction;
+            dlss::feature_destroy();
+            nvidia::context_destroy();
+            nvidia::request_history_reset();
+            RayReconstruction_ReleaseGuides();
             common::reset_history = true;
         }
     #endif
@@ -1439,6 +1577,91 @@ namespace spartan
         return false;
     #endif
     }
+
+    #ifdef _WIN32
+    bool RHI_VendorTechnology::RayReconstruction_IsSupported()
+    {
+        return RHI_Device::Caps().dlss && DLSS_IsReady() && dlss::sdk_ready && dlss::rr_available;
+    }
+
+    bool RHI_VendorTechnology::RayReconstruction_IsActive()
+    {
+        return dlss::rr_active && !Renderer::IsSecondaryViewActive();
+    }
+
+    bool RHI_VendorTechnology::RayReconstruction_Dispatch(RHI_Texture* color, RHI_Texture* depth, RHI_Texture* velocity, RHI_Texture* output)
+    {
+        RHI_CommandList* cmd_list = RHI_Device::Cmd();
+        if (!RayReconstruction_IsActive() || !cmd_list || !common::cb_frame)
+        {
+            return false;
+        }
+
+        ID3D12GraphicsCommandList* d3d12_cmd_list = static_cast<ID3D12GraphicsCommandList*>(cmd_list->GetRhiResource());
+        dlss::rr_create(d3d12_cmd_list);
+        if (!dlss::rr_handle)
+        {
+            return false;
+        }
+
+        const auto& guides = m_ray_reconstruction_guides;
+        RHI_Texture* inputs[] = { color, depth, velocity, guides.diffuse_albedo.get(), guides.specular_albedo.get(), guides.normal_roughness.get(), guides.hit_distance.get() };
+        for (RHI_Texture* input : inputs)
+        {
+            cmd_list->EnsureComputeShaderResource(input);
+        }
+        cmd_list->PrepareForExternalWrite(output);
+        cmd_list->FlushBarriers();
+
+        // ngx reads row major matrices, the engine stores columns, the projection goes in without its jitter
+        const Vector2& jitter_ndc = Renderer::view().jitter_offset;
+        Matrix world_to_view      = Matrix::Transpose(common::cb_frame->view);
+        Matrix view_to_clip       = Matrix::Transpose(common::cb_frame->projection * Matrix::CreateTranslation(Vector3(-jitter_ndc.x, -jitter_ndc.y, 0.0f)));
+
+        const auto resource = [](RHI_Texture* texture)
+        {
+            return static_cast<ID3D12Resource*>(texture->GetRhiResource());
+        };
+        NVSDK_NGX_D3D12_DLSSD_Eval_Params eval = {};
+        eval.pInColor                          = resource(color);
+        eval.pInOutput                         = resource(output);
+        eval.pInDepth                          = resource(depth);
+        eval.pInMotionVectors                  = resource(velocity);
+        eval.pInDiffuseAlbedo                  = resource(guides.diffuse_albedo.get());
+        eval.pInSpecularAlbedo                 = resource(guides.specular_albedo.get());
+        eval.pInNormals                        = resource(guides.normal_roughness.get());
+        eval.pInRoughness                      = resource(guides.normal_roughness.get());
+        eval.pInSpecularHitDistance            = resource(guides.hit_distance.get());
+        eval.pInWorldToViewMatrix              = const_cast<float*>(world_to_view.Data());
+        eval.pInViewToClipMatrix               = const_cast<float*>(view_to_clip.Data());
+        eval.InJitterOffsetX                   = dlss::jitter.x;
+        eval.InJitterOffsetY                   = dlss::jitter.y;
+        eval.InRenderSubrectDimensions.Width   = common::resolution_render_width;
+        eval.InRenderSubrectDimensions.Height  = common::resolution_render_height;
+        eval.InReset                           = common::reset_history ? 1 : 0;
+        eval.InMVScaleX                        = -0.5f * static_cast<float>(common::resolution_render_width);
+        eval.InMVScaleY                        =  0.5f * static_cast<float>(common::resolution_render_height);
+        eval.InPreExposure                     = 1.0f;
+        eval.InExposureScale                   = 1.0f;
+        eval.InFrameTimeDeltaInMsec            = common::cb_frame->delta_time * 1000.0f;
+
+        const NVSDK_NGX_Result result = NGX_D3D12_EVALUATE_DLSSD_EXT(d3d12_cmd_list, dlss::rr_handle, dlss::parameters, &eval);
+        for (RHI_Texture* input : inputs)
+        {
+            cmd_list->AdoptComputeShaderResource(input);
+        }
+        cmd_list->AdoptUnorderedAccess(output);
+        cmd_list->restore_after_external_pass();
+        if (NVSDK_NGX_FAILED(result))
+        {
+            SP_LOG_WARNING("DLSS ray reconstruction dispatch failed: 0x%x, using the regular denoisers", static_cast<unsigned int>(result));
+            dlss::rr_failed = true;
+            return false;
+        }
+        common::reset_history = false;
+        return true;
+    }
+    #endif
 
     // metalfx is apple only
     float RHI_VendorTechnology::MetalFx_GetResolutionScaleMin(const Vector2& resolution_render, const Vector2& resolution_output)

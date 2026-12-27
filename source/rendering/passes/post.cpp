@@ -856,6 +856,10 @@ namespace spartan
         // output is brought back, taau works in float and needs neither
         RHI_Shader* shader_exposure = GetShader(Renderer_Shader::upscaler_exposure_c);
         const bool scale_exposure   = vendor_upscale && shader_exposure && shader_exposure->IsCompiled();
+
+        // ray reconstruction averages the noise away here, averaging compressed highlights would darken them
+        const bool ray_reconstruction = method == Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss && RHI_VendorTechnology::RayReconstruction_IsActive() &&
+            RHI_VendorTechnology::RayReconstruction_PrepareGuides();
         const auto pass_exposure = [&](const char* name, RHI_Texture* texture, const bool inverse, const float scale)
         {
             RenderPass pass(name, shader_exposure);
@@ -875,8 +879,8 @@ namespace spartan
             SP_PROFILE_CPU_START("upscale_dispatch");
 
             RHI_Texture* tex_reactivity = GetRenderTarget(get_reactivity_target(m_pass_state.reactivity_history.Write()));
-            bool upscaled = false;
-            if (vendor_upscale)
+            bool upscaled = ray_reconstruction && RHI_VendorTechnology::RayReconstruction_Dispatch(tex_in, tex_depth, tex_velocity, tex_out);
+            if (vendor_upscale && !upscaled)
             {
                 using Result = RHI_VendorTechnology::UpscaleResult;
                 const auto result = RHI_VendorTechnology::Upscaler_Dispatch(method, tex_in, tex_depth, tex_velocity, tex_out, tex_reactivity);

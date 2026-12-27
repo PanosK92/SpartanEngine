@@ -185,6 +185,69 @@ namespace spartan
         }
     }
 
+    RHI_VendorTechnology::RayReconstructionGuides RHI_VendorTechnology::m_ray_reconstruction_guides;
+
+#if !defined(_WIN32) || !defined(API_GRAPHICS_D3D12)
+    bool RHI_VendorTechnology::RayReconstruction_IsSupported() { return false; }
+    bool RHI_VendorTechnology::RayReconstruction_IsActive()    { return false; }
+    bool RHI_VendorTechnology::RayReconstruction_Dispatch(RHI_Texture* color, RHI_Texture* depth, RHI_Texture* velocity, RHI_Texture* output) { return false; }
+#endif
+
+    bool RHI_VendorTechnology::RayReconstruction_IsWanted()
+    {
+        using namespace Renderer;
+        if (!cvar_ray_reconstruction.GetValueAs<bool>() || !RayReconstruction_IsSupported() || !RHI_Device::Caps().ray_tracing)
+            return false;
+
+        // ReSTIR traces a fraction of the pixels, more noise than the model can clean, so it keeps NRD.
+        // The path tracing reference resolves its own noise.
+        if (cvar_antialiasing_upsampling.GetValueAs<Renderer_AntiAliasing_Upsampling>() != Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss ||
+            IsStereoView() || IsPathTracingActive() || IsRestirActive())
+            return false;
+
+        RHI_Shader* shader = GetShader(Renderer_Shader::ray_reconstruction_guides_c);
+        if (!shader || !shader->IsCompiled())
+            return false;
+
+        return IsRayTracedShadowsActive() || cvar_ray_traced_reflections.GetValue() == 1.0f;
+    }
+
+    void RHI_VendorTechnology::RayReconstruction_ReleaseGuides()
+    {
+        m_ray_reconstruction_guides = {};
+    }
+
+    bool RHI_VendorTechnology::RayReconstruction_PrepareGuides()
+    {
+        using namespace Renderer;
+        using Target = Renderer_RenderTarget;
+        RHI_Texture* color = GetRenderTarget(Target::frame_render);
+        if (!color)
+            return false;
+
+        auto target = [&](std::shared_ptr<RHI_Texture>& texture, RHI_Format format, const char* name)
+        {
+            if (!texture || texture->GetWidth() != color->GetWidth() || texture->GetHeight() != color->GetHeight())
+            {
+                texture = std::make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, color->GetWidth(), color->GetHeight(), 1, 1, format, RHI_Texture_Srv | RHI_Texture_Uav, name);
+            }
+            return texture.get();
+        };
+        auto& guides = m_ray_reconstruction_guides;
+
+        RHI_Texture* specular = cvar_ray_traced_reflections.GetValue() == 1.0f ? GetRenderTarget(Target::reflections) : nullptr;
+
+        RenderPass pass("ray_reconstruction_guides", Renderer_Shader::ray_reconstruction_guides_c);
+        pass.CommonTextures(rhi_all_mips, false);
+        pass.Bind(Renderer_BindingsSrv::tex,  specular ? specular : GetStandardTexture(Renderer_StandardTexture::Black));
+        pass.Bind(Renderer_BindingsUav::tex,  target(guides.diffuse_albedo,   RHI_Format::R8G8B8A8_Unorm,     "rr_diffuse_albedo"));
+        pass.Bind(Renderer_BindingsUav::tex2, target(guides.specular_albedo,  RHI_Format::R8G8B8A8_Unorm,     "rr_specular_albedo"));
+        pass.Bind(Renderer_BindingsUav::tex3, target(guides.normal_roughness, RHI_Format::R16G16B16A16_Float, "rr_normal_roughness"));
+        pass.Bind(Renderer_BindingsUav::tex4, target(guides.hit_distance,     RHI_Format::R16_Float,          "rr_hit_distance"));
+        pass.Dispatch(guides.diffuse_albedo.get());
+        return pass.Ready();
+    }
+
     std::array<RHI_VendorTechnology::ReflectionShader, 6> RHI_VendorTechnology::Reflections_GetShaders()
     {
         const bool nrd = nrd_supported && RHI_Device::Caps().ray_tracing;
@@ -217,6 +280,14 @@ namespace spartan
 
         filter.input = output;
         filter.denoiser = Denoiser::Off;
+
+        // Ray Reconstruction needs a ray in every pixel, its noise must not be spread over neighbours first.
+        if (RayReconstruction_IsActive())
+        {
+            filter.checkerboard = false;
+            return;
+        }
+
         // Shading can run before the shadow denoiser, which overwrites nrd_in_spec_radiance
         // and the nrd_screen guides. Only the reflection filters write nrd_out_spec_radiance.
         RHI_Texture* scratch = GetRenderTarget(Target::nrd_out_spec_radiance);
@@ -437,6 +508,9 @@ namespace spartan
     {
         using namespace Renderer;
         using Target = Renderer_RenderTarget;
+        if (RayReconstruction_IsActive())
+            return false;
+
         const bool is_local           = request.shadow_slot != 0;
         const uint32_t slice          = is_local ? request.shadow_slot - 1 : 0;
         RHI_Texture* tex_mv           = GetRenderTarget(Target::nrd_shadow_mv);

@@ -577,7 +577,7 @@ namespace spartan
             const bool sigma_ready   = !sun_casts || (same_target && m_pass_state.sun_history_frame + 1 == GetFrameNumber());
             const bool automatic     = cvar_shadow_quality.GetValueAs<Renderer_RayTracingQuality>() == Renderer_RayTracingQuality::Auto;
             const bool allow_reduced = (!automatic || cvar_rt_half_res_checkerboard.GetValueAs<bool>()) && sigma_ready;
-            checkerboard = (!is_half_res || allow_reduced) &&
+            checkerboard = (!is_half_res || allow_reduced) && !RHI_VendorTechnology::RayReconstruction_IsActive() &&
                 cvar_ray_traced_shadows_checkerboard.GetValueAs<bool>() && tex_shadows_local && shader_fill && shader_fill->IsCompiled();
             uint32_t width          = GetScaledDimension(tex_shadows->GetWidth());
             uint32_t height         = GetScaledDimension(tex_shadows->GetHeight());

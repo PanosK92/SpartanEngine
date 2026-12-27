@@ -158,7 +158,7 @@ Every configuration writes its executable to the repository root. Object files a
 
 1. Download `libraries.7z` into `third_party/libraries/` and verify its SHA-256 checksum, reusing the cached archive if it matches.
 2. Extract the libraries required by the selected backend.
-3. For Vulkan and DirectX 12, prepare Intel XeSS, NVIDIA DLSS and AMD FidelityFX runtimes.
+3. For Vulkan and DirectX 12, prepare the Intel XeSS, NVIDIA DLSS and AMD FidelityFX runtimes, including frame generation and Ray Reconstruction.
 4. For DirectX 12 and WebGPU, prepare the DirectX 12 Agility SDK.
 5. Prepare the optional Steamworks SDK.
 6. For WebGPU, link `webgpu_dawn.dll` and stage `tint.exe`.

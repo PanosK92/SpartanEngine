@@ -126,6 +126,7 @@ namespace spartan
     extern TConsoleVar<float> cvar_tonemapping;
     extern TConsoleVar<float> cvar_antialiasing_upsampling;
     extern TConsoleVar<float> cvar_dlss_reactivity;
+    extern TConsoleVar<float> cvar_ray_reconstruction;
     extern TConsoleVar<float> cvar_hdr;
     extern TConsoleVar<float> cvar_gamma;
     extern TConsoleVar<float> cvar_vsync;
