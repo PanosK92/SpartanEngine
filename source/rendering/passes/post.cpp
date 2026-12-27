@@ -687,6 +687,7 @@ namespace spartan
         {
             pass.Shader(Renderer_Shader::bloom_downsample_c, "bloom_prefilter");
             pass.Set(pass_bloom::phase, pass_bloom::prefilter);
+            pass.Bind("tex_effective_exposure", Renderer_RenderTarget::auto_exposure);
             pass.Bind(Renderer_BindingsSrv::tex, tex_in, input_mip, input_mip_range);
             pass.Bind(Renderer_BindingsUav::tex, pyramid, 0, 1);
             dispatch_mip(0);
@@ -713,10 +714,15 @@ namespace spartan
         {
             pass.Shader(Renderer_Shader::bloom_upsample_c, "bloom_reconstruct");
             pass.Set(pass_bloom::phase, pass_bloom::reconstruct);
-            pass.Set(pass_bloom::weight, clamp(cvar_bloom_scatter.GetValue(), 0.05f, 0.95f));
             pass.Bind(Renderer_BindingsSrv::tex2, tex_in, input_mip, input_mip_range);
+            // Each octave holds scatter times the light of the finer one. The weight is the
+            // share of all wider octaves, so the widest gets its own part and not the whole rest.
+            const float scatter = clamp(cvar_bloom_scatter.GetValue(), 0.05f, 0.95f);
+            float wider = 0.0f;
             for (uint32_t mip = mip_count - 1; mip > 0; mip--)
             {
+                wider = scatter * (1.0f + wider);
+                pass.Set(pass_bloom::weight, wider / (1.0f + wider));
                 // Each thread reads/writes only its own high-resolution texel;
                 // all filtered reads are from the completed, separate lower mip.
                 pass.Bind(Renderer_BindingsSrv::tex, pyramid, mip, 1);

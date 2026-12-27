@@ -71,6 +71,10 @@ namespace spartan::scripting
             TUNABLE(boost_max_pressure), TUNABLE(boost_spool_rate), TUNABLE(boost_wastegate_rpm),
             TUNABLE(boost_torque_mult), TUNABLE(boost_min_rpm), TUNABLE(compressor_efficiency),
             TUNABLE(intercooler_effectiveness), TUNABLE(exhaust_muffler_level),
+            // what a part changes about the engine's voice
+            TUNABLE(engine_bore_mm), TUNABLE(engine_combustion_variation), TUNABLE(intake_valve_duration_deg), TUNABLE(intake_runner_length_m),
+            TUNABLE(exhaust_primary_length_m), TUNABLE(exhaust_header_evenness), TUNABLE(exhaust_catalyst_density), TUNABLE(exhaust_overrun_fuel),
+            TUNABLE(supercharger_drive_ratio),
             TUNABLE(clutch_max_torque), TUNABLE(clutch_engagement_rate), TUNABLE(driveline_inertia),
             TUNABLE(driveshaft_mass), TUNABLE(driveshaft_stiffness), TUNABLE(final_drive), TUNABLE(shift_time),
             TUNABLE(lsd_lock_ratio_accel), TUNABLE(lsd_lock_ratio_decel), TUNABLE(lsd_preload), TUNABLE(torque_split_front),
@@ -89,12 +93,14 @@ namespace spartan::scripting
 
         luau::Table tuning_spec(lua_State* lua, const preset& base)
         {
-            auto t = luau::create_table(lua, 0, static_cast<int>(std::size(tuning_fields)) + 18);
+            auto t = luau::create_table(lua, 0, static_cast<int>(std::size(tuning_fields)) + 20);
             for (const auto& field : tuning_fields) t.set(field.name, base.*field.member);
             t.set("engine_idle_rpm", base.engine_idle_rpm);
             t.set("turbo_enabled", base.turbo_enabled);
             t.set("yaw_control_enabled", base.yaw_control_enabled);
             t.set("forced_induction", base.forced_induction);
+            t.set("supercharger_lobes", base.supercharger_lobes);
+            t.set("gearbox_type", base.gearbox_type);
             t.set("diff_type", base.diff_type);
             t.set("drivetrain_type", base.drivetrain_type);
             t.set("engine_stage_max", base.engine_stage_max);
@@ -154,8 +160,11 @@ namespace spartan::scripting
             candidate.turbo_enabled = spec.get_or("turbo_enabled", base.turbo_enabled);
             candidate.yaw_control_enabled = spec.get_or("yaw_control_enabled", base.yaw_control_enabled);
             candidate.forced_induction = spec.get_or("forced_induction", base.forced_induction);
+            candidate.supercharger_lobes = spec.get_or("supercharger_lobes", base.supercharger_lobes);
+            candidate.gearbox_type = spec.get_or("gearbox_type", base.gearbox_type);
             candidate.diff_type = spec.get_or("diff_type", base.diff_type);
-            if (candidate.forced_induction < 0 || candidate.forced_induction > 3 ||
+            if (candidate.forced_induction < 0 || candidate.forced_induction > 3 || candidate.gearbox_type < 0 || candidate.gearbox_type > 3 ||
+                candidate.supercharger_lobes < 2 || candidate.supercharger_lobes > 16 ||
                 candidate.diff_type < 0 || candidate.diff_type > 2) return false;
 
             auto ratios = spec.get<std::optional<luau::Table>>("gears");

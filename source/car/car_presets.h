@@ -151,6 +151,8 @@ namespace car
             exhaust_muffler_level = 1.0f;
             intake_valve_duration_deg = 220.0f;
             engine_combustion_variation = 0.025f;
+            exhaust_header_evenness = 0.1f;
+            exhaust_catalyst_density = 1.0f;
             turbo_bypass_valve = true;
             turbo_count = 1;
             supercharger_drive_ratio = 2.0f;
@@ -313,6 +315,9 @@ namespace car
         float intake_runner_length_m; // m, zero derives from stroke
         float intake_valve_duration_deg; // crank degrees
         float engine_combustion_variation; // fractional cycle pressure variation
+        float exhaust_header_evenness;     // one is an equal length header, zero a manifold with no care taken
+        float exhaust_catalyst_density;    // one is the factory core, zero no cells at all
+        float exhaust_overrun_fuel;        // burnt in the exhaust on a closed throttle, zero stock, one anti-lag
         bool turbo_bypass_valve; // false permits compressor surge on lift
         float engine_firing_intervals_deg[max_engine_cylinders]; // zero means even firing; otherwise sum to 720
         float engine_firing_order[max_engine_cylinders];

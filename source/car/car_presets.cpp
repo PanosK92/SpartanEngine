@@ -294,6 +294,7 @@ namespace car
             bool firing_order_used[max_engine_cylinders] = {};
             const int sound_cylinders = std::clamp(preset.engine_sound_cylinders, 1, max_engine_cylinders);
             require(finite_range(preset.intake_runner_length_m, 0.0f, 2.0f) && finite_range(preset.intake_valve_duration_deg, 120.0f, 320.0f) && finite_range(preset.engine_combustion_variation, 0.0f, 0.2f), "engine_sound_intake_combustion");
+            require(finite_range(preset.exhaust_header_evenness, 0.0f, 1.0f) && finite_range(preset.exhaust_catalyst_density, 0.0f, 1.0f) && finite_range(preset.exhaust_overrun_fuel, 0.0f, 1.0f), "engine_sound_exhaust_parts");
             float firing_interval_sum = 0.0f;
             bool explicit_firing = false;
             for (int i = 0; i < sound_cylinders; i++)
@@ -675,6 +676,9 @@ namespace car
                 { "intake_runner_length_m",           &car_preset::intake_runner_length_m },
                 { "intake_valve_duration_deg",        &car_preset::intake_valve_duration_deg },
                 { "engine_combustion_variation",      &car_preset::engine_combustion_variation },
+                { "exhaust_header_evenness",          &car_preset::exhaust_header_evenness },
+                { "exhaust_catalyst_density",         &car_preset::exhaust_catalyst_density },
+                { "exhaust_overrun_fuel",             &car_preset::exhaust_overrun_fuel },
                 { "supercharger_drive_ratio",         &car_preset::supercharger_drive_ratio },
                 { "cooling_fan_ratio",                &car_preset::cooling_fan_ratio },
                 { "transfer_ratio",                   &car_preset::transfer_ratio },

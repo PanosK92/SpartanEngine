@@ -187,7 +187,8 @@ FogTransport sample_camera_fog(float2 screen_uv, float2 jitter, bool is_sky, flo
         volume = fog_above_ocean(screen_uv, ray_length);
     else
     {
-        float2 cell_jitter = (jitter * 2.0f - 1.0f) / float2(fog_width, fog_height);
+        // Only a dither against banding, the volume itself is sampled smoothly.
+        float2 cell_jitter = (jitter * 2.0f - 1.0f) * 0.2f / float2(fog_width, fog_height);
         // Jitter must not carry a ray across the sea level. The sky just above the
         // horizon otherwise picks up water columns, a noisy dark strip one cell tall.
         if (buffer_frame.ocean_enabled > 0.5f)

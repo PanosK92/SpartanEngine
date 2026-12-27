@@ -73,6 +73,21 @@ namespace
             return true;
         }
 
+        // name=value pairs split by semicolons, what a tuning part would change
+        void override_with(const std::string& pairs)
+        {
+            std::stringstream stream(pairs);
+            std::string pair;
+            while (std::getline(stream, pair, ';'))
+            {
+                const size_t split = pair.find('=');
+                if (split != std::string::npos)
+                {
+                    attributes[pair.substr(0, split)] = pair.substr(split + 1);
+                }
+            }
+        }
+
         float get(const char* name, float fallback) const
         {
             auto it = attributes.find(name);
@@ -190,6 +205,10 @@ namespace
         c.intake_runner_length_m = car.get("intake_runner_length_m", 0.0f);
         c.intake_valve_duration_deg = car.get("intake_valve_duration_deg", 220.0f);
         c.combustion_variation = car.get("engine_combustion_variation", 0.025f);
+        c.header_evenness = car.get("exhaust_header_evenness", 0.1f);
+        c.catalyst_density = car.get("exhaust_catalyst_density", 1.0f);
+        c.overrun_fuel = car.get("exhaust_overrun_fuel", 0.0f);
+        c.wear = car.get("wear", 0.0f);
         c.crank_inertia = car.get("engine_inertia", 0.2f);
         c.turbo_bypass_valve = car.get_bool("turbo_bypass_valve", true);
         c.boost_max_pressure = car.get("boost_max_pressure", 0.0f);
@@ -654,6 +673,7 @@ int main(int argc, char** argv)
     {
         printf("usage: engine_sound_render --car=<file.car> --out=<path without extension> [--scenario=name | --telemetry=vehicle.csv] [--view=chase|hood|cabin]\n");
         printf("       [--engine_stage=0..1] [--exhaust_stage=0..1] [--intake_stage=0..1] [--turbo_stage=0..1] [--muffler=0..1]\n");
+        printf("       [--set=attribute=value;attribute=value to try a part, e.g. --set=exhaust_header_evenness=0.9]\n");
         printf("       [--sample_rate=48000] [--rpm=.. --throttle=0..1 for the hold scenario]\n");
         printf("scenarios:");
         for (const scenario& s : scenarios)
@@ -670,6 +690,7 @@ int main(int argc, char** argv)
         printf("failed to read %s\n", car_path.c_str());
         return 1;
     }
+    car.override_with(argument(argc, argv, "set", ""));
     const car_spec spec = make_spec(car, stages);
 
     const scenario* chosen = nullptr;

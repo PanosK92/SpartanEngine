@@ -3917,10 +3917,12 @@ namespace spartan
             // the synth reads the effective spec so upgrades are heard, reconfigure only when it changes
             {
                 const car::car_preset& preset          = simulation->get_spec();
-                const car::car_preset& base            = simulation->get_base_spec();
                 const car::active_upgrades& upgrades   = simulation->get_upgrades();
-                auto stage_fraction = [](int stage, int stage_max)
+                // the shop sells more stages than some cars list, and a turbo for cars that list none
+                auto stage_fraction = [&](const char* part)
                 {
+                    const int stage     = upgrades.stage(part);
+                    const int stage_max = simulation->get_upgrade_stage_max(part);
                     return stage_max > 0 ? std::clamp(static_cast<float>(stage) / static_cast<float>(stage_max), 0.0f, 1.0f) : 0.0f;
                 };
 
@@ -3941,14 +3943,18 @@ namespace spartan
                 config.muffler_level       = preset.exhaust_muffler_level;
                 config.intake_runner_length_m = preset.intake_runner_length_m;
                 config.intake_valve_duration_deg = preset.intake_valve_duration_deg;
-                config.combustion_variation = preset.engine_combustion_variation;
+                config.header_evenness     = preset.exhaust_header_evenness;
+                config.catalyst_density    = preset.exhaust_catalyst_density;
+                config.overrun_fuel        = preset.exhaust_overrun_fuel;
+                // tired rings and valves rattle and fire less evenly, in steps so the slow wear does not rebuild the synth all the time
+                config.wear                = std::round((1.0f - std::clamp(simulation->get_condition().engine_quality, 0.0f, 1.0f)) * 10.0f) * 0.1f;
+                config.combustion_variation = std::min(preset.engine_combustion_variation * (1.0f + 2.0f * config.wear), 0.2f);
                 config.crank_inertia = preset.engine_inertia;
                 config.turbo_bypass_valve = preset.turbo_bypass_valve;
                 config.turbo_enabled       = preset.turbo_enabled && preset.boost_max_pressure > 0.0f;
                 config.boost_max_pressure  = preset.boost_max_pressure;
                 config.boost_wastegate_rpm = preset.boost_wastegate_rpm;
-                // the upgrade path bolts a turbo onto an atmospheric engine, a supercharged one keeps its blower
-                config.induction           = base.turbo_enabled ? static_cast<engine_sound::forced_induction>(preset.forced_induction) : engine_sound::forced_induction::turbo;
+                config.induction           = static_cast<engine_sound::forced_induction>(preset.forced_induction);
                 config.turbo_count         = preset.turbo_count;
                 config.supercharger_drive_ratio = preset.supercharger_drive_ratio;
                 config.supercharger_lobes  = preset.supercharger_lobes;
@@ -3968,10 +3974,10 @@ namespace spartan
                 config.gearbox             = static_cast<engine_sound::gearbox_type>(preset.gearbox_type);
                 config.electric_motor      = preset.electric_enabled;
                 config.motor_pole_pairs    = preset.electric_motor_pole_pairs;
-                config.engine_stage        = stage_fraction(upgrades.stage("engine"), base.engine_stage_max);
-                config.exhaust_stage       = stage_fraction(upgrades.stage("exhaust"), base.exhaust_stage_max);
-                config.intake_stage        = stage_fraction(upgrades.stage("intake"), base.intake_stage_max);
-                config.turbo_stage         = stage_fraction(upgrades.stage("turbo"), base.turbo_stage_max);
+                config.engine_stage        = stage_fraction("engine");
+                config.exhaust_stage       = stage_fraction("exhaust");
+                config.intake_stage        = stage_fraction("intake");
+                config.turbo_stage         = stage_fraction("turbo");
                 for (int i = 0; i < car::max_engine_cylinders; i++)
                 {
                     config.firing_order[i]  = static_cast<int>(preset.engine_firing_order[i]);

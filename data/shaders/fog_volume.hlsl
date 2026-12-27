@@ -22,9 +22,32 @@ float3 fog_froxel_world(float3 voxel)
         * fog_slice_to_distance((voxel.z + 0.5f) / float(fog_depth));
 }
 
+// A cell covers about 20 pixels. Bilinear filtering shows it as blocks and diamonds
+// inside a beam, a cubic B-spline over the screen axes does not. Four bilinear taps.
+float3 fog_sample_smooth(Texture3D volume, float3 coord)
+{
+    float2 grid = float2(fog_width, fog_height);
+    float2 position = coord.xy * grid - 0.5f;
+    float2 base = floor(position);
+    float2 f = position - base;
+    float2 f2 = f * f;
+    float2 f3 = f2 * f;
+    float2 w1 = 4.0f - 6.0f * f2 + 3.0f * f3;
+    float2 right = 1.0f + 3.0f * f + 3.0f * f2 - 2.0f * f3;
+    float2 p0 = (base - 0.5f + w1 / (6.0f - right)) / grid;
+    float2 p1 = (base + 1.5f + f3 / right) / grid;
+    float2 g1 = right / 6.0f;
+    SamplerState samp = GET_SAMPLER(sampler_trilinear_clamp);
+    float3 a = volume.SampleLevel(samp, float3(p0, coord.z), 0.0f).rgb;
+    float3 b = volume.SampleLevel(samp, float3(p1.x, p0.y, coord.z), 0.0f).rgb;
+    float3 c = volume.SampleLevel(samp, float3(p0.x, p1.y, coord.z), 0.0f).rgb;
+    float3 d = volume.SampleLevel(samp, float3(p1, coord.z), 0.0f).rgb;
+    return lerp(lerp(a, b, g1.x), lerp(c, d, g1.x), g1.y);
+}
+
 // Integrated textures store slice BOUNDARIES, including identity at the camera.
 // Interpolate in metres within a cell, not logarithmic slice coordinates.
-FogTransport sample_fog_ray(float2 uv, float distance_camera)
+FogTransport sample_fog_ray(float2 uv, float distance_camera, bool smooth_light)
 {
     float slice = min(fog_distance_to_slice(distance_camera) * float(fog_depth), float(fog_depth) - 0.0001f);
     float index = floor(slice);
@@ -32,14 +55,16 @@ FogTransport sample_fog_ray(float2 uv, float distance_camera)
     float d1 = fog_slice_to_distance((index + 1.0f) / float(fog_depth));
     float fraction = saturate((distance_camera - d0) / max(d1 - d0, 1e-5f));
     float3 coord0 = float3(uv, (index + 0.5f) / float(fog_depth + 1u));
-    float3 s0 = tex_fog_scattering.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), coord0, 0.0f).rgb;
+    float3 s0 = smooth_light ? fog_sample_smooth(tex_fog_scattering, coord0)
+        : tex_fog_scattering.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), coord0, 0.0f).rgb;
     float3 t0 = saturate(tex_fog_transmittance.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), coord0, 0.0f).rgb);
     float2 material = tex_fog_extinction.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp),
         float3(uv, (index + 0.5f) / float(fog_depth)), 0.0f).rg;
     float air = max(material.r, 0.0f);
     float water_fraction = saturate(material.g);
     float3 material_uv = float3(uv, (index + 0.5f) / float(fog_depth));
-    float3 air_source = tex_fog_air_source.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), material_uv, 0.0f).rgb;
+    float3 air_source = smooth_light ? fog_sample_smooth(tex_fog_air_source, material_uv)
+        : tex_fog_air_source.SampleLevel(GET_SAMPLER(sampler_trilinear_clamp), material_uv, 0.0f).rgb;
     // Dry cells have a single, achromatic extinction. No ocean sample, ray transform
     // or per-channel interface integral is needed for this much more common case.
     FogTransport result;
@@ -117,7 +142,7 @@ FogTransport sample_fog_volume(float2 uv, float distance_camera)
                 float distance_tap = distance_camera;
                 if (pixel_in_water && !cam_in_water && y < -1e-4f && ray_y < -1e-4f)
                     distance_tap = min(fog_far, distance_camera * clamp(ray_y / y, 0.35f, 2.5f));
-                FogTransport value = sample_fog_ray(tap_uv, distance_tap);
+                FogTransport value = sample_fog_ray(tap_uv, distance_tap, false);
                 if (abs(distance_tap - distance_camera) > 1e-3f)
                 {
                     float scale = distance_camera / max(distance_tap, 1e-5f);
@@ -140,7 +165,7 @@ FogTransport sample_fog_volume(float2 uv, float distance_camera)
             }
         }
     }
-    return sample_fog_ray(uv, distance_camera);
+    return sample_fog_ray(uv, distance_camera, true);
 }
 
 // Recover only the segment behind a transparent surface. Its foreground segment

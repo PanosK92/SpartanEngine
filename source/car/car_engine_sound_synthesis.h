@@ -91,6 +91,14 @@ namespace engine_sound
         float intake_runner_length_m = 0.0f;
         float intake_valve_duration_deg = 220.0f;
         float combustion_variation = 0.025f;
+        // one is a header with pipes of exactly the same length, zero a manifold that takes the shortest way out
+        float header_evenness = 0.1f;
+        // of the converter's or the filter's cells, one is the factory's fine core, less lets more of the sound through
+        float catalyst_density = 1.0f;
+        // extra fuel burnt in the exhaust on a closed throttle, zero is stock, a third a remap, one an anti-lag system
+        float overrun_fuel = 0.0f;
+        // of the rings, valves and bearings, zero is fresh and one is worn out
+        float wear = 0.0f;
         float crank_inertia = 0.2f;
         // Intervals in firing-order sequence, totaling 720; all zero means even firing.
         // Bank angle alone cannot tell us whether a crank uses split pins.

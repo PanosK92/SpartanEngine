@@ -5,45 +5,61 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
-#include "common_resources.hlsl"
+#include "common.hlsl"
 
-// Normalized scene-linear lens scattering. No threshold or luminance-dependent
-// weights: a subpixel emitter must not change bloom energy as its coverage moves
-// between pixels. Input has already passed through temporal reconstruction.
+// Normalized scene-linear lens scattering, without a threshold. The halo is a sum
+// of octaves that falls off like the glare of a real eye or lens, a power of the
+// distance: Spencer et al., "Physically-Based Glare Effects", SIGGRAPH 1995.
 // Pyramid filtering: Jimenez, "Next Generation Post Processing", SIGGRAPH 2014.
 // Reconstruction: positive cubic B-spline, evaluated with four bilinear taps.
 
-float3 bloom_validate(float3 color, bool prefilter)
+// Multiples of paper white that scatter in full. A lamp at night is 100,000 times
+// over white, its halo would clip as well and read as a solid disc. Above the knee
+// the scattered light follows a power curve, so the halo keeps its gradient and a
+// stop lamp still glows more than a tail lamp.
+static const float bloom_knee       = 4.0f;
+static const float bloom_highlights = 0.5f;
+
+float3 bloom_compress(float3 color, float exposure)
 {
-    if (prefilter)
+    // One scale for all channels, the halo keeps the hue of the lamp.
+    float peak = max(color.r, max(color.g, color.b)) * exposure;
+    return peak > bloom_knee ? color * pow(peak / bloom_knee, bloom_highlights - 1.0f) : color;
+}
+
+float3 bloom_validate(float3 color, float exposure)
+{
+    if (exposure > 0.0f)
     {
         // Both frame buffers are RGBA16F, so finite samples already fit the
         // pyramid. Reject invalid channels before they spread to other texels.
-        color = max(select(isfinite(color), color, 0.0f), 0.0f);
+        // Compress every tap before the average, or one hot texel fills its block.
+        color = bloom_compress(max(select(isfinite(color), color, 0.0f), 0.0f), exposure);
     }
     return color;
 }
 
 // a macro since wgsl only takes a literal offset, not one that went through a parameter
-#define bloom_sample(uv, prefilter, x, y) bloom_validate(tex.SampleLevel(samplers[sampler_bilinear_clamp], uv, 0, int2(x, y)).rgb, prefilter)
+#define bloom_sample(uv, exposure, x, y) bloom_validate(tex.SampleLevel(samplers[sampler_bilinear_clamp], uv, 0, int2(x, y)).rgb, exposure)
 
-float3 bloom_downsample(float2 uv, bool prefilter)
+// exposure is zero past the first level, the pyramid is already clean and compressed
+float3 bloom_downsample(float2 uv, float exposure)
 {
     // Five overlapping boxes, 13 bilinear taps, sum of weights = 1.
     // Axial taps fill the sparse diagonal footprint of the old nine-tap kernel.
-    float3 center = bloom_sample(uv, prefilter, 0, 0);
-    float3 axial = bloom_sample(uv, prefilter, -2, 0)
-                 + bloom_sample(uv, prefilter, 2, 0)
-                 + bloom_sample(uv, prefilter, 0, -2)
-                 + bloom_sample(uv, prefilter, 0, 2);
-    float3 outer = bloom_sample(uv, prefilter, -2, -2)
-                 + bloom_sample(uv, prefilter, 2, -2)
-                 + bloom_sample(uv, prefilter, -2, 2)
-                 + bloom_sample(uv, prefilter, 2, 2);
-    float3 inner = bloom_sample(uv, prefilter, -1, -1)
-                 + bloom_sample(uv, prefilter, 1, -1)
-                 + bloom_sample(uv, prefilter, -1, 1)
-                 + bloom_sample(uv, prefilter, 1, 1);
+    float3 center = bloom_sample(uv, exposure, 0, 0);
+    float3 axial = bloom_sample(uv, exposure, -2, 0)
+                 + bloom_sample(uv, exposure, 2, 0)
+                 + bloom_sample(uv, exposure, 0, -2)
+                 + bloom_sample(uv, exposure, 0, 2);
+    float3 outer = bloom_sample(uv, exposure, -2, -2)
+                 + bloom_sample(uv, exposure, 2, -2)
+                 + bloom_sample(uv, exposure, -2, 2)
+                 + bloom_sample(uv, exposure, 2, 2);
+    float3 inner = bloom_sample(uv, exposure, -1, -1)
+                 + bloom_sample(uv, exposure, 1, -1)
+                 + bloom_sample(uv, exposure, -1, 1)
+                 + bloom_sample(uv, exposure, 1, 1);
     return center * 0.125f + axial * 0.0625f + outer * 0.03125f + inner * 0.125f;
 }
 
@@ -65,10 +81,10 @@ float3 bloom_upsample(float2 uv)
     float2 p0 = (base - 0.5f + w1 / (6.0f - right)) / size;
     float2 p1 = (base + 1.5f + f3 / right) / size;
     float2 g1 = right / 6.0f;
-    float3 a = bloom_sample(p0, false, 0, 0);
-    float3 b = bloom_sample(float2(p1.x, p0.y), false, 0, 0);
-    float3 c = bloom_sample(float2(p0.x, p1.y), false, 0, 0);
-    float3 d = bloom_sample(p1, false, 0, 0);
+    float3 a = bloom_sample(p0, 0.0f, 0, 0);
+    float3 b = bloom_sample(float2(p1.x, p0.y), 0.0f, 0, 0);
+    float3 c = bloom_sample(float2(p0.x, p1.y), 0.0f, 0, 0);
+    float3 d = bloom_sample(p1, 0.0f, 0, 0);
     // Positive weights: no ringing, negative colors or bilinear cell boundaries.
     return lerp(lerp(a, b, g1.x), lerp(c, d, g1.x), g1.y);
 }
@@ -89,9 +105,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float3 filtered;
     [branch]
     if (phase == pass_bloom::prefilter)
-        filtered = bloom_downsample(uv, true);
+        filtered = bloom_downsample(uv, LUMINOUS_EFFICACY_MAX * get_effective_exposure());
     else
-        filtered = bloom_downsample(uv, false);
+        filtered = bloom_downsample(uv, 0.0f);
     tex_uav[pixel] = float4(min(filtered, 65504.0f), 1.0f);
 #else
     // Reconstruct each pyramid level in place, then blend into a separate

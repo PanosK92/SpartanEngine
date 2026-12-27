@@ -32,8 +32,9 @@ groupshared uint fog_group_air_lights[fog_light_mask_words];
 // Large light lists and displaced water samples retain the unrestricted path.
 bool fog_air_light_visible(uint3 group_id, uint index)
 {
-    float2 uv0 = float2(group_id.xy * 8u) / float2(fog_width, fog_height);
-    float2 uv1 = float2(group_id.xy * 8u + 8u) / float2(fog_width, fog_height);
+    // One more cell on each side, the beam filter reaches into the neighbours.
+    float2 uv0 = (float2(group_id.xy * 8u) - 1.0f) / float2(fog_width, fog_height);
+    float2 uv1 = (float2(group_id.xy * 8u + 8u) + 1.0f) / float2(fog_width, fog_height);
     float3 direction = fog_view_direction((uv0 + uv1) * 0.5f);
     float cosine = 1.0f;
     [unroll] for (uint corner = 0u; corner < 4u; ++corner)
@@ -241,6 +242,54 @@ float3 fog_light_scattering(Light light, float3 sample_pos, float3 ray_direction
     return scattering;
 }
 
+// Mean attenuation over a cell. Near the car the cutoff of a headlamp is a sheet a few
+// centimetres thick, a cell is far deeper. A few samples catch it in one slice and miss it
+// in the next, which draws bars across the beam that crawl as the camera moves.
+// The R3 sequence spreads the taps evenly along any direction the sheet may have, and they
+// reach into the neighbours so the edge ramps instead of stepping.
+float fog_filter_attenuation(Light light, uint slot, float3 sample_pos, float3 ray_direction, uint2 pixel, float depth_reach, float sample_radius, uint stratum)
+{
+    float2 uv = (float2(pixel) + 0.5f) / float2(fog_width, fog_height);
+    float distance = length(sample_pos - get_camera_position());
+    float3 cell_x = (fog_view_direction(uv + float2(1.0f / float(fog_width), 0.0f)) - ray_direction) * distance;
+    float3 cell_y = (fog_view_direction(uv + float2(0.0f, 1.0f / float(fog_height))) - ray_direction) * distance;
+
+    // Work in the frame of the lamp, the profile is a function of xy / z there.
+    float3x3 lamp = float3x3(light.right, cross(light.forward, light.right), light.forward);
+    float3 centre = mul(lamp, sample_pos - light.position);
+    float3 x = mul(lamp, cell_x);
+    float3 y = mul(lamp, cell_y);
+    float3 z = mul(lamp, ray_direction * depth_reach);
+
+    // Most cells of a light never touch its beam.
+    float3 reach = abs(x) + abs(y) + abs(z);
+    float slope = tan(light.angle);
+    if (any(abs(centre.xy) - reach.xy >= (centre.z + reach.z) * slope))
+        return 0.0f;
+
+    uint width, height;
+    tex_ies.GetDimensions(width, height);
+    float tiles = max(float(height) / float(max(width, 1u)), 1.0f);
+    float inset = 0.5f / float(max(width, 1u));
+
+    const uint tap_count = 8u;
+    float sum = 0.0f;
+    // Keep this flat. As a loop inside the light loop it made the whole pass two to three times slower.
+    [unroll] for (uint i = 0u; i < tap_count; ++i)
+    {
+        float3 tap = frac(0.5f + float(i + stratum * tap_count) * float3(0.8191725f, 0.6710436f, 0.5497005f)) * 2.0f - 1.0f;
+        float3 pos = centre + x * tap.x + y * tap.y + z * tap.z;
+        float2 profile = pos.xy / (max(pos.z, 1e-4f) * slope);
+        float edge = max(abs(profile.x), abs(profile.y));
+        float2 texel = clamp(float2(0.5f + 0.5f * profile.x, 0.5f - 0.5f * profile.y), inset, 1.0f - inset);
+        texel.y = (float(slot - 1u) + texel.y) / tiles;
+        float inside = pos.z > 1e-4f && edge < 1.0f ? 1.0f : 0.0f;
+        sum += inside * tex_ies.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), texel, 0.0f).r * lighting_ies_border(edge)
+            * lighting_inverse_square(dot(pos, pos) + sample_radius * sample_radius);
+    }
+    return sum / float(tap_count) * light.compute_attenuation_range(length(centre));
+}
+
 float3 fog_evaluate_light(
     Light light,
     float3 sample_pos,
@@ -249,14 +298,26 @@ float3 fog_evaluate_light(
     bool in_water,
     float3 sigma_s,
     float angular_footprint,
-    float sample_radius
+    float sample_radius,
+    float depth_reach,
+    uint stratum
 )
 {
     // Celestial scattering in clear air is already evaluated by the atmosphere.
     if (!in_water && light.is_directional() && !any(sigma_s > 0.0f)) return 0.0f;
     float3 light_dir;
     float local_atten;
-    compute_volumetric_light_sample(light, sample_pos, light_dir, local_atten, sample_radius);
+    // Only a measured profile has edges finer than a cell, plain cones are soft.
+    uint ies_slot = !in_water && light.is_spot() ? light_ies_slot(light.flags) : 0u;
+    if (ies_slot != 0u)
+    {
+        light_dir = normalize(light.position - sample_pos);
+        local_atten = fog_filter_attenuation(light, ies_slot, sample_pos, ray_direction, pixel, depth_reach, sample_radius, stratum);
+    }
+    else
+    {
+        compute_volumetric_light_sample(light, sample_pos, light_dir, local_atten, sample_radius);
+    }
     if (local_atten <= 0.0f)
     {
         return 0.0f;
@@ -360,7 +421,8 @@ float3 fog_light_samples(
     bool in_water,
     float3 sigma_s,
     float angular_footprint,
-    float sample_radius = 0.0f
+    float sample_radius,
+    float depth_reach
 )
 {
     LightParameters parameters = light_parameters[light_index];
@@ -402,6 +464,7 @@ float3 fog_light_samples(
             {
                 first_position = midpoint;
                 count = 1u;
+                depth_reach *= 2.0f;
             }
         }
     }
@@ -411,7 +474,7 @@ float3 fog_light_samples(
     for (uint i = 0u; i < count; i++)
     {
         float3 position = i == 0u ? first_position : positions[1];
-        rate += fog_evaluate_light(light, position, ray_direction, surface.pos, in_water, sigma_s, angular_footprint, sample_radius);
+        rate += fog_evaluate_light(light, position, ray_direction, surface.pos, in_water, sigma_s, angular_footprint, sample_radius, depth_reach, i);
     }
     return rate / float(count);
 }
@@ -438,6 +501,7 @@ float3 fog_light_medium(
     // Always integrate the same two strata for local emitters in the fine grid.
     float3 local_positions[2] = { positions[0], positions[1] };
     float sample_radius = 0.0f;
+    float depth_reach = 0.0f;
     if (!in_water)
     {
         float centre = air_segment.x;
@@ -447,6 +511,7 @@ float3 fog_light_medium(
         local_positions[0] = get_camera_position() + ray_direction * (centre - offset);
         local_positions[1] = get_camera_position() + ray_direction * (centre + offset);
         sample_radius = max(0.5f * centre / float(fog_height), 0.25f * width);
+        depth_reach = width / float(count);
     }
     // The first mask holds just the sun. The remaining masks cover local
     // lights in ascending order. Sharing the inner loop keeps a single copy
@@ -477,7 +542,7 @@ float3 fog_light_medium(
                 sun ? positions[1] : local_positions[1]
             };
             rate += fog_light_samples(index, surface, samples, sun ? sun_count : count, ray_direction,
-                in_water, sigma_s, angular_footprint, sun ? 0.0f : sample_radius);
+                in_water, sigma_s, angular_footprint, sun ? 0.0f : sample_radius, depth_reach);
         }
     }
     return rate;
@@ -648,10 +713,16 @@ void fog_inject_cell(uint3 thread_id, inout bool water_cache_valid, inout float3
             float density_change = abs(history.a - density) / max(density, 1e-5f);
             float keep = exp(-max(buffer_frame.delta_time_real, 0.001f) / 0.18f);
             keep *= 1.0f - smoothstep(0.25f, 0.75f, density_change);
+            // The beams of the car the camera follows move with the camera, not with the
+            // world. Take the history of whichever of the two agrees with this frame.
+            float current = luminance(scatter_rate);
+            float3 locked = tex3d.Load(int4(thread_id, 0)).rgb;
+            if (abs(luminance(locked) - current) < abs(luminance(history.rgb) - current))
+                history.rgb = locked;
             // Reprojection already accounts for camera motion. Retain small
             // shadow changes to filter grid aliasing; reject real light changes.
-            float change = abs(luminance(history.rgb) - luminance(scatter_rate))
-                / max(max(luminance(history.rgb), luminance(scatter_rate)), 1e-6f);
+            float change = abs(luminance(history.rgb) - current)
+                / max(max(luminance(history.rgb), current), 1e-6f);
             keep *= 1.0f - smoothstep(0.5f, 1.0f, change);
             scatter_rate = lerp(scatter_rate, history.rgb, keep);
         }

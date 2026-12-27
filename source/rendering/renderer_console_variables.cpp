@@ -307,7 +307,7 @@ namespace spartan
     TConsoleVar<float> cvar_debug_view                     ("r.debug_view",                     0.0f,   "show a render target in place of the final image, 0 off, n shows Renderer_RenderTarget n - 1 (color 2d targets only)");
     // post-processing                                                                                  
     TConsoleVar<float> cvar_bloom                          ("r.bloom",                          1.0f,   "lens scattering strength, 1 redistributes about 4 percent of light, 0 disables");
-    TConsoleVar<float> cvar_bloom_scatter                  ("r.bloom_scatter",                  0.7f,   "bloom halo spread, 0.05 to 0.95, higher is wider");
+    TConsoleVar<float> cvar_bloom_scatter                  ("r.bloom_scatter",                  0.8f,   "bloom halo spread, 0.05 to 0.95, higher is wider");
     TConsoleVar<float> cvar_mist_density                   ("r.atmosphere.mist_density",        1.0f,   "additional haze and mist density; 0 is clear air, baseline atmospheric scattering always remains");
     TConsoleVar<float> cvar_fog_debug                      ("r.fog.debug",                      0.0f,   "volume inspection: 0 composed, 1 scattering, 2 transmittance, 3 surface lighting");
     TConsoleVar<float> cvar_mist_height                    ("r.atmosphere.mist_height",         300.0f, "altitude scale of additional haze in metres; does not change baseline atmospheric air");
