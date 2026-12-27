@@ -99,7 +99,7 @@ Arguments are `key=value` pairs, URL-encoded. Requests are queued and executed o
 
 Handlers are `std::string handler(const McpRequest& request)` returning JSON.
 
-- **Engine commands**: add a function to [`mcp_commands.cpp`](../source/mcp/mcp_commands.cpp) and an entry in the table in `ExecuteMcpCommand`, or, for a separate module, call `RegisterMcpCommand("name", handler)` from a `Register()` function like `mcp_diagnostics::Register()` in [`mcp_commands_diagnostics.cpp`](../source/mcp/mcp_commands_diagnostics.cpp).
+- **Engine commands**: add a function to the group it belongs to, `source/mcp/mcp_commands_<group>.cpp`, and a line in that file's `Register()`. A new group also needs a line in [`mcp_command_groups.h`](../source/mcp/mcp_command_groups.h) and in `RegisterMcpCommands` in [`mcp_commands.cpp`](../source/mcp/mcp_commands.cpp).
 - **Editor commands** (panels, mesh doctor, sequencer, game build): use `editor_mcp::add("name", handler)` in [`source/editor/mcp`](../source/editor/mcp), since the engine must not depend on the editor.
 
-A new command is callable immediately through `engine_command`. To give it a dedicated tool with a schema, register it in [`server.mjs`](../tools/mcp/spartan_engine/server.mjs) and restart the MCP server.
+A new command is callable immediately through `engine_command`. To give it a dedicated tool with a schema, register it in the matching file in [`tools/`](../tools/mcp/spartan_engine/tools) and restart the MCP server.

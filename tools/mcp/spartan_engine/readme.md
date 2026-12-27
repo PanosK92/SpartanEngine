@@ -29,8 +29,13 @@ Metrics use box-averaged images with a maximum dimension of 256 pixels: raw RGB 
 
 ## Architecture
 
-- `server.mjs` is the MCP server used by Cursor and other MCP clients over stdio.
+- `server.mjs` is the MCP server used by Cursor and other MCP clients over stdio. It only wires up the process.
+- `tools/` holds the tools, one file per domain. Importing a file registers its tools, and `tools/index.mjs` lists the files. `register_tool` maps a tool straight onto one engine command, `register_local_tool` runs a handler in Node.
+- `core/` holds what the tools share: `options.mjs` (flags and environment), `engine_session.mjs` (which engine a call talks to), `registry.mjs` (tools and resources) and `http_transport.mjs`.
+- `resources.mjs` lists the readable `spartan://` resources.
+- The engine side mirrors this: `source/mcp/mcp_commands_<group>.cpp` holds one group of commands and lists them in its `Register()`.
 - `assistant.mjs` is the local helper used by the in-editor Spartan AI widget.
+- `assistant/` runs its Cursor agent: `run.mjs` goes through the steps in `phases.mjs`, and `commands/` answers the agent's tool calls.
 - The engine bridge listens on `127.0.0.1:47777` and executes commands on the engine main thread.
 - Bridge commands include request ids so clients can correlate responses and debug logs.
 - The editor assistant helper listens on `127.0.0.1:47778`.

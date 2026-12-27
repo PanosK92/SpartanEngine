@@ -67,10 +67,7 @@ namespace spartan::mcp_geometry_kernel
             ? math::Vector3::Up
             : math::Vector3::Right;
 
-        return safe_normalized(
-            math::Vector3::Cross(reference, normal),
-            math::Vector3::Right
-        );
+        return safe_normalized(math::Vector3::Cross(reference, normal), math::Vector3::Right);
     }
 
     statistics calculate_statistics(
@@ -91,30 +88,12 @@ namespace spartan::mcp_geometry_kernel
             for (const RHI_Vertex_PosTexNorTan& vertex : vertices)
             {
                 const math::Vector3 position = vertex.get_position();
-                stats.bounds_min.x = std::min(
-                    stats.bounds_min.x,
-                    position.x
-                );
-                stats.bounds_min.y = std::min(
-                    stats.bounds_min.y,
-                    position.y
-                );
-                stats.bounds_min.z = std::min(
-                    stats.bounds_min.z,
-                    position.z
-                );
-                stats.bounds_max.x = std::max(
-                    stats.bounds_max.x,
-                    position.x
-                );
-                stats.bounds_max.y = std::max(
-                    stats.bounds_max.y,
-                    position.y
-                );
-                stats.bounds_max.z = std::max(
-                    stats.bounds_max.z,
-                    position.z
-                );
+                stats.bounds_min.x = std::min(stats.bounds_min.x, position.x);
+                stats.bounds_min.y = std::min(stats.bounds_min.y, position.y);
+                stats.bounds_min.z = std::min(stats.bounds_min.z, position.z);
+                stats.bounds_max.x = std::max(stats.bounds_max.x, position.x);
+                stats.bounds_max.y = std::max(stats.bounds_max.y, position.y);
+                stats.bounds_max.z = std::max(stats.bounds_max.z, position.z);
             }
         }
 
@@ -129,11 +108,7 @@ namespace spartan::mcp_geometry_kernel
             const uint32_t i1 = indices[i + 1];
             const uint32_t i2 = indices[i + 2];
 
-            if (
-                i0 >= vertices.size() ||
-                i1 >= vertices.size() ||
-                i2 >= vertices.size()
-            )
+            if (i0 >= vertices.size() || i1 >= vertices.size() || i2 >= vertices.size())
             {
                 continue;
             }
@@ -145,13 +120,7 @@ namespace spartan::mcp_geometry_kernel
                 vertices[i2].get_position() -
                 vertices[i0].get_position();
 
-            if (
-                i0 == i1 ||
-                i1 == i2 ||
-                i2 == i0 ||
-                math::Vector3::Cross(edge_a, edge_b).LengthSquared() <=
-                1e-14f
-            )
+            if (i0 == i1 || i1 == i2 || i2 == i0 || math::Vector3::Cross(edge_a, edge_b).LengthSquared() <= 1e-14f)
             {
                 stats.degenerate_count++;
             }
@@ -184,12 +153,7 @@ namespace spartan::mcp_geometry_kernel
             return result;
         }
 
-        if (
-            vertices.size() >
-            static_cast<size_t>(
-                std::numeric_limits<uint32_t>::max()
-            )
-        )
+        if (vertices.size() > static_cast<size_t>(std::numeric_limits<uint32_t>::max()))
         {
             result.code = status::budget_exceeded;
             result.message = "vertex count exceeds the index format";
@@ -237,9 +201,7 @@ namespace spartan::mcp_geometry_kernel
 
         if (result.stats.degenerate_count != 0)
         {
-            result.warnings.push_back(
-                "mesh contains degenerate triangles"
-            );
+            result.warnings.push_back("mesh contains degenerate triangles");
         }
 
         result.message = "mesh is valid";
@@ -260,14 +222,8 @@ namespace spartan::mcp_geometry_kernel
             return result;
         }
 
-        std::vector<math::Vector3> normals(
-            vertices.size(),
-            math::Vector3::Zero
-        );
-        std::vector<math::Vector3> tangents(
-            vertices.size(),
-            math::Vector3::Zero
-        );
+        std::vector<math::Vector3> normals(vertices.size(), math::Vector3::Zero);
+        std::vector<math::Vector3> tangents(vertices.size(), math::Vector3::Zero);
         size_t uv_degenerate_count = 0;
 
         for (size_t i = 0; i < indices.size(); i += 3)
@@ -280,8 +236,7 @@ namespace spartan::mcp_geometry_kernel
             const math::Vector3 p2 = vertices[i2].get_position();
             const math::Vector3 edge_a = p1 - p0;
             const math::Vector3 edge_b = p2 - p0;
-            const math::Vector3 face_normal =
-                math::Vector3::Cross(edge_a, edge_b);
+            const math::Vector3 face_normal = math::Vector3::Cross(edge_a, edge_b);
 
             if (face_normal.LengthSquared() <= 1e-14f)
             {
@@ -307,10 +262,7 @@ namespace spartan::mcp_geometry_kernel
                 continue;
             }
 
-            const math::Vector3 tangent = (
-                edge_a * delta_b.y -
-                edge_b * delta_a.y
-            ) / determinant;
+            const math::Vector3 tangent = (edge_a * delta_b.y - edge_b * delta_a.y) / determinant;
             tangents[i0] += tangent;
             tangents[i1] += tangent;
             tangents[i2] += tangent;
@@ -327,10 +279,7 @@ namespace spartan::mcp_geometry_kernel
             math::Vector3 tangent =
                 tangents[i] -
                 normal * math::Vector3::Dot(normal, tangents[i]);
-            tangent = safe_normalized(
-                tangent,
-                fallback_tangent(normal)
-            );
+            tangent = safe_normalized(tangent, fallback_tangent(normal));
             vertices[i].set_normal(normal);
             vertices[i].set_tangent(tangent);
         }
@@ -339,9 +288,7 @@ namespace spartan::mcp_geometry_kernel
         result.message = "normals and tangents recalculated";
         if (uv_degenerate_count != 0)
         {
-            result.warnings.push_back(
-                "some triangles used fallback tangents"
-            );
+            result.warnings.push_back("some triangles used fallback tangents");
         }
         return result;
     }
@@ -376,18 +323,9 @@ namespace spartan::mcp_geometry_kernel
         }
 
         const float determinant =
-            matrix.m00 * (
-                matrix.m11 * matrix.m22 -
-                matrix.m12 * matrix.m21
-            ) -
-            matrix.m01 * (
-                matrix.m10 * matrix.m22 -
-                matrix.m12 * matrix.m20
-            ) +
-            matrix.m02 * (
-                matrix.m10 * matrix.m21 -
-                matrix.m11 * matrix.m20
-            );
+            matrix.m00 * (matrix.m11 * matrix.m22 - matrix.m12 * matrix.m21) -
+            matrix.m01 * (matrix.m10 * matrix.m22 - matrix.m12 * matrix.m20) +
+            matrix.m02 * (matrix.m10 * matrix.m21 - matrix.m11 * matrix.m20);
 
         if (!std::isfinite(determinant) || std::abs(determinant) <= 1e-8f)
         {
@@ -407,31 +345,20 @@ namespace spartan::mcp_geometry_kernel
             }
         }
 
-        const math::Matrix normal_matrix =
-            matrix.Inverted().Transposed();
+        const math::Matrix normal_matrix = matrix.Inverted().Transposed();
 
         std::vector<RHI_Vertex_PosTexNorTan> transformed = vertices;
         std::vector<uint32_t> transformed_indices = indices;
         for (RHI_Vertex_PosTexNorTan& vertex : transformed)
         {
-            const math::Vector3 position =
-                matrix * vertex.get_position();
+            const math::Vector3 position = matrix * vertex.get_position();
             const math::Vector3 normal = safe_normalized(
-                transform_direction(
-                    vertex.get_normal(),
-                    normal_matrix
-                ),
+                transform_direction(vertex.get_normal(), normal_matrix),
                 math::Vector3::Up
             );
-            math::Vector3 tangent = transform_direction(
-                vertex.get_tangent(),
-                matrix
-            );
+            math::Vector3 tangent = transform_direction(vertex.get_tangent(), matrix);
             tangent -= normal * math::Vector3::Dot(normal, tangent);
-            tangent = safe_normalized(
-                tangent,
-                fallback_tangent(normal)
-            );
+            tangent = safe_normalized(tangent, fallback_tangent(normal));
 
             if (!position.IsFinite())
             {
@@ -453,22 +380,14 @@ namespace spartan::mcp_geometry_kernel
                 i += 3
             )
             {
-                std::swap(
-                    transformed_indices[i + 1],
-                    transformed_indices[i + 2]
-                );
+                std::swap(transformed_indices[i + 1], transformed_indices[i + 2]);
             }
         }
 
-        result = validate(
-            transformed,
-            transformed_indices,
-            limits
-        );
+        result = validate(transformed, transformed_indices, limits);
         if (!result.succeeded())
         {
-            result.message =
-                "transformed mesh is invalid, " + result.message;
+            result.message = "transformed mesh is invalid, " + result.message;
             return result;
         }
 
@@ -487,20 +406,13 @@ namespace spartan::mcp_geometry_kernel
         const budgets& limits
     )
     {
-        operation_result result = validate(
-            source_vertices,
-            source_indices,
-            limits
-        );
+        operation_result result = validate(source_vertices, source_indices, limits);
         if (!result.succeeded())
         {
             return result;
         }
 
-        if (
-            &source_vertices == &target_vertices ||
-            &source_indices == &target_indices
-        )
+        if (&source_vertices == &target_vertices || &source_indices == &target_indices)
         {
             result.code = status::invalid_argument;
             result.message = "source and target buffers must not alias";
@@ -509,30 +421,17 @@ namespace spartan::mcp_geometry_kernel
 
         if (!target_vertices.empty() || !target_indices.empty())
         {
-            result = validate(
-                target_vertices,
-                target_indices,
-                limits
-            );
+            result = validate(target_vertices, target_indices, limits);
             if (!result.succeeded())
             {
-                result.message =
-                    "target mesh is invalid, " + result.message;
+                result.message = "target mesh is invalid, " + result.message;
                 return result;
             }
         }
 
         if (
-            add_would_exceed(
-                target_vertices.size(),
-                source_vertices.size(),
-                limits.max_vertices
-            ) ||
-            add_would_exceed(
-                target_indices.size(),
-                source_indices.size(),
-                limits.max_indices
-            ) ||
+            add_would_exceed(target_vertices.size(), source_vertices.size(), limits.max_vertices) ||
+            add_would_exceed(target_indices.size(), source_indices.size(), limits.max_indices) ||
             target_vertices.size() >
                 std::numeric_limits<uint32_t>::max() ||
             source_vertices.size() >
@@ -545,26 +444,15 @@ namespace spartan::mcp_geometry_kernel
             return result;
         }
 
-        const uint32_t vertex_offset =
-            static_cast<uint32_t>(target_vertices.size());
-        target_vertices.insert(
-            target_vertices.end(),
-            source_vertices.begin(),
-            source_vertices.end()
-        );
-        target_indices.reserve(
-            target_indices.size() + source_indices.size()
-        );
+        const uint32_t vertex_offset = static_cast<uint32_t>(target_vertices.size());
+        target_vertices.insert(target_vertices.end(), source_vertices.begin(), source_vertices.end());
+        target_indices.reserve(target_indices.size() + source_indices.size());
         for (uint32_t index : source_indices)
         {
             target_indices.push_back(vertex_offset + index);
         }
 
-        result = validate(
-            target_vertices,
-            target_indices,
-            limits
-        );
+        result = validate(target_vertices, target_indices, limits);
         if (result.succeeded())
         {
             result.message = "mesh appended";
@@ -582,11 +470,7 @@ namespace spartan::mcp_geometry_kernel
         const budgets& limits
     )
     {
-        operation_result result = validate(
-            source_vertices,
-            source_indices,
-            limits
-        );
+        operation_result result = validate(source_vertices, source_indices, limits);
         if (!result.succeeded())
         {
             return result;
@@ -620,20 +504,13 @@ namespace spartan::mcp_geometry_kernel
 
         for (uint32_t instance = 0; instance < count; instance++)
         {
-            const math::Vector3 offset =
-                step * static_cast<float>(instance);
-            const uint32_t vertex_offset =
-                static_cast<uint32_t>(vertices.size());
+            const math::Vector3 offset = step * static_cast<float>(instance);
+            const uint32_t vertex_offset = static_cast<uint32_t>(vertices.size());
 
-            for (
-                const RHI_Vertex_PosTexNorTan& source_vertex :
-                source_vertices
-            )
+            for (const RHI_Vertex_PosTexNorTan& source_vertex : source_vertices)
             {
                 RHI_Vertex_PosTexNorTan vertex = source_vertex;
-                vertex.set_position(
-                    source_vertex.get_position() + offset
-                );
+                vertex.set_position(source_vertex.get_position() + offset);
                 vertices.push_back(vertex);
             }
 
@@ -646,8 +523,7 @@ namespace spartan::mcp_geometry_kernel
         result = validate(vertices, indices, limits);
         if (!result.succeeded())
         {
-            result.message =
-                "linear array is invalid, " + result.message;
+            result.message = "linear array is invalid, " + result.message;
             return result;
         }
 
@@ -669,21 +545,13 @@ namespace spartan::mcp_geometry_kernel
         const budgets& limits
     )
     {
-        operation_result result = validate(
-            source_vertices,
-            source_indices,
-            limits
-        );
+        operation_result result = validate(source_vertices, source_indices, limits);
         if (!result.succeeded())
         {
             return result;
         }
 
-        if (
-            count == 0 ||
-            !std::isfinite(angle_radians) ||
-            !center.IsFinite()
-        )
+        if (count == 0 || !std::isfinite(angle_radians) || !center.IsFinite())
         {
             result.code = status::invalid_argument;
             result.message = "radial array parameters are invalid";
@@ -711,22 +579,16 @@ namespace spartan::mcp_geometry_kernel
 
         for (uint32_t instance = 0; instance < count; instance++)
         {
-            const float angle =
-                angle_radians * static_cast<float>(instance);
+            const float angle = angle_radians * static_cast<float>(instance);
             const float cosine = std::cos(angle);
             const float sine   = std::sin(angle);
-            const uint32_t vertex_offset =
-                static_cast<uint32_t>(vertices.size());
+            const uint32_t vertex_offset = static_cast<uint32_t>(vertices.size());
 
             auto rotate = [&](const math::Vector3& value)
             {
                 if (rotation_axis == axis::x)
                 {
-                    return math::Vector3(
-                        value.x,
-                        value.y * cosine - value.z * sine,
-                        value.y * sine + value.z * cosine
-                    );
+                    return math::Vector3(value.x, value.y * cosine - value.z * sine, value.y * sine + value.z * cosine);
                 }
 
                 if (rotation_axis == axis::y)
@@ -738,35 +600,15 @@ namespace spartan::mcp_geometry_kernel
                     );
                 }
 
-                return math::Vector3(
-                    value.x * cosine - value.y * sine,
-                    value.x * sine + value.y * cosine,
-                    value.z
-                );
+                return math::Vector3(value.x * cosine - value.y * sine, value.x * sine + value.y * cosine, value.z);
             };
 
-            for (
-                const RHI_Vertex_PosTexNorTan& source_vertex :
-                source_vertices
-            )
+            for (const RHI_Vertex_PosTexNorTan& source_vertex : source_vertices)
             {
                 RHI_Vertex_PosTexNorTan vertex = source_vertex;
-                vertex.set_position(
-                    center +
-                    rotate(source_vertex.get_position() - center)
-                );
-                vertex.set_normal(
-                    safe_normalized(
-                        rotate(source_vertex.get_normal()),
-                        math::Vector3::Up
-                    )
-                );
-                vertex.set_tangent(
-                    safe_normalized(
-                        rotate(source_vertex.get_tangent()),
-                        math::Vector3::Right
-                    )
-                );
+                vertex.set_position(center + rotate(source_vertex.get_position() - center));
+                vertex.set_normal(safe_normalized(rotate(source_vertex.get_normal()), math::Vector3::Up));
+                vertex.set_tangent(safe_normalized(rotate(source_vertex.get_tangent()), math::Vector3::Right));
                 vertices.push_back(vertex);
             }
 
@@ -779,8 +621,7 @@ namespace spartan::mcp_geometry_kernel
         result = validate(vertices, indices, limits);
         if (!result.succeeded())
         {
-            result.message =
-                "radial array is invalid, " + result.message;
+            result.message = "radial array is invalid, " + result.message;
             return result;
         }
 
@@ -818,21 +659,9 @@ namespace spartan::mcp_geometry_kernel
             math::Vector3 position = vertex.get_position();
             math::Vector3 normal   = vertex.get_normal();
             math::Vector3 tangent  = vertex.get_tangent();
-            set_component(
-                position,
-                mirror_axis,
-                plane * 2.0f - component(position, mirror_axis)
-            );
-            set_component(
-                normal,
-                mirror_axis,
-                -component(normal, mirror_axis)
-            );
-            set_component(
-                tangent,
-                mirror_axis,
-                -component(tangent, mirror_axis)
-            );
+            set_component(position, mirror_axis, plane * 2.0f - component(position, mirror_axis));
+            set_component(normal, mirror_axis, -component(normal, mirror_axis));
+            set_component(tangent, mirror_axis, -component(tangent, mirror_axis));
             vertex.set_position(position);
             vertex.set_normal(normal);
             vertex.set_tangent(tangent);
@@ -840,17 +669,13 @@ namespace spartan::mcp_geometry_kernel
 
         for (size_t i = 0; i < mirrored_indices.size(); i += 3)
         {
-            std::swap(
-                mirrored_indices[i + 1],
-                mirrored_indices[i + 2]
-            );
+            std::swap(mirrored_indices[i + 1], mirrored_indices[i + 2]);
         }
 
         result = validate(mirrored, mirrored_indices, limits);
         if (!result.succeeded())
         {
-            result.message =
-                "mirrored mesh is invalid, " + result.message;
+            result.message = "mirrored mesh is invalid, " + result.message;
             return result;
         }
 
@@ -889,14 +714,8 @@ namespace spartan::mcp_geometry_kernel
             return result;
         }
 
-        const float minimum = component(
-            result.stats.bounds_min,
-            taper_axis
-        );
-        const float maximum = component(
-            result.stats.bounds_max,
-            taper_axis
-        );
+        const float minimum = component(result.stats.bounds_min, taper_axis);
+        const float maximum = component(result.stats.bounds_max, taper_axis);
         const float extent = maximum - minimum;
         if (extent <= 1e-7f)
         {
@@ -909,36 +728,25 @@ namespace spartan::mcp_geometry_kernel
         for (RHI_Vertex_PosTexNorTan& vertex : tapered)
         {
             math::Vector3 position = vertex.get_position();
-            const float t =
-                (component(position, taper_axis) - minimum) /
-                extent;
-            const float scale =
-                start_scale +
-                (end_scale - start_scale) * t;
+            const float t = (component(position, taper_axis) - minimum) / extent;
+            const float scale = start_scale + (end_scale - start_scale) * t;
 
             if (taper_axis != axis::x)
             {
-                position.x = pivot.x +
-                    (position.x - pivot.x) * scale;
+                position.x = pivot.x + (position.x - pivot.x) * scale;
             }
             if (taper_axis != axis::y)
             {
-                position.y = pivot.y +
-                    (position.y - pivot.y) * scale;
+                position.y = pivot.y + (position.y - pivot.y) * scale;
             }
             if (taper_axis != axis::z)
             {
-                position.z = pivot.z +
-                    (position.z - pivot.z) * scale;
+                position.z = pivot.z + (position.z - pivot.z) * scale;
             }
             vertex.set_position(position);
         }
 
-        result = recalculate_normals_tangents(
-            tapered,
-            indices,
-            limits
-        );
+        result = recalculate_normals_tangents(tapered, indices, limits);
         if (result.succeeded())
         {
             vertices = std::move(tapered);
@@ -963,11 +771,7 @@ namespace spartan::mcp_geometry_kernel
             return result;
         }
 
-        if (
-            length_axis == radial_axis ||
-            !std::isfinite(angle_radians) ||
-            !pivot.IsFinite()
-        )
+        if (length_axis == radial_axis || !std::isfinite(angle_radians) || !pivot.IsFinite())
         {
             result.code = status::invalid_argument;
             result.message = "bend axes or angle are invalid";
@@ -980,14 +784,8 @@ namespace spartan::mcp_geometry_kernel
             return result;
         }
 
-        const float minimum = component(
-            result.stats.bounds_min,
-            length_axis
-        );
-        const float maximum = component(
-            result.stats.bounds_max,
-            length_axis
-        );
+        const float minimum = component(result.stats.bounds_min, length_axis);
+        const float maximum = component(result.stats.bounds_max, length_axis);
         const float extent = maximum - minimum;
         if (extent <= 1e-7f)
         {
@@ -1003,34 +801,18 @@ namespace spartan::mcp_geometry_kernel
         for (RHI_Vertex_PosTexNorTan& vertex : bent)
         {
             math::Vector3 position = vertex.get_position();
-            const float distance =
-                component(position, length_axis) - minimum;
-            const float angle =
-                distance / extent * angle_radians;
+            const float distance = component(position, length_axis) - minimum;
+            const float angle = distance / extent * angle_radians;
             const float radial_distance =
                 component(position, radial_axis) -
                 radial_pivot;
             const float ring_radius = radius + radial_distance;
-            set_component(
-                position,
-                length_axis,
-                minimum + std::sin(angle) * ring_radius
-            );
-            set_component(
-                position,
-                radial_axis,
-                radial_pivot +
-                    std::cos(angle) * ring_radius -
-                    radius
-            );
+            set_component(position, length_axis, minimum + std::sin(angle) * ring_radius);
+            set_component(position, radial_axis, radial_pivot + std::cos(angle) * ring_radius - radius);
             vertex.set_position(position);
         }
 
-        result = recalculate_normals_tangents(
-            bent,
-            indices,
-            limits
-        );
+        result = recalculate_normals_tangents(bent, indices, limits);
         if (result.succeeded())
         {
             vertices = std::move(bent);
@@ -1080,10 +862,7 @@ namespace spartan::mcp_geometry_kernel
 
     float normalized_component(const math::Vector3& position, axis selected_axis, const statistics& stats)
     {
-        const float minimum = component(
-            stats.bounds_min,
-            selected_axis
-        );
+        const float minimum = component(stats.bounds_min, selected_axis);
         const float extent =
             component(stats.bounds_max, selected_axis) -
             minimum;
@@ -1092,19 +871,14 @@ namespace spartan::mcp_geometry_kernel
             return 0.0f;
         }
 
-        return (
-            component(position, selected_axis) -
-            minimum
-        ) / extent;
+        return (component(position, selected_axis) - minimum) / extent;
     }
 
     bool uv_is_representable(const math::Vector2& uv)
     {
         constexpr float half_max = 65504.0f;
         return
-            uv.IsFinite() &&
-            std::abs(uv.x) <= half_max &&
-            std::abs(uv.y) <= half_max;
+            uv.IsFinite() && std::abs(uv.x) <= half_max && std::abs(uv.y) <= half_max;
     }
     }
 
@@ -1138,16 +912,8 @@ namespace spartan::mcp_geometry_kernel
         {
             const math::Vector3 position = vertex.get_position();
             const math::Vector2 uv(
-                normalized_component(
-                    position,
-                    u_axis,
-                    result.stats
-                ) * scale.x + offset.x,
-                normalized_component(
-                    position,
-                    v_axis,
-                    result.stats
-                ) * scale.y + offset.y
+                normalized_component(position, u_axis, result.stats) * scale.x + offset.x,
+                normalized_component(position, v_axis, result.stats) * scale.y + offset.y
             );
             if (!uv_is_representable(uv))
             {
@@ -1158,11 +924,7 @@ namespace spartan::mcp_geometry_kernel
             vertex.set_uv(uv);
         }
 
-        result = recalculate_normals_tangents(
-            projected,
-            indices,
-            limits
-        );
+        result = recalculate_normals_tangents(projected, indices, limits);
         if (result.succeeded())
         {
             vertices = std::move(projected);
@@ -1196,8 +958,7 @@ namespace spartan::mcp_geometry_kernel
         for (RHI_Vertex_PosTexNorTan& vertex : projected)
         {
             const math::Vector3 position = vertex.get_position();
-            const math::Vector3 signed_normal =
-                vertex.get_normal();
+            const math::Vector3 signed_normal = vertex.get_normal();
             const math::Vector3 normal = signed_normal.Abs();
             axis normal_axis = axis::z;
 
@@ -1215,22 +976,9 @@ namespace spartan::mcp_geometry_kernel
             projection_axes(normal_axis, u_axis, v_axis);
             float u_sign = 1.0f;
             float v_sign = 1.0f;
-            projection_signs(
-                normal_axis,
-                signed_normal,
-                u_sign,
-                v_sign
-            );
-            float u = normalized_component(
-                position,
-                u_axis,
-                result.stats
-            );
-            float v = normalized_component(
-                position,
-                v_axis,
-                result.stats
-            );
+            projection_signs(normal_axis, signed_normal, u_sign, v_sign);
+            float u = normalized_component(position, u_axis, result.stats);
+            float v = normalized_component(position, v_axis, result.stats);
             if (u_sign < 0.0f)
             {
                 u = 1.0f - u;
@@ -1239,10 +987,7 @@ namespace spartan::mcp_geometry_kernel
             {
                 v = 1.0f - v;
             }
-            const math::Vector2 uv(
-                u * scale.x + offset.x,
-                v * scale.y + offset.y
-            );
+            const math::Vector2 uv(u * scale.x + offset.x, v * scale.y + offset.y);
             if (!uv_is_representable(uv))
             {
                 result.code = status::invalid_argument;
@@ -1252,18 +997,12 @@ namespace spartan::mcp_geometry_kernel
             vertex.set_uv(uv);
         }
 
-        result = recalculate_normals_tangents(
-            projected,
-            indices,
-            limits
-        );
+        result = recalculate_normals_tangents(projected, indices, limits);
         if (result.succeeded())
         {
             vertices = std::move(projected);
             result.message = "box uv projection applied";
-            result.warnings.push_back(
-                "box projection does not split shared face vertices"
-            );
+            result.warnings.push_back("box projection does not split shared face vertices");
         }
         return result;
     }
@@ -1287,10 +1026,7 @@ namespace spartan::mcp_geometry_kernel
             result.message = "uv scale and offset must be finite";
             return result;
         }
-        if (
-            indices.size() > limits.max_vertices ||
-            indices.size() > limits.max_indices
-        )
+        if (indices.size() > limits.max_vertices || indices.size() > limits.max_indices)
         {
             result.code = status::budget_exceeded;
             result.message = "seam split exceeds the mesh budget";
@@ -1303,22 +1039,13 @@ namespace spartan::mcp_geometry_kernel
         projected_indices.reserve(indices.size());
         for (size_t triangle = 0; triangle < indices.size(); triangle += 3)
         {
-            const math::Vector3 a =
-                vertices[indices[triangle]].get_position();
-            const math::Vector3 b =
-                vertices[indices[triangle + 1]].get_position();
-            const math::Vector3 c =
-                vertices[indices[triangle + 2]].get_position();
-            const math::Vector3 face_normal = safe_normalized(
-                math::Vector3::Cross(b - a, c - a),
-                math::Vector3::Up
-            );
+            const math::Vector3 a = vertices[indices[triangle]].get_position();
+            const math::Vector3 b = vertices[indices[triangle + 1]].get_position();
+            const math::Vector3 c = vertices[indices[triangle + 2]].get_position();
+            const math::Vector3 face_normal = safe_normalized(math::Vector3::Cross(b - a, c - a), math::Vector3::Up);
             const math::Vector3 absolute_normal = face_normal.Abs();
             axis normal_axis = axis::z;
-            if (
-                absolute_normal.x >= absolute_normal.y &&
-                absolute_normal.x >= absolute_normal.z
-            )
+            if (absolute_normal.x >= absolute_normal.y && absolute_normal.x >= absolute_normal.z)
             {
                 normal_axis = axis::x;
             }
@@ -1331,28 +1058,14 @@ namespace spartan::mcp_geometry_kernel
             projection_axes(normal_axis, u_axis, v_axis);
             float u_sign = 1.0f;
             float v_sign = 1.0f;
-            projection_signs(
-                normal_axis,
-                face_normal,
-                u_sign,
-                v_sign
-            );
+            projection_signs(normal_axis, face_normal, u_sign, v_sign);
 
             for (size_t corner = 0; corner < 3; corner++)
             {
-                RHI_Vertex_PosTexNorTan vertex =
-                    vertices[indices[triangle + corner]];
+                RHI_Vertex_PosTexNorTan vertex = vertices[indices[triangle + corner]];
                 const math::Vector3 position = vertex.get_position();
-                float u = normalized_component(
-                    position,
-                    u_axis,
-                    result.stats
-                );
-                float v = normalized_component(
-                    position,
-                    v_axis,
-                    result.stats
-                );
+                float u = normalized_component(position, u_axis, result.stats);
+                float v = normalized_component(position, v_axis, result.stats);
                 if (u_sign < 0.0f)
                 {
                     u = 1.0f - u;
@@ -1361,37 +1074,26 @@ namespace spartan::mcp_geometry_kernel
                 {
                     v = 1.0f - v;
                 }
-                const math::Vector2 uv(
-                    u * scale.x + offset.x,
-                    v * scale.y + offset.y
-                );
+                const math::Vector2 uv(u * scale.x + offset.x, v * scale.y + offset.y);
                 if (!uv_is_representable(uv))
                 {
                     result.code = status::invalid_argument;
-                    result.message =
-                        "projected uv exceeds half precision";
+                    result.message = "projected uv exceeds half precision";
                     return result;
                 }
                 vertex.set_uv(uv);
                 vertex.set_normal(face_normal);
-                projected_indices.push_back(
-                    static_cast<uint32_t>(projected.size())
-                );
+                projected_indices.push_back(static_cast<uint32_t>(projected.size()));
                 projected.push_back(vertex);
             }
         }
 
-        result = recalculate_normals_tangents(
-            projected,
-            projected_indices,
-            limits
-        );
+        result = recalculate_normals_tangents(projected, projected_indices, limits);
         if (result.succeeded())
         {
             vertices = std::move(projected);
             indices = std::move(projected_indices);
-            result.message =
-                "seam aware box uv projection applied";
+            result.message = "seam aware box uv projection applied";
         }
         return result;
     }
@@ -1424,9 +1126,7 @@ namespace spartan::mcp_geometry_kernel
             bool operator==(const position_key& other) const
             {
                 return
-                    x == other.x &&
-                    y == other.y &&
-                    z == other.z;
+                    x == other.x && y == other.y && z == other.z;
             }
         };
         struct position_key_hash
@@ -1434,28 +1134,18 @@ namespace spartan::mcp_geometry_kernel
             size_t operator()(const position_key& key) const
             {
                 size_t hash = std::hash<int64_t>{}(key.x);
-                hash ^= std::hash<int64_t>{}(key.y) +
-                    0x9e3779b9 + (hash << 6) + (hash >> 2);
-                hash ^= std::hash<int64_t>{}(key.z) +
-                    0x9e3779b9 + (hash << 6) + (hash >> 2);
+                hash ^= std::hash<int64_t>{}(key.y) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+                hash ^= std::hash<int64_t>{}(key.z) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
                 return hash;
             }
         };
-        const auto make_position_key = [](
-            const math::Vector3& position
-        )
+        const auto make_position_key = [](const math::Vector3& position)
         {
             constexpr double precision = 100000.0;
             return position_key{
-                static_cast<int64_t>(
-                    std::llround(position.x * precision)
-                ),
-                static_cast<int64_t>(
-                    std::llround(position.y * precision)
-                ),
-                static_cast<int64_t>(
-                    std::llround(position.z * precision)
-                )
+                static_cast<int64_t>(std::llround(position.x * precision)),
+                static_cast<int64_t>(std::llround(position.y * precision)),
+                static_cast<int64_t>(std::llround(position.z * precision))
             };
         };
         std::unordered_map<
@@ -1469,26 +1159,19 @@ namespace spartan::mcp_geometry_kernel
         welded_normals.reserve(vertices.size());
         for (size_t i = 0; i < vertices.size(); i++)
         {
-            const position_key key = make_position_key(
-                vertices[i].get_position()
-            );
+            const position_key key = make_position_key(vertices[i].get_position());
             const auto existing = welded_lookup.find(key);
             if (existing == welded_lookup.end())
             {
-                const uint32_t id = static_cast<uint32_t>(
-                    welded_normals.size()
-                );
+                const uint32_t id = static_cast<uint32_t>(welded_normals.size());
                 welded_lookup.emplace(key, id);
                 welded_ids[i] = id;
-                welded_normals.push_back(
-                    vertices[i].get_normal()
-                );
+                welded_normals.push_back(vertices[i].get_normal());
             }
             else
             {
                 welded_ids[i] = existing->second;
-                welded_normals[existing->second] +=
-                    vertices[i].get_normal();
+                welded_normals[existing->second] += vertices[i].get_normal();
             }
         }
         for (math::Vector3& normal : welded_normals)
@@ -1508,10 +1191,8 @@ namespace spartan::mcp_geometry_kernel
         {
             const uint32_t welded_a = welded_ids[a];
             const uint32_t welded_b = welded_ids[b];
-            const uint32_t minimum =
-                std::min(welded_a, welded_b);
-            const uint32_t maximum =
-                std::max(welded_a, welded_b);
+            const uint32_t minimum = std::min(welded_a, welded_b);
+            const uint32_t maximum = std::max(welded_a, welded_b);
             const uint64_t key =
                 (static_cast<uint64_t>(minimum) << 32) |
                 static_cast<uint64_t>(maximum);
@@ -1537,8 +1218,7 @@ namespace spartan::mcp_geometry_kernel
             if (edge.count > 2)
             {
                 result.code = status::invalid_topology;
-                result.message =
-                    "shell input contains a non manifold edge";
+                result.message = "shell input contains a non manifold edge";
                 return result;
             }
             if (edge.count == 1)
@@ -1546,10 +1226,8 @@ namespace spartan::mcp_geometry_kernel
                 boundary_count++;
             }
         }
-        const size_t required_vertices =
-            vertices.size() * 2 + boundary_count * 4;
-        const size_t required_indices =
-            indices.size() * 2 + boundary_count * 6;
+        const size_t required_vertices = vertices.size() * 2 + boundary_count * 4;
+        const size_t required_indices = indices.size() * 2 + boundary_count * 6;
         if (
             required_vertices > limits.max_vertices ||
             required_indices > limits.max_indices ||
@@ -1571,30 +1249,19 @@ namespace spartan::mcp_geometry_kernel
         {
             const RHI_Vertex_PosTexNorTan& source = vertices[i];
             RHI_Vertex_PosTexNorTan outer = source;
-            const math::Vector3 normal =
-                welded_normals[welded_ids[i]];
-            outer.set_position(
-                source.get_position() + normal * half_thickness
-            );
+            const math::Vector3 normal = welded_normals[welded_ids[i]];
+            outer.set_position(source.get_position() + normal * half_thickness);
             shell.push_back(outer);
         }
-        const uint32_t inner_offset =
-            static_cast<uint32_t>(shell.size());
+        const uint32_t inner_offset = static_cast<uint32_t>(shell.size());
         for (size_t i = 0; i < vertices.size(); i++)
         {
             const RHI_Vertex_PosTexNorTan& source = vertices[i];
             RHI_Vertex_PosTexNorTan inner = source;
-            const math::Vector3 normal =
-                welded_normals[welded_ids[i]];
-            inner.set_position(
-                source.get_position() - normal * half_thickness
-            );
-            inner.set_normal(
-                source.get_normal() * -1.0f
-            );
-            inner.set_tangent(
-                source.get_tangent() * -1.0f
-            );
+            const math::Vector3 normal = welded_normals[welded_ids[i]];
+            inner.set_position(source.get_position() - normal * half_thickness);
+            inner.set_normal(source.get_normal() * -1.0f);
+            inner.set_tangent(source.get_tangent() * -1.0f);
             shell.push_back(inner);
         }
         for (size_t triangle = 0; triangle < indices.size(); triangle += 3)
@@ -1602,15 +1269,9 @@ namespace spartan::mcp_geometry_kernel
             shell_indices.push_back(indices[triangle]);
             shell_indices.push_back(indices[triangle + 1]);
             shell_indices.push_back(indices[triangle + 2]);
-            shell_indices.push_back(
-                inner_offset + indices[triangle]
-            );
-            shell_indices.push_back(
-                inner_offset + indices[triangle + 2]
-            );
-            shell_indices.push_back(
-                inner_offset + indices[triangle + 1]
-            );
+            shell_indices.push_back(inner_offset + indices[triangle]);
+            shell_indices.push_back(inner_offset + indices[triangle + 2]);
+            shell_indices.push_back(inner_offset + indices[triangle + 1]);
         }
 
         for (const auto& [key, edge] : edges)
@@ -1620,51 +1281,20 @@ namespace spartan::mcp_geometry_kernel
             {
                 continue;
             }
-            const math::Vector3 outer_a =
-                shell[edge.a].get_position();
-            const math::Vector3 outer_b =
-                shell[edge.b].get_position();
-            const math::Vector3 inner_a =
-                shell[inner_offset + edge.a].get_position();
-            const math::Vector3 inner_b =
-                shell[inner_offset + edge.b].get_position();
+            const math::Vector3 outer_a = shell[edge.a].get_position();
+            const math::Vector3 outer_b = shell[edge.b].get_position();
+            const math::Vector3 inner_a = shell[inner_offset + edge.a].get_position();
+            const math::Vector3 inner_b = shell[inner_offset + edge.b].get_position();
             const math::Vector3 side_normal = safe_normalized(
-                math::Vector3::Cross(
-                    outer_b - outer_a,
-                    inner_a - outer_a
-                ),
+                math::Vector3::Cross(outer_b - outer_a, inner_a - outer_a),
                 math::Vector3::Up
             );
-            const math::Vector3 tangent = safe_normalized(
-                outer_b - outer_a,
-                fallback_tangent(side_normal)
-            );
-            const uint32_t side_offset =
-                static_cast<uint32_t>(shell.size());
-            shell.emplace_back(
-                outer_a,
-                math::Vector2(0, 0),
-                side_normal,
-                tangent
-            );
-            shell.emplace_back(
-                outer_b,
-                math::Vector2(1, 0),
-                side_normal,
-                tangent
-            );
-            shell.emplace_back(
-                inner_a,
-                math::Vector2(0, 1),
-                side_normal,
-                tangent
-            );
-            shell.emplace_back(
-                inner_b,
-                math::Vector2(1, 1),
-                side_normal,
-                tangent
-            );
+            const math::Vector3 tangent = safe_normalized(outer_b - outer_a, fallback_tangent(side_normal));
+            const uint32_t side_offset = static_cast<uint32_t>(shell.size());
+            shell.emplace_back(outer_a, math::Vector2(0, 0), side_normal, tangent);
+            shell.emplace_back(outer_b, math::Vector2(1, 0), side_normal, tangent);
+            shell.emplace_back(inner_a, math::Vector2(0, 1), side_normal, tangent);
+            shell.emplace_back(inner_b, math::Vector2(1, 1), side_normal, tangent);
             shell_indices.push_back(side_offset);
             shell_indices.push_back(side_offset + 1);
             shell_indices.push_back(side_offset + 2);
@@ -1681,9 +1311,7 @@ namespace spartan::mcp_geometry_kernel
             result.message = "mesh solidified";
             if (boundary_count == 0)
             {
-                result.warnings.push_back(
-                    "closed input produced nested shell surfaces"
-                );
+                result.warnings.push_back("closed input produced nested shell surfaces");
             }
         }
         return result;
@@ -1705,11 +1333,7 @@ namespace spartan::mcp_geometry_kernel
             return result;
         }
 
-        if (
-            !center.IsFinite() ||
-            !scale.IsFinite() ||
-            !offset.IsFinite()
-        )
+        if (!center.IsFinite() || !scale.IsFinite() || !offset.IsFinite())
         {
             result.code = status::invalid_argument;
             result.message = "cylindrical uv parameters must be finite";
@@ -1736,17 +1360,9 @@ namespace spartan::mcp_geometry_kernel
             }
 
             const float angle = std::atan2(second, first);
-            const float u =
-                angle / (2.0f * math::pi) + 0.5f;
-            const float v = normalized_component(
-                position,
-                cylinder_axis,
-                result.stats
-            );
-            const math::Vector2 uv(
-                u * scale.x + offset.x,
-                v * scale.y + offset.y
-            );
+            const float u = angle / (2.0f * math::pi) + 0.5f;
+            const float v = normalized_component(position, cylinder_axis, result.stats);
+            const math::Vector2 uv(u * scale.x + offset.x, v * scale.y + offset.y);
             if (!uv_is_representable(uv))
             {
                 result.code = status::invalid_argument;
@@ -1756,18 +1372,12 @@ namespace spartan::mcp_geometry_kernel
             vertex.set_uv(uv);
         }
 
-        result = recalculate_normals_tangents(
-            projected,
-            indices,
-            limits
-        );
+        result = recalculate_normals_tangents(projected, indices, limits);
         if (result.succeeded())
         {
             vertices = std::move(projected);
             result.message = "cylindrical uv projection applied";
-            result.warnings.push_back(
-                "cylindrical projection does not split seam vertices"
-            );
+            result.warnings.push_back("cylindrical projection does not split seam vertices");
         }
         return result;
     }

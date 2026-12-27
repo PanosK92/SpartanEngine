@@ -171,6 +171,33 @@ namespace spartan::mcp_common
         return values.size() == expected_count;
     }
 
+    bool parse_float_array(const std::string& value, std::vector<float>& values, size_t max_count)
+    {
+        if (value.empty())
+        {
+            return false;
+        }
+
+        std::stringstream stream(value);
+        std::string part;
+        while (std::getline(stream, part, ','))
+        {
+            if (values.size() >= max_count)
+            {
+                return false;
+            }
+
+            float parsed = 0.0f;
+            if (!parse_float(part, parsed))
+            {
+                return false;
+            }
+            values.emplace_back(parsed);
+        }
+
+        return !values.empty();
+    }
+
     bool parse_vector2(const std::string& value, math::Vector2& result)
     {
         std::vector<float> values;
@@ -372,6 +399,79 @@ namespace spartan::mcp_common
         return json;
     }
 
+    void add_entity_tags(Entity* entity, const std::string& comma_separated)
+    {
+        size_t start = 0;
+        while (start <= comma_separated.size())
+        {
+            const size_t end = comma_separated.find(',', start);
+            std::string tag = comma_separated.substr(start, end == std::string::npos ? std::string::npos : end - start);
+            const size_t first = tag.find_first_not_of(" \t\r\n");
+            const size_t last = tag.find_last_not_of(" \t\r\n");
+            tag = first == std::string::npos
+                ? ""
+                : tag.substr(first, last - first + 1);
+            if (!tag.empty())
+            {
+                entity->AddTag(tag);
+            }
+            if (end == std::string::npos)
+            {
+                break;
+            }
+            start = end + 1;
+        }
+    }
+
+    std::string entity_to_json(Entity* entity, bool include_children)
+    {
+        std::string json = "{";
+        json += "\"id\":" + json_string(std::to_string(entity->GetObjectId()));
+        json += ",\"name\":" + json_string(entity->GetObjectName());
+        json += ",\"active\":" + json_bool(entity->IsActive());
+
+        Entity* parent = entity->GetParent();
+        json += ",\"parent_id\":";
+        json += parent ? json_string(std::to_string(parent->GetObjectId())) : "null";
+
+        json += ",\"components\":" + entity_components_json(entity);
+        if (!entity->GetTags().empty())
+        {
+            json += ",\"tags\":" + entity_tags_json(entity);
+        }
+
+        json += ",\"position\":" + json_vector3(entity->GetPosition());
+        json += ",\"position_local\":" + json_vector3(entity->GetPositionLocal());
+        json += ",\"rotation_euler\":" + json_vector3(entity->GetRotation().ToEulerAngles());
+        json += ",\"rotation_euler_local\":" + json_vector3(entity->GetRotationLocal().ToEulerAngles());
+        json += ",\"scale\":" + json_vector3(entity->GetScale());
+        json += ",\"scale_local\":" + json_vector3(entity->GetScaleLocal());
+
+        if (include_children)
+        {
+            json += ",\"children\":[";
+            bool first_child = true;
+            for (Entity* child : entity->GetChildren())
+            {
+                if (child == nullptr)
+                {
+                    continue;
+                }
+
+                if (!first_child)
+                {
+                    json += ",";
+                }
+                first_child = false;
+                json += json_string(std::to_string(child->GetObjectId()));
+            }
+            json += "]";
+        }
+
+        json += "}";
+        return json;
+    }
+
     //==============================================================================
 
     //= SPLINES ===================================================================
@@ -483,15 +583,10 @@ namespace spartan::mcp_common
         return json;
     }
 
-    bool path_is_within(
-        const std::filesystem::path& path,
-        const std::filesystem::path& directory
-    )
+    bool path_is_within(const std::filesystem::path& path, const std::filesystem::path& directory)
     {
-        const std::filesystem::path normalized_path =
-            std::filesystem::absolute(path).lexically_normal();
-        const std::filesystem::path normalized_directory =
-            std::filesystem::absolute(directory).lexically_normal();
+        const std::filesystem::path normalized_path = std::filesystem::absolute(path).lexically_normal();
+        const std::filesystem::path normalized_directory = std::filesystem::absolute(directory).lexically_normal();
 
         auto path_it = normalized_path.begin();
         auto directory_it = normalized_directory.begin();
@@ -505,10 +600,7 @@ namespace spartan::mcp_common
             {
                 return false;
             }
-            if (
-                to_lower_copy(path_it->string()) !=
-                to_lower_copy(directory_it->string())
-            )
+            if (to_lower_copy(path_it->string()) != to_lower_copy(directory_it->string()))
             {
                 return false;
             }
@@ -525,13 +617,8 @@ namespace spartan::mcp_common
     )
     {
         const std::filesystem::path directory =
-            std::filesystem::path(
-                World::GetGeneratedResourceDirectory()
-            ) /
-            directory_name;
-        const std::filesystem::path requested(
-            requested_path
-        );
+            std::filesystem::path(World::GetGeneratedResourceDirectory()) / directory_name;
+        const std::filesystem::path requested(requested_path);
         std::filesystem::path resolved;
         if (path_is_within(requested, directory))
         {
@@ -541,24 +628,17 @@ namespace spartan::mcp_common
         {
             resolved = directory / requested.filename();
         }
-        if (
-            to_lower_copy(resolved.extension().string()) !=
-            extension
-        )
+        if (to_lower_copy(resolved.extension().string()) != extension)
         {
             resolved.replace_extension(extension);
         }
-        resolved = std::filesystem::absolute(
-            resolved
-        ).lexically_normal();
+        resolved = std::filesystem::absolute(resolved).lexically_normal();
         if (!path_is_within(resolved, directory))
         {
             error = "resource path must be inside cache/mcp/blockout/" + std::string(directory_name);
             return std::nullopt;
         }
-        return FileSystem::GetRelativePath(
-            resolved.generic_string()
-        );
+        return FileSystem::GetRelativePath(resolved.generic_string());
     }
 
     //==============================================================================

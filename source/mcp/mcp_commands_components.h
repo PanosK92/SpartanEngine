@@ -15,7 +15,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "rendering/materials/color.h"
 namespace spartan::mcp_components
 {
-    void Register();
     bool assign_render_material(Render* render, const std::string& name_or_path, std::string& error);
     std::optional<BodyType> body_type_from_name(const std::string& name);
     std::string body_type_to_name(BodyType type);

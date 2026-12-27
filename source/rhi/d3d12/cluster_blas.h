@@ -13,7 +13,6 @@ Commercial use requires written permission and negotiated payment terms.
 #pragma warning(push, 0)
 #include "../../../third_party/nvapi/nvapi.h"
 #pragma warning(pop)
-#pragma comment(lib, "third_party/nvapi/amd64/nvapi64.lib")
 
 namespace spartan::cluster_blas
 {

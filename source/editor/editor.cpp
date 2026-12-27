@@ -9,7 +9,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "selection.h"
 #include "world/world_systems.h"
-#include "mcp/mcp_commands_car.h"
 #include "world/camera_controller.h"
 #include "editor.h"
 #include "editor_imgui.h"
@@ -32,8 +31,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "profiling/profiler.h"
 #include "rendering/render_thread.h"
 #include "mcp/editor_mcp_commands.h"
-#include "mcp/mcp_commands_diagnostics.h"
-#include "mcp/mcp_commands_components.h"
 #include "world/world.h"
 #include "rendering/renderer.h"
 #include "rhi/device.h"
@@ -160,9 +157,6 @@ Editor::Editor(const vector<string>& args)
     }
     spartan::Engine::Initialize(args, world_path);
     spartan::world_systems::Initialize();
-    spartan::RegisterCarMcpCommands();
-    spartan::mcp_diagnostics::Register();
-    spartan::mcp_components::Register();
     editor_imgui::initialize();
     spartan::Selection::Initialize();
     SP_SUBSCRIBE_TO_EVENT(spartan::EventType::InputTicked, [](spartan::sp_variant)

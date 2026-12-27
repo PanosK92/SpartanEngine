@@ -10,9 +10,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include "mcp_server.h"
 #include "mcp_queue.h"
 #include "mcp_commands.h"
+#include "mcp_commands_common.h"
 #include "resource/resource_cache.h"
 #include "world/world.h"
-#include <algorithm>
 #include <cctype>
 #include <condition_variable>
 #include <cstdlib>
@@ -158,37 +158,6 @@ namespace spartan
             return decoded;
         }
 
-        std::string json_escape(const std::string& value)
-        {
-            std::string escaped;
-            escaped.reserve(value.size());
-            for (char c : value)
-            {
-                if (c == '\\' || c == '"')
-                {
-                    escaped.push_back('\\');
-                    escaped.push_back(c);
-                }
-                else if (c == '\n')
-                {
-                    escaped += "\\n";
-                }
-                else if (c == '\r')
-                {
-                    escaped += "\\r";
-                }
-                else if (c == '\t')
-                {
-                    escaped += "\\t";
-                }
-                else
-                {
-                    escaped.push_back(c);
-                }
-            }
-            return escaped;
-        }
-
         std::string response_with_request_id(const McpRequest& request, const std::string& response)
         {
             const auto it = request.arguments.find("__request_id");
@@ -202,7 +171,7 @@ namespace spartan
                 return response;
             }
 
-            const std::string member = "\"request_id\":\"" + json_escape(it->second) + "\"";
+            const std::string member = "\"request_id\":" + mcp_common::json_string(it->second);
             std::string framed = response;
             if (framed.size() == 2)
             {
@@ -270,10 +239,14 @@ namespace spartan
             return true;
         }
 
+        void send_error(socket_t socket, const std::string& error)
+        {
+            send_all(socket, mcp_common::json_error(error) + "\n");
+        }
+
         void handle_client(socket_t client_socket)
         {
-            constexpr size_t max_request_size =
-                64 * 1024 * 1024;
+            constexpr size_t max_request_size = 64 * 1024 * 1024;
             std::string buffer;
             char receive_buffer[4096];
 
@@ -292,10 +265,7 @@ namespace spartan
                 {
                     if (newline > max_request_size)
                     {
-                        send_all(
-                            client_socket,
-                            "{\"ok\":false,\"error\":\"request exceeds 64 MiB\"}\n"
-                        );
+                        send_error(client_socket, "request exceeds 64 MiB");
                         return;
                     }
                     std::string line = buffer.substr(0, newline);
@@ -307,12 +277,10 @@ namespace spartan
 
                     if (!line.empty())
                     {
-                        McpRequest request = parse_request(line);
-                        std::string response       = request.command == "progress_snapshot" ? GetMcpProgressSnapshot() : McpQueue::Submit(request);
-                        response                   = response_with_request_id(request, response);
-                        response.push_back('\n');
-
-                        if (!send_all(client_socket, response))
+                        // progress has to answer while the main thread is busy loading, so it skips the queue
+                        const McpRequest request   = parse_request(line);
+                        const std::string response = request.command == "progress_snapshot" ? GetMcpProgressSnapshot() : McpQueue::Submit(request);
+                        if (!send_all(client_socket, response_with_request_id(request, response) + "\n"))
                         {
                             return;
                         }
@@ -323,13 +291,17 @@ namespace spartan
 
                 if (buffer.size() > max_request_size)
                 {
-                    send_all(
-                        client_socket,
-                        "{\"ok\":false,\"error\":\"request exceeds 64 MiB\"}\n"
-                    );
+                    send_error(client_socket, "request exceeds 64 MiB");
                     break;
                 }
             }
+        }
+
+        void forget_client(socket_t client_socket)
+        {
+            std::lock_guard<std::mutex> lock(client_mutex);
+            std::erase(active_client_sockets, client_socket);
+            active_client_count--;
         }
 
         void server_loop()
@@ -356,23 +328,16 @@ namespace spartan
                 bool capacity_available = false;
                 {
                     std::lock_guard<std::mutex> lock(client_mutex);
-                    capacity_available =
-                        active_client_count <
-                        maximum_client_count;
+                    capacity_available = active_client_count < maximum_client_count;
                     if (capacity_available)
                     {
-                        active_client_sockets.push_back(
-                            client_socket
-                        );
+                        active_client_sockets.push_back(client_socket);
                         active_client_count++;
                     }
                 }
                 if (!capacity_available)
                 {
-                    send_all(
-                        client_socket,
-                        "{\"ok\":false,\"error\":\"MCP client limit reached\"}\n"
-                    );
+                    send_error(client_socket, "MCP client limit reached");
                     shutdown_socket(client_socket);
                     close_socket(client_socket);
                     continue;
@@ -385,39 +350,14 @@ namespace spartan
                             handle_client(client_socket);
                             shutdown_socket(client_socket);
                             close_socket(client_socket);
-
-                            {
-                                std::lock_guard<std::mutex> lock(
-                                    client_mutex
-                                );
-                                active_client_sockets.erase(
-                                    std::remove(
-                                        active_client_sockets.begin(),
-                                        active_client_sockets.end(),
-                                        client_socket
-                                    ),
-                                    active_client_sockets.end()
-                                );
-                                active_client_count--;
-                            }
+                            forget_client(client_socket);
                             clients_finished.notify_all();
                         }
                     ).detach();
                 }
                 catch (...)
                 {
-                    {
-                        std::lock_guard<std::mutex> lock(client_mutex);
-                        active_client_sockets.erase(
-                            std::remove(
-                                active_client_sockets.begin(),
-                                active_client_sockets.end(),
-                                client_socket
-                            ),
-                            active_client_sockets.end()
-                        );
-                        active_client_count--;
-                    }
+                    forget_client(client_socket);
                     shutdown_socket(client_socket);
                     close_socket(client_socket);
                     SP_LOG_ERROR("Failed to create MCP client worker");
@@ -455,6 +395,7 @@ namespace spartan
 #endif
 
         mcp_port = port;
+        RegisterMcpCommands();
         McpQueue::Initialize();
 
     #ifdef _WIN32
@@ -514,10 +455,7 @@ namespace spartan
 
         {
             std::lock_guard<std::mutex> lock(client_mutex);
-            for (
-                const socket_t client_socket :
-                active_client_sockets
-            )
+            for (const socket_t client_socket : active_client_sockets)
             {
                 shutdown_socket(client_socket);
             }

@@ -6,8 +6,14 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 #pragma once
+
+//= INCLUDES ===================
 #include "mcp_commands_common.h"
-namespace spartan::mcp_diagnostics
+#include <string>
+//==============================
+
+// setting one named property on a component
+namespace spartan::mcp_components
 {
-    void Register();
+    bool set_component_property(ComponentType type, Component* component, const std::string& property, const std::string& value, std::string& error);
 }

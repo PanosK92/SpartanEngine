@@ -7,7 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include "pch.h"
 #include "../car/car_physics.h"
-#include "mcp_commands_car.h"
+#include "mcp_command_groups.h"
 #include "mcp/mcp_commands.h"
 #include "mcp/mcp_commands_common.h"
 #include "car/ai_driver.h"
@@ -1371,7 +1371,8 @@ namespace spartan
         }
 
     }
-    void RegisterCarMcpCommands()
+
+    void mcp_car::Register()
     {
         RegisterMcpCommand("vehicle_list", [](const McpRequest&) { return command_vehicle_list(); });
         RegisterMcpCommand("vehicle_get", command_vehicle_get);

@@ -56,6 +56,7 @@ namespace spartan
         bool parse_uint64(const std::string& value, uint64_t& result);
         bool parse_float(const std::string& value, float& result);
         bool parse_float_list(const std::string& value, std::vector<float>& values, uint32_t expected_count);
+        bool parse_float_array(const std::string& value, std::vector<float>& values, size_t max_count);
         bool parse_vector2(const std::string& value, math::Vector2& result);
         bool parse_vector3(const std::string& value, math::Vector3& result);
         bool parse_uint32(const std::string& value, uint32_t& result);
@@ -82,7 +83,9 @@ namespace spartan
         Entity* get_entity_from_request(const McpRequest& request, std::string& error);
         std::string entity_components_json(Entity* entity);
         std::string entity_tags_json(Entity* entity);
+        void add_entity_tags(Entity* entity, const std::string& comma_separated);
         std::string entity_to_json_compact(Entity* entity);
+        std::string entity_to_json(Entity* entity, bool include_children);
         //=================================================================================
 
         //= SPLINES =======================================================================

@@ -316,11 +316,7 @@ namespace spartan::mcp_json
                 const char digit = text[cursor];
                 const bool is_number_character =
                     (digit >= '0' && digit <= '9') ||
-                    digit == '.' ||
-                    digit == 'e' ||
-                    digit == 'E' ||
-                    digit == '+' ||
-                    digit == '-';
+                    digit == '.' || digit == 'e' || digit == 'E' || digit == '+' || digit == '-';
 
                 if (!is_number_character)
                 {

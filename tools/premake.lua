@@ -183,6 +183,11 @@ local function link_windows_libraries(configs, suffix)
         links(suffixed({ "Recast", "Detour", "DetourCrowd" }, suffix))
         links(suffixed(LIBS_PHYSX, suffix))
         links(suffixed(LIBS_NRD, suffix))
+        -- by absolute path like every other library, so a build tag links it from its own folder
+        if ARG_API_GRAPHICS == "d3d12" then
+            linkoptions { "/LIBPATH:" .. path.getabsolute("../third_party/nvapi/amd64") }
+            links { "nvapi64" }
+        end
         if ARG_API_GRAPHICS == "vulkan" then
             links(suffixed(LIBS_SPIRV, suffix))
             links(suffixed({ "NRI_VK" }, suffix))

@@ -20,6 +20,9 @@ namespace spartan
     std::string ExecuteMcpCommand(const McpRequest& request);
     // Thread-safe read-only snapshot; bypasses the main-thread queue during loads.
     std::string GetMcpProgressSnapshot();
+
+    // the engine's own groups, higher layers like the editor add theirs with RegisterMcpCommand
+    void RegisterMcpCommands();
     void RegisterMcpCommand(const std::string& name, McpCommandHandler handler);
     void UnregisterMcpCommand(const std::string& name);
 }

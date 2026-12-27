@@ -38,7 +38,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include <unordered_map>
 //==============================================
 
-#include "mcp_commands_diagnostics.h"
+#include "mcp_command_groups.h"
 
 namespace spartan::mcp_diagnostics
 {
@@ -1094,10 +1094,7 @@ namespace spartan::mcp_diagnostics
             }
             json += "],\"resource_cleanup_failures\":[";
             first = true;
-            for (
-                const std::string& file :
-                World::GetLastResourceCleanupFailures()
-            )
+            for (const std::string& file : World::GetLastResourceCleanupFailures())
             {
                 if (!first)
                 {
@@ -1130,10 +1127,8 @@ namespace spartan::mcp_diagnostics
                 return json_error("cvar value is unsupported");
             }
 
-            const std::vector<std::string>& failures =
-                World::GetLastResourceCleanupFailures();
-            std::string json = "{\"ok\":" +
-                json_bool(failures.empty());
+            const std::vector<std::string>& failures = World::GetLastResourceCleanupFailures();
+            std::string json = "{\"ok\":" + json_bool(failures.empty());
             json += ",\"name\":" + json_string(*name);
             json += ",\"type\":" + json_string(cvar_type(*cvar->m_value_ptr));
             json += ",\"hint\":" + json_string(std::string(cvar->m_hint));

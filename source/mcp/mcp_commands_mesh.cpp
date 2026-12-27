@@ -7,7 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 //= INCLUDES ==========================
 #include "pch.h"
-#include "mcp_commands_mesh.h"
+#include "mcp_command_groups.h"
 #include "mcp_commands_common.h"
 #include "mcp_geometry_kernel.h"
 #include "../core/progress_tracker.h"
@@ -48,10 +48,7 @@ namespace spartan::mcp_mesh
             return std::nullopt;
         }
 
-        bool parse_profile(
-            const std::string& value,
-            std::vector<math::Vector2>& profile
-        )
+        bool parse_profile(const std::string& value, std::vector<math::Vector2>& profile)
         {
             std::stringstream stream(value);
             std::string part;
@@ -67,11 +64,7 @@ namespace spartan::mcp_mesh
                 values.push_back(parsed);
             }
 
-            if (
-                values.size() < 6 ||
-                values.size() > 256 ||
-                values.size() % 2 != 0
-            )
+            if (values.size() < 6 || values.size() > 256 || values.size() % 2 != 0)
             {
                 return false;
             }
@@ -91,23 +84,12 @@ namespace spartan::mcp_mesh
             std::vector<std::vector<math::Vector2>>& profiles
         )
         {
-            if (
-                profile_count < 2 ||
-                profile_count > 64 ||
-                point_count < 3 ||
-                point_count > 32
-            )
+            if (profile_count < 2 || profile_count > 64 || point_count < 3 || point_count > 32)
             {
                 return false;
             }
             std::vector<float> values;
-            if (
-                !parse_float_list(
-                    value,
-                    values,
-                    profile_count * point_count * 2
-                )
-            )
+            if (!parse_float_list(value, values, profile_count * point_count * 2))
             {
                 return false;
             }
@@ -129,10 +111,7 @@ namespace spartan::mcp_mesh
                     point_index++
                 )
                 {
-                    profile.emplace_back(
-                        values[value_index],
-                        values[value_index + 1]
-                    );
+                    profile.emplace_back(values[value_index], values[value_index + 1]);
                     value_index += 2;
                 }
                 profiles.push_back(std::move(profile));
@@ -140,10 +119,7 @@ namespace spartan::mcp_mesh
             return true;
         }
 
-        bool parse_path3(
-            const std::string& value,
-            std::vector<math::Vector3>& path
-        )
+        bool parse_path3(const std::string& value, std::vector<math::Vector3>& path)
         {
             std::stringstream stream(value);
             std::string part;
@@ -157,43 +133,25 @@ namespace spartan::mcp_mesh
                 }
                 values.push_back(parsed);
             }
-            if (
-                values.size() < 6 ||
-                values.size() > 192 ||
-                values.size() % 3 != 0
-            )
+            if (values.size() < 6 || values.size() > 192 || values.size() % 3 != 0)
             {
                 return false;
             }
             for (size_t i = 0; i < values.size(); i += 3)
             {
-                path.emplace_back(
-                    values[i],
-                    values[i + 1],
-                    values[i + 2]
-                );
+                path.emplace_back(values[i], values[i + 1], values[i + 2]);
             }
 
             for (size_t i = 1; i < path.size(); i++)
             {
-                if (
-                    (
-                        path[i] -
-                        path[i - 1]
-                    ).LengthSquared() <= 0.0000001f
-                )
+                if ((path[i] - path[i - 1]).LengthSquared() <= 0.0000001f)
                 {
                     return false;
                 }
             }
             for (size_t i = 1; i + 1 < path.size(); i++)
             {
-                if (
-                    (
-                        path[i + 1] -
-                        path[i - 1]
-                    ).LengthSquared() <= 0.0000001f
-                )
+                if ((path[i + 1] - path[i - 1]).LengthSquared() <= 0.0000001f)
                 {
                     return false;
                 }
@@ -205,9 +163,7 @@ namespace spartan::mcp_mesh
         // the largest side of the profile's bounding box, every profile tolerance is derived from
         // it because a coffee mug handle is millimeters across and a building footprint is meters,
         // fixed epsilons rejected the former as degenerate
-        float profile_extent(
-            const std::vector<math::Vector2>& profile
-        )
+        float profile_extent(const std::vector<math::Vector2>& profile)
         {
             if (profile.empty())
             {
@@ -222,22 +178,15 @@ namespace spartan::mcp_mesh
                 maximum.x = std::max(maximum.x, point.x);
                 maximum.y = std::max(maximum.y, point.y);
             }
-            return std::max(
-                maximum.x - minimum.x,
-                maximum.y - minimum.y
-            );
+            return std::max(maximum.x - minimum.x, maximum.y - minimum.y);
         }
 
-        float profile_length_epsilon(
-            const std::vector<math::Vector2>& profile
-        )
+        float profile_length_epsilon(const std::vector<math::Vector2>& profile)
         {
             return std::max(profile_extent(profile), 0.000001f) * 0.0001f;
         }
 
-        float profile_area_epsilon(
-            const std::vector<math::Vector2>& profile
-        )
+        float profile_area_epsilon(const std::vector<math::Vector2>& profile)
         {
             const float length = profile_length_epsilon(profile);
             return length * length;
@@ -246,9 +195,7 @@ namespace spartan::mcp_mesh
         // agents describe a closed outline the way most formats do, with the first point repeated
         // at the end, the generators treat the outline as implicitly closed so that repeat and any
         // other consecutive duplicate would become a zero length edge and fail validation
-        void normalize_closed_profile(
-            std::vector<math::Vector2>& profile
-        )
+        void normalize_closed_profile(std::vector<math::Vector2>& profile)
         {
             const float epsilon = profile_length_epsilon(profile);
             const float epsilon_squared = epsilon * epsilon;
@@ -256,31 +203,20 @@ namespace spartan::mcp_mesh
             cleaned.reserve(profile.size());
             for (const math::Vector2& point : profile)
             {
-                if (
-                    !cleaned.empty() &&
-                    (point - cleaned.back()).LengthSquared() <=
-                        epsilon_squared
-                )
+                if (!cleaned.empty() && (point - cleaned.back()).LengthSquared() <= epsilon_squared)
                 {
                     continue;
                 }
                 cleaned.push_back(point);
             }
-            while (
-                cleaned.size() > 1 &&
-                (cleaned.back() - cleaned.front()).LengthSquared() <=
-                    epsilon_squared
-            )
+            while (cleaned.size() > 1 && (cleaned.back() - cleaned.front()).LengthSquared() <= epsilon_squared)
             {
                 cleaned.pop_back();
             }
             profile = std::move(cleaned);
         }
 
-        bool profile_has_distinct_neighbors(
-            const std::vector<math::Vector2>& profile,
-            bool closed
-        )
+        bool profile_has_distinct_neighbors(const std::vector<math::Vector2>& profile, bool closed)
         {
             if (profile.size() < 2)
             {
@@ -288,17 +224,11 @@ namespace spartan::mcp_mesh
             }
             const float epsilon = profile_length_epsilon(profile);
             const float epsilon_squared = epsilon * epsilon;
-            const size_t edge_count =
-                closed ? profile.size() : profile.size() - 1;
+            const size_t edge_count = closed ? profile.size() : profile.size() - 1;
             for (size_t i = 0; i < edge_count; i++)
             {
                 const size_t next = (i + 1) % profile.size();
-                if (
-                    (
-                        profile[next] -
-                        profile[i]
-                    ).LengthSquared() <= epsilon_squared
-                )
+                if ((profile[next] - profile[i]).LengthSquared() <= epsilon_squared)
                 {
                     return false;
                 }
@@ -307,16 +237,13 @@ namespace spartan::mcp_mesh
             return true;
         }
 
-        float profile_signed_area_twice(
-            const std::vector<math::Vector2>& profile
-        )
+        float profile_signed_area_twice(const std::vector<math::Vector2>& profile)
         {
             float signed_area_twice = 0.0f;
             for (size_t i = 0; i < profile.size(); i++)
             {
                 const math::Vector2& a = profile[i];
-                const math::Vector2& b =
-                    profile[(i + 1) % profile.size()];
+                const math::Vector2& b = profile[(i + 1) % profile.size()];
                 signed_area_twice +=
                     a.x * b.y -
                     b.x * a.y;
@@ -324,14 +251,9 @@ namespace spartan::mcp_mesh
             return signed_area_twice;
         }
 
-        bool profile_is_convex_counter_clockwise(
-            const std::vector<math::Vector2>& profile
-        )
+        bool profile_is_convex_counter_clockwise(const std::vector<math::Vector2>& profile)
         {
-            if (
-                profile.size() < 3 ||
-                !profile_has_distinct_neighbors(profile, true)
-            )
+            if (profile.size() < 3 || !profile_has_distinct_neighbors(profile, true))
             {
                 return false;
             }
@@ -341,10 +263,8 @@ namespace spartan::mcp_mesh
             for (size_t i = 0; i < profile.size(); i++)
             {
                 const math::Vector2& a = profile[i];
-                const math::Vector2& b =
-                    profile[(i + 1) % profile.size()];
-                const math::Vector2& c =
-                    profile[(i + 2) % profile.size()];
+                const math::Vector2& b = profile[(i + 1) % profile.size()];
+                const math::Vector2& c = profile[(i + 2) % profile.size()];
                 const math::Vector2 edge_a = b - a;
                 const math::Vector2 edge_b = c - b;
                 const float turn =
@@ -357,23 +277,14 @@ namespace spartan::mcp_mesh
                 has_positive_turn |= turn > epsilon;
             }
 
-            return profile_signed_area_twice(profile) > epsilon &&
-                has_positive_turn;
+            return profile_signed_area_twice(profile) > epsilon && has_positive_turn;
         }
 
-        bool profile_is_simple(
-            const std::vector<math::Vector2>& profile
-        )
+        bool profile_is_simple(const std::vector<math::Vector2>& profile)
         {
-            const float length_epsilon =
-                profile_length_epsilon(profile);
-            const float area_epsilon =
-                profile_area_epsilon(profile);
-            auto orientation = [](
-                const math::Vector2& a,
-                const math::Vector2& b,
-                const math::Vector2& c
-            )
+            const float length_epsilon = profile_length_epsilon(profile);
+            const float area_epsilon = profile_area_epsilon(profile);
+            auto orientation = [](const math::Vector2& a, const math::Vector2& b, const math::Vector2& c)
             {
                 return
                     (b.x - a.x) * (c.y - a.y) -
@@ -388,8 +299,7 @@ namespace spartan::mcp_mesh
                 return
                     point.x >= std::min(a.x, b.x) - length_epsilon &&
                     point.x <= std::max(a.x, b.x) + length_epsilon &&
-                    point.y >= std::min(a.y, b.y) - length_epsilon &&
-                    point.y <= std::max(a.y, b.y) + length_epsilon;
+                    point.y >= std::min(a.y, b.y) - length_epsilon && point.y <= std::max(a.y, b.y) + length_epsilon;
             };
             auto intersects = [&](
                 const math::Vector2& a,
@@ -403,42 +313,26 @@ namespace spartan::mcp_mesh
                 const float o3 = orientation(c, d, a);
                 const float o4 = orientation(c, d, b);
                 if (
-                    (
-                        (o1 > area_epsilon && o2 < -area_epsilon) ||
-                        (o1 < -area_epsilon && o2 > area_epsilon)
-                    ) &&
-                    (
-                        (o3 > area_epsilon && o4 < -area_epsilon) ||
-                        (o3 < -area_epsilon && o4 > area_epsilon)
-                    )
+                    ((o1 > area_epsilon && o2 < -area_epsilon) || (o1 < -area_epsilon && o2 > area_epsilon)) &&
+                    ((o3 > area_epsilon && o4 < -area_epsilon) || (o3 < -area_epsilon && o4 > area_epsilon))
                 )
                 {
                     return true;
                 }
-                if (
-                    std::abs(o1) <= area_epsilon &&
-                    on_segment(a, b, c)
-                )
+                if (std::abs(o1) <= area_epsilon && on_segment(a, b, c))
                 {
                     return true;
                 }
-                if (
-                    std::abs(o2) <= area_epsilon &&
-                    on_segment(a, b, d)
-                )
+                if (std::abs(o2) <= area_epsilon && on_segment(a, b, d))
                 {
                     return true;
                 }
-                if (
-                    std::abs(o3) <= area_epsilon &&
-                    on_segment(c, d, a)
-                )
+                if (std::abs(o3) <= area_epsilon && on_segment(c, d, a))
                 {
                     return true;
                 }
                 return
-                    std::abs(o4) <= area_epsilon &&
-                    on_segment(c, d, b);
+                    std::abs(o4) <= area_epsilon && on_segment(c, d, b);
             };
 
             for (size_t i = 0; i < profile.size(); i++)
@@ -446,24 +340,12 @@ namespace spartan::mcp_mesh
                 const size_t next_i = (i + 1) % profile.size();
                 for (size_t j = i + 1; j < profile.size(); j++)
                 {
-                    const size_t next_j =
-                        (j + 1) % profile.size();
-                    if (
-                        i == j ||
-                        next_i == j ||
-                        next_j == i
-                    )
+                    const size_t next_j = (j + 1) % profile.size();
+                    if (i == j || next_i == j || next_j == i)
                     {
                         continue;
                     }
-                    if (
-                        intersects(
-                            profile[i],
-                            profile[next_i],
-                            profile[j],
-                            profile[next_j]
-                        )
-                    )
+                    if (intersects(profile[i], profile[next_i], profile[j], profile[next_j]))
                     {
                         return false;
                     }
@@ -473,15 +355,9 @@ namespace spartan::mcp_mesh
             return true;
         }
 
-        bool profile_is_counter_clockwise(
-            const std::vector<math::Vector2>& profile
-        )
+        bool profile_is_counter_clockwise(const std::vector<math::Vector2>& profile)
         {
-            if (
-                profile.size() < 3 ||
-                !profile_has_distinct_neighbors(profile, true) ||
-                !profile_is_simple(profile)
-            )
+            if (profile.size() < 3 || !profile_has_distinct_neighbors(profile, true) || !profile_is_simple(profile))
             {
                 return false;
             }
@@ -492,9 +368,7 @@ namespace spartan::mcp_mesh
 
         // empty when the outline is usable as a closed counter clockwise profile, otherwise the one
         // thing the caller has to change, an opaque rejection cost an agent five calls of guessing
-        std::string closed_profile_problem(
-            const std::vector<math::Vector2>& profile
-        )
+        std::string closed_profile_problem(const std::vector<math::Vector2>& profile)
         {
             if (profile.size() < 3)
             {
@@ -508,19 +382,14 @@ namespace spartan::mcp_mesh
             {
                 return "profile edges cross each other, the outline must be simple";
             }
-            if (
-                profile_signed_area_twice(profile) <=
-                profile_area_epsilon(profile)
-            )
+            if (profile_signed_area_twice(profile) <= profile_area_epsilon(profile))
             {
                 return "profile is clockwise, reverse the point order";
             }
             return "";
         }
 
-        bool profile_has_valid_revolve_tangents(
-            const std::vector<math::Vector2>& profile
-        )
+        bool profile_has_valid_revolve_tangents(const std::vector<math::Vector2>& profile)
         {
             if (!profile_has_distinct_neighbors(profile, false))
             {
@@ -531,12 +400,7 @@ namespace spartan::mcp_mesh
             const float epsilon_squared = epsilon * epsilon;
             for (size_t i = 1; i + 1 < profile.size(); i++)
             {
-                if (
-                    (
-                        profile[i + 1] -
-                        profile[i - 1]
-                    ).LengthSquared() <= epsilon_squared
-                )
+                if ((profile[i + 1] - profile[i - 1]).LengthSquared() <= epsilon_squared)
                 {
                     return false;
                 }
@@ -553,45 +417,26 @@ namespace spartan::mcp_mesh
             std::vector<uint32_t>& indices
         )
         {
-            math::Vector2 opening_size(
-                size.x * 0.35f,
-                size.y * 0.7f
-            );
-            math::Vector2 opening_center(
-                0.0f,
-                -size.y * 0.5f +
-                    opening_size.y * 0.5f
-            );
-            if (
-                const std::optional<std::string> value =
-                    get_argument(request, "opening_size")
-            )
+            math::Vector2 opening_size(size.x * 0.35f, size.y * 0.7f);
+            math::Vector2 opening_center(0.0f, -size.y * 0.5f + opening_size.y * 0.5f);
+            if (const std::optional<std::string> value = get_argument(request, "opening_size"))
             {
                 if (!parse_vector2(*value, opening_size))
                 {
                     return json_error("invalid opening_size");
                 }
             }
-            if (
-                const std::optional<std::string> value =
-                    get_argument(request, "opening_center")
-            )
+            if (const std::optional<std::string> value = get_argument(request, "opening_center"))
             {
                 if (!parse_vector2(*value, opening_center))
                 {
-                    return json_error(
-                        "invalid opening_center"
-                    );
+                    return json_error("invalid opening_center");
                 }
             }
-            const float opening_min_x =
-                opening_center.x - opening_size.x * 0.5f;
-            const float opening_max_x =
-                opening_center.x + opening_size.x * 0.5f;
-            const float opening_min_y =
-                opening_center.y - opening_size.y * 0.5f;
-            const float opening_max_y =
-                opening_center.y + opening_size.y * 0.5f;
+            const float opening_min_x = opening_center.x - opening_size.x * 0.5f;
+            const float opening_max_x = opening_center.x + opening_size.x * 0.5f;
+            const float opening_min_y = opening_center.y - opening_size.y * 0.5f;
+            const float opening_max_y = opening_center.y + opening_size.y * 0.5f;
             if (
                 opening_size.x <= 0.0f ||
                 opening_size.y <= 0.0f ||
@@ -601,30 +446,18 @@ namespace spartan::mcp_mesh
                 opening_max_y >= size.y * 0.5f
             )
             {
-                return json_error(
-                    "opening must fit inside the wall"
-                );
+                return json_error("opening must fit inside the wall");
             }
 
-            const auto append_box = [&](
-                const math::Vector3& part_size,
-                const math::Vector3& center
-            )
+            const auto append_box = [&](const math::Vector3& part_size, const math::Vector3& center)
             {
                 std::vector<RHI_Vertex_PosTexNorTan>
                     part_vertices;
                 std::vector<uint32_t> part_indices;
-                geometry_generation::generate_cube(
-                    &part_vertices,
-                    &part_indices
-                );
-                for (
-                    RHI_Vertex_PosTexNorTan& vertex :
-                    part_vertices
-                )
+                geometry_generation::generate_cube(&part_vertices, &part_indices);
+                for (RHI_Vertex_PosTexNorTan& vertex : part_vertices)
                 {
-                    const math::Vector3 position =
-                        vertex.get_position();
+                    const math::Vector3 position = vertex.get_position();
                     vertex.set_position(
                         math::Vector3(
                             position.x * part_size.x,
@@ -633,22 +466,13 @@ namespace spartan::mcp_mesh
                         ) + center
                     );
                 }
-                return mcp_geometry_kernel::append_mesh(
-                    part_vertices,
-                    part_indices,
-                    vertices,
-                    indices
-                );
+                return mcp_geometry_kernel::append_mesh(part_vertices, part_indices, vertices, indices);
             };
 
-            const float left_width =
-                opening_min_x + size.x * 0.5f;
-            const float right_width =
-                size.x * 0.5f - opening_max_x;
-            const float bottom_height =
-                opening_min_y + size.y * 0.5f;
-            const float top_height =
-                size.y * 0.5f - opening_max_y;
+            const float left_width = opening_min_x + size.x * 0.5f;
+            const float right_width = size.x * 0.5f - opening_max_x;
+            const float bottom_height = opening_min_y + size.y * 0.5f;
+            const float top_height = size.y * 0.5f - opening_max_y;
             const std::array<
                 std::pair<
                     math::Vector3,
@@ -658,77 +482,32 @@ namespace spartan::mcp_mesh
             > parts =
             {{
                 {
-                    math::Vector3(
-                        left_width,
-                        size.y,
-                        size.z
-                    ),
-                    math::Vector3(
-                        -size.x * 0.5f +
-                            left_width * 0.5f,
-                        0.0f,
-                        0.0f
-                    )
+                    math::Vector3(left_width, size.y, size.z),
+                    math::Vector3(-size.x * 0.5f + left_width * 0.5f, 0.0f, 0.0f)
                 },
                 {
-                    math::Vector3(
-                        right_width,
-                        size.y,
-                        size.z
-                    ),
-                    math::Vector3(
-                        size.x * 0.5f -
-                            right_width * 0.5f,
-                        0.0f,
-                        0.0f
-                    )
+                    math::Vector3(right_width, size.y, size.z),
+                    math::Vector3(size.x * 0.5f - right_width * 0.5f, 0.0f, 0.0f)
                 },
                 {
-                    math::Vector3(
-                        opening_size.x,
-                        bottom_height,
-                        size.z
-                    ),
-                    math::Vector3(
-                        opening_center.x,
-                        -size.y * 0.5f +
-                            bottom_height * 0.5f,
-                        0.0f
-                    )
+                    math::Vector3(opening_size.x, bottom_height, size.z),
+                    math::Vector3(opening_center.x, -size.y * 0.5f + bottom_height * 0.5f, 0.0f)
                 },
                 {
-                    math::Vector3(
-                        opening_size.x,
-                        top_height,
-                        size.z
-                    ),
-                    math::Vector3(
-                        opening_center.x,
-                        size.y * 0.5f -
-                            top_height * 0.5f,
-                        0.0f
-                    )
+                    math::Vector3(opening_size.x, top_height, size.z),
+                    math::Vector3(opening_center.x, size.y * 0.5f - top_height * 0.5f, 0.0f)
                 }
             }};
             for (const auto& [part_size, center] : parts)
             {
-                if (
-                    part_size.x <= 0.0001f ||
-                    part_size.y <= 0.0001f
-                )
+                if (part_size.x <= 0.0001f || part_size.y <= 0.0001f)
                 {
                     continue;
                 }
-                const auto result = append_box(
-                    part_size,
-                    center
-                );
+                const auto result = append_box(part_size, center);
                 if (!result.succeeded())
                 {
-                    return json_error(
-                        "wall opening failed, " +
-                        result.message
-                    );
+                    return json_error("wall opening failed, " + result.message);
                 }
             }
 
@@ -744,41 +523,23 @@ namespace spartan::mcp_mesh
         )
         {
             uint32_t opening_count = 0;
-            const std::optional<std::string> count_arg =
-                get_argument(request, "opening_count");
-            if (
-                !count_arg ||
-                !parse_uint32(*count_arg, opening_count) ||
-                opening_count < 1 ||
-                opening_count > 16
-            )
+            const std::optional<std::string> count_arg = get_argument(request, "opening_count");
+            if (!count_arg || !parse_uint32(*count_arg, opening_count) || opening_count < 1 || opening_count > 16)
             {
                 return json_error("invalid opening_count");
             }
             std::vector<float> opening_sizes;
             std::vector<float> opening_centers;
-            const std::optional<std::string> sizes_arg =
-                get_argument(request, "opening_sizes");
-            const std::optional<std::string> centers_arg =
-                get_argument(request, "opening_centers");
+            const std::optional<std::string> sizes_arg = get_argument(request, "opening_sizes");
+            const std::optional<std::string> centers_arg = get_argument(request, "opening_centers");
             if (
                 !sizes_arg ||
                 !centers_arg ||
-                !parse_float_list(
-                    *sizes_arg,
-                    opening_sizes,
-                    opening_count * 2
-                ) ||
-                !parse_float_list(
-                    *centers_arg,
-                    opening_centers,
-                    opening_count * 2
-                )
+                !parse_float_list(*sizes_arg, opening_sizes, opening_count * 2) ||
+                !parse_float_list(*centers_arg, opening_centers, opening_count * 2)
             )
             {
-                return json_error(
-                    "opening sizes and centers must match opening_count"
-                );
+                return json_error("opening sizes and centers must match opening_count");
             }
 
             struct wall_opening
@@ -803,8 +564,7 @@ namespace spartan::mcp_mesh
                 const float width = opening_sizes[i * 2];
                 const float height = opening_sizes[i * 2 + 1];
                 const float center_x = opening_centers[i * 2];
-                const float center_y =
-                    opening_centers[i * 2 + 1];
+                const float center_y = opening_centers[i * 2 + 1];
                 wall_opening opening;
                 opening.min_x = center_x - width * 0.5f;
                 opening.max_x = center_x + width * 0.5f;
@@ -819,9 +579,7 @@ namespace spartan::mcp_mesh
                     opening.max_y >= size.y * 0.5f
                 )
                 {
-                    return json_error(
-                        "every opening must fit inside the wall"
-                    );
+                    return json_error("every opening must fit inside the wall");
                 }
                 openings.push_back(opening);
                 x_boundaries.push_back(opening.min_x);
@@ -849,14 +607,8 @@ namespace spartan::mcp_mesh
 
             const size_t x_cells = x_boundaries.size() - 1;
             const size_t y_cells = y_boundaries.size() - 1;
-            std::vector<bool> occupied(
-                x_cells * y_cells,
-                true
-            );
-            const auto cell_index = [y_cells](
-                size_t x,
-                size_t y
-            )
+            std::vector<bool> occupied(x_cells * y_cells, true);
+            const auto cell_index = [y_cells](size_t x, size_t y)
             {
                 return x * y_cells + y;
             };
@@ -864,16 +616,8 @@ namespace spartan::mcp_mesh
             {
                 for (size_t y = 0; y < y_cells; y++)
                 {
-                    const float center_x =
-                        (
-                            x_boundaries[x] +
-                            x_boundaries[x + 1]
-                        ) * 0.5f;
-                    const float center_y =
-                        (
-                            y_boundaries[y] +
-                            y_boundaries[y + 1]
-                        ) * 0.5f;
+                    const float center_x = (x_boundaries[x] + x_boundaries[x + 1]) * 0.5f;
+                    const float center_y = (y_boundaries[y] + y_boundaries[y + 1]) * 0.5f;
                     for (const wall_opening& opening : openings)
                     {
                         if (
@@ -897,39 +641,13 @@ namespace spartan::mcp_mesh
                 const math::Vector3& d
             )
             {
-                const math::Vector3 normal =
-                    math::Vector3::Cross(
-                        b - a,
-                        c - a
-                    ).Normalized();
-                const math::Vector3 tangent =
-                    (c - a).Normalized();
-                const uint32_t offset =
-                    static_cast<uint32_t>(vertices.size());
-                vertices.emplace_back(
-                    a,
-                    math::Vector2(0, 1),
-                    normal,
-                    tangent
-                );
-                vertices.emplace_back(
-                    b,
-                    math::Vector2(0, 0),
-                    normal,
-                    tangent
-                );
-                vertices.emplace_back(
-                    c,
-                    math::Vector2(1, 1),
-                    normal,
-                    tangent
-                );
-                vertices.emplace_back(
-                    d,
-                    math::Vector2(1, 0),
-                    normal,
-                    tangent
-                );
+                const math::Vector3 normal = math::Vector3::Cross(b - a, c - a).Normalized();
+                const math::Vector3 tangent = (c - a).Normalized();
+                const uint32_t offset = static_cast<uint32_t>(vertices.size());
+                vertices.emplace_back(a, math::Vector2(0, 1), normal, tangent);
+                vertices.emplace_back(b, math::Vector2(0, 0), normal, tangent);
+                vertices.emplace_back(c, math::Vector2(1, 1), normal, tangent);
+                vertices.emplace_back(d, math::Vector2(1, 0), normal, tangent);
                 indices.push_back(offset);
                 indices.push_back(offset + 1);
                 indices.push_back(offset + 2);
@@ -963,10 +681,7 @@ namespace spartan::mcp_mesh
                         math::Vector3(min_x, min_y, back),
                         math::Vector3(min_x, max_y, back)
                     );
-                    if (
-                        x == 0 ||
-                        !occupied[cell_index(x - 1, y)]
-                    )
+                    if (x == 0 || !occupied[cell_index(x - 1, y)])
                     {
                         append_quad(
                             math::Vector3(min_x, min_y, back),
@@ -975,10 +690,7 @@ namespace spartan::mcp_mesh
                             math::Vector3(min_x, max_y, front)
                         );
                     }
-                    if (
-                        x + 1 == x_cells ||
-                        !occupied[cell_index(x + 1, y)]
-                    )
+                    if (x + 1 == x_cells || !occupied[cell_index(x + 1, y)])
                     {
                         append_quad(
                             math::Vector3(max_x, min_y, front),
@@ -987,10 +699,7 @@ namespace spartan::mcp_mesh
                             math::Vector3(max_x, max_y, back)
                         );
                     }
-                    if (
-                        y == 0 ||
-                        !occupied[cell_index(x, y - 1)]
-                    )
+                    if (y == 0 || !occupied[cell_index(x, y - 1)])
                     {
                         append_quad(
                             math::Vector3(min_x, min_y, front),
@@ -999,10 +708,7 @@ namespace spartan::mcp_mesh
                             math::Vector3(max_x, min_y, back)
                         );
                     }
-                    if (
-                        y + 1 == y_cells ||
-                        !occupied[cell_index(x, y + 1)]
-                    )
+                    if (y + 1 == y_cells || !occupied[cell_index(x, y + 1)])
                     {
                         append_quad(
                             math::Vector3(min_x, max_y, back),
@@ -1026,86 +732,45 @@ namespace spartan::mcp_mesh
             std::vector<uint32_t>& indices
         )
         {
-            const std::optional<std::string> path_points_arg =
-                get_argument(request, "path_points");
+            const std::optional<std::string> path_points_arg = get_argument(request, "path_points");
             std::vector<math::Vector3> path_points;
-            if (
-                !path_points_arg ||
-                !parse_path3(*path_points_arg, path_points)
-            )
+            if (!path_points_arg || !parse_path3(*path_points_arg, path_points))
             {
-                return json_error(
-                    "path_points must contain 2 to 64 distinct 3d points"
-                );
+                return json_error("path_points must contain 2 to 64 distinct 3d points");
             }
             if (segments < 3 || segments > 32)
             {
-                return json_error(
-                    "sweep segments must be between 3 and 32"
-                );
+                return json_error("sweep segments must be between 3 and 32");
             }
 
             std::vector<float> sweep_scales;
-            if (
-                const std::optional<std::string> value =
-                    get_argument(request, "sweep_scales")
-            )
+            if (const std::optional<std::string> value = get_argument(request, "sweep_scales"))
             {
-                if (
-                    !parse_float_list(
-                        *value,
-                        sweep_scales,
-                        static_cast<uint32_t>(
-                            path_points.size()
-                        )
-                    )
-                )
+                if (!parse_float_list(*value, sweep_scales, static_cast<uint32_t>(path_points.size())))
                 {
-                    return json_error(
-                        "sweep_scales must match path_points"
-                    );
+                    return json_error("sweep_scales must match path_points");
                 }
                 for (const float scale : sweep_scales)
                 {
                     if (scale <= 0.0f || scale > 100.0f)
                     {
-                        return json_error(
-                            "sweep scales must be between 0 and 100"
-                        );
+                        return json_error("sweep scales must be between 0 and 100");
                     }
                 }
             }
 
             std::vector<float> sweep_twists;
-            if (
-                const std::optional<std::string> value =
-                    get_argument(
-                        request,
-                        "sweep_twists_degrees"
-                    )
-            )
+            if (const std::optional<std::string> value = get_argument(request, "sweep_twists_degrees"))
             {
-                if (
-                    !parse_float_list(
-                        *value,
-                        sweep_twists,
-                        static_cast<uint32_t>(
-                            path_points.size()
-                        )
-                    )
-                )
+                if (!parse_float_list(*value, sweep_twists, static_cast<uint32_t>(path_points.size())))
                 {
-                    return json_error(
-                        "sweep_twists_degrees must match path_points"
-                    );
+                    return json_error("sweep_twists_degrees must match path_points");
                 }
                 for (float& twist : sweep_twists)
                 {
                     if (std::abs(twist) > 3600.0f)
                     {
-                        return json_error(
-                            "sweep twist exceeds 3600 degrees"
-                        );
+                        return json_error("sweep twist exceeds 3600 degrees");
                     }
                     twist *= math::deg_to_rad;
                 }
@@ -1114,10 +779,7 @@ namespace spartan::mcp_mesh
             if (shape == "pipe")
             {
                 float radius = 0.02f;
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "radius")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "radius"))
                 {
                     if (!parse_float(*value, radius))
                     {
@@ -1140,28 +802,19 @@ namespace spartan::mcp_mesh
             }
             else if (shape == "curved_profile")
             {
-                const std::optional<std::string> profile_arg =
-                    get_argument(request, "profile");
+                const std::optional<std::string> profile_arg = get_argument(request, "profile");
                 std::vector<math::Vector2> profile;
-                if (
-                    !profile_arg ||
-                    !parse_profile(*profile_arg, profile)
-                )
+                if (!profile_arg || !parse_profile(*profile_arg, profile))
                 {
-                    return json_error(
-                        "curved profile requires 3 to 128 finite x,y points"
-                    );
+                    return json_error("curved profile requires 3 to 128 finite x,y points");
                 }
                 normalize_closed_profile(profile);
                 if (
-                    const std::string problem =
-                        closed_profile_problem(profile);
+                    const std::string problem = closed_profile_problem(profile);
                     !problem.empty()
                 )
                 {
-                    return json_error(
-                        "curved profile rejected: " + problem
-                    );
+                    return json_error("curved profile rejected: " + problem);
                 }
                 geometry_generation::generate_swept_profile(
                     &vertices,
@@ -1175,85 +828,49 @@ namespace spartan::mcp_mesh
             else
             {
                 uint32_t point_count = 0;
-                const std::optional<std::string> count_arg =
-                    get_argument(
-                        request,
-                        "loft_profile_points"
-                    );
-                if (
-                    !count_arg ||
-                    !parse_uint32(*count_arg, point_count)
-                )
+                const std::optional<std::string> count_arg = get_argument(request, "loft_profile_points");
+                if (!count_arg || !parse_uint32(*count_arg, point_count))
                 {
-                    return json_error(
-                        "loft requires loft_profile_points"
-                    );
+                    return json_error("loft requires loft_profile_points");
                 }
-                const std::optional<std::string> profiles_arg =
-                    get_argument(request, "loft_profiles");
+                const std::optional<std::string> profiles_arg = get_argument(request, "loft_profiles");
                 std::vector<
                     std::vector<math::Vector2>
                 > profiles;
                 if (
                     !profiles_arg ||
-                    !parse_profile_set(
-                        *profiles_arg,
-                        static_cast<uint32_t>(
-                            path_points.size()
-                        ),
-                        point_count,
-                        profiles
-                    )
+                    !parse_profile_set(*profiles_arg, static_cast<uint32_t>(path_points.size()), point_count, profiles)
                 )
                 {
-                    return json_error(
-                        "loft_profiles do not match the path"
-                    );
+                    return json_error("loft_profiles do not match the path");
                 }
                 for (size_t i = 0; i < profiles.size(); i++)
                 {
                     std::vector<math::Vector2>& profile = profiles[i];
                     normalize_closed_profile(profile);
                     if (
-                        const std::string problem =
-                            closed_profile_problem(profile);
+                        const std::string problem = closed_profile_problem(profile);
                         !problem.empty()
                     )
                     {
-                        return json_error(
-                            "loft profile " +
-                            std::to_string(i) +
-                            " rejected: " +
-                            problem
-                        );
+                        return json_error("loft profile " + std::to_string(i) + " rejected: " + problem);
                     }
                     if (profile.size() != profiles.front().size())
                     {
-                        return json_error(
-                            "loft profiles must all have the same number of distinct points"
-                        );
+                        return json_error("loft profiles must all have the same number of distinct points");
                     }
                 }
                 if (!sweep_scales.empty())
                 {
                     for (size_t i = 0; i < profiles.size(); i++)
                     {
-                        for (
-                            math::Vector2& point :
-                            profiles[i]
-                        )
+                        for (math::Vector2& point : profiles[i])
                         {
                             point *= sweep_scales[i];
                         }
                     }
                 }
-                geometry_generation::generate_loft(
-                    &vertices,
-                    &indices,
-                    path_points,
-                    profiles,
-                    sweep_twists
-                );
+                geometry_generation::generate_loft(&vertices, &indices, path_points, profiles, sweep_twists);
             }
 
             return "";
@@ -1268,38 +885,26 @@ namespace spartan::mcp_mesh
             std::vector<uint32_t>& indices
         )
         {
-            const std::optional<std::string> profile_arg =
-                get_argument(request, "profile");
+            const std::optional<std::string> profile_arg = get_argument(request, "profile");
             std::vector<math::Vector2> profile;
-            if (
-                !profile_arg ||
-                !parse_profile(*profile_arg, profile)
-            )
+            if (!profile_arg || !parse_profile(*profile_arg, profile))
             {
-                return json_error(
-                    "profile must contain between 3 and 128 finite 2d points"
-                );
+                return json_error("profile must contain between 3 and 128 finite 2d points");
             }
 
             if (shape == "extruded_profile")
             {
                 normalize_closed_profile(profile);
                 if (
-                    const std::string problem =
-                        closed_profile_problem(profile);
+                    const std::string problem = closed_profile_problem(profile);
                     !problem.empty()
                 )
                 {
-                    return json_error(
-                        "extruded profile rejected: " + problem
-                    );
+                    return json_error("extruded profile rejected: " + problem);
                 }
 
                 float depth = 0.1f;
-                if (
-                    const std::optional<std::string> depth_arg =
-                        get_argument(request, "depth")
-                )
+                if (const std::optional<std::string> depth_arg = get_argument(request, "depth"))
                 {
                     if (!parse_float(*depth_arg, depth))
                     {
@@ -1308,51 +913,32 @@ namespace spartan::mcp_mesh
                 }
                 if (depth <= 0.0f || depth > 1000.0f)
                 {
-                    return json_error(
-                        "depth must be between 0 and 1000"
-                    );
+                    return json_error("depth must be between 0 and 1000");
                 }
-                geometry_generation::generate_extruded_profile(
-                    &vertices,
-                    &indices,
-                    profile,
-                    depth
-                );
+                geometry_generation::generate_extruded_profile(&vertices, &indices, profile, depth);
             }
             else
             {
-                if (
-                    !profile_has_valid_revolve_tangents(
-                        profile
-                    )
-                )
+                if (!profile_has_valid_revolve_tangents(profile))
                 {
-                    return json_error(
-                        "revolved profile contains duplicate or backtracking points"
-                    );
+                    return json_error("revolved profile contains duplicate or backtracking points");
                 }
                 if (segments < 3 || segments > 64)
                 {
-                    return json_error(
-                        "revolved profile segments must be between 3 and 64"
-                    );
+                    return json_error("revolved profile segments must be between 3 and 64");
                 }
                 bool has_positive_radius = false;
                 for (const math::Vector2& point : profile)
                 {
                     if (point.x < 0.0f || point.x > 1000.0f)
                     {
-                        return json_error(
-                            "revolved profile radii must be between 0 and 1000"
-                        );
+                        return json_error("revolved profile radii must be between 0 and 1000");
                     }
                     has_positive_radius |= point.x > 0.0001f;
                 }
                 if (!has_positive_radius)
                 {
-                    return json_error(
-                        "revolved profile requires a positive radius"
-                    );
+                    return json_error("revolved profile requires a positive radius");
                 }
                 float start_degrees = 0.0f;
                 float sweep_degrees = 360.0f;
@@ -1499,63 +1085,35 @@ namespace spartan::mcp_mesh
                 const float max_radius = std::min(
                     { size.x, size.y, size.z }
                 ) * 0.5f;
-                float radius = std::min(
-                    0.05f,
-                    max_radius * 0.25f
-                );
+                float radius = std::min(0.05f, max_radius * 0.25f);
                 const std::optional<std::string> radius_arg =
-                    get_argument(
-                        request,
-                        shape == "rounded_box" ? "radius" : "bevel"
-                    );
-                if (
-                    radius_arg &&
-                    !parse_float(*radius_arg, radius)
-                )
+                    get_argument(request, shape == "rounded_box" ? "radius" : "bevel");
+                if (radius_arg && !parse_float(*radius_arg, radius))
                 {
                     return json_error("invalid radius");
                 }
 
                 if (radius <= 0.0f || radius >= max_radius)
                 {
-                    return json_error(
-                        "radius must be positive and smaller than half the smallest size component"
-                    );
+                    return json_error("radius must be positive and smaller than half the smallest size component");
                 }
 
                 if (shape == "rounded_box")
                 {
                     if (segments < 1 || segments > 16)
                     {
-                        return json_error(
-                            "rounded box segments must be between 1 and 16"
-                        );
+                        return json_error("rounded box segments must be between 1 and 16");
                     }
-                    geometry_generation::generate_rounded_box(
-                        &vertices,
-                        &indices,
-                        size,
-                        radius,
-                        segments
-                    );
+                    geometry_generation::generate_rounded_box(&vertices, &indices, size, radius, segments);
                 }
                 else
                 {
-                    geometry_generation::generate_beveled_box(
-                        &vertices,
-                        &indices,
-                        size,
-                        radius
-                    );
+                    geometry_generation::generate_beveled_box(&vertices, &indices, size, radius);
                 }
             }
             else if (shape == "wedge")
             {
-                geometry_generation::generate_wedge(
-                    &vertices,
-                    &indices,
-                    size
-                );
+                geometry_generation::generate_wedge(&vertices, &indices, size);
             }
             else if (shape == "wall_opening")
             {
@@ -1569,82 +1127,50 @@ namespace spartan::mcp_mesh
             {
                 uint32_t grid_points = 16;
                 float extent = size.x;
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "grid_points")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "grid_points"))
                 {
                     if (!parse_uint32(*value, grid_points))
                     {
                         return json_error("invalid grid_points");
                     }
                 }
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "extent")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "extent"))
                 {
                     if (!parse_float(*value, extent))
                     {
                         return json_error("invalid extent");
                     }
                 }
-                if (
-                    grid_points < 2 ||
-                    grid_points > 256 ||
-                    extent <= 0.0f ||
-                    extent > 10000.0f
-                )
+                if (grid_points < 2 || grid_points > 256 || extent <= 0.0f || extent > 10000.0f)
                 {
-                    return json_error(
-                        "invalid grid dimensions"
-                    );
+                    return json_error("invalid grid dimensions");
                 }
-                geometry_generation::generate_grid(
-                    &vertices,
-                    &indices,
-                    grid_points,
-                    extent
-                );
+                geometry_generation::generate_grid(&vertices, &indices, grid_points, extent);
             }
             else if (shape == "grass_blade")
             {
                 if (segments < 2 || segments > 32)
                 {
-                    return json_error(
-                        "grass blade segments must be between 2 and 32"
-                    );
+                    return json_error("grass blade segments must be between 2 and 32");
                 }
-                geometry_generation::generate_foliage_grass_blade(
-                    &vertices,
-                    &indices,
-                    segments
-                );
+                geometry_generation::generate_foliage_grass_blade(&vertices, &indices, segments);
             }
             else if (shape == "flower")
             {
                 uint32_t petal_count = 12;
                 uint32_t petal_segments = 6;
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "petal_count")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "petal_count"))
                 {
                     if (!parse_uint32(*value, petal_count))
                     {
                         return json_error("invalid petal_count");
                     }
                 }
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "petal_segments")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "petal_segments"))
                 {
                     if (!parse_uint32(*value, petal_segments))
                     {
-                        return json_error(
-                            "invalid petal_segments"
-                        );
+                        return json_error("invalid petal_segments");
                     }
                 }
                 if (
@@ -1656,9 +1182,7 @@ namespace spartan::mcp_mesh
                     petal_segments > 32
                 )
                 {
-                    return json_error(
-                        "invalid flower segment counts"
-                    );
+                    return json_error("invalid flower segment counts");
                 }
                 geometry_generation::generate_foliage_flower(
                     &vertices,
@@ -1672,20 +1196,14 @@ namespace spartan::mcp_mesh
             {
                 float major_radius = size.x * 0.5f;
                 float minor_radius = std::min(size.y, size.z) * 0.25f;
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "major_radius")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "major_radius"))
                 {
                     if (!parse_float(*value, major_radius))
                     {
                         return json_error("invalid major_radius");
                     }
                 }
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "minor_radius")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "minor_radius"))
                 {
                     if (!parse_float(*value, minor_radius))
                     {
@@ -1693,10 +1211,7 @@ namespace spartan::mcp_mesh
                     }
                 }
                 uint32_t minor_segments = 12;
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "minor_segments")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "minor_segments"))
                 {
                     if (!parse_uint32(*value, minor_segments))
                     {
@@ -1728,72 +1243,46 @@ namespace spartan::mcp_mesh
             {
                 float radius = std::min(size.x, size.z) * 0.5f;
                 float height = size.y;
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "radius")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "radius"))
                 {
                     if (!parse_float(*value, radius))
                     {
                         return json_error("invalid radius");
                     }
                 }
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "height")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "height"))
                 {
                     if (!parse_float(*value, height))
                     {
                         return json_error("invalid height");
                     }
                 }
-                if (
-                    radius <= 0.0f ||
-                    height < radius * 2.0f ||
-                    segments < 4 ||
-                    segments > 48
-                )
+                if (radius <= 0.0f || height < radius * 2.0f || segments < 4 || segments > 48)
                 {
                     return json_error("invalid capsule dimensions or segments");
                 }
-                geometry_generation::generate_capsule(
-                    &vertices,
-                    &indices,
-                    radius,
-                    height,
-                    segments
-                );
+                geometry_generation::generate_capsule(&vertices, &indices, radius, height, segments);
             }
             else if (shape == "rounded_cylinder")
             {
                 float radius = std::min(size.x, size.z) * 0.5f;
                 float height = size.y;
                 float bevel = std::min(radius, height * 0.5f) * 0.15f;
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "radius")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "radius"))
                 {
                     if (!parse_float(*value, radius))
                     {
                         return json_error("invalid radius");
                     }
                 }
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "height")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "height"))
                 {
                     if (!parse_float(*value, height))
                     {
                         return json_error("invalid height");
                     }
                 }
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "bevel")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "bevel"))
                 {
                     if (!parse_float(*value, bevel))
                     {
@@ -1801,10 +1290,7 @@ namespace spartan::mcp_mesh
                     }
                 }
                 uint32_t bevel_segments = 4;
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "bevel_segments")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "bevel_segments"))
                 {
                     if (!parse_uint32(*value, bevel_segments))
                     {
@@ -1823,9 +1309,7 @@ namespace spartan::mcp_mesh
                     bevel_segments > 16
                 )
                 {
-                    return json_error(
-                        "invalid rounded cylinder dimensions or segments"
-                    );
+                    return json_error("invalid rounded cylinder dimensions or segments");
                 }
                 geometry_generation::generate_rounded_cylinder(
                     &vertices,
@@ -1837,21 +1321,14 @@ namespace spartan::mcp_mesh
                     bevel_segments
                 );
             }
-            else if (
-                shape == "pipe" ||
-                shape == "curved_profile" ||
-                shape == "loft"
-            )
+            else if (shape == "pipe" || shape == "curved_profile" || shape == "loft")
             {
                 return build_swept_shape(request, shape, segments, vertices, indices);
             }
             else if (shape == "arch")
             {
                 float thickness = size.x * 0.15f;
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "thickness")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "thickness"))
                 {
                     if (!parse_float(*value, thickness))
                     {
@@ -1868,15 +1345,7 @@ namespace spartan::mcp_mesh
                 {
                     return json_error("invalid arch dimensions or segments");
                 }
-                geometry_generation::generate_arch(
-                    &vertices,
-                    &indices,
-                    size.x,
-                    size.y,
-                    size.z,
-                    thickness,
-                    segments
-                );
+                geometry_generation::generate_arch(&vertices, &indices, size.x, size.y, size.z, thickness, segments);
             }
             else if (shape == "inset_panel")
             {
@@ -1885,30 +1354,21 @@ namespace spartan::mcp_mesh
                 float bevel = std::min(
                     { size.x, size.y, size.z }
                 ) * 0.08f;
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "border")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "border"))
                 {
                     if (!parse_float(*value, border))
                     {
                         return json_error("invalid border");
                     }
                 }
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "inset")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "inset"))
                 {
                     if (!parse_float(*value, inset))
                     {
                         return json_error("invalid inset");
                     }
                 }
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "bevel")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "bevel"))
                 {
                     if (!parse_float(*value, bevel))
                     {
@@ -1929,34 +1389,20 @@ namespace spartan::mcp_mesh
                 {
                     return json_error("invalid inset panel dimensions");
                 }
-                geometry_generation::generate_inset_panel(
-                    &vertices,
-                    &indices,
-                    size,
-                    border,
-                    inset,
-                    bevel
-                );
+                geometry_generation::generate_inset_panel(&vertices, &indices, size, border, inset, bevel);
             }
             else if (shape == "tapered_extrusion")
             {
-                const std::optional<std::string> profile_arg =
-                    get_argument(request, "profile");
+                const std::optional<std::string> profile_arg = get_argument(request, "profile");
                 std::vector<math::Vector2> profile;
-                if (
-                    !profile_arg ||
-                    !parse_profile(*profile_arg, profile)
-                )
+                if (!profile_arg || !parse_profile(*profile_arg, profile))
                 {
-                    return json_error(
-                        "tapered extrusion requires 3 to 128 finite x,y points"
-                    );
+                    return json_error("tapered extrusion requires 3 to 128 finite x,y points");
                 }
                 normalize_closed_profile(profile);
                 if (!profile_is_convex_counter_clockwise(profile))
                 {
-                    const std::string problem =
-                        closed_profile_problem(profile);
+                    const std::string problem = closed_profile_problem(profile);
                     return json_error(
                         "tapered extrusion rejected: " +
                         (
@@ -1969,30 +1415,21 @@ namespace spartan::mcp_mesh
                 float depth = size.z;
                 float scale_start = 1.0f;
                 float scale_end = 0.5f;
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "depth")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "depth"))
                 {
                     if (!parse_float(*value, depth))
                     {
                         return json_error("invalid depth");
                     }
                 }
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "scale_start")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "scale_start"))
                 {
                     if (!parse_float(*value, scale_start))
                     {
                         return json_error("invalid scale_start");
                     }
                 }
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "scale_end")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "scale_end"))
                 {
                     if (!parse_float(*value, scale_end))
                     {
@@ -2007,9 +1444,7 @@ namespace spartan::mcp_mesh
                     scale_end > 100.0f
                 )
                 {
-                    return json_error(
-                        "invalid tapered extrusion dimensions"
-                    );
+                    return json_error("invalid tapered extrusion dimensions");
                 }
                 geometry_generation::generate_tapered_extrusion(
                     &vertices,
@@ -2020,10 +1455,7 @@ namespace spartan::mcp_mesh
                     scale_end
                 );
             }
-            else if (
-                shape == "extruded_profile" ||
-                shape == "revolved_profile"
-            )
+            else if (shape == "extruded_profile" || shape == "revolved_profile")
             {
                 return build_profile_shape(request, shape, segments, vertices, indices);
             }
@@ -2044,10 +1476,7 @@ namespace spartan::mcp_mesh
         )
         {
             math::Vector3 modifier_pivot = math::Vector3::Zero;
-            if (
-                const std::optional<std::string> value =
-                    get_argument(request, "modifier_pivot")
-            )
+            if (const std::optional<std::string> value = get_argument(request, "modifier_pivot"))
             {
                 if (!parse_vector3(*value, modifier_pivot))
                 {
@@ -2055,37 +1484,26 @@ namespace spartan::mcp_mesh
                 }
             }
 
-            if (
-                get_argument(request, "taper_start") ||
-                get_argument(request, "taper_end")
-            )
+            if (get_argument(request, "taper_start") || get_argument(request, "taper_end"))
             {
                 float taper_start = 1.0f;
                 float taper_end = 1.0f;
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "taper_start")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "taper_start"))
                 {
                     if (!parse_float(*value, taper_start))
                     {
                         return json_error("invalid taper_start");
                     }
                 }
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "taper_end")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "taper_end"))
                 {
                     if (!parse_float(*value, taper_end))
                     {
                         return json_error("invalid taper_end");
                     }
                 }
-                const std::string axis_name =
-                    get_argument(request, "taper_axis").value_or("y");
-                const auto selected_axis =
-                    geometry_axis_from_name(to_lower_copy(axis_name));
+                const std::string axis_name = get_argument(request, "taper_axis").value_or("y");
+                const auto selected_axis = geometry_axis_from_name(to_lower_copy(axis_name));
                 if (!selected_axis)
                 {
                     return json_error("invalid taper_axis");
@@ -2100,17 +1518,12 @@ namespace spartan::mcp_mesh
                 );
                 if (!result.succeeded())
                 {
-                    return json_error(
-                        "taper modifier failed, " + result.message
-                    );
+                    return json_error("taper modifier failed, " + result.message);
                 }
                 applied_modifiers.emplace_back("taper");
             }
 
-            if (
-                const std::optional<std::string> value =
-                    get_argument(request, "bend_degrees")
-            )
+            if (const std::optional<std::string> value = get_argument(request, "bend_degrees"))
             {
                 float bend_degrees = 0.0f;
                 if (!parse_float(*value, bend_degrees))
@@ -2118,20 +1531,10 @@ namespace spartan::mcp_mesh
                     return json_error("invalid bend_degrees");
                 }
                 const auto length_axis = geometry_axis_from_name(
-                    to_lower_copy(
-                        get_argument(
-                            request,
-                            "bend_axis"
-                        ).value_or("x")
-                    )
+                    to_lower_copy(get_argument(request, "bend_axis").value_or("x"))
                 );
                 const auto radial_axis = geometry_axis_from_name(
-                    to_lower_copy(
-                        get_argument(
-                            request,
-                            "bend_radial_axis"
-                        ).value_or("z")
-                    )
+                    to_lower_copy(get_argument(request, "bend_radial_axis").value_or("z"))
                 );
                 if (!length_axis || !radial_axis)
                 {
@@ -2147,25 +1550,16 @@ namespace spartan::mcp_mesh
                 );
                 if (!result.succeeded())
                 {
-                    return json_error(
-                        "bend modifier failed, " + result.message
-                    );
+                    return json_error("bend modifier failed, " + result.message);
                 }
                 applied_modifiers.emplace_back("bend");
             }
 
-            if (
-                const std::optional<std::string> value =
-                    get_argument(request, "mirror_axis")
-            )
+            if (const std::optional<std::string> value = get_argument(request, "mirror_axis"))
             {
-                const auto selected_axis =
-                    geometry_axis_from_name(to_lower_copy(*value));
+                const auto selected_axis = geometry_axis_from_name(to_lower_copy(*value));
                 float mirror_plane = 0.0f;
-                if (
-                    const std::optional<std::string> plane =
-                        get_argument(request, "mirror_plane")
-                )
+                if (const std::optional<std::string> plane = get_argument(request, "mirror_plane"))
                 {
                     if (!parse_float(*plane, mirror_plane))
                     {
@@ -2184,17 +1578,10 @@ namespace spartan::mcp_mesh
                 }
                 const auto original_vertices = mirror_copy ? vertices : std::vector<RHI_Vertex_PosTexNorTan>();
                 const auto original_indices = mirror_copy ? indices : std::vector<uint32_t>();
-                const auto result = mcp_geometry_kernel::mirror(
-                    vertices,
-                    indices,
-                    *selected_axis,
-                    mirror_plane
-                );
+                const auto result = mcp_geometry_kernel::mirror(vertices, indices, *selected_axis, mirror_plane);
                 if (!result.succeeded())
                 {
-                    return json_error(
-                        "mirror modifier failed, " + result.message
-                    );
+                    return json_error("mirror modifier failed, " + result.message);
                 }
                 applied_modifiers.emplace_back("mirror");
                 if (mirror_copy)
@@ -2206,44 +1593,25 @@ namespace spartan::mcp_mesh
                 }
             }
 
-            if (
-                const std::optional<std::string> value =
-                    get_argument(request, "shell_thickness")
-            )
+            if (const std::optional<std::string> value = get_argument(request, "shell_thickness"))
             {
                 float thickness = 0.0f;
-                if (
-                    !parse_float(*value, thickness) ||
-                    thickness <= 0.0f
-                )
+                if (!parse_float(*value, thickness) || thickness <= 0.0f)
                 {
                     return json_error("invalid shell_thickness");
                 }
-                const auto result = mcp_geometry_kernel::solidify(
-                    vertices,
-                    indices,
-                    thickness
-                );
+                const auto result = mcp_geometry_kernel::solidify(vertices, indices, thickness);
                 if (!result.succeeded())
                 {
-                    return json_error(
-                        "shell modifier failed, " + result.message
-                    );
+                    return json_error("shell modifier failed, " + result.message);
                 }
                 applied_modifiers.emplace_back("shell");
             }
 
             uint32_t linear_count = 1;
-            if (
-                const std::optional<std::string> value =
-                    get_argument(request, "linear_count")
-            )
+            if (const std::optional<std::string> value = get_argument(request, "linear_count"))
             {
-                if (
-                    !parse_uint32(*value, linear_count) ||
-                    linear_count < 1 ||
-                    linear_count > 128
-                )
+                if (!parse_uint32(*value, linear_count) || linear_count < 1 || linear_count > 128)
                 {
                     return json_error("invalid linear_count");
                 }
@@ -2251,13 +1619,10 @@ namespace spartan::mcp_mesh
             if (linear_count > 1)
             {
                 math::Vector3 step = math::Vector3::Zero;
-                const std::optional<std::string> value =
-                    get_argument(request, "linear_step");
+                const std::optional<std::string> value = get_argument(request, "linear_step");
                 if (!value || !parse_vector3(*value, step))
                 {
-                    return json_error(
-                        "linear array requires linear_step"
-                    );
+                    return json_error("linear array requires linear_step");
                 }
                 std::vector<RHI_Vertex_PosTexNorTan> output_vertices;
                 std::vector<uint32_t> output_indices;
@@ -2272,9 +1637,7 @@ namespace spartan::mcp_mesh
                     );
                 if (!result.succeeded())
                 {
-                    return json_error(
-                        "linear array failed, " + result.message
-                    );
+                    return json_error("linear array failed, " + result.message);
                 }
                 vertices = std::move(output_vertices);
                 indices = std::move(output_indices);
@@ -2282,74 +1645,42 @@ namespace spartan::mcp_mesh
             }
 
             uint32_t radial_count = 1;
-            if (
-                const std::optional<std::string> value =
-                    get_argument(request, "radial_count")
-            )
+            if (const std::optional<std::string> value = get_argument(request, "radial_count"))
             {
-                if (
-                    !parse_uint32(*value, radial_count) ||
-                    radial_count < 1 ||
-                    radial_count > 128
-                )
+                if (!parse_uint32(*value, radial_count) || radial_count < 1 || radial_count > 128)
                 {
                     return json_error("invalid radial_count");
                 }
             }
             if (radial_count > 1)
             {
-                float step_degrees =
-                    360.0f / static_cast<float>(radial_count);
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "radial_step_degrees")
-                )
+                float step_degrees = 360.0f / static_cast<float>(radial_count);
+                if (const std::optional<std::string> value = get_argument(request, "radial_step_degrees"))
                 {
                     if (!parse_float(*value, step_degrees))
                     {
-                        return json_error(
-                            "invalid radial_step_degrees"
-                        );
+                        return json_error("invalid radial_step_degrees");
                     }
                 }
                 const auto selected_axis =
-                    geometry_axis_from_name(
-                        to_lower_copy(
-                            get_argument(
-                                request,
-                                "radial_axis"
-                            ).value_or("y")
-                        )
-                    );
+                    geometry_axis_from_name(to_lower_copy(get_argument(request, "radial_axis").value_or("y")));
                 if (!selected_axis)
                 {
                     return json_error("invalid radial_axis");
                 }
                 float radial_radius = 0.0f;
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "radial_radius")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "radial_radius"))
                 {
-                    if (
-                        !parse_float(*value, radial_radius) ||
-                        radial_radius < 0.0f
-                    )
+                    if (!parse_float(*value, radial_radius) || radial_radius < 0.0f)
                     {
                         return json_error("invalid radial_radius");
                     }
                 }
                 if (radial_radius > 0.0f)
                 {
-                    for (
-                        RHI_Vertex_PosTexNorTan& vertex :
-                        vertices
-                    )
+                    for (RHI_Vertex_PosTexNorTan& vertex : vertices)
                     {
-                        if (
-                            *selected_axis ==
-                            mcp_geometry_kernel::axis::x
-                        )
+                        if (*selected_axis == mcp_geometry_kernel::axis::x)
                         {
                             vertex.pos[1] += radial_radius;
                         }
@@ -2374,36 +1705,25 @@ namespace spartan::mcp_mesh
                     );
                 if (!result.succeeded())
                 {
-                    return json_error(
-                        "radial array failed, " + result.message
-                    );
+                    return json_error("radial array failed, " + result.message);
                 }
                 vertices = std::move(output_vertices);
                 indices = std::move(output_indices);
                 applied_modifiers.emplace_back("radial_array");
             }
 
-            if (
-                const std::optional<std::string> projection =
-                    get_argument(request, "uv_projection")
-            )
+            if (const std::optional<std::string> projection = get_argument(request, "uv_projection"))
             {
                 math::Vector2 uv_scale = math::Vector2::One;
                 math::Vector2 uv_offset = math::Vector2::Zero;
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "uv_scale")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "uv_scale"))
                 {
                     if (!parse_vector2(*value, uv_scale))
                     {
                         return json_error("invalid uv_scale");
                     }
                 }
-                if (
-                    const std::optional<std::string> value =
-                        get_argument(request, "uv_offset")
-                )
+                if (const std::optional<std::string> value = get_argument(request, "uv_offset"))
                 {
                     if (!parse_vector2(*value, uv_offset))
                     {
@@ -2411,66 +1731,35 @@ namespace spartan::mcp_mesh
                     }
                 }
                 const auto selected_axis =
-                    geometry_axis_from_name(
-                        to_lower_copy(
-                            get_argument(
-                                request,
-                                "uv_axis"
-                            ).value_or("y")
-                        )
-                    );
+                    geometry_axis_from_name(to_lower_copy(get_argument(request, "uv_axis").value_or("y")));
                 if (!selected_axis)
                 {
                     return json_error("invalid uv_axis");
                 }
                 mcp_geometry_kernel::operation_result result;
-                const std::string projection_name =
-                    to_lower_copy(*projection);
+                const std::string projection_name = to_lower_copy(*projection);
                 if (projection_name == "planar")
                 {
                     result =
-                        mcp_geometry_kernel::project_uv_planar(
-                            vertices,
-                            indices,
-                            *selected_axis,
-                            uv_scale,
-                            uv_offset
-                        );
+                        mcp_geometry_kernel::project_uv_planar(vertices, indices, *selected_axis, uv_scale, uv_offset);
                 }
                 else if (projection_name == "box")
                 {
                     bool split_seams = false;
-                    if (
-                        const std::optional<std::string> value =
-                            get_argument(request, "uv_split_seams")
-                    )
+                    if (const std::optional<std::string> value = get_argument(request, "uv_split_seams"))
                     {
                         if (!parse_bool(*value, split_seams))
                         {
-                            return json_error(
-                                "invalid uv_split_seams"
-                            );
+                            return json_error("invalid uv_split_seams");
                         }
                     }
                     if (split_seams)
                     {
-                        result =
-                            mcp_geometry_kernel::project_uv_box_seamed(
-                                vertices,
-                                indices,
-                                uv_scale,
-                                uv_offset
-                            );
+                        result = mcp_geometry_kernel::project_uv_box_seamed(vertices, indices, uv_scale, uv_offset);
                     }
                     else
                     {
-                        result =
-                            mcp_geometry_kernel::project_uv_box(
-                                vertices,
-                                indices,
-                                uv_scale,
-                                uv_offset
-                            );
+                        result = mcp_geometry_kernel::project_uv_box(vertices, indices, uv_scale, uv_offset);
                     }
                 }
                 else if (projection_name == "cylindrical")
@@ -2491,13 +1780,9 @@ namespace spartan::mcp_mesh
                 }
                 if (!result.succeeded())
                 {
-                    return json_error(
-                        "uv projection failed, " + result.message
-                    );
+                    return json_error("uv projection failed, " + result.message);
                 }
-                applied_modifiers.emplace_back(
-                    "uv_" + projection_name
-                );
+                applied_modifiers.emplace_back("uv_" + projection_name);
             }
 
             return "";
@@ -2516,10 +1801,8 @@ namespace spartan::mcp_mesh
             return json_error("mesh generation requires edit mode");
         }
 
-        const std::optional<std::string> shape_arg =
-            get_argument(request, "shape");
-        const std::optional<std::string> path_arg =
-            get_argument(request, "path");
+        const std::optional<std::string> shape_arg = get_argument(request, "shape");
+        const std::optional<std::string> path_arg = get_argument(request, "path");
         if (!shape_arg || !path_arg || path_arg->empty())
         {
             return json_error("missing shape or path");
@@ -2528,12 +1811,7 @@ namespace spartan::mcp_mesh
         const std::string shape = to_lower_copy(*shape_arg);
         std::string path_error;
         const std::optional<std::string> resolved_path =
-            resolve_mcp_output_path(
-                *path_arg,
-                "meshes",
-                EXTENSION_MESH,
-                path_error
-            );
+            resolve_mcp_output_path(*path_arg, "meshes", EXTENSION_MESH, path_error);
         if (!resolved_path)
         {
             return json_error(path_error);
@@ -2541,10 +1819,7 @@ namespace spartan::mcp_mesh
         const std::string path = *resolved_path;
 
         bool reuse_existing = false;
-        if (
-            const std::optional<std::string> reuse_arg =
-                get_argument(request, "reuse_existing")
-        )
+        if (const std::optional<std::string> reuse_arg = get_argument(request, "reuse_existing"))
         {
             if (!parse_bool(*reuse_arg, reuse_existing))
             {
@@ -2552,24 +1827,16 @@ namespace spartan::mcp_mesh
             }
         }
 
-        if (
-            std::shared_ptr<Mesh> existing =
-                ResourceCache::GetByPath<Mesh>(path)
-        )
+        if (std::shared_ptr<Mesh> existing = ResourceCache::GetByPath<Mesh>(path))
         {
             if (!reuse_existing)
             {
-                return json_error(
-                    "mesh path is already cached, use a new path or set reuse_existing"
-                );
+                return json_error("mesh path is already cached, use a new path or set reuse_existing");
             }
             std::string json = "{\"ok\":true,\"reused\":true";
-            json += ",\"vertex_count\":" +
-                std::to_string(existing->GetVertexCount());
-            json += ",\"index_count\":" +
-                std::to_string(existing->GetIndexCount());
-            json += ",\"resource\":" +
-                resource_to_json(existing.get());
+            json += ",\"vertex_count\":" + std::to_string(existing->GetVertexCount());
+            json += ",\"index_count\":" + std::to_string(existing->GetIndexCount());
+            json += ",\"resource\":" + resource_to_json(existing.get());
             json += "}";
             return json;
         }
@@ -2577,28 +1844,19 @@ namespace spartan::mcp_mesh
         {
             if (!reuse_existing)
             {
-                return json_error(
-                    "mesh path already exists, use a new path or set reuse_existing"
-                );
+                return json_error("mesh path already exists, use a new path or set reuse_existing");
             }
 
-            std::shared_ptr<Mesh> existing =
-                ResourceCache::Load<Mesh>(path);
+            std::shared_ptr<Mesh> existing = ResourceCache::Load<Mesh>(path);
             if (!existing)
             {
-                return json_error(
-                    "failed to load existing mesh"
-                );
+                return json_error("failed to load existing mesh");
             }
 
-            std::string json =
-                "{\"ok\":true,\"reused\":true";
-            json += ",\"vertex_count\":" +
-                std::to_string(existing->GetVertexCount());
-            json += ",\"index_count\":" +
-                std::to_string(existing->GetIndexCount());
-            json += ",\"resource\":" +
-                resource_to_json(existing.get());
+            std::string json = "{\"ok\":true,\"reused\":true";
+            json += ",\"vertex_count\":" + std::to_string(existing->GetVertexCount());
+            json += ",\"index_count\":" + std::to_string(existing->GetIndexCount());
+            json += ",\"resource\":" + resource_to_json(existing.get());
             json += "}";
             return json;
         }
@@ -2628,11 +1886,7 @@ namespace spartan::mcp_mesh
         }
 
         uint32_t segments = 4;
-        if (
-            shape == "revolved_profile" ||
-            shape == "torus" ||
-            shape == "rounded_cylinder"
-        )
+        if (shape == "revolved_profile" || shape == "torus" || shape == "rounded_cylinder")
         {
             segments = 24;
         }
@@ -2640,11 +1894,7 @@ namespace spartan::mcp_mesh
         {
             segments = 12;
         }
-        else if (
-            shape == "pipe" ||
-            shape == "curved_profile" ||
-            shape == "loft"
-        )
+        else if (shape == "pipe" || shape == "curved_profile" || shape == "loft")
         {
             segments = 8;
         }
@@ -2668,57 +1918,34 @@ namespace spartan::mcp_mesh
             return error;
         }
 
-        const auto validation = mcp_geometry_kernel::validate(
-            vertices,
-            indices
-        );
+        const auto validation = mcp_geometry_kernel::validate(vertices, indices);
         if (!validation.succeeded())
         {
-            return json_error(
-                "generated geometry is invalid, " +
-                validation.message
-            );
+            return json_error("generated geometry is invalid, " + validation.message);
         }
 
-        if (
-            vertices.empty() ||
-            indices.empty() ||
-            vertices.size() > 100000 ||
-            indices.size() > 300000
-        )
+        if (vertices.empty() || indices.empty() || vertices.size() > 100000 || indices.size() > 300000)
         {
-            return json_error(
-                "generated geometry is empty or exceeds the mesh budget"
-            );
+            return json_error("generated geometry is empty or exceeds the mesh budget");
         }
 
         const std::filesystem::path file_path(path);
         if (file_path.has_parent_path())
         {
-            std::filesystem::create_directories(
-                file_path.parent_path()
-            );
+            std::filesystem::create_directories(file_path.parent_path());
         }
 
         std::shared_ptr<Mesh> mesh = std::make_shared<Mesh>();
         mesh->SetResourceFilePath(path);
-        mesh->SetFlag(
-            static_cast<uint32_t>(
-                MeshFlags::PostProcessOptimize
-            ),
-            false
-        );
+        mesh->SetFlag(static_cast<uint32_t>(MeshFlags::PostProcessOptimize), false);
         mesh->AddGeometry(vertices, indices);
         mesh->SaveToFile(path);
         if (!FileSystem::IsFile(path))
         {
-            return json_error(
-                "failed to save generated mesh"
-            );
+            return json_error("failed to save generated mesh");
         }
 
-        std::shared_ptr<Mesh> cached =
-            ResourceCache::Cache(mesh);
+        std::shared_ptr<Mesh> cached = ResourceCache::Cache(mesh);
         if (!cached)
         {
             return json_error("failed to cache generated mesh");
@@ -2727,10 +1954,8 @@ namespace spartan::mcp_mesh
 
         std::string json = "{\"ok\":true,\"reused\":false";
         json += ",\"shape\":" + json_string(shape);
-        json += ",\"vertex_count\":" +
-            std::to_string(vertices.size());
-        json += ",\"index_count\":" +
-            std::to_string(indices.size());
+        json += ",\"vertex_count\":" + std::to_string(vertices.size());
+        json += ",\"index_count\":" + std::to_string(indices.size());
         json += ",\"modifiers\":[";
         for (
             size_t index = 0;
@@ -2745,25 +1970,16 @@ namespace spartan::mcp_mesh
             json += json_string(applied_modifiers[index]);
         }
         json += "]";
-        json += ",\"resource\":" +
-            resource_to_json(cached.get());
+        json += ",\"resource\":" + resource_to_json(cached.get());
         json += "}";
         return json;
     }
 
-    std::string command_mesh_generate_batch(
-        const McpRequest& request
-    )
+    std::string command_mesh_generate_batch(const McpRequest& request)
     {
-        const std::optional<std::string> count_arg =
-            get_argument(request, "count");
+        const std::optional<std::string> count_arg = get_argument(request, "count");
         uint64_t count = 0;
-        if (
-            !count_arg ||
-            !parse_uint64(*count_arg, count) ||
-            count == 0 ||
-            count > 32
-        )
+        if (!count_arg || !parse_uint64(*count_arg, count) || count == 0 || count > 32)
         {
             return json_error("count must be between 1 and 32");
         }
@@ -2783,8 +1999,7 @@ namespace spartan::mcp_mesh
                     item_request.arguments[key.substr(prefix.size())] = value;
             }
 
-            const std::string item_result =
-                command_mesh_generate(item_request);
+            const std::string item_result = command_mesh_generate(item_request);
             if (!item_succeeded(item_result))
             {
                 return json_batch_failure(
@@ -2805,13 +2020,15 @@ namespace spartan::mcp_mesh
             generated_count++;
         }
 
-        std::string json =
-            "{\"ok\":true,\"generated\":" +
-            generated_json +
-            "]";
-        json += ",\"generated_count\":" +
-            std::to_string(generated_count);
+        std::string json = "{\"ok\":true,\"generated\":" + generated_json + "]";
+        json += ",\"generated_count\":" + std::to_string(generated_count);
         json += "}";
         return json;
+    }
+
+    void Register()
+    {
+        RegisterMcpCommand("mesh_generate", command_mesh_generate);
+        RegisterMcpCommand("mesh_generate_batch", command_mesh_generate_batch);
     }
 }
