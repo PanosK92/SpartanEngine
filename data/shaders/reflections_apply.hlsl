@@ -520,7 +520,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
                     ? clamp(depth_background - depth_transparent, 0.0f, 10.0f) : fallback_thickness;
 
                 // snell shifts the bed by about a quarter of column * slope in metres, projected by view depth so ripples never scramble it
-                float2 offset = surface.normal.xz * 0.25f * min(thickness, 4.0f) / max(depth_transparent * 1.2f, 1.0f) * get_render_uv_scale();
+                // the column is the vertical one, the long grazing path through a shallow would tear the bed into coloured shreds
+                float column = bed_valid > 0.5f ? min(thickness, clearance * 1.5f) : thickness;
+                float2 offset = surface.normal.xz * 0.25f * min(column, 4.0f) / max(depth_transparent * 1.2f, 1.0f) * get_render_uv_scale();
                 float2 offset_px = offset * resolution_out;
 
                 float2 refracted_uv     = uv;
@@ -718,12 +720,22 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
         float3 bubble_return = whitewater_light * 0.80f;
         if (!surface.is_pool())
             bubble_return *= exp(-get_ocean_extinction() * 0.35f);
+        if (!surface.is_pool() && !surface.is_river() && buffer_frame.ocean_enabled > 0.5f && surface.albedo.g > 0.05f)
+        {
+            float3 sky_sh[9];
+            sh_load_l2(tex_water_sky_sh, sky_sh);
+            float3 daylight = (sh_irradiance_l2(float3(0.0f, 1.0f, 0.0f), sky_sh, 1.0f)
+                + get_sun_radiance() * saturate(-light_parameters[0].direction.y)) * INV_PI;
+            float4 glow = ocean_crest_glow(surface.albedo.g, surface.albedo.b, view_dir_normalized, surface.normal, daylight);
+            refraction  = lerp(refraction, glow.rgb, glow.a);
+        }
         float3 surface_color = specular_reflection + kT * lerp(refraction, bubble_return, bubble_fraction);
 
         // the swash sheet thins to nothing at its front, cut by the terrain facets it would end in straight
         // edges, so its last centimetres fade into the wet sand behind a lobed outline
         float coverage = surface.is_pool() ? 1.0f : ocean_shore_coverage(surface, render_uv_to_screen_uv(surface.uv));
-        foam           *= saturate(coverage * 2.5f);
+        foam           *= saturate(coverage * 30.0f);
+        coverage        = max(coverage, foam);
 
         float3 water = tex_uav[thread_id.xy].rgb + surface_color;
         // Foam covers both the mirror and the transmitted column. Its albedo

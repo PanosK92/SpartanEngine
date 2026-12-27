@@ -369,16 +369,18 @@ float terrain_coastal_wetness(float3 position_world, float3 normal_world)
 }
 
 // the same with the standing film, a mirror of water the swash leaves for the first seconds after it drains
-float terrain_coastal_wetness(float3 position_world, float3 normal_world, out float film)
+float terrain_coastal_wetness(float3 position_world, float3 normal_world, float footprint, out float film, out float froth)
 {
-    film = 0.0f;
+    film  = 0.0f;
+    froth = 0.0f;
     if (buffer_frame.ocean_enabled < 0.5f) return 0.0f;
     float altitude = position_world.y - buffer_frame.ocean_sea_level;
     float flat     = smoothstep(0.75f, 0.95f, normal_world.y);
     if (buffer_frame.ocean_shore_wave.w > 0.5f && altitude < 3.0f)
     {
         OceanShore o = ocean_shore_evaluate(position_world.xz, ocean_shore_time(0.0f));
-        film = o.film * flat;
+        film  = o.film * flat;
+        froth = ocean_surf_lace(o.froth, position_world.xz + o.lace_offset, buffer_frame.ocean_shore_swell.xy, footprint) * flat;
         return o.wet * flat;
     }
     return (1.0f - smoothstep(0.15f, 1.25f, altitude)) * flat;
@@ -1490,7 +1492,8 @@ TerrainSurface terrain_evaluate(
     orm.g          *= lerp(1.0f, 2.0f - variation, 0.25f);
 
     float film    = 0.0f;
-    float coastal = terrain_coastal_wetness(position_world, geometric_normal, film);
+    float froth   = 0.0f;
+    float coastal = terrain_coastal_wetness(position_world, geometric_normal, max(length(dpdx), length(dpdy)), film, froth);
     if (sand > 0.0f)
     {
         terrain_sand_detail(position_world, dpdx, dpdy, sand, 1.0f - saturate(coastal * 1.5f), albedo.rgb, orm.g, gradient);
@@ -1522,9 +1525,14 @@ TerrainSurface terrain_evaluate(
     float  lum         = luminance(albedo.rgb);
     float3 soaked      = max(lerp(lum.xxx, albedo.rgb, 1.3f), 0.0f) * 0.56f;
     float3 albedo_sand = lerp(albedo.rgb, soaked, damp) * lerp(1.0f, 0.85f, film);
-    float  rough_sand  = lerp(lerp(orm.g, 0.45f, damp), 0.035f, film);
+    // dry grains shade each other, a loose beach has no sheen even against a low sun
+    float  rough_sand  = lerp(lerp(max(orm.g, 0.93f), 0.45f, damp), 0.035f, film);
     albedo.rgb = lerp(albedo_soil, albedo_sand, sand);
     orm.g      = lerp(rough_soil, rough_sand, sand);
+
+    // foam the backwash left behind lies on the sand until its bubbles burst
+    albedo.rgb = lerp(albedo.rgb, 0.8f, froth);
+    orm.g      = lerp(orm.g, 0.6f, froth);
 
     // wet ground is a plane, flatten the detail gradient in proportion
     gradient *= lerp(1.0f, 0.25f, pool);
@@ -1646,7 +1654,8 @@ TerrainSurface terrain_shade_lod(
     albedo.rgb     *= terrain_slope_weathering(position_world, geometric_normal, layer.terrain_layer_sand() ? 1.0f : 0.0f);
 
     float film    = 0.0f;
-    float coastal = terrain_coastal_wetness(position_world, geometric_normal, film);
+    float froth   = 0.0f;
+    float coastal = terrain_coastal_wetness(position_world, geometric_normal, 10.0f, film, froth);
     float flow_wet = max(saturate(analysis.flow * 1.4f - 0.35f) * 0.7f, surface.terrain_wetness);
     float wet   = saturate(max(flow_wet, coastal * 0.8f));
     float rough = layer.roughness * (layer.has_texture_roughness() ? packed.g : 1.0f);
@@ -1658,7 +1667,7 @@ TerrainSurface terrain_shade_lod(
         float damp  = saturate(max(coastal, flow_wet * 0.5f));
         float lum   = luminance(albedo.rgb);
         albedo.rgb  = lerp(albedo.rgb, max(lerp(lum.xxx, albedo.rgb, 1.3f), 0.0f) * 0.56f, damp) * lerp(1.0f, 0.85f, film);
-        rough       = lerp(lerp(rough, 0.45f, damp), 0.035f, film);
+        rough       = lerp(lerp(max(rough, 0.93f), 0.45f, damp), 0.035f, film);
     }
     else
     {

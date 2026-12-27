@@ -203,7 +203,9 @@ float get_ocean_caustic(float2 world_xz, float travel)
     // Finite beam width softens a focus continuously through the fold.
     // Normalize at unit determinant so flat water transmits unit irradiance.
     const float blur_squared = 0.12f;
-    return sqrt((1.0f + blur_squared) / (determinant * determinant + blur_squared));
+    float focus = sqrt((1.0f + blur_squared) / (determinant * determinant + blur_squared));
+    // rays that left a spread out cell land in its neighbours, so the floor between the ribbons never goes dark
+    return 0.68f + 0.34f * focus * sqrt(focus);
 }
 
 // world y of the terrain under this xz, valid is 0 off the heightfield
@@ -683,14 +685,13 @@ float get_ocean_foam(float2 grid_xz, float3 water_position, float view_distance,
     float wake_coverage = saturate(wake_sample.y);
     float wake_bubbles  = saturate(wake_sample.z);
     wake                = ocean_wake_foam(wake_sample, grid_xz, footprint);
-    OceanShore shore    = ocean_shore_evaluate(grid_xz, ocean_shore_time(0.0f));
-    churn = saturate(max(max(whitecap, max(wake_coverage, wake_bubbles)), shore.foam));
-    return saturate(max(shaped, ocean_shore_foam_shape(shore, water_position.xz, footprint)));
+    churn = saturate(max(whitecap, max(wake_coverage, wake_bubbles)));
+    return saturate(shaped);
 }
 
 // Analytic FFT slopes, filtered by projected pixel size across the water.
 // resolved is the share of the slope variance still carried by the normal, the rest belongs in roughness
-void sample_ocean_surface(float2 grid_xz, float3 water_position, float view_distance, out float3 normal, out float foam, out float resolved, out float wake_turbulence)
+void sample_ocean_surface(float2 grid_xz, float3 water_position, float view_distance, out float3 normal, out float foam, out float resolved, out float wake_turbulence, out float3 surf)
 {
     uint cascades     = buffer_frame.ocean_cascade_count;
     float2 slope      = 0.0f;
@@ -760,7 +761,10 @@ void sample_ocean_surface(float2 grid_xz, float3 water_position, float view_dist
 
     foam = shape_ocean_foam(ocean_whitecap_coverage(foam, water_position.xz), grid_xz, footprint);
     foam = max(foam, ocean_wake_foam(wake_sample, grid_xz, footprint));
-    foam = saturate(max(foam, ocean_shore_foam_shape(shore, water_position.xz, footprint)));
+    // the surf travels to the composition pass in the g-buffer, a near vertical face has no unique grid point to
+    // recover from its position, foam looked up that way steps along the mesh rows
+    surf = float3(ocean_shore_foam_shape(shore, water_position.xz, footprint), shore.crest * smoothstep(0.35f, 1.1f, shore.height), shore.steepness);
+    foam = saturate(max(foam, surf.x));
 }
 
 // chromaticity preserving hdr clamp, the engine sky panorama is clamped to keep huge sun

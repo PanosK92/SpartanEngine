@@ -86,7 +86,7 @@ float3 compose_traced_ocean(Surface surface, float3 radiance)
         if (!surface.is_pool())
         {
             bubble_return *= exp(-get_ocean_extinction() * 0.35f);
-            foam *= saturate(ocean_shore_coverage(surface, uv) * 2.5f);
+            foam *= saturate(ocean_shore_coverage(surface, uv) * 30.0f);
         }
         radiance = lerp(radiance, bubble_return, bubbles);
         radiance = lerp(radiance, whitewater * ocean_foam_albedo(foam), saturate(foam));

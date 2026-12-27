@@ -33,6 +33,7 @@ struct OceanShore
     float  sheet;        // 1 inside the swash sheet
     float  wet;          // sand still wet from the last run-up
     float  film;         // a mirror of water still standing on the sand, the first seconds after the sheet drains
+    float  froth;        // foam the backwash left lying on the sand
     float  height;       // local wave height, crest to trough
     float  steepness;    // 1 as the wave nears its breaking height, thin enough for light to cross the lip
     float2 direction;    // shoreward
@@ -89,6 +90,53 @@ float ocean_shore_limit(float height, float depth)
     return height * rsqrt(sqrt(1.0f + ratio * ratio * ratio * ratio));
 }
 
+// the bed without its triangle edges, a cubic b-spline over the height grid, a wave feels the mean depth over its
+// own length and a breaker that followed the 25 m facets would kink wherever two of them meet
+// the weights are computed here, a hardware filter has 256 steps between texels, ten centimetres on this grid, and the
+// normal is a difference over about that distance, it would light every step as a flat tile
+float ocean_shore_smooth_bed(float2 world_xz)
+{
+    float2 size;
+    tex_terrain_height.GetDimensions(size.x, size.y);
+    float2 p  = saturate((world_xz - buffer_frame.terrain_height_mapping.xy) * buffer_frame.terrain_height_mapping.zw) * (size - 1.0f);
+    float2 i  = floor(p);
+    float2 f  = p - i;
+    float2 f2 = f * f;
+    float2 f3 = f2 * f;
+    float2 w0 = (1.0f - 3.0f * f + 3.0f * f2 - f3) / 6.0f;
+    float2 w1 = (4.0f - 6.0f * f2 + 3.0f * f3) / 6.0f;
+    float2 w3 = f3 / 6.0f;
+    float2 w2 = 1.0f - w0 - w1 - w3;
+    float2 t0 = i / size;
+    float2 t1 = (i + 2.0f) / size;
+    // gathers return the texels as (0, 1), (1, 1), (1, 0), (0, 0)
+    float4 a  = tex_terrain_height.GatherRed(samplers[sampler_point_clamp], t0);
+    float4 b  = tex_terrain_height.GatherRed(samplers[sampler_point_clamp], float2(t1.x, t0.y));
+    float4 c  = tex_terrain_height.GatherRed(samplers[sampler_point_clamp], float2(t0.x, t1.y));
+    float4 d  = tex_terrain_height.GatherRed(samplers[sampler_point_clamp], t1);
+    float4 wx = float4(w0.x, w1.x, w2.x, w3.x);
+    float r0  = dot(float4(a.w, a.z, b.w, b.z), wx);
+    float r1  = dot(float4(a.x, a.y, b.x, b.y), wx);
+    float r2  = dot(float4(c.w, c.z, d.w, d.z), wx);
+    float r3  = dot(float4(c.x, c.y, d.x, d.y), wx);
+    return dot(float4(r0, r1, r2, r3), float4(w0.y, w1.y, w2.y, w3.y)) + buffer_frame.terrain_height_y;
+}
+
+// the shoreline field, bilinear at full precision for the same reason
+float4 ocean_shore_field(float2 uv)
+{
+    float2 size;
+    tex_ocean_shore.GetDimensions(size.x, size.y);
+    float2 p = clamp(uv * size - 0.5f, 0.0f, size - 1.0f);
+    int2 i   = min(int2(p), int2(size) - 2);
+    float2 f = p - i;
+    float4 a = tex_ocean_shore.Load(int3(i, 0));
+    float4 b = tex_ocean_shore.Load(int3(i + int2(1, 0), 0));
+    float4 c = tex_ocean_shore.Load(int3(i + int2(0, 1), 0));
+    float4 d = tex_ocean_shore.Load(int3(i + int2(1, 1), 0));
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
 float ocean_shore_time(float offset)
 {
     return buffer_frame.ocean_shore_wave.z + offset;
@@ -107,7 +155,7 @@ OceanShore ocean_shore_evaluate(float2 grid_xz, float time, float spacing = 0.0f
     if (any(uv <= 0.0f) || any(uv >= 1.0f))
         return o;
 
-    float4 field   = tex_ocean_shore.SampleLevel(samplers[sampler_bilinear_clamp], uv, 0.0f);
+    float4 field   = ocean_shore_field(uv);
     float distance = field.x;
     float reach    = buffer_frame.ocean_shore_swell.z;
     if (distance > reach)
@@ -127,18 +175,18 @@ OceanShore ocean_shore_evaluate(float2 grid_xz, float time, float spacing = 0.0f
     float period  = wave.y;
     float c_deep  = ocean_shore_g * period / 6.2831853f;
     float depth   = buffer_frame.ocean_sea_level - bed; // negative on the sand
-    float wet_d   = max(depth, 0.0f);
+    float wet_d   = max(buffer_frame.ocean_sea_level - ocean_shore_smooth_bed(grid_xz), 0.0f);
 
     // exposed coasts take the swell, the lee side sees a fraction of it
     // the swell only turns shore parallel and builds once it feels the bed, deep water belongs to the fft
-    float exposure = lerp(0.55f, 1.0f, saturate(dot(dir, swell) * 0.6f + 0.5f));
+    float exposure = lerp(0.7f, 1.1f, saturate(dot(dir, swell) * 0.6f + 0.5f));
     float fade     = 1.0f - smoothstep(reach * 0.5f, reach, distance);
     float l_deep   = c_deep * period;
     float shoaling = 1.0f - smoothstep(0.03f * l_deep, 0.1f * l_deep, wet_d);
     float offshore = wave.x * exposure * fade * shoaling;
 
     // the deep swell direction survives partly, so crests arrive along the coast at different times and peel
-    float psi    = -ocean_shore_obliquity * dot(grid_xz, swell) / (c_deep * period) + ocean_shore_noise(grid_xz / 240.0f, 7) * 0.6f;
+    float psi    = -ocean_shore_obliquity * dot(grid_xz, swell) / (c_deep * period) + ocean_shore_noise(grid_xz / 240.0f, 7) * 0.6f + ocean_shore_noise(grid_xz / 34.0f, 13) * 0.09f;
     float travel = ocean_shore_travel_time(distance, slope, c_deep);
     float cycles = (travel + time) / period + psi;
 
@@ -214,11 +262,15 @@ OceanShore ocean_shore_evaluate(float2 grid_xz, float time, float spacing = 0.0f
     float damp      = 1.0f - smoothstep(0.1f, 1.0f, (above + wander * runup_max) / max(runup_max, 1e-3f));
     o.wet           = max(exp(-since / 20.0f), damp * 0.7f);
     o.film          = exp(-since / 1.6f);
+    // the film is a surface against air, a submerged bed has none and keeps the paler colour of loose sand
+    float submerged = saturate(depth / 0.25f);
+    o.film         *= 1.0f - submerged;
+    o.wet           = lerp(o.wet, 0.45f, submerged);
 
     // whitewater, the roller rides the face, a trail decays behind the crest, the surf zone keeps a residue
     // a coast does not break all at once, sections trip early or late with the alongshore swell, so the
     // white water peels along the beach while the sections between stay glassy and green
-    float water   = saturate(wet_d / 0.1f);
+    float water   = saturate(depth / 0.1f);
     float spill   = ocean_shore_noise(grid_xz / 9.0f, int(n) + 17);
     float section = ocean_shore_noise(grid_xz / 38.0f, int(n) + 41) * 0.7f + ocean_shore_noise(grid_xz / 13.0f, int(n) + 43) * 0.3f;
     float tripped = smoothstep(0.75f, 1.25f, ratio * lerp(0.7f, 1.3f, section));
@@ -230,21 +282,42 @@ OceanShore ocean_shore_evaluate(float2 grid_xz, float time, float spacing = 0.0f
                          * ocean_shore_group(n - 1.0f) * shoal / max(ocean_shore_breaker * wet_d, 1e-3f);
     float previous_section = ocean_shore_noise(grid_xz / 38.0f, int(n) + 40) * 0.7f + ocean_shore_noise(grid_xz / 13.0f, int(n) + 42) * 0.3f;
     float last_break = u >= 0.0f ? tripped : smoothstep(0.75f, 1.25f, previous_ratio * lerp(0.7f, 1.3f, previous_section));
-    float drainage = lerp(0.65f, 1.5f, ocean_shore_noise(grid_xz / 5.0f, 87));
-    float trail   = water * last_break * lerp(0.45f, 0.85f, spill) * exp(-age / drainage);
-    float surf    = water * smoothstep(0.8f, 1.6f, ratio_loc) * 0.18f;
+    float drainage = lerp(1.5f, 4.0f, ocean_shore_noise(grid_xz / 5.0f, 87));
+    float trail   = water * last_break * lerp(0.65f, 1.0f, spill) * exp(-age / drainage);
+    float surf    = water * smoothstep(0.8f, 1.6f, ratio_loc) * 0.26f;
     // the bore front is a ragged rim of foam, thick where it carries a broken roller and thin between
     float rim     = lerp(0.25f, 1.0f, smoothstep(0.2f, 0.8f, ocean_shore_noise(grid_xz / 6.0f, int(ns) + 29)));
-    float lip     = o.sheet * (1.0f - smoothstep(0.0f, 0.04f + 0.04f * rim, excess)) * rim * lerp(0.5f, 1.0f, ocean_shore_noise(grid_xz / 2.5f, int(ns) + 23));
-    float swash   = o.sheet * last_break * lerp(0.25f, 0.04f, y);
+    float lip     = o.sheet * (1.0f - smoothstep(0.0f, 0.05f + 0.09f * rim, excess)) * lerp(0.55f, 1.0f, rim) * lerp(0.7f, 1.0f, ocean_shore_noise(grid_xz / 2.5f, int(ns) + 23));
+    float swash   = o.sheet * lerp(0.44f, 0.16f, y);
     o.foam        = saturate(max(max(roller, trail), max(surf, max(lip, swash))));
     o.foam       *= saturate(offshore * 4.0f + o.sheet);
+
+    // broken water is a heap of froth, not a painted wave, the cpu leaves these decimetres out of buoyancy
+    float2 heap_xz = grid_xz - swell * time * 0.6f;
+    float heap     = (roller + 0.35f * trail) * min(height, 1.2f) * (1.0f - smoothstep(0.25f, 1.0f, spacing));
+    if (heap > 0.01f)
+    {
+        // value noise is flat along its lattice lines, turned and warped octaves keep that grid out of the lighting
+        float2 warp       = float2(ocean_shore_noise(heap_xz / 1.9f, 205), ocean_shore_noise(heap_xz / 1.9f, 207)) * 1.3f;
+        float2 a          = float2(heap_xz.x * 0.8f - heap_xz.y * 0.6f, heap_xz.x * 0.6f + heap_xz.y * 0.8f) + warp;
+        float2 b          = float2(heap_xz.x * 0.39f + heap_xz.y * 0.92f, heap_xz.y * 0.39f - heap_xz.x * 0.92f) + warp.yx;
+        float lumps       = ocean_shore_noise(a / 1.3f, 201) * 0.5f + ocean_shore_noise(b / 0.71f, 203) * 0.32f + ocean_shore_noise(a / 0.37f, 209) * 0.18f;
+        o.displacement.y += heap * 0.42f * (lumps - 0.35f);
+    }
 
     // the lace travels with the water, up and down the slope with the sheet, shoreward through the surf zone
     // the surf drift runs along the uniform swell, an offset built from the wave count times sampled field values
     // grows to kilometres and turns the field's filtering steps into blocks of torn foam
     float sheet_travel = max(front, 0.0f) / slope;
-    o.lace_offset      = o.sheet > 0.0f ? -dir * sheet_travel * 0.5f : -swell * time * 0.6f;
+    o.lace_offset      = o.sheet > 0.0f ? -dir * sheet_travel * 0.25f : -swell * time * 0.6f;
+
+    // what the sheet carried stays where the edge passed, the same pattern at the same place, so foam runs across the
+    // waterline without a seam
+    if (excess <= 0.0f && above > 0.0f)
+    {
+        o.froth       = 0.27f * exp(-since / 3.0f);
+        o.lace_offset = -dir * (above / slope) * 0.25f;
+    }
 
     return o;
 }
@@ -327,12 +400,61 @@ float ocean_foam_raft(float foam, float2 p, float2 along, float footprint)
     return lerp(density * coverage, mean, smoothstep(0.19f, 1.5f, footprint));
 }
 
+// surf foam starts as a closed white sheet, it tears into rafts with ragged holes as it drains and ends as broken
+// threads, density is how far along that a patch is, every octave fades to its mean before it aliases
+float ocean_surf_lace(float density, float2 p, float2 along, float footprint)
+{
+    density = saturate(density);
+    if (density <= 0.01f)
+        return 0.0f;
+
+    float mean = density * lerp(0.3f, 0.95f, density);
+    float far  = smoothstep(0.35f, 1.6f, footprint);
+    if (far >= 1.0f)
+        return mean;
+
+    // eddies fold the foam, two rounds of warping at different scales leave no trace of the noise lattice
+    float2 q  = float2(dot(p, float2(-along.y, along.x)), dot(p, along) * 0.75f);
+    q        += 1.5f  * float2(ocean_foam_band(q, 2.9f, footprint, 211), ocean_foam_band(q, 2.9f, footprint, 213));
+    q        += 0.5f  * float2(ocean_foam_band(q, 0.8f, footprint, 217), ocean_foam_band(q, 0.8f, footprint, 219));
+    q        += 0.12f * float2(ocean_foam_band(q, 0.2f, footprint, 221), ocean_foam_band(q, 0.2f, footprint, 222));
+    float2 r  = float2(q.x * 0.8f - q.y * 0.6f, q.x * 0.6f + q.y * 0.8f);
+    float2 s  = float2(q.x * 0.28f + q.y * 0.96f, q.y * 0.28f - q.x * 0.96f);
+
+    float raft    = 0.95f * ocean_foam_band(r, 2.4f, footprint, 223)
+                  + 0.62f * ocean_foam_band(s, 0.95f, footprint, 227)
+                  + 0.36f * ocean_foam_band(q, 0.37f, footprint, 229)
+                  + 0.22f * ocean_foam_band(r, 0.14f, footprint, 231)
+                  + 0.14f * ocean_foam_band(s, 0.05f, footprint, 233);
+    float level   = lerp(0.5f, -0.62f, density);
+    float edge    = 0.07f + 0.3f * smoothstep(0.01f, 0.5f, footprint);
+    float sheet   = smoothstep(level - edge, level + edge, raft);
+
+    // threads run along the folds between the rafts, broken into short lengths
+    float fold    = abs(ocean_foam_band(s, 1.3f, footprint, 235) + 0.45f * ocean_foam_band(r, 0.5f, footprint, 237));
+    float width   = 0.018f + 0.05f * density + 0.25f * footprint;
+    float broken  = smoothstep(-0.08f, 0.16f, ocean_foam_band(q, 1.7f, footprint, 239) + 0.5f * ocean_foam_band(r, 0.24f, footprint, 241));
+    float threads = (1.0f - smoothstep(0.1f * width, width, fold)) * broken * smoothstep(0.03f, 0.2f, density) * (1.0f - smoothstep(0.06f, 0.3f, footprint));
+    threads      *= smoothstep(-0.3f, 0.35f, ocean_foam_band(q, 0.11f, footprint, 247) + 0.6f * ocean_foam_band(s, 0.045f, footprint, 249) + 0.4f * (raft - level));
+
+    // the film between the bubbles is thinner toward the edge of a raft
+    float body    = saturate((raft - level) * 1.6f + density * 0.5f);
+    // two sizes of bubble in uneven patches, one even lattice of them reads as scales
+    float patchy  = saturate(0.5f + 1.6f * ocean_foam_band(s, 0.55f, footprint, 257) + 1.2f * ocean_foam_band(q, 0.16f, footprint, 259));
+    float pores   = lerp(ocean_foam_pores(r / 0.019f, footprint / 0.019f, 243), ocean_foam_pores(s / 0.047f, footprint / 0.047f, 245), patchy * 0.6f);
+    float bubbles = lerp(1.0f, 0.74f + 0.5f * pores, (1.0f - body) * patchy);
+    // clots and thin spots keep a wide sheet from reading as paint
+    float clots   = ocean_foam_band(s, 0.3f, footprint, 251) + 0.8f * ocean_foam_band(r, 0.085f, footprint, 253) + 0.7f * ocean_foam_band(q, 0.022f, footprint, 255);
+    float cover   = max(sheet * saturate(lerp(0.66f, 0.97f, body) + 0.42f * clots), 0.5f * threads) * bubbles;
+    return saturate(lerp(cover, mean, far));
+}
+
 float ocean_shore_foam_shape(OceanShore o, float2 world_xz, float footprint)
 {
     // the foam is carried by the water and drawn out along the way the swell runs
     // the stretch axis must be the same everywhere, rotating world coordinates kilometres from the origin by the
     // sampled shore direction turns its filtering steps into jumps of the whole pattern
-    return ocean_foam_raft(o.foam, world_xz + o.lace_offset, buffer_frame.ocean_shore_swell.xy, footprint);
+    return ocean_surf_lace(o.foam, world_xz + o.lace_offset, buffer_frame.ocean_shore_swell.xy, footprint);
 }
 
 #endif

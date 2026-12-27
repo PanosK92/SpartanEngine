@@ -2352,7 +2352,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         float foam            = 0.0f;
         float resolved        = 1.0f;
         float wake_turbulence = 0.0f;
-        sample_ocean_surface(vertex.ocean_world_xz, position_world, distance, normal, foam, resolved, wake_turbulence);
+        sample_ocean_surface(vertex.ocean_world_xz, position_world, distance, normal, foam, resolved, wake_turbulence, albedo.rgb);
 
         // slopes the faded cascades no longer draw become microfacet width so far water reads as a glitter sheet, not a mirror
         // cox munk mean square slope for the wind, ggx alpha ~ sqrt(mss) and alpha = roughness^2

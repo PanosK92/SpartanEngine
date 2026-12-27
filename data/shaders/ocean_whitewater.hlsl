@@ -142,8 +142,9 @@ void ocean_whitewater(Surface surface, out float foam, out float foam_churn)
             foam = saturate(foam * spume);
             wake *= lerp(1.0f, spume, 0.36f);
         }
-        foam = max(foam, wake);
-        foam_churn = max(foam_churn, contact);
+        // the g-buffer pass left the surf in the albedo the water has no use for, foam in red
+        foam = max(max(foam, wake), surface.albedo.r);
+        foam_churn = max(max(foam_churn, contact), surface.albedo.r);
     }
 }
 
@@ -156,7 +157,20 @@ float ocean_bubble_fraction(float churn, float foam)
 
 float ocean_foam_albedo(float foam)
 {
-    return lerp(0.36f, 0.68f, saturate(foam));
+    return lerp(0.42f, 0.84f, saturate(foam));
+}
+
+// the lip of a wave about to break is thin enough for daylight to cross it from behind, that is the green glow
+// a beach sees in every face, the screen has no picture of the light behind the wave so it is rebuilt from the
+// sky and the sun, returns the glow and how much of the refracted view it replaces
+// crest and steepness come from the g-buffer, see sample_ocean_surface
+float4 ocean_crest_glow(float crest, float steepness, float3 view, float3 normal, float3 daylight)
+{
+    float2 away  = view.xz * rsqrt(max(dot(view.xz, view.xz), 1e-4f));
+    float facing = smoothstep(0.08f, 0.55f, -dot(normal.xz, away));
+    float weight = facing * smoothstep(0.08f, 0.75f, crest) * lerp(0.35f, 1.0f, steepness);
+    float path   = lerp(12.0f, 5.0f, saturate(crest));
+    return float4(0.7f * daylight * exp(-get_ocean_extinction() * path), saturate(weight) * 0.65f);
 }
 
 float ocean_shore_coverage(Surface surface, float2 edge_uv)
