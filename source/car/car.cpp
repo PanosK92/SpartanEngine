@@ -1954,15 +1954,17 @@ namespace spartan
             math::Quaternion camera_correction = m_body_entity->GetRotationLocal().Inverse();
             camera->SetPositionLocal(math::Vector3(0.0f, 0.8f, -1.0f));
             camera->SetRotationLocal(camera_correction);
+            MountCamera(camera);
         }
         else if (m_current_view == CarView::Interior)
         {
             camera->SetParent(m_body_entity);
             // without a modelled cabin the eye falls back to roughly where a driver's head sits
             camera->SetPositionLocal(HasCockpit() ? to_vector(m_definition->cockpit_eye) : math::Vector3(0.35f, 0.5f, 0.2f));
+            camera->SetRotationLocal(m_body_entity->GetRotationLocal().Inverse());
             m_interior_look_yaw   = 0.0f;
             m_interior_look_pitch = 0.0f;
-            TickInteriorCamera();
+            MountCamera(camera);
         }
         else
         {
@@ -2002,6 +2004,15 @@ namespace spartan
 
         camera->SetPositionLocal(camera_local);
         camera->SetRotationLocal(math::Quaternion::FromLookRotation(look_dir, math::Vector3::Up));
+        MountCamera(camera);
+    }
+
+    void Car::MountCamera(Entity* camera)
+    {
+        m_camera_mount_position = camera->GetPositionLocal();
+        m_camera_mount_rotation = camera->GetRotationLocal();
+        m_camera_vibration      = {};
+        TickMountedCamera();
     }
 
     void Car::AddCameraOrbitYaw(float delta)
@@ -3401,8 +3412,9 @@ namespace spartan
         }
         TickInput();
         TickSounds();
+        TickCameraVibration();
         TickChaseCamera();
-        TickInteriorCamera();
+        TickMountedCamera();
         TickEnterExit();
         TickViewSwitch();
         TickSummon();
@@ -4198,33 +4210,123 @@ namespace spartan
         const math::Vector3 velocity = car_physics ? car_physics->GetLinearVelocity() : math::Vector3(0.0f);
         m_chase_camera.Update(m_vehicle_entity->GetPosition(), m_vehicle_entity->GetForward(), velocity,
             static_cast<float>(Timer::GetDeltaTimeRealSec()), PhysicsWorld::GetStepStatistics().simulated_seconds,
-            m_camera_wind_shake, m_camera_speed_effects);
+            Engine::IsPlayingUnpaused() ? static_cast<float>(Timer::GetDeltaTimeSec()) : 0.0f, m_camera_road,
+            m_camera_shake, m_camera_speed_effects);
 
         camera->SetPosition(m_chase_camera.position);
         if (Camera* camera_component = camera->GetComponent<Camera>())
             camera_component->SetFovHorizontalDeg(m_chase_camera.fov_deg);
         const math::Vector3 look_direction = (m_chase_camera.look_at - m_chase_camera.position).Normalized();
-        camera->SetRotation(math::Quaternion::FromLookRotation(look_direction, math::Vector3::Up));
+        const math::Quaternion roll = math::Quaternion::FromAxisAngle(math::Vector3::Forward, m_chase_camera.roll);
+        camera->SetRotation((math::Quaternion::FromLookRotation(look_direction, math::Vector3::Up) * roll).Normalized());
     }
 
-    void Car::TickInteriorCamera()
+    void Car::TickCameraVibration()
     {
-        if (!IsViewed() || m_camera_scripted || m_current_view != CarView::Interior || !m_body_entity)
+        Physics* physics = IsViewed() && m_vehicle_entity ? m_vehicle_entity->GetComponent<Physics>() : nullptr;
+        auto* simulation = physics ? CarPhysics::Get(*physics).GetVehicleSimulation() : nullptr;
+        if (!simulation || !Engine::IsPlayingUnpaused())
+        {
+            return; // a paused camera holds the pose it stopped in
+        }
+
+        const car::car_preset& spec = simulation->get_spec();
+        car_camera::VibrationInput input;
+        input.position    = m_vehicle_entity->GetPosition();
+        input.velocity    = physics->GetLinearVelocity();
+        input.right       = m_vehicle_entity->GetRight();
+        input.up          = m_vehicle_entity->GetUp();
+        input.forward     = m_vehicle_entity->GetForward();
+        input.velocity_dt = PhysicsWorld::GetStepStatistics().simulated_seconds;
+
+        // how far the power strokes stray from an even beat, zero intervals mean they do not
+        const int cylinders = std::clamp(spec.engine_sound_cylinders, 1, car::max_engine_cylinders);
+        const float even_interval = 720.0f / static_cast<float>(cylinders);
+        float unevenness = 0.0f;
+        for (int i = 0; i < cylinders; i++)
+        {
+            if (spec.engine_firing_intervals_deg[i] > 0.0f)
+            {
+                unevenness += fabsf(spec.engine_firing_intervals_deg[i] - even_interval) / (even_interval * static_cast<float>(cylinders));
+            }
+        }
+        input.engine = car_camera::EngineCharacter::From(cylinders, spec.engine_sound_banks, spec.engine_bank_angle_deg,
+            spec.engine_displacement_l, spec.engine_peak_torque, spec.engine_redline_rpm, unevenness);
+        input.engine.transverse = fabsf(spec.engine_crank_axis_x) > 0.7f;
+        input.running     = simulation->get_engine_running();
+        input.cranking    = simulation->get_starter_engaged();
+        input.limiter     = simulation->get_rev_limiter_active();
+        input.gear        = simulation->get_current_gear();
+        input.rpm         = CarPhysics::Get(*physics).GetEngineRPM();
+        input.idle_rpm    = CarPhysics::Get(*physics).GetIdleRPM();
+        input.redline_rpm = CarPhysics::Get(*physics).GetRedlineRPM();
+        input.torque      = simulation->get_engine_output_torque() / std::max(spec.engine_peak_torque, 1.0f);
+        input.abs         = simulation->is_abs_active_any();
+
+        m_camera_road = 0.0f;
+        const float travel = simulation->get_suspension_travel();
+        for (int i = 0; i < 4; i++)
+        {
+            input.compression[i] = simulation->get_wheel_compression(i) * travel;
+            input.grounded[i]    = simulation->is_wheel_grounded(i);
+            switch (simulation->get_wheel_surface(i))
+            {
+                case car::surface_gravel:   input.roughness[i] = 1.00f; break;
+                case car::surface_dirt:     input.roughness[i] = 0.70f; break;
+                case car::surface_grass:    input.roughness[i] = 0.55f; break;
+                case car::surface_concrete: input.roughness[i] = 0.14f; break;
+                case car::surface_ice:      input.roughness[i] = 0.04f; break;
+                default:                    input.roughness[i] = 0.10f; break;
+            }
+            m_camera_road += input.grounded[i] ? input.roughness[i] * 0.25f : 0.0f;
+        }
+        m_camera_road *= std::clamp(input.velocity.Length() / 24.0f, 0.0f, 1.0f);
+
+        m_camera_vibration.Update(input, static_cast<float>(Timer::GetDeltaTimeSec()));
+    }
+
+    void Car::TickMountedCamera()
+    {
+        if (!IsViewed() || m_camera_scripted || m_current_view == CarView::Chase || !m_body_entity)
         {
             return;
         }
 
         Entity* camera = FindCameraEntity();
-        if (!camera || camera->GetParent() != m_body_entity)
+        Entity* mount  = m_current_view == CarView::Wheel ? m_vehicle_entity : m_body_entity;
+        if (!camera || !mount || camera->GetParent() != mount)
         {
             return;
         }
 
-        // the body is yawed and scaled into the vehicle frame, undo its rotation so the head turns about the car's own axes
-        const math::Quaternion body_correction = m_body_entity->GetRotationLocal().Inverse();
-        const math::Quaternion yaw             = math::Quaternion::FromAxisAngle(math::Vector3::Up, m_interior_look_yaw);
-        const math::Quaternion pitch           = math::Quaternion::FromAxisAngle(math::Vector3::Right, m_interior_look_pitch);
-        camera->SetRotationLocal((body_correction * yaw * pitch).Normalized());
+        const bool interior = m_current_view == CarView::Interior;
+        math::Vector3 offset(0.0f);
+        math::Vector3 angle(0.0f);
+        if (m_camera_shake)
+        {
+            offset = m_camera_vibration.body_offset;
+            angle  = m_camera_vibration.body_angle;
+            if (interior)
+            {
+                offset += m_camera_vibration.head_offset;
+                angle  += m_camera_vibration.head_angle;
+            }
+        }
+
+        // the body is yawed and scaled into the vehicle frame, undo both so the camera moves and turns about the car's own axes
+        const math::Quaternion to_mount = mount == m_body_entity ? m_body_entity->GetRotationLocal().Inverse() : math::Quaternion::Identity;
+        const math::Vector3 scale       = mount == m_body_entity ? m_body_entity->GetScaleLocal() : math::Vector3::One;
+        const math::Vector3 local       = to_mount * offset;
+        const auto unscale              = [](float value, float by) { return fabsf(by) > 1e-4f ? value / by : value; };
+        camera->SetPositionLocal(m_camera_mount_position + math::Vector3(unscale(local.x, scale.x), unscale(local.y, scale.y), unscale(local.z, scale.z)));
+
+        // shaking happens in the car's frame, the driver's own head turn comes after it
+        const math::Quaternion shake = math::Quaternion::FromYawPitchRoll(angle.y, angle.x, angle.z);
+        const math::Quaternion rest  = to_mount.Inverse() * m_camera_mount_rotation;
+        const math::Quaternion look  = interior
+            ? math::Quaternion::FromAxisAngle(math::Vector3::Up, m_interior_look_yaw) * math::Quaternion::FromAxisAngle(math::Vector3::Right, m_interior_look_pitch)
+            : math::Quaternion::Identity;
+        camera->SetRotationLocal((to_mount * shake * rest * look).Normalized());
     }
 
     void Car::TickEnterExit()

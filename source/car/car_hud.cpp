@@ -814,8 +814,8 @@ namespace spartan::car_hud
         ImGui::EndDisabled();
 
         ImGui::SeparatorText("Camera");
-        bool shake = car_instance->GetCameraWindShake();
-        if (ImGui::Checkbox("Wind shake", &shake)) car_instance->SetCameraWindShake(shake);
+        bool shake = car_instance->GetCameraShake();
+        if (ImGui::Checkbox("Camera shake", &shake)) car_instance->SetCameraShake(shake);
         bool speed = car_instance->GetCameraSpeedEffects();
         if (ImGui::Checkbox("Speed effects", &speed)) car_instance->SetCameraSpeedEffects(speed);
     }

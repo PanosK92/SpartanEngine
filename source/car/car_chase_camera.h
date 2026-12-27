@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #pragma once
 #include "../math/vector3.h"
+#include "car_camera_shake.h"
 #include <algorithm>
 #include <cmath>
 
@@ -47,11 +48,12 @@ namespace spartan::car_camera
         float surge_velocity = 0;
         float heave = 0;
         float heave_velocity = 0;
-        double wind_time = 0;
+        float roll = 0;
+        WindBuffet wind;
         bool initialized = false;
 
         void Update(const math::Vector3& car_position, const math::Vector3& car_forward, const math::Vector3& car_velocity,
-                    float dt, float velocity_dt, bool wind_enabled, bool speed_effects_enabled)
+                    float dt, float velocity_dt, float shake_dt, float road, bool shake_enabled, bool speed_effects_enabled)
         {
             dt = std::isfinite(dt) ? std::max(dt, 0.0f) : 0.0f;
             const bool velocity_valid = std::isfinite(car_velocity.x) && std::isfinite(car_velocity.y) && std::isfinite(car_velocity.z);
@@ -71,7 +73,7 @@ namespace spartan::car_camera
                 forward_acceleration = 0;
                 surge = surge_velocity = 0;
                 heave = heave_velocity = 0;
-                wind_time = 0;
+                wind = {};
                 initialized = true;
             }
             previous_car_position = car_position;
@@ -132,17 +134,17 @@ namespace spartan::car_camera
             look_at = car_position + up * focus_height;
             position = look_at + backward * (radius * cosf(pitch)) + up * (radius * sinf(pitch) + heave);
 
-            // Independent, continuous angular buffeting. Integrating time avoids
-            // phase jumps from multiplying absolute engine time by changing speed.
-            // It never feeds back into follow state, distance, or field of view.
-            wind_time += dt;
-            if (wind_enabled)
+            // The wind moves the finished shot and never feeds back into the follow
+            // state, distance, or field of view. Moving the camera shifts the world
+            // behind the car, turning it shifts the car in the frame.
+            wind.Update(speed, road, shake_dt);
+            roll = 0.0f;
+            if (shake_enabled)
             {
-                const float pressure = speed_factor * speed_factor;
-                const float horizontal = static_cast<float>(0.65 * sin(wind_time * 17.0) + 0.35 * sin(wind_time * 29.3));
-                const float vertical = static_cast<float>(0.60 * sin(wind_time * 23.0) + 0.40 * sin(wind_time * 37.7));
                 const math::Vector3 camera_up = up * cosf(pitch) - backward * sinf(pitch);
-                look_at += right * (horizontal * pressure * 0.04f) + camera_up * (vertical * pressure * 0.025f);
+                position += right * wind.side + camera_up * wind.lift;
+                look_at += right * (wind.yaw * radius) + camera_up * (wind.pitch * radius);
+                roll = wind.roll;
             }
         }
     };

@@ -216,8 +216,8 @@ namespace spartan
         void SetModelPickerEnabled(bool enabled) { m_model_picker_enabled = enabled; }
         bool GetModelPickerEnabled() const { return m_model_picker_enabled; }
 
-        void SetCameraWindShake(bool enabled) { m_camera_wind_shake = enabled; }
-        bool GetCameraWindShake() const { return m_camera_wind_shake; }
+        void SetCameraShake(bool enabled) { m_camera_shake = enabled; }
+        bool GetCameraShake() const { return m_camera_shake; }
         void SetCameraSpeedEffects(bool enabled) { m_camera_speed_effects = enabled; }
         bool GetCameraSpeedEffects() const { return m_camera_speed_effects; }
 
@@ -305,14 +305,16 @@ namespace spartan
         Entity* FindCameraEntity() const;
         void ConfigureCameraForView();
         void ConfigureWheelCamera(Entity* camera);
+        void MountCamera(Entity* camera); // remembers where the camera was just placed, vibration moves it around that
         bool HasCockpit() const;
 
         // tick helpers
         void TickInput();
         void TickControllerFeedback(Physics* physics, float dt);
         void TickSounds();
+        void TickCameraVibration();
         void TickChaseCamera();
-        void TickInteriorCamera();
+        void TickMountedCamera();
         void TickEnterExit();
         void TickViewSwitch();
         void TickSummon();
@@ -428,7 +430,11 @@ namespace spartan
         math::Quaternion m_steering_wheel_rest;
         bool              m_spawn_error_logged = false;
         car_camera::ChaseState m_chase_camera;
-        bool m_camera_wind_shake = true;
+        car_camera::CabinVibration m_camera_vibration;
+        float m_camera_road = 0.0f; // roughness under the tires, 0 smooth to 1 loose
+        math::Vector3 m_camera_mount_position; // where the hood, cabin and wheel cameras sit at rest, local to their parent
+        math::Quaternion m_camera_mount_rotation;
+        bool m_camera_shake = true;
         bool m_camera_speed_effects = true;
         CarHeadlights m_headlights = CarHeadlights::Off;
         bool m_rear_lamps          = false;
