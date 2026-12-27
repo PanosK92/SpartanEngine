@@ -136,9 +136,13 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
 
     // the trace targets and the output share the packed layout, only screen lookups use the unpacked pixel
     bool  checkerboard = pass_bool(pass_reflections_shade::checkerboard);
-    uint2 pixel        = checkerboard ? reflections_checkerboard_pixel(thread_id.xy) : thread_id.xy;
-    if (any(pixel >= active_resolution))
-        return;
+
+    // threads past the edge repeat the last pixel instead of returning, a partly empty thread group that traces
+    // the second bounce hung an rtx 5070 ti, any size that does not divide by the group size has them
+    uint2 active_packed = checkerboard ? uint2((active_resolution.x + 1u) / 2u, active_resolution.y) : active_resolution;
+    thread_id.xy        = min(thread_id.xy, active_packed - 1u);
+    uint2 pixel         = checkerboard ? reflections_checkerboard_pixel(thread_id.xy) : thread_id.xy;
+    pixel               = min(pixel, active_resolution - 1u);
 
     float4 gbuffer_position = tex[thread_id.xy];
     float  hit_distance     = gbuffer_position.w;

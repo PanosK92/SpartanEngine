@@ -838,8 +838,23 @@ namespace spartan
         const bool half_axes = !is_secondary_target_set() && should_use_half_res(cvar_rt_half_res.GetValue(), height);
         const uint32_t auto_width  = half_axes ? max(width / 2, 1u) : width;
         const uint32_t auto_height = half_axes ? max(height / 2, 1u) : height;
-        const uint32_t sw = rt_supported ? auto_width : 1u;
-        const uint32_t sh = rt_supported ? auto_height : 1u;
+
+        // Quality names refer to pixel count. Scaling each axis by sqrt(1/2)
+        // preserves the aspect ratio at Half. Checkerboarding is applied later.
+        auto quality_size = [](Renderer_RayTracingQuality quality, uint32_t size, uint32_t automatic)
+        {
+            switch (quality)
+            {
+                case Renderer_RayTracingQuality::Quarter: return max(size / 2, 1u);
+                case Renderer_RayTracingQuality::Half:    return max(1u, static_cast<uint32_t>(roundf(size * 0.70710678f)));
+                case Renderer_RayTracingQuality::Full:    return size;
+                default:                                 return automatic;
+            }
+        };
+
+        const auto shadow_quality = is_secondary_target_set() ? Renderer_RayTracingQuality::Auto : cvar_shadow_quality.GetValueAs<Renderer_RayTracingQuality>();
+        const uint32_t sw = rt_supported ? quality_size(shadow_quality, width, auto_width) : 1u;
+        const uint32_t sh = rt_supported ? quality_size(shadow_quality, height, auto_height) : 1u;
         const auto rgba = RHI_Format::R16G16B16A16_Float;
         if (ensure(Target::ray_traced_shadows, sw, sh, rgba, "ray_traced_shadows"))
         {
@@ -847,21 +862,9 @@ namespace spartan
             m_pass_state.cleared_rt_shadows = false;
         }
 
-        // Quality names refer to pixel count. Scaling each axis by sqrt(1/2)
-        // preserves the aspect ratio at Half. Checkerboarding is applied later.
-        const auto quality = need_rt_reflections ? cvar_reflection_quality.GetValueAs<Renderer_ReflectionQuality>() : Renderer_ReflectionQuality::Auto;
-        auto reflection_size = [quality](uint32_t size, uint32_t automatic)
-        {
-            switch (quality)
-            {
-                case Renderer_ReflectionQuality::Quarter: return max(size / 2, 1u);
-                case Renderer_ReflectionQuality::Half:    return max(1u, static_cast<uint32_t>(roundf(size * 0.70710678f)));
-                case Renderer_ReflectionQuality::Full:    return size;
-                default:                                 return automatic;
-            }
-        };
-        const uint32_t rw = reflection_size(width, auto_width);
-        const uint32_t rh = reflection_size(height, auto_height);
+        const auto reflection_quality = need_rt_reflections ? cvar_reflection_quality.GetValueAs<Renderer_RayTracingQuality>() : Renderer_RayTracingQuality::Auto;
+        const uint32_t rw = quality_size(reflection_quality, width, auto_width);
+        const uint32_t rh = quality_size(reflection_quality, height, auto_height);
         const bool resized = ensure(Target::reflections, rw, rh, rgba, "reflections");
         if (resized)
         {

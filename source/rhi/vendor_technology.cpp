@@ -291,10 +291,13 @@ namespace spartan
         {
             RHI_CommandList::BeginMarker("nrd_unpack");
             {
+                pass.CommonTextures(eye_layer, false);
                 pass.Shader(Renderer_Shader::reflections_unpack_c, "nrd_unpack_reflections");
                 pass.Bind(Renderer_BindingsSrv::tex, denoised ? tex_out : tex_in);
+                pass.Bind(Renderer_BindingsSrv::tex2, tex_in);
                 pass.Bind(Renderer_BindingsUav::tex, tex_reflections);
                 pass.Set(pass_nrd_reflections::checkerboard, !denoised);
+                pass.Set(pass_nrd_reflections::packed_input, checkerboard);
                 pass.Dispatch(tex_reflections, GetResolutionScale());
             }
             RHI_CommandList::EndMarker();

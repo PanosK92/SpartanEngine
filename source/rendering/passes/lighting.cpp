@@ -45,7 +45,7 @@ namespace spartan
             "Trace and shade half the reflection pixels in a checkerboard and reconstruct the rest");
 
         TConsoleVar<bool> cvar_rt_half_res_checkerboard("r.rt_half_res_checkerboard", false,
-            "Allow checkerboarding on reduced-resolution shadows and Auto reflections");
+            "Allow checkerboarding when Auto quality lowers the shadow or reflection resolution");
 
         TConsoleVar<bool> cvar_rt_gi_half_res("r.rt_gi_half_res", false,
             "Halve the GI probe grid on each axis and reuse SSAO for contacts, with full-resolution integration");
@@ -311,7 +311,7 @@ namespace spartan
         }
 
         const bool reduced      = tex_reflections->GetWidth() < static_cast<uint32_t>(GetResolutionRender().x);
-        const bool automatic    = !ray_tracing || cvar_reflection_quality.GetValueAs<Renderer_ReflectionQuality>() == Renderer_ReflectionQuality::Auto;
+        const bool automatic    = !ray_tracing || cvar_reflection_quality.GetValueAs<Renderer_RayTracingQuality>() == Renderer_RayTracingQuality::Auto;
         const bool checkerboard = !force_full_rate_reflections.load(memory_order_relaxed) &&
             cvar_ray_traced_reflections_checkerboard.GetValueAs<bool>() &&
             (!automatic || !reduced || cvar_rt_half_res_checkerboard.GetValueAs<bool>());
@@ -568,11 +568,16 @@ namespace spartan
             // the ray generation shader detects checkerboard from a launch narrower than its active rect.
             RHI_Shader* shader_fill = GetShader(fill_id);
             const bool is_half_res  = tex_shadows->GetWidth() < static_cast<uint32_t>(GetResolutionRender().x);
-            // Require a successful SIGMA resolve on this target before also
-            // reducing the sample count. Missing denoisers keep the ray pair.
-            const bool sigma_ready = m_pass_state.sun_history_frame + 1 == GetFrameNumber() &&
-                m_pass_state.sun_history_id == tex_shadows->GetObjectId();
-            checkerboard = (!is_half_res || (cvar_rt_half_res_checkerboard.GetValueAs<bool>() && sigma_ready)) &&
+            // Require a successful SIGMA resolve last frame before also reducing the
+            // sample count. Missing denoisers keep the ray pair. The swap above may have
+            // moved that resolve into the history. Without a sun there is no pair to keep.
+            const uint32_t sun_flags = m_bindless_lights[0].flags;
+            const bool sun_casts     = (sun_flags & (1u << 0)) != 0 && (sun_flags & (1u << 3)) != 0 && m_bindless_lights[0].intensity > 0.0f;
+            const bool same_target   = m_pass_state.sun_history_id == tex_shadows->GetObjectId() || (history && m_pass_state.sun_history_id == history->GetObjectId());
+            const bool sigma_ready   = !sun_casts || (same_target && m_pass_state.sun_history_frame + 1 == GetFrameNumber());
+            const bool automatic     = cvar_shadow_quality.GetValueAs<Renderer_RayTracingQuality>() == Renderer_RayTracingQuality::Auto;
+            const bool allow_reduced = (!automatic || cvar_rt_half_res_checkerboard.GetValueAs<bool>()) && sigma_ready;
+            checkerboard = (!is_half_res || allow_reduced) &&
                 cvar_ray_traced_shadows_checkerboard.GetValueAs<bool>() && tex_shadows_local && shader_fill && shader_fill->IsCompiled();
             uint32_t width          = GetScaledDimension(tex_shadows->GetWidth());
             uint32_t height         = GetScaledDimension(tex_shadows->GetHeight());

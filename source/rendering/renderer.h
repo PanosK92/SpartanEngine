@@ -89,6 +89,7 @@ namespace spartan
     extern TConsoleVar<float> cvar_ssao_half_res;
     extern TConsoleVar<float> cvar_subsurface_scattering;
     extern TConsoleVar<float> cvar_reflection_quality;
+    extern TConsoleVar<float> cvar_shadow_quality;
     extern TConsoleVar<float> cvar_ray_traced_reflections;
     extern TConsoleVar<float> cvar_ray_traced_sun_shadows;
     extern TConsoleVar<float> cvar_ray_traced_local_shadows;

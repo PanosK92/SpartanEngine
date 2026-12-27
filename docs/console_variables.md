@@ -77,15 +77,17 @@ Split RC requires inline ray tracing and 32-lane waves. D3D12 uses DXR 1.1 and S
 
 Render Options → Lighting → Reflections controls specular GI independently of diffuse GI. `r.ray_traced_reflections` selects Off (0), Ray Traced (1) or Split RC (2) on supported GPUs. On GPUs without ray tracing, mode 1 appears as Screen Space and uses AMD FidelityFX SSSR with sky fallback. Start with `--no-ray-tracing` (D3D12) to see the second case. Split RC shares one field when selected for both GI and reflections. See the [Split Radiance Cascades reference implementation](https://github.com/entropylost/chandra).
 
-**Reflection quality** (`r.reflection_quality`) applies to ray-traced reflections only. Auto (0) preserves the existing `r.rt_half_res` and `r.rt_half_res_checkerboard` behavior. Choosing a specific quality leaves shadow resolution unchanged. Half scales both axes by approximately 0.707 to preserve the aspect ratio.
+**Reflection quality** (`r.reflection_quality`) and **Shadow quality** (`r.shadow_quality`) set the resolution of ray-traced reflections and shadows independently. Auto (0) follows `r.rt_half_res`. Half scales both axes by approximately 0.707 to preserve the aspect ratio.
 
-| Quality | Reflection pixels | Primary ray rate with checkerboarding |
-| --- | --- | --- |
-| Quarter (1) | 25% | 1/8 |
-| Half (2) | 50% | 1/4 |
-| Full (3) | 100% | 1/2 |
+**Reflection checkerboard** (`r.ray_traced_reflections_checkerboard`) and **Shadow checkerboard** (`r.ray_traced_shadows_checkerboard`) trace only some of those pixels each frame and rebuild the rest. Both are on by default. When Auto lowers the resolution, they also need `r.rt_half_res_checkerboard`.
 
-At 1920 × 1200, Quarter traces a 480 × 600 checkerboard launch and denoises at 960 × 600. Turning off `r.ray_traced_reflections_checkerboard` traces every reflection pixel. Sequencer playback and export also disable checkerboarding.
+| Quality | Pixels | Reflection launch with checkerboarding | Shadow launch with checkerboarding |
+| --- | --- | --- | --- |
+| Quarter (1) | 25% | 1/8 | 1/16 |
+| Half (2) | 50% | 1/4 | 1/8 |
+| Full (3) | 100% | 1/2 | 1/4 |
+
+At 1920 × 1200, Quarter reflections trace a 480 × 600 checkerboard launch and denoise at 960 × 600. The shadow checkerboard also retraces pixels along shadow edges, so its real ray count is higher than the launch size. Below Full it needs the NRD shadow denoiser whenever the sun casts shadows. Sequencer playback and export disable the reflection checkerboard.
 
 With Ray Traced selected, Reflection denoiser (`r.reflection_denoiser`) selects Off (0), NVIDIA NRD (1) or AMD FidelityFX (2). Windows D3D12 and Vulkan builds default to NRD. GPUs without ray tracing use FidelityFX. Builds without NRD, including macOS, default to FidelityFX and switch an NRD selection to FidelityFX. Off stays off. The editor saves the denoiser and temporal stability settings independently of the upscaler. `r.fidelityfx_reflections_stability` controls the FidelityFX history weight (0.1 to 1, default 0.8).
 
@@ -108,7 +110,7 @@ Split RC GI bypasses screen-space ambient occlusion (CORTAO) without changing th
 
 ReSTIR PT and Reference Path Tracing always test sun visibility. They follow `r.ray_traced_local_shadows` for direct connections to point, spot and area lights, including at indirect hits. Disabling these shadow rays keeps the lamps lit and preserves occlusion along indirect paths. Changing the switch restarts accumulation. The old `r.ray_traced_shadows` command sets both switches and reports 1 if either is on. Profiles and worlds with the old key initialize both groups. An explicit setting for one group takes precedence over that key. New saves use the independent keys.
 
-Related controls include `r.ssao`, `r.ray_traced_reflections_checkerboard`, `r.rt_light_culling`, `r.restir_pt_async`, `r.restir_pt_emissive_pool`, `r.restir_pt_scale`, `r.restir_pt_reference`, `r.path_tracing_bounces` and `r.path_tracing_denoise`.
+Related controls include `r.ssao`, `r.rt_light_culling`, `r.restir_pt_async`, `r.restir_pt_emissive_pool`, `r.restir_pt_scale`, `r.restir_pt_reference`, `r.path_tracing_bounces` and `r.path_tracing_denoise`.
 
 ### Renderer: atmosphere
 

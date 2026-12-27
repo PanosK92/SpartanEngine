@@ -49,15 +49,21 @@ namespace
     const char* separator    = "  \xC2\xB7  "; // middle dot
 
     //= CVARS ==================================================================
+    // switches are stored as either bool or float, the panel shows both as a number
     float cvar_get(const char* name)
     {
+        if (const bool* value = ConsoleRegistry::Get().TryGetAs<bool>(name))
+        {
+            return *value ? 1.0f : 0.0f;
+        }
         return ConsoleRegistry::Get().GetAs<float>(name);
     }
 
     // only write on user interaction, otherwise an async cvar update (eg world load) can be reverted
     void cvar_write(const char* name, const float value)
     {
-        ConsoleRegistry::Get().SetValueFromString(name, to_string(value));
+        const bool is_bool = ConsoleRegistry::Get().TryGetAs<bool>(name) != nullptr;
+        ConsoleRegistry::Get().SetValueFromString(name, is_bool ? (value != 0.0f ? "true" : "false") : to_string(value));
     }
 
     float cvar_default(const char* name)
@@ -75,7 +81,11 @@ namespace
         }
 
         const ConsoleVariable* variable = ConsoleRegistry::Get().Find(name);
-        const float* value              = variable ? get_if<float>(&variable->m_default_value) : nullptr;
+        if (const bool* value = variable ? get_if<bool>(&variable->m_default_value) : nullptr)
+        {
+            return *value ? 1.0f : 0.0f;
+        }
+        const float* value = variable ? get_if<float>(&variable->m_default_value) : nullptr;
         return value ? *value : 0.0f;
     }
 
@@ -734,9 +744,12 @@ namespace
                 if (rt_supported && cvar_ray_traced_reflections.GetValue() == 1.0f)
                 {
                     cvar_combo("Reflection quality", "r.reflection_quality", { "Auto", "Quarter", "Half", "Full" },
-                        "Sets the fraction of render pixels used for RT reflections. With checkerboarding, Quarter traces 1 in 8 pixels, Half 1 in 4 and Full 1 in 2. "
-                        "Auto follows the existing RT resolution and checkerboard settings. Shadow resolution stays unchanged.",
-                        "Auto Quarter Half Full resolution checkerboard", 1);
+                        "Share of render pixels used for ray-traced reflections. Lower is faster and softer. "
+                        "Auto follows r.rt_half_res, which by default drops to Quarter above 1440p.",
+                        "Auto Quarter Half Full resolution", 1);
+                    cvar_toggle("Reflection checkerboard", "r.ray_traced_reflections_checkerboard",
+                        "Trace half of the reflection pixels each frame and rebuild the rest. Switch off to trace every reflection pixel, at about twice the rays. "
+                        "When Auto lowers the resolution, this also needs r.rt_half_res_checkerboard.", 1);
                     cvar_combo("Reflection denoiser", "r.reflection_denoiser", { "Off", "NVIDIA NRD", "AMD FidelityFX" },
                         "Filter ray-traced reflections independently of the upscaler. If NRD is unavailable, selecting it uses AMD FidelityFX.",
                         "NVIDIA NRD AMD FidelityFX", 1);
@@ -753,6 +766,16 @@ namespace
                 cvar_toggle("RT local shadows", "r.ray_traced_local_shadows",
                     "Trace shadows from point, spot and area lights, including at Split RC hits. With only RT sun shadows on, local lights illuminate surfaces without casting shadows.");
                 ImGui::EndDisabled();
+                if (rt_supported && cvar_ray_traced_shadows.GetValue() != 0.0f)
+                {
+                    cvar_combo("Shadow quality", "r.shadow_quality", { "Auto", "Quarter", "Half", "Full" },
+                        "Share of render pixels used for ray-traced sun and local shadows. Lower is faster and softer. "
+                        "Auto follows r.rt_half_res, which by default drops to Quarter above 1440p.",
+                        "Auto Quarter Half Full resolution", 1);
+                    cvar_toggle("Shadow checkerboard", "r.ray_traced_shadows_checkerboard",
+                        "Trace a quarter of the shadow pixels each frame, rebuild the rest and retrace shadow edges. Switch off to trace every shadow pixel. "
+                        "When Auto lowers the resolution, this also needs r.rt_half_res_checkerboard.", 1);
+                }
             }
             else
             {

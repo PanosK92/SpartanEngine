@@ -192,7 +192,8 @@ namespace spartan
         Max,
     };
 
-    enum class Renderer_ReflectionQuality : uint32_t
+    // share of render pixels used by ray traced reflections or shadows, before checkerboarding
+    enum class Renderer_RayTracingQuality : uint32_t
     {
         Auto,
         Quarter,

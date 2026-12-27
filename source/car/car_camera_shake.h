@@ -142,7 +142,10 @@ namespace spartan::car_camera
         // the structure: engine, wheels and wind, for anything fixed to the car
         math::Vector3 body_offset = math::Vector3(0.0f);
         math::Vector3 body_angle = math::Vector3(0.0f);
-        // the driver's head on its neck, on top of the structure
+        // the same from the driver's seat, which keeps most of the engine out
+        math::Vector3 cabin_offset = math::Vector3(0.0f);
+        math::Vector3 cabin_angle = math::Vector3(0.0f);
+        // the driver's head on its neck, on top of the cabin
         math::Vector3 head_offset = math::Vector3(0.0f);
         math::Vector3 head_angle = math::Vector3(0.0f);
 
@@ -184,8 +187,12 @@ namespace spartan::car_camera
             const float wind_side = pressure * (0.6f * smooth_noise(m_wind_time * 1.7, 41) + 0.4f * smooth_noise(m_wind_time * 6.0, 42));
             const float wind_lift = pressure * (0.5f * smooth_noise(m_wind_time * 2.3, 43) + 0.5f * smooth_noise(m_wind_time * 7.0, 44));
 
-            body_offset = m_engine_offset + m_road_offset + math::Vector3(wind_side * 0.0012f, wind_lift * 0.0008f, 0.0f);
-            body_angle = m_engine_angle + m_road_angle + math::Vector3(wind_lift * 0.0004f, 0.0f, wind_side * 0.0008f);
+            const math::Vector3 shell_offset = m_road_offset + math::Vector3(wind_side * 0.0012f, wind_lift * 0.0008f, 0.0f);
+            const math::Vector3 shell_angle = m_road_angle + math::Vector3(wind_lift * 0.0004f, 0.0f, wind_side * 0.0008f);
+            body_offset = shell_offset + m_engine_offset;
+            body_angle = shell_angle + m_engine_angle;
+            cabin_offset = shell_offset + m_cabin_engine_offset;
+            cabin_angle = shell_angle + m_cabin_engine_angle;
         }
 
     private:
@@ -255,13 +262,24 @@ namespace spartan::car_camera
             m_shove.Step(0.0f, 6.5f, 0.30f, dt);
             m_shove.Limit(0.006f);
 
-            m_engine_offset = math::Vector3(
-                sway * 0.0014f + buzz_x * 0.0018f,
-                bounce * 0.0013f + buzz_y * 0.0022f + stutter * 0.0009f,
-                buzz_z * 0.0011f + stutter * 0.0020f - m_shove.value) * 1.35f;
-            const float lean = m_block.value * 0.0022f + sway * 0.0008f;
-            m_engine_angle = math::Vector3(buzz_y * 0.0004f + stutter * 0.0004f, buzz_x * 0.00025f, buzz_x * 0.0003f);
-            (input.engine.transverse ? m_engine_angle.x : m_engine_angle.z) += lean;
+            // how much of each motion arrives, 1 is a camera bolted to the shell
+            const auto feel = [&](float slow, float fine, math::Vector3& offset, math::Vector3& angle)
+            {
+                const float rocking = sway * slow;
+                const float trembling = stutter * fine;
+                const float x = buzz_x * fine;
+                const float y = buzz_y * fine;
+                offset = math::Vector3(
+                    rocking * 0.0014f + x * 0.0018f,
+                    bounce * slow * 0.0013f + y * 0.0022f + trembling * 0.0009f,
+                    buzz_z * fine * 0.0011f + trembling * 0.0020f - m_shove.value * slow) * 1.35f;
+                angle = math::Vector3(y * 0.0004f + trembling * 0.0004f, x * 0.00025f, x * 0.0003f);
+                (input.engine.transverse ? angle.x : angle.z) += m_block.value * slow * 0.0022f + rocking * 0.0008f;
+            };
+            feel(1.0f, 1.0f, m_engine_offset, m_engine_angle);
+            // The seat and the driver's body soak up most of it, the fast tremble far more than
+            // the slow rock. What is left at the eyes is well under a millimetre most of the time.
+            feel(0.22f, 0.14f, m_cabin_engine_offset, m_cabin_engine_angle);
         }
 
         void UpdateRoad(const VibrationInput& input, float speed, float frequency_limit, float dt)
@@ -362,6 +380,8 @@ namespace spartan::car_camera
         Mode m_shove;
         math::Vector3 m_engine_offset = math::Vector3(0.0f);
         math::Vector3 m_engine_angle = math::Vector3(0.0f);
+        math::Vector3 m_cabin_engine_offset = math::Vector3(0.0f);
+        math::Vector3 m_cabin_engine_angle = math::Vector3(0.0f);
 
         // road
         double m_road_time = 0.0;

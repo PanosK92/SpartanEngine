@@ -2624,7 +2624,8 @@ namespace spartan
             ((cvar_ray_traced_gi.GetValue() == 1.0f) << 8) |
             (IsPathTracingActive() << 9) |
             (IsStereoView() << 10) |
-            (cvar_reflection_quality.GetValueAs<uint32_t>() << 11);
+            (cvar_reflection_quality.GetValueAs<uint32_t>() << 11) |
+            (cvar_shadow_quality.GetValueAs<uint32_t>() << 13);
         const float    restir_scale_new = cvar_restir_pt_scale.GetValue();
 
         if (options_hash_new != options_hash || restir_scale_new != restir_scale_old)

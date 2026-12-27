@@ -14,6 +14,11 @@ Commercial use requires written permission and negotiated payment terms.
 #include "common_ray_surface.hlsl"
 //=============================
 
+// mirrors ignore glass over the first metres, the length of a cabin
+static const float k_mirror_glass_skip = 4.0f;
+// transparent instances in the tlas, seen and hidden from the primary camera
+static const uint  k_glass_mask        = 0x22;
+
 [shader("raygeneration")]
 void ray_gen()
 {
@@ -94,8 +99,23 @@ void ray_gen()
     if (geometry_infos[0].vertex_offset == 0xFFFFFFFF)
         return;
 
+    // glass is solid to a ray, so a car mirror would only show the inside of the car's own windows,
+    // a perfect mirror looks through the panes next to it and sees glass again further out
+    bool needs_trace = true;
+    if (reflection.alpha <= 0.0f)
+    {
+        ray.TMax = k_mirror_glass_skip;
+        TraceRay(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xFF & ~k_glass_mask, 0, 0, 0, ray, hit_record);
+        needs_trace = hit_record.hit_distance < 0.0f;
+        ray.TMin    = k_mirror_glass_skip;
+        ray.TMax    = 1000.0f;
+    }
+
     // All geometries share one hit group. Cluster triangle bases must not offset the shader table.
-    TraceRay(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xFF, 0, 0, 0, ray, hit_record);
+    if (needs_trace)
+    {
+        TraceRay(tlas, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xFF, 0, 0, 0, ray, hit_record);
+    }
 
 #if DEBUG_RAY_TRACING == 1
     tex_uav[launch_id] = hit_record.hit_distance >= 0.0f ? float4(0, 1, 0, 1) : float4(1, 0, 0, 1);

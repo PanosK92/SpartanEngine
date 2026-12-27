@@ -60,7 +60,9 @@ float4 pack_radiance(uint2 source, uint2 pixel, uint2 resolution, uint2 active_r
     // Depth- and geometric-normal-aware 3x3 trimmed neighborhood firefly suppressor & hit-distance stabilizer.
     // Thresholds are scaled in exposure-aware paper-white units so dim indoor rooms get the same outlier protection as outdoors,
     // while multi-pixel mirror reflections stay crisp because their neighbors share the same high radiance.
+    // A perfect mirror has no fireflies, a lone bright pixel in it is a distant lamp.
     float rough_t = smoothstep(0.04f, 0.35f, source_roughness);
+    if (source_alpha > 0.0f)
     {
         float3 normal_ws   = get_normal(uv);
         float3 geo_center  = get_geometric_normal(uv);

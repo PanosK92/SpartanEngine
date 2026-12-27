@@ -161,6 +161,9 @@ void FFX_DNSR_Reflections_StoreTemporalAccumulation(int2 p, float3 c, float v)
     float2 uv = dnsr_uv(p);
     float roughness = FFX_DNSR_Reflections_LoadRoughness(p);
     float3 result = roughness <= 1.0f ? c / dnsr_scale() : 0.0f;
+    // a perfect mirror has no noise, keep the traced radiance the target still holds
+    if (roughness <= 0.0f)
+        result = max(tex_uav[p].rgb, 0.0f);
     tex_uav[p]  = float4(result, 1.0f);
     tex_uav2[p] = float4(result, v);
     tex_uav3[p] = float4(get_normal(uv), roughness);

@@ -567,6 +567,7 @@ namespace pass_dnsr
 namespace pass_nrd_reflections
 {
     static const SHARED_UINT checkerboard = 0; // bool, the radiance holds one pixel of each horizontal pair, packed to the left half
+    static const SHARED_UINT packed_input = 1; // bool, unpack only, the same for the input the denoiser read
 }
 
 namespace pass_reflections_apply

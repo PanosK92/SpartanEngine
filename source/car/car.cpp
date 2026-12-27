@@ -2857,6 +2857,8 @@ namespace spartan
                             clone_material(render, "mirror_glass"))
                         {
                             material->ApplySurfacePreset(MaterialSurfacePreset::Chrome, false);
+                            // a metal without roughness is a perfect mirror, its rays also pass the car's own windows
+                            material->SetPropertyRuntime(MaterialProperty::Roughness, 0.0f);
                         }
                         break;
                     }
@@ -4304,13 +4306,8 @@ namespace spartan
         math::Vector3 angle(0.0f);
         if (m_camera_shake)
         {
-            offset = m_camera_vibration.body_offset;
-            angle  = m_camera_vibration.body_angle;
-            if (interior)
-            {
-                offset += m_camera_vibration.head_offset;
-                angle  += m_camera_vibration.head_angle;
-            }
+            offset = interior ? m_camera_vibration.cabin_offset + m_camera_vibration.head_offset : m_camera_vibration.body_offset;
+            angle  = interior ? m_camera_vibration.cabin_angle + m_camera_vibration.head_angle : m_camera_vibration.body_angle;
         }
 
         // the body is yawed and scaled into the vehicle frame, undo both so the camera moves and turns about the car's own axes

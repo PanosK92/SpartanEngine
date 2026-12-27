@@ -1804,6 +1804,10 @@ float get_rt_reflection_roughness(float2 uv, out float coat, out float alpha, ou
     // slope width, so remapping it again turns a gloss finish into a mirror.
     float coat_alpha = clamp(mat.clearcoat_roughness, 0.001f, 1.0f);
     alpha = lerp(material_reflection_alpha(mat, sample_material.r), coat_alpha, coat);
+    // the remap never reaches zero, and what is left still blurs a car mirror, an uncoated metal without
+    // roughness is a perfect mirror and says so with an alpha of zero
+    if (sample_material.r <= 0.0f && metallic > 0.9f && coat <= 0.0f)
+        alpha = 0.0f;
     return lerp(sample_material.r, sqrt(coat_alpha), coat);
 }
 

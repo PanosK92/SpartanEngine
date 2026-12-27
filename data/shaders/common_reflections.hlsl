@@ -97,8 +97,8 @@ ReflectionRay reflections_ray(uint2 pixel, float2 uv, float depth, bool checkerb
     float3 H         = h_local.x * tangent + h_local.y * bitangent + h_local.z * normal_ws;
     float3 R         = reflect(-V, H);
 
-    // a grazing sample can push the ray below the surface, fall back to the mirror direction
-    if (dot(R, normal_ws) <= 0.0f)
+    // a grazing sample can push the ray below the surface, fall back to the mirror direction, a perfect mirror has no other
+    if (alpha <= 0.0f || dot(R, normal_ws) <= 0.0f)
     {
         R = reflect(-V, normal_ws);
     }
