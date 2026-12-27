@@ -456,6 +456,7 @@ namespace spartan
             Color color          = Color::standard_white;
             float intensity      = 0.0f; // radiant intensity of one lamp, 0 draws nothing
             float range          = 0.0f;
+            float angle          = 0.0f; // half angle of the cone below the lantern
             float fade_start     = 0.0f; // the real light is whole up to here and gone at the end
             float fade_end       = 0.0f;
             math::Vector3 fade_eye = math::Vector3::Zero;

@@ -7,7 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 // street lamps too far away to deserve a real light, two quads for each one in a single draw
 // the pool lights the surfaces around the lamp from the g-buffer, the corona is the glow of the lantern itself
-// the pool fades in exactly as the real light of the lamp fades out, so nothing pops while driving
+// both fade in exactly as the real light of the lamp fades out, so nothing pops while driving and no lamp has both
 
 #define RESOURCES_DISTANT_LAMPS
 #include "common.hlsl"
@@ -63,24 +63,23 @@ PixelInput main_vs(uint vertex_id : SV_VertexID)
 
     output.center    = float2(clip.x / clip.w * 0.5f + 0.5f, 0.5f - clip.y / clip.w * 0.5f) * resolution;
     output.footprint = clip.w * pass_float(pass_distant_lamp::tan_half_fov) * 2.0f / resolution.y;
-    output.strength  = pass_float(pass_distant_lamp::intensity);
+
+    // the exact opposite of what street_lamps gives the real light, a lamp has either that or this
+    const float fade_start = pass_float(pass_distant_lamp::fade_start);
+    const float fade_end   = pass_float(pass_distant_lamp::fade_end);
+    const float real       = saturate((fade_end - length(output.lamp - pass_float3(pass_distant_lamp::fade_eye))) / max(fade_end - fade_start, 1.0f));
+    output.strength        = pass_float(pass_distant_lamp::intensity) * (1.0f - real);
 
     float extent = 0.0f; // pixels
     if (output.is_corona != 0u)
     {
-        output.strength *= smoothstep(25.0f, 45.0f, distance);
-        output.size      = clamp(5.0f / output.footprint, 3.0f, 40.0f);
-        extent           = output.size + 1.0f;
+        output.size = clamp(3.0f / output.footprint, 2.5f, 9.0f);
+        extent      = output.size + 1.0f;
     }
     else
     {
-        // the exact opposite of what street_lamps gives the real light
-        const float fade_start = pass_float(pass_distant_lamp::fade_start);
-        const float fade_end   = pass_float(pass_distant_lamp::fade_end);
-        const float real       = saturate((fade_end - length(output.lamp - pass_float3(pass_distant_lamp::fade_eye))) / max(fade_end - fade_start, 1.0f));
-        output.strength       *= 1.0f - real;
-        output.size            = pass_float(pass_distant_lamp::range) + output.footprint * 3.0f;
-        extent                 = output.size / output.footprint * 1.15f + 1.0f;
+        output.size = pass_float(pass_distant_lamp::range) + output.footprint * 3.0f;
+        extent      = output.size / output.footprint * 1.15f + 1.0f;
     }
 
     if (output.strength <= 0.0f || any(abs(clip.xy) > clip.w * (1.0f + 2.0f * extent / resolution)))
@@ -103,13 +102,13 @@ float3 distant_lamp_corona(PixelInput input, float scene_distance, float lamp_di
     // a wall in front cuts the glow, one right behind the lantern does not
     float open = saturate((scene_distance - lamp_distance + 8.0f) / 4.0f);
 
-    // what a pixel sees of a bulb falls with the area it covers, the eye keeps a far row of lamps brighter than that
-    float footprint = max(input.footprint, 0.4f);
-    float peak      = input.strength / (footprint * footprint) * pow(max(lamp_distance / 600.0f, 1.0f), 0.8f);
-    float pixels    = length(input.position.xy - input.center);
-    float sigma     = max(0.9f, 0.2f / input.footprint);
-    float core      = exp(-0.5f * pixels * pixels / (sigma * sigma));
-    float halo      = pow(saturate(1.0f - pixels / input.size), 3.0f) * 0.03f;
+    // a warm point with a faint glow, anchored to the brightness of the road that the lamp lights rather than to the bulb
+    // the bulb itself is thousands of times brighter, which turns the whole glow into a white ball
+    float peak   = input.strength * 0.05f * pow(400.0f / max(lamp_distance, 400.0f), 0.6f);
+    float pixels = length(input.position.xy - input.center);
+    float sigma  = clamp(0.25f / input.footprint, 0.65f, 1.1f);
+    float core   = exp(-0.5f * pixels * pixels / (sigma * sigma));
+    float halo   = pow(saturate(1.0f - pixels / input.size), 3.0f) * 0.04f;
     return peak * (core + halo) * open;
 }
 
@@ -134,7 +133,7 @@ float3 distant_lamp_pool(PixelInput input, float2 uv, float3 position)
 
     // a pixel far away covers more ground than the bright spot under a lamp, spread the spot so that it does not flicker
     float spread      = input.footprint * 1.5f;
-    float irradiance  = input.strength / (distance_sq + spread * spread) * lighting_range_window(sqrt(distance_sq), input.size) * n_dot_l;
+    float irradiance  = input.strength / (distance_sq + spread * spread) * lighting_range_window(sqrt(distance_sq), input.size) * n_dot_l * lighting_spot_attenuation(l.y, pass_float(pass_distant_lamp::angle));
     float3 v          = normalize(get_camera_position() - position);
     float3 h          = normalize(v + l);
     float n_dot_v     = max(dot(normal, v), 0.02f);
@@ -142,7 +141,7 @@ float3 distant_lamp_pool(PixelInput input, float2 uv, float3 position)
     float3 f0         = lerp(0.04f, albedo.rgb, material.g);
     float3 specular   = D_GGX(saturate(dot(normal, h)), alpha * alpha) * V_SmithGGX(n_dot_v, n_dot_l, alpha * alpha) * F_Schlick(f0, 1.0f, saturate(dot(v, h)));
     float3 diffuse    = albedo.a >= 0.999f ? albedo.rgb * (1.0f - material.g) * INV_PI : 0.0f; // water only reflects
-    float gain        = lerp(1.0f, 2.5f, smoothstep(600.0f, 2500.0f, length(get_camera_position() - input.lamp)));
+    float gain        = lerp(1.0f, 4.0f, smoothstep(400.0f, 1800.0f, length(get_camera_position() - input.lamp)));
     return irradiance * (diffuse + min(specular, 4.0f)) * gain;
 }
 

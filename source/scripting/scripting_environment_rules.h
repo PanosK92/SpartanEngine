@@ -77,6 +77,8 @@ namespace spartan::scripting
             };
             rules.spacing = number("spacing", rules.spacing, 10, 200);
             rules.both_sides_width = number("both_sides_width", rules.both_sides_width, 0, 100);
+            rules.country_spacing = number("country_spacing", rules.country_spacing, 0, 400);
+            rules.country_width = number("country_width", rules.country_width, 0, 100);
             rules.lights = std::clamp(settings.get_or("lights", 256), 0, 4096);
             world_systems::GetMutableConfig().street_lamps = std::move(rules);
         };

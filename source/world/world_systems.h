@@ -63,12 +63,14 @@ namespace spartan::world_systems
         int signal_cross = 1;
     };
 
-    // Lamps along every built-up road, see roads/street_lamps.h.
+    // Lamps along every road, see roads/street_lamps.h.
     struct StreetLamps
     {
         std::string prefab; // empty for worlds without them
         float spacing          = 30.0f;
         float both_sides_width = 10.0f; // roads this wide have a row on each side, the rest alternate
+        float country_spacing  = 0.0f;  // along the roads between towns, 0 leaves them dark
+        float country_width    = 7.0f;  // a narrower road out of town is a lane or a track and stays dark
         int lights             = 256;   // real lights shared by the nearest lamps
     };
 

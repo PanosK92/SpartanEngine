@@ -11,8 +11,9 @@
 #include <numeric>
 #include <optional>
 
-// Street lamps stand along every built-up road by themselves, none is placed by hand. A road is built-up where it
-// has a pavement or where a house faces it. The world names one prefab: its meshes are drawn as instances around the
+// Street lamps stand along every road by themselves, none is placed by hand. A road is built-up where it has a
+// pavement or where a house faces it, and is lit densely there. Between towns one row stands farther apart, behind the
+// guardrail, and only lanes and tracks too narrow for traffic stay dark. The world names one prefab: its meshes are drawn as instances around the
 // camera, and its light is the pattern for a fixed pool of real lights that sits in the lamps nearest to the camera.
 // Every lamp past those is lit by distant_lamp.hlsl, which costs one draw for the whole world.
 namespace spartan::street_lamps
@@ -22,6 +23,9 @@ namespace spartan::street_lamps
     inline constexpr float cell_size       = 64.0f;
     inline constexpr float kerb_offset     = 0.45f;  // from the kerb onto the pavement
     inline constexpr float shoulder_offset = 0.85f;  // from the edge of a road without a pavement
+    inline constexpr float country_offset  = 1.5f;   // behind the guardrail, which stands at 0.8
+    inline constexpr float country_slope   = 2.0f;   // a lamp out of town may stand this far up or down the roadside
+    inline constexpr float country_widest  = 40.0f;  // anything wider is an airfield, not a road
     inline constexpr float node_clearance  = 14.0f;  // signs and signals stand closer to the junction
     inline constexpr float lamp_clearance  = 16.0f;  // between the lamps of two roads that run into each other
     inline constexpr float end_inset       = 4.0f;   // the first and the last lamp of a stretch light the junctions
@@ -38,6 +42,14 @@ namespace spartan::street_lamps
     inline constexpr float warm_up_time    = 2.5f;   // seconds
     inline constexpr uint32_t no_lamp      = UINT32_MAX;
 
+    // how a piece of road is lit
+    enum Lighting : uint8_t
+    {
+        Unlit,
+        Country,
+        Town
+    };
+
     struct Lamp
     {
         Vector3 position;
@@ -49,6 +61,7 @@ namespace spartan::street_lamps
     {
         LightSettings settings;
         Vector3 offset;
+        Quaternion rotation;
     };
 
     // the lights of one lamp
@@ -338,19 +351,26 @@ namespace spartan::street_lamps
             }
             return false;
         };
-        std::vector<uint8_t> built(static_cast<size_t>(length / slide_step) + 2, 0);
-        for (size_t i = 0, last = SIZE_MAX; i < built.size(); i++)
+        std::vector<uint8_t> lighting(static_cast<size_t>(length / slide_step) + 2, Unlit);
+        for (size_t i = 0, last = SIZE_MAX; i < lighting.size(); i++)
         {
-            built[i] = built_up(road.path.Sample(std::min(static_cast<float>(i) * slide_step, length)));
-            if (built[i])
+            const Station s    = road.path.Sample(std::min(static_cast<float>(i) * slide_step, length));
+            const float width  = s.half_width * 2.0f;
+            const bool country = settings.country_spacing > 0.0f && width >= settings.country_width && width <= country_widest;
+            lighting[i]        = built_up(s) ? Town : country ? Country : Unlit;
+            if (lighting[i] == Town)
             {
                 if (last != SIZE_MAX && static_cast<float>(i - last) * slide_step <= dark_gap)
                 {
-                    std::fill(built.begin() + last, built.begin() + i, uint8_t(1));
+                    std::fill(lighting.begin() + last, lighting.begin() + i, uint8_t(Town));
                 }
                 last = i;
             }
         }
+        auto lighting_at = [&](float distance)
+        {
+            return lighting[static_cast<size_t>(distance / slide_step)];
+        };
         auto open = [&](const Station& s)
         {
             if (s.distance < 3.0f || length - s.distance < 3.0f || s.half_width < 1.5f)
@@ -367,14 +387,15 @@ namespace spartan::street_lamps
             const auto& stations = road.path.stations;
             const auto next      = std::lower_bound(stations.begin(), stations.end(), s.distance, [](const Station& a, float value) { return a.distance < value; });
             const size_t segment = static_cast<size_t>(std::max<ptrdiff_t>(next - stations.begin(), 1)) - 1;
-            return !road.spline->IsJunctionSegment(segment) && built[static_cast<size_t>(s.distance / slide_step)];
+            return !road.spline->IsJunctionSegment(segment) && lighting_at(s.distance) != Unlit;
         };
         auto stand = [&](float distance, float side) -> std::optional<Lamp>
         {
             const Station s     = road.path.Sample(distance);
             const bool paved    = s.sidewalk > 0.25f;
+            const bool country  = lighting_at(s.distance) == Country;
             const Vector3 out   = s.right * side;
-            Vector3 position    = s.center + out * (s.half_width + (paved ? std::min(kerb_offset, s.sidewalk * 0.5f) : shoulder_offset));
+            Vector3 position    = s.center + out * (s.half_width + (paved ? std::min(kerb_offset, s.sidewalk * 0.5f) : country ? country_offset : shoulder_offset));
             if (paved)
             {
                 position += s.up * (curb_height * std::min(s.sidewalk / pavement, 1.0f));
@@ -383,7 +404,11 @@ namespace spartan::street_lamps
             if (!paved && terrain && terrain->SampleHeight(position.x, position.z, ground))
             {
                 // the slope of a cutting or the edge of a drop
-                if (fabsf(ground - position.y) > 1.0f)
+                if (country && fabsf(ground - position.y) <= country_slope)
+                {
+                    position.y = ground - 0.05f;
+                }
+                else if (fabsf(ground - position.y) > 1.0f)
                 {
                     const Obstacles::Box* deck = ground < position.y ? obstacles.Deck(position) : nullptr;
                     if (!deck)
@@ -431,37 +456,52 @@ namespace spartan::street_lamps
 
         const bool both_sides = road.width >= settings.both_sides_width;
         float side            = 1.0f;
-        float start           = -1.0f;
+        float start           = 0.0f;
+        uint8_t kind          = Unlit;
+        bool joined           = false; // the stretch goes on from a lit one of the other kind
         for (float d = 0.0f; d <= length + slide_step; d += slide_step)
         {
-            const bool usable = d <= length && open(road.path.Sample(d));
-            if (usable)
-            {
-                start = start < 0.0f ? d : start;
-                continue;
-            }
-            if (start < 0.0f)
+            const uint8_t next = d <= length && open(road.path.Sample(d)) ? lighting_at(d) : uint8_t(Unlit);
+            if (next == kind)
             {
                 continue;
             }
-            // from end to end, a junction needs its light the most
-            const float stretch = d - slide_step - start;
-            const float row     = stretch - end_inset * 2.0f;
-            const int count     = stretch < 8.0f ? 0 : row < settings.spacing * 0.5f ? 1 : static_cast<int>(std::round(row / settings.spacing)) + 1;
-            for (int i = 0; i < count; i++)
+            if (kind != Unlit)
             {
-                const float at = count == 1 ? start + stretch * 0.5f : start + end_inset + row * static_cast<float>(i) / static_cast<float>(count - 1);
-                if (both_sides)
+                // from end to end, a junction needs its light the most, but the last lamp of a town already lights its edge
+                const bool country  = kind == Country;
+                const float spacing = country ? settings.country_spacing : settings.spacing;
+                const float head    = country && joined ? spacing * 0.5f : end_inset;
+                const float tail    = country && next != Unlit ? spacing * 0.5f : end_inset;
+                const float stretch = d - slide_step - start;
+                const float row     = stretch - head - tail;
+                const bool crowded  = stretch < 8.0f || (country && row < 0.0f && (joined || next != Unlit));
+                const int count     = crowded ? 0 : row < spacing * 0.5f ? 1 : static_cast<int>(std::round(row / spacing)) + 1;
+                for (int i = 0; i < count; i++)
                 {
-                    place(at, 1.0f);
-                    place(at, -1.0f);
-                }
-                else if (place(at, side) || place(at, -side))
-                {
-                    side = -side;
+                    const float at = count == 1 ? start + stretch * 0.5f : start + head + row * static_cast<float>(i) / static_cast<float>(count - 1);
+                    if (country)
+                    {
+                        // one row that only changes sides where the roadside leaves no room for it
+                        if (!place(at, side) && place(at, -side))
+                        {
+                            side = -side;
+                        }
+                    }
+                    else if (both_sides)
+                    {
+                        place(at, 1.0f);
+                        place(at, -1.0f);
+                    }
+                    else if (place(at, side) || place(at, -side))
+                    {
+                        side = -side;
+                    }
                 }
             }
-            start = -1.0f;
+            joined = kind != Unlit;
+            start  = d;
+            kind   = next;
         }
     }
 
@@ -596,12 +636,13 @@ namespace spartan::street_lamps
             if (Light* light = entity->GetComponent<Light>())
             {
                 // thousands of lamps share the pool, a shadow map for each is out of the question
-                Pattern pattern{light->GetSettings(), entity->GetPosition()};
+                Pattern pattern{light->GetSettings(), entity->GetPosition(), entity->GetRotation()};
                 pattern.settings.flags &= ~static_cast<uint32_t>(LightFlags::Shadows | LightFlags::ShadowsScreenSpace);
                 pattern.settings.flags |= static_cast<uint32_t>(LightFlags::NoFlare);
                 patterns.push_back(pattern);
                 distant.color      = light->GetColorEffective();
                 distant.range      = std::max(distant.range, pattern.settings.range);
+                distant.angle      = std::max(distant.angle, pattern.settings.angle);
                 distant_intensity += light->GetIntensityRadiometric();
                 entity->SetActive(false);
             }
@@ -755,7 +796,7 @@ namespace spartan::street_lamps
                 if (Entity* entity = World::GetEntityById(pooled.lights[i]))
                 {
                     entity->SetPosition(lamp.position + rotation * patterns[i].offset);
-                    entity->SetRotation(rotation);
+                    entity->SetRotation(rotation * patterns[i].rotation);
                 }
             }
             next++;

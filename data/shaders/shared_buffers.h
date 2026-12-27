@@ -671,6 +671,7 @@ namespace pass_distant_lamp
     static const SHARED_UINT fade_end     = 8; // float, metres
     static const SHARED_UINT range        = 9; // float, metres
     static const SHARED_UINT tan_half_fov = 10; // float, vertical
+    static const SHARED_UINT angle        = 11; // float, half angle of the cone that hangs below the lantern
 }
 
 // fog_froxel.hlsl and fog_medium.hlsl

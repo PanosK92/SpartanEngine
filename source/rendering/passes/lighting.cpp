@@ -1870,6 +1870,7 @@ namespace spartan
         pass.Set(pass_distant_lamp::fade_start, light.fade_start);
         pass.Set(pass_distant_lamp::fade_end, light.fade_end);
         pass.Set(pass_distant_lamp::range, light.range);
+        pass.Set(pass_distant_lamp::angle, light.angle);
         pass.Set(pass_distant_lamp::tan_half_fov, tanf(m_frame_packet.camera_fov_vertical * 0.5f));
         pass.Draw(12 * distant_lamps::frame_count); // a pool and a corona for each
     }
