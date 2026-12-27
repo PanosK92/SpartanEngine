@@ -562,8 +562,12 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
                 // Match this UV's radial ray at the transparent surface's view depth.
                 float3 view_ray = normalize(get_position(surface.depth, screen_uv) - get_camera_position());
                 float start_distance = depth_transparent / max(dot(view_ray, buffer_frame.camera_forward), 0.01f);
-                refraction = fog_transmit_water_segment(refraction, screen_uv, start_distance,
-                    background_depth == 0.0f ? fog_far : max(start_distance, background_distance));
+                float end_distance = background_depth == 0.0f ? fog_far : max(start_distance, background_distance);
+                // the bent ray dives to the bed within 1.5 depths however low the eye is, the straight one skims past the
+                // crest of a sandbar and drew its outline as a hard edge between clear and deep water
+                if (bed_valid > 0.5f && get_camera_position().y > buffer_frame.ocean_sea_level)
+                    end_distance = min(end_distance, start_distance + clearance * 1.5f);
+                refraction = fog_transmit_water_segment(refraction, screen_uv, start_distance, end_distance);
             }
             else
             {

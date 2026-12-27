@@ -707,13 +707,6 @@ void evaluate_light(
                 // Preserve crisp sunlit leaf cuticle sparkle on waxy upper faces while keeping grass blades soft
                 L_specular_lobes *= surface.is_grass_blade() ? 0.46f : 0.62f;
             }
-            else if (surface.is_terrain())
-            {
-                // loose grains shade each other at low angles, a microfacet lobe has no such gaps and turns a dry
-                // beach against the sun into a wet one
-                L_specular_lobes *= 1.0f - 0.85f * smoothstep(0.75f, 0.93f, surface.roughness);
-                L_specular_lobes = 0.5f * float3(surface.roughness < 0.5f, surface.roughness >= 0.5f && surface.roughness < 0.75f, surface.roughness >= 0.75f); // DEBUG_TEMP
-            }
         }
 
         if (has_sss && !has_hair)

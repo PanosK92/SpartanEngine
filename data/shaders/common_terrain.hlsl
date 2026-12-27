@@ -368,6 +368,13 @@ float terrain_coastal_wetness(float3 position_world, float3 normal_world)
     return (1.0f - smoothstep(0.15f, 1.25f, altitude)) * flat;
 }
 
+// the back of a beach is loose dry soil and grit, without water on it nothing there is smooth enough to shine
+float terrain_coastal_dry_roughness(float3 position_world, float roughness)
+{
+    float coast = buffer_frame.ocean_enabled < 0.5f ? 0.0f : 1.0f - smoothstep(6.0f, 12.0f, position_world.y - buffer_frame.ocean_sea_level);
+    return max(roughness, 0.92f * coast);
+}
+
 // the same with the standing film, a mirror of water the swash leaves for the first seconds after it drains
 float terrain_coastal_wetness(float3 position_world, float3 normal_world, float footprint, out float film, out float froth)
 {
@@ -1518,7 +1525,7 @@ TerrainSurface terrain_evaluate(
     float3 albedo_soil = albedo.rgb * lerp(1.0f, lerp(1.0f, lerp(0.2f, 0.55f, coastal), saturate(porosity)), wet);
     // moist soil only darkens, a dry summer plain at sea level has no water on it to shine
     float  sheen       = max(max(surface.terrain_wetness, pool), coastal * 0.8f);
-    float  rough_soil  = lerp(orm.g, lerp(0.06f, 0.32f, coastal), sheen * 0.9f);
+    float  rough_soil  = lerp(terrain_coastal_dry_roughness(position_world, orm.g), lerp(0.06f, 0.32f, coastal), sheen * 0.9f);
 
     // sand drinks the water into its pores, it darkens and saturates but stays a matte granular surface, it
     // only turns to a mirror while a film still stands on it, the seconds after the backwash drains
@@ -1672,7 +1679,7 @@ TerrainSurface terrain_shade_lod(
     else
     {
         albedo.rgb *= lerp(1.0f, lerp(1.0f, lerp(0.2f, 0.55f, coastal), saturate(layer.terrain_porosity)), wet);
-        rough       = lerp(rough, lerp(0.06f, 0.32f, coastal), max(surface.terrain_wetness, coastal * 0.8f) * 0.9f);
+        rough       = lerp(terrain_coastal_dry_roughness(position_world, rough), lerp(0.06f, 0.32f, coastal), max(surface.terrain_wetness, coastal * 0.8f) * 0.9f);
     }
 
     output.albedo    = albedo.rgb;

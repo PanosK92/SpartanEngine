@@ -84,6 +84,7 @@ namespace spartan
                 float cell_x    = 1.0f;
                 float cell_z    = 1.0f;
                 vector<Vector4> texels; // x = signed distance, yz = shoreward direction, w = beach slope
+                vector<float> heights;  // world y of the bed
             };
 
             atomic_shared_ptr<const Field> field_current;
@@ -440,6 +441,38 @@ namespace spartan
                 const Vector4& d = field.texels[static_cast<size_t>(z0 + 1) * field.width + x0 + 1];
                 return (a * (1.0f - tx) + b * tx) * (1.0f - tz) + (c * (1.0f - tx) + d * tx) * tz;
             }
+
+            // the bed without its triangle edges, the cubic b-spline of ocean_shore_smooth_bed
+            float smooth_bed(const Field& field, float x, float z)
+            {
+                const float px = clamp((x - field.origin_x) / field.cell_x, 0.0f, static_cast<float>(field.width - 1));
+                const float pz = clamp((z - field.origin_z) / field.cell_z, 0.0f, static_cast<float>(field.height - 1));
+                const int ix   = static_cast<int>(px);
+                const int iz   = static_cast<int>(pz);
+                auto weights   = [](float f, float (&w)[4])
+                {
+                    const float f2 = f * f;
+                    const float f3 = f2 * f;
+                    w[0] = (1.0f - 3.0f * f + 3.0f * f2 - f3) / 6.0f;
+                    w[1] = (4.0f - 6.0f * f2 + 3.0f * f3) / 6.0f;
+                    w[3] = f3 / 6.0f;
+                    w[2] = 1.0f - w[0] - w[1] - w[3];
+                };
+                float wx[4], wz[4];
+                weights(px - ix, wx);
+                weights(pz - iz, wz);
+
+                float bed = 0.0f;
+                for (int row = 0; row < 4; row++)
+                {
+                    const size_t base = static_cast<size_t>(clamp(iz + row - 1, 0, static_cast<int>(field.height) - 1)) * field.width;
+                    for (int column = 0; column < 4; column++)
+                    {
+                        bed += field.heights[base + clamp(ix + column - 1, 0, static_cast<int>(field.width) - 1)] * wx[column] * wz[row];
+                    }
+                }
+                return bed;
+            }
         }
 
         void tick(const Water* water)
@@ -499,19 +532,19 @@ namespace spartan
                 return;
             }
 
-            vector<float> heights(static_cast<size_t>(field->width) * field->height);
+            field->heights.resize(static_cast<size_t>(field->width) * field->height);
             for (uint32_t y = 0; y < field->height; y++)
             {
                 for (uint32_t x = 0; x < field->width; x++)
                 {
-                    heights[static_cast<size_t>(y) * field->width + x] = positions[static_cast<size_t>(y * step) * dense_w + x * step].y + offset.y;
+                    field->heights[static_cast<size_t>(y) * field->width + x] = positions[static_cast<size_t>(y * step) * dense_w + x * step].y + offset.y;
                 }
             }
 
             field_pending = field;
-            field_task    = ThreadPool::AddTask([field, heights = move(heights), sea_level]()
+            field_task    = ThreadPool::AddTask([field, sea_level]()
             {
-                build_field(*field, heights, sea_level);
+                build_field(*field, field->heights, sea_level);
             });
         }
 
@@ -613,15 +646,15 @@ namespace spartan
             const float time   = wave_time.load();
             const float c_deep = g * period / two_pi;
             const float depth  = sea_level - bed;
-            const float wet_d  = max(depth, 0.0f);
+            const float wet_d  = max(sea_level - smooth_bed(*field, grid_x, grid_z), 0.0f);
 
-            const float exposure = lerp(0.55f, 1.0f, clamp((dir_x * sx + dir_z * sz) * 0.6f + 0.5f, 0.0f, 1.0f));
+            const float exposure = lerp(0.7f, 1.1f, clamp((dir_x * sx + dir_z * sz) * 0.6f + 0.5f, 0.0f, 1.0f));
             const float fade     = 1.0f - smoothstep(reach * 0.5f, reach, distance);
             const float l_deep   = c_deep * period;
             const float shoaling = 1.0f - smoothstep(0.03f * l_deep, 0.1f * l_deep, wet_d);
             const float offshore = swell_height * exposure * fade * shoaling;
 
-            const float psi    = -obliquity * (grid_x * sx + grid_z * sz) / (c_deep * period) + noise(grid_x / 240.0f, grid_z / 240.0f, 7) * 0.6f;
+            const float psi    = -obliquity * (grid_x * sx + grid_z * sz) / (c_deep * period) + noise(grid_x / 240.0f, grid_z / 240.0f, 7) * 0.6f + noise(grid_x / 34.0f, grid_z / 34.0f, 13) * 0.09f;
             const float cycles = (travel_time(distance, slope, c_deep) + time) / period + psi;
 
             const float shoal     = clamp(powf(8.0f / max(wet_d, 0.05f), 0.25f), 1.0f, 1.7f);
