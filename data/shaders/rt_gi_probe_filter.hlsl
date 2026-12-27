@@ -40,6 +40,7 @@ groupshared float  gs_weighted_basis[64][9];
 groupshared float  gs_solid_w[64];
 groupshared float3 gs_sh[9];
 groupshared float4 gs_exact_irrad;
+groupshared float3 gs_seed;
 groupshared float4 gs_irrad[8][8];
 
 // real orthonormal 3rd-order spherical harmonics basis for unit vector v
@@ -187,7 +188,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             float  dist      = length(diff);
             float  plane_err = max(abs(dot(diff, probe.normal)), abs(dot(diff, np.normal)));
             float  rel_plane = plane_err / cam_dist;
-            float  w_plane   = exp2(-1000.0f * rel_plane * rel_plane);
+            float  w_plane   = exp2(-1000.0f * rel_plane * rel_plane) * rt_gi_coplanar(plane_err, max(0.015f, cam_dist * 0.005f), 0.10f);
             float  w_dist    = exp2(-dist * rcp(dist_tol));
             float  w_diag    = (dir_i >= 4u) ? 0.70f : 1.0f;
             float  w_geom    = w_diag * w_plane * w_dist * pow(saturate(n_dot), 6.0f);
@@ -223,7 +224,7 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
             {
                 float3 n_to_hit = hit_pos - tap.position;
                 float  n_len    = length(n_to_hit);
-                float3 n_dir    = (center_dist < rt_gi_max_trace_dist * 0.95f && n_len > 0.05f) ? (n_to_hit / n_len) : dir;
+                float3 n_dir    = (center_dist < rt_gi_max_hit_dist * 0.95f && n_len > 0.05f) ? (n_to_hit / n_len) : dir;
                 if (dot(n_dir, tap.normal) <= 0.02f)
                     continue;
 
@@ -296,7 +297,8 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     // phase 3: exact 3rd-order spherical harmonics (sh3) band-limited irradiance conversion
     // The average distance of alternating sky and wall hits is neither.
     // Integrate their observed sky fraction independently of parallax distance.
-    float2 coverage    = tex2[atlas_px].rg;
+    float  seed_frames;
+    float2 coverage    = rt_gi_unpack_coverage(tex2[atlas_px].rg, seed_frames);
     float  center_open = coverage.x;
     float3 local_d     = float3(dot(dir, basis_t), dot(dir, basis_b), max(dot(dir, probe.normal), 0.0f));
     float  len_ld      = length(local_d);
@@ -385,6 +387,28 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
         gs_exact_irrad = float4(sum_rad * (1.0f / 64.0f), sum_open * (1.0f / 64.0f));
     }
 
+    // A probe that has just appeared holds one noisy ray per direction. The world cache already
+    // knows how bright a surface seen before is, so take the level from there and keep the
+    // directional shape of the rays until the probe has gathered its own history.
+    if (lane == 10u)
+    {
+        gs_seed = -1.0f;
+        if (seed_frames > 0.0f)
+        {
+            uint2  seed_px = rt_gi_unpack_pixel(probe.screen_packed);
+            float2 seed_res;
+            tex_depth.GetDimensions(seed_res.x, seed_res.y);
+            radiance_cache_ride(radiance_cache_receiver_rides(seed_px, probe.position, render_uv_to_screen_uv((float2(seed_px) + 0.5f) / seed_res)));
+            float  cache_conf, cache_open;
+            float3 cache_direct;
+            float3 cached = radiance_cache_lookup_filtered(probe.position, probe.normal, 0.0f, cache_conf, cache_open, cache_direct);
+            radiance_cache_ride(false);
+            if (cache_conf > 0.1f)
+                gs_seed = cached;
+            gs_solid_w[lane] = 0.85f * smoothstep(0.1f, 0.6f, cache_conf) * saturate(seed_frames * rcp(rt_gi_seed_frames));
+        }
+    }
+
     GroupMemoryBarrierWithGroupSync();
 
     // compute band-limited sh3 diffuse irradiance in [1..6] x [1..6] for normal-mapped and curved surfaces
@@ -405,6 +429,12 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 local_id : SV_GroupThreadID)
     // average to the cosine-weighted mean without changing each channel's angular shape.
     float3 center = (gs_irrad[3][3].rgb + gs_irrad[3][4].rgb + gs_irrad[4][3].rgb + gs_irrad[4][4].rgb) * 0.25f;
     float3 scale  = clamp(gs_exact_irrad.rgb / max(center, 1e-20f), 0.75f, 1.35f);
+
+    if (gs_seed.x >= 0.0f)
+    {
+        float3 target = lerp(gs_exact_irrad.rgb, gs_seed, gs_solid_w[10]);
+        scale        *= clamp(target / max(gs_exact_irrad.rgb, 1e-6f), 0.2f, 5.0f);
+    }
 
     // Clamp border texels to the same corrected values as the interior.
     uint sx = clamp(local_id.x, 1u, 6u);

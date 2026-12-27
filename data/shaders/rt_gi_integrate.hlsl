@@ -187,6 +187,44 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         }
     }
 
+    // A sub-tile holds one adaptive probe, so where a thin ledge crosses from one row of sub-tiles to the
+    // next another surface can take it. The same ledge has a probe one or two sub-tiles along, and
+    // that one is far closer to the truth than whatever lies in front of or behind the ledge.
+    if (weight_sum < 0.10f)
+    {
+        float widen = 1.0f - smoothstep(0.02f, 0.10f, weight_sum);
+        [loop]
+        for (int i = 0; i < 16; ++i)
+        {
+            int2 offset = int2(i & 3, i >> 2) - 1;
+            if (all(offset >= 0) && all(offset <= 1))
+                continue;
+            int2 sc = base_sub + offset;
+            if (any(sc < 0) || sc.x >= int(sub_w) || sc.y >= int(sub_h))
+                continue;
+            uint slot = rt_gi_adaptive_grid[1u + uint(sc.y) * sub_w + uint(sc.x)];
+            if (slot == 0u || slot > max_adaptive)
+                continue;
+
+            uint p_idx  = uniform_count + (slot - 1u);
+            RtGiProbe p = rt_gi_probes[p_idx];
+            float2 dt   = float2(sc) - sub_coord;
+            float  w    = rt_gi_probe_bilateral_weight(pos, guide_n, cam_dist, p) * exp2(-dot(dt, dt) * 0.6f) * widen;
+            if (w > 1e-4f)
+            {
+                float4 irr     = rt_gi_sample_probe_irradiance(tex, p_idx, atlas_probes_x, inv_atlas_res, p.normal, eval_normal);
+                irrad_sum     += irr * w;
+                weight_sum    += w;
+                adaptive_used += w;
+                if (w > best_weight)
+                {
+                    best_weight = w;
+                    best_probe  = p_idx;
+                }
+            }
+        }
+    }
+
     // 3. widen to 3x3 uniform neighborhood only when the tight 2x2 + adaptive gather missed (thin bevels / silhouettes)
     if (weight_sum < 0.02f)
     {
@@ -361,7 +399,8 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         float  origin_bias  = max(0.012f, max(cam_dist * 0.003f, rt_lod_offset(cam_dist) * 1.25f));
         float3 ray_origin   = pos + guide_n * origin_bias + to_cam * (origin_bias * 0.5f);
 
-        static const float k_contact_radius = 1.6f;
+        // The probes already carry the wide shadows. A long reach counts them twice and darkens the room.
+        static const float k_contact_radius = 0.6f;
         const uint ray_count = cam_dist < 18.0f ? 2u : 1u;
         const uint frame_bit = buffer_frame.frame & 1u;
         const uint frame_off = buffer_frame.frame & 3u;
@@ -389,7 +428,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             }
         }
 
-        float vis_factor  = max(1.0f - (occ_sum * rcp((float)ray_count)) * 0.72f, 0.20f);
+        float vis_factor  = max(1.0f - (occ_sum * rcp((float)ray_count)) * 0.60f, 0.20f);
         float dist_fade   = 1.0f - smoothstep(20.0f, 30.0f, cam_dist);
         irradiance       *= lerp(ao_factor, vis_factor, dist_fade);
         rt_vis_applied    = true;

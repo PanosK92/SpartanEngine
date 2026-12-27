@@ -1097,8 +1097,8 @@ namespace spartan
                 {
                     at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance)          = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_radiance");
                     at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance_prev)     = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_radiance_prev");
-                    at(view_targets(), Renderer_RenderTarget::rt_gi_probe_coverage)          = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16_Float, flags, "rt_gi_probe_coverage");
-                    at(view_targets(), Renderer_RenderTarget::rt_gi_probe_coverage_prev)     = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16_Float, flags, "rt_gi_probe_coverage_prev");
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_probe_coverage)          = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_coverage");
+                    at(view_targets(), Renderer_RenderTarget::rt_gi_probe_coverage_prev)     = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_coverage_prev");
                     at(view_targets(), Renderer_RenderTarget::rt_gi_probe_radiance_filtered) = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_radiance_filtered");
                     at(view_targets(), Renderer_RenderTarget::rt_gi_probe_irradiance)        = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, atlas_w, atlas_h, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_probe_irradiance");
                     at(view_targets(), Renderer_RenderTarget::rt_gi_raw)                 = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, width, height, 1, 1, RHI_Format::R16G16B16A16_Float, flags, "rt_gi_raw");
@@ -1111,8 +1111,8 @@ namespace spartan
                 // ensure probe metadata (ping-ponged for temporal probe filtering) and 8x8 adaptive lookup buffers fit the current grid
                 EnsureBufferCapacity(Renderer_Buffer::RtGiProbeData, sizeof(uint32_t) * 8u, total_probes, "rt_gi_probe_data");
                 EnsureBufferCapacity(Renderer_Buffer::RtGiProbeDataPrev, sizeof(uint32_t) * 8u, total_probes, "rt_gi_probe_data_prev");
-                // Allocator, current and previous 8x8 lookup grids, then two grid dimension stamps.
-                const uint32_t adaptive_grid_entries = 1u + 2u * (grid_w * 2u) * (grid_h * 2u) + 2u;
+                // Allocator, current and previous 8x8 lookup grids, the share of each block, then two grid dimension stamps.
+                const uint32_t adaptive_grid_entries = 1u + 2u * (grid_w * 2u) * (grid_h * 2u) + 3u;
                 EnsureBufferCapacity(Renderer_Buffer::RtGiProbeAdaptiveGrid, sizeof(uint32_t), adaptive_grid_entries, "rt_gi_probe_adaptive_grid");
             }
             else if (at(view_targets(), Renderer_RenderTarget::rt_gi_raw))

@@ -664,7 +664,8 @@ void radiance_cache_write(uint base, bool claimed, float3 radiance, float sky_op
     // A wall seen only by occasional secondary rays can otherwise retain a
     // passing light for minutes. Age the history in frames as well as samples.
     // Filtered screen probes are less noisy than individual bounce rays.
-    weight = max(weight, saturate(float(age) / (bounce_only ? 32.0f : 96.0f)));
+    // One bounce ray may not replace a tenth of a populated cell, or neighbouring cells drift apart.
+    weight = max(weight, bounce_only ? saturate(float(age) / 32.0f) : min(float(age) / 96.0f, 0.08f));
     value            = min(lerp(value, radiance, weight), FLT_MAX_16U);
     open             = saturate(lerp(open, sky_openness, weight));
 
