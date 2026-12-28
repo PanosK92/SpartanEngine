@@ -427,7 +427,7 @@ namespace spartan
 
             if (contact == 0)
             {
-                run(Renderer_Shader::split_rc_atlas_c, "split_rc_atlas", (width + 3) / 4, height);
+                run(Renderer_Shader::split_rc_atlas_c, "split_rc_atlas", gx, gy);
             }
             else if (contact == 2)
             {

@@ -460,67 +460,55 @@ uint3 gather_coordinates(uint2 group)
 }
 
 #if defined(RC_ATLAS)
-SPLIT_RC_WAVE_SIZE
-[numthreads(32, 1, 1)]
-void main_cs(uint2 group : SV_GroupID)
+// A thread owns all eight corners, so adjacent lanes can reuse atlas tiles.
+[numthreads(8, 8, 1)]
+void main_cs(uint2 pixel : SV_DispatchThreadID)
 {
-    uint3 gid = gather_coordinates(group);
-    if (gid.x >= rc_width || gid.y >= rc_height)
+    if (pixel.x >= rc_width || pixel.y >= rc_height)
     {
         return;
     }
-    uint corner       = gid.z;
-    Receiver receiver = rc_receivers[gid.y * rc_width + gid.x];
+
+    Receiver receiver = rc_receivers[pixel.y * rc_width + pixel.x];
     if (missed(receiver))
     {
-        if (corner == 0)
-        {
-            tex_uav[gid.xy] = 0.0f.xxxx;
-        }
+        tex_uav[pixel] = 0.0f.xxxx;
         return;
     }
 
     float3 pos = receiver.position;
     float2 weights;
     uint2 lods        = probe_level_range(pos, get_camera_position(), 12.0f, weights);
-    float3 normal     = gather_normal(get_normal(gid.xy), receiver_normal(receiver));
+    float3 normal     = gather_normal(get_normal(pixel), receiver_normal(receiver));
     float2 tile_pos   = 1.0f + 6.0f * irradiance_uv(normal);
     float2 atlas_size = float2(4096, 2048);
     float2 sky        = 0.0f;
-    int3 offset       = int3(corner & 1u, (corner >> 1) & 1u, corner >> 2);
     float4 result     = 0.0f;
-    for (uint l = 0; l < 2; l++)
+    for (uint level = 0; level < 2; ++level)
     {
-        if (weights[l] <= 0.0f)
+        if (weights[level] <= 0.0f)
         {
             continue;
         }
-        float w    = 0.0f;
-        uint probe = gather_corner(pos, offset, lods[l], w);
-        if (w <= 0.0f)
+
+        [unroll]
+        for (uint corner = 0; corner < 8; ++corner)
         {
-            continue;
+            int3 offset  = int3(corner & 1u, (corner >> 1) & 1u, corner >> 2);
+            float weight = 0.0f;
+            uint probe   = gather_corner(pos, offset, lods[level], weight);
+            if (weight > 0.0f)
+            {
+                weight   *= weights[level];
+                float2 uv = (float2(irradiance_tile(probe)) + tile_pos) / atlas_size;
+                result   += tex.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), uv, 0) * weight;
+                sky      += float2(sky_occlusion(probe), 1.0f) * weight;
+            }
         }
-        w        *= weights[l];
-        float2 uv = (float2(irradiance_tile(probe)) + tile_pos) / atlas_size;
-        result   += tex.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), uv, 0) * w;
-        sky      += float2(sky_occlusion(probe), 1.0f) * w;
     }
 
-    // adjacent corners of the same pixel are four lanes apart
-    // get_radiance divides once after combining both lods and all corners
-    // normalizing earlier gave sparsely sampled probes and newly created lods
-    // the same influence as a complete irradiance estimate
-    result += WaveReadLaneAt(result, WaveGetLaneIndex() ^ (4));
-    result += WaveReadLaneAt(result, WaveGetLaneIndex() ^ (8));
-    result += WaveReadLaneAt(result, WaveGetLaneIndex() ^ (16));
-    sky += WaveReadLaneAt(sky, WaveGetLaneIndex() ^ 4u);
-    sky += WaveReadLaneAt(sky, WaveGetLaneIndex() ^ 8u);
-    sky += WaveReadLaneAt(sky, WaveGetLaneIndex() ^ 16u);
-    if (corner == 0)
-    {
-        tex_uav[gid.xy] = float4(result.rgb / max(result.w, 1e-5f), sky.x / max(sky.y, 1e-5f));
-    }
+    // Normalize once across both levels so sparsely sampled probes retain their weight.
+    tex_uav[pixel] = float4(result.rgb / max(result.w, 1e-5f), sky.x / max(sky.y, 1e-5f));
 }
 #elif defined(RC_CONTACT) || defined(RC_CONTACT_GRID) || defined(RC_CONTACT_EDGE)
 #if defined(RC_CONTACT)
