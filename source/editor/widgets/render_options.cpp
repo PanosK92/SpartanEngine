@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ========================
 #include "pch.h"
 #include "render_options.h"
+#include "world_environment.h"
 #include "core/timer.h"
 #include "rhi/device.h"
 #include "rhi/vendor_technology.h"
@@ -31,16 +32,30 @@ namespace
     vector<DisplayMode> display_modes;
     ImGuiTextFilter filter;
 
-    // one page, many sections: while filtering a section draws its header only once a row survives,
-    // so sections without a match disappear instead of leaving empty headers behind
+    enum class Page : uint32_t
+    {
+        Display,
+        Upscaling,
+        Lighting,
+        Effects,
+        Colour,
+        Editor,
+        Debug,
+        Count
+    };
+    const char* page_names[] = { "Display", "Upscaling", "Lighting", "Effects", "Colour", "Editor", "Debug" };
+    static_assert(IM_ARRAYSIZE(page_names) == static_cast<size_t>(Page::Count));
+    TConsoleVar<float> cvar_page("editor.renderer_options_page", 0.0f, "page the renderer options window shows: 0 display, 1 upscaling, 2 lighting, 3 effects, 4 colour, 5 editor, 6 debug");
+
+    // a page shows its own sections, a search looks through all of them: there a section draws its header
+    // only once a row survives, so sections without a match disappear instead of leaving empty headers behind
     struct Section
     {
-        const char* title   = nullptr;
+        const char* title  = nullptr;
         string summary;
-        bool default_open   = true;
-        bool title_matches  = false;
-        bool header_drawn   = false;
-        bool table_open     = false;
+        bool title_matches = false;
+        bool header_drawn  = false;
+        bool table_open    = false;
     };
     Section section;
     const char* row_cvar       = nullptr;
@@ -134,56 +149,108 @@ namespace
         }
     }
 
+    //= PAGES ==================================================================
+    uint32_t current_page()
+    {
+        return static_cast<uint32_t>(clamp(cvar_page.GetValue(), 0.0f, static_cast<float>(Page::Count) - 1.0f));
+    }
+
+    // picking a page also leaves the search results, which span all of them
+    void select_page(const uint32_t index)
+    {
+        cvar_page.SetValue(static_cast<float>(index));
+        filter.Clear();
+    }
+
+    uint32_t debug_overlay_count()
+    {
+        uint32_t count = 0;
+        for (const char* cvar : { "r.physics", "r.ragdoll", "r.aabb", "r.volumes", "r.picking_ray", "r.wireframe" })
+        {
+            count += cvar_get(cvar) != 0.0f ? 1 : 0;
+        }
+        return count;
+    }
+
+    void draw_page_list()
+    {
+        ImDrawList* draw_list = ImGui::GetWindowDrawList();
+        const float height    = ImGui::GetFrameHeight() + ui::scaled(6.0f);
+        for (uint32_t i = 0; i < static_cast<uint32_t>(Page::Count); i++)
+        {
+            // what the player sees above, tools for working in the editor below
+            if (i == static_cast<uint32_t>(Page::Editor))
+            {
+                ImGui::Separator();
+            }
+
+            ImGui::PushID(static_cast<int>(i));
+            const bool pressed = ImGui::InvisibleButton("##page", ImVec2(ImGui::GetContentRegionAvail().x, height));
+            const bool hovered = ImGui::IsItemHovered();
+            ImGui::PopID();
+            const ImVec2 min    = ImGui::GetItemRectMin();
+            const ImVec2 max    = ImGui::GetItemRectMax();
+            const bool selected = !filter.IsActive() && i == current_page();
+            ui::draw_row_highlight(min, max, hovered, selected);
+            draw_list->AddText(ImVec2(min.x + ui::scaled(12.0f), IM_ROUND((min.y + max.y - ImGui::GetFontSize()) * 0.5f)), ui::color(selected || hovered ? style::color_text : style::color_text_muted), page_names[i]);
+
+            // a forgotten overlay costs time and clutters the view, so it shows from every page
+            if (i == static_cast<uint32_t>(Page::Debug) && debug_overlay_count() > 0)
+            {
+                ui::status_dot(draw_list, ImVec2(max.x - ui::scaled(10.0f), (min.y + max.y) * 0.5f), ui::scaled(2.5f), style::color_warning);
+            }
+
+            if (pressed)
+            {
+                select_page(i);
+            }
+        }
+    }
+
+    void draw_page_combo()
+    {
+        static const vector<string> names(begin(page_names), end(page_names));
+        uint32_t index = current_page();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGuiSp::combo_box("##render_options_page", names, &index))
+        {
+            select_page(index);
+        }
+        ImGui::Dummy(ImVec2(0.0f, ui::scaled(4.0f)));
+    }
+
     //= SECTIONS ===============================================================
     void draw_section_header()
     {
         section.header_drawn = true;
 
-        // a filtered view forces every section open under its own id, so clearing the
-        // filter brings back exactly the sections the user had open before
-        bool open = true;
-        if (filter.IsActive())
-        {
-            ImGui::PushID("filtered");
-            ImGui::SetNextItemOpen(true, ImGuiCond_Always);
-            open = ImGuiSp::collapsing_header(section.title, ImGuiTreeNodeFlags_DefaultOpen);
-            ImGui::PopID();
-        }
-        else
-        {
-            open = ImGuiSp::collapsing_header(section.title, section.default_open ? ImGuiTreeNodeFlags_DefaultOpen : 0);
-        }
+        ImGui::PushFont(Editor::font_bold, 0.0f);
+        ImGui::TextUnformatted(section.title);
+        ImGui::PopFont();
 
-        // a quiet summary on the right edge, so a collapsed section still reports its state
+        const ImVec2 min  = ImGui::GetItemRectMin();
+        const ImVec2 max  = ImGui::GetItemRectMax();
+        const float right = min.x + ImGui::GetContentRegionAvail().x;
         if (!section.summary.empty())
         {
-            const ImVec2 min        = ImGui::GetItemRectMin();
-            const ImVec2 max        = ImGui::GetItemRectMax();
-            const ImVec2 size       = ImGui::CalcTextSize(section.summary.c_str());
-            const float padding     = ImGui::GetStyle().FramePadding.x * 2.0f;
-            const float title_right = min.x + ImGui::GetTreeNodeToLabelSpacing() + ImGui::CalcTextSize(section.title).x + padding;
-            const float x           = max.x - padding - size.x;
-            if (x > title_right)
+            const float x = right - ImGui::CalcTextSize(section.summary.c_str()).x;
+            if (x > max.x + ui::scaled(12.0f))
             {
-                const float y = min.y + (max.y - min.y - size.y) * 0.5f;
-                ImGui::GetWindowDrawList()->AddText(ImVec2(x, y), ui::color(style::color_text_muted), section.summary.c_str());
+                ImGui::GetWindowDrawList()->AddText(ImVec2(x, min.y), ui::color(style::color_text_muted), section.summary.c_str());
             }
         }
 
-        section.table_open = false;
-        if (!open)
-        {
-            section.title = nullptr;
-        }
+        const float y = IM_ROUND(max.y + ui::scaled(4.0f));
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(min.x, y), ImVec2(right, y), ui::color(style::color_border), 1.0f);
+        ImGui::Dummy(ImVec2(0.0f, ui::scaled(4.0f)));
     }
 
-    // returns false when the section is collapsed, rows are then skipped entirely
-    bool section_begin(const char* title, const string& summary = "", const bool default_open = true)
+    // returns false when the section is on another page, its rows are then skipped entirely
+    bool section_begin(const Page page, const char* title, const string& summary = "")
     {
         section               = Section();
         section.title         = title;
         section.summary       = summary;
-        section.default_open  = default_open;
         section.title_matches = filter.IsActive() && (filter.PassFilter(title) || (string_view(title) == "Split Radiance Cascades" && filter.PassFilter("Split RC")));
 
         if (filter.IsActive())
@@ -191,14 +258,19 @@ namespace
             return true;
         }
 
+        if (static_cast<uint32_t>(page) != current_page())
+        {
+            return false;
+        }
+
         draw_section_header();
-        return section.title != nullptr;
+        return true;
     }
 
-    // true when the section shows everything, custom content (like the resolution card) only draws then
+    // true when the section shows everything, custom content (like the resolution line) only draws then
     bool section_unfiltered()
     {
-        return !filter.IsActive() && section.title != nullptr;
+        return !filter.IsActive();
     }
 
     void section_end()
@@ -221,11 +293,6 @@ namespace
         if (!section.header_drawn)
         {
             draw_section_header();
-        }
-
-        if (!section.title)
-        {
-            return false;
         }
 
         if (!section.table_open)
@@ -493,9 +560,9 @@ namespace
         ImGui::EndCombo();
     }
 
-    //= RESOLUTION CARD ========================================================
-    // render -> upscaler -> output at a glance, the one place that answers "what am I actually rendering"
-    void draw_resolution_card()
+    //= RESOLUTION LINE ========================================================
+    // render -> upscaler -> output on one line, the one place that answers "what am I actually rendering"
+    void draw_resolution_line()
     {
         const Vector2& output   = Renderer::GetResolutionOutput();
         const Vector2& render   = Renderer::GetResolutionRender();
@@ -507,16 +574,8 @@ namespace
 
         const string render_text = format_resolution(active_w, active_h);
         const string output_text = format_resolution(output);
-        char render_caption[64];
-        snprintf(render_caption, sizeof(render_caption), "%s%.0f%% of output", cvar_dynamic_resolution.GetValueAs<bool>() ? "auto, " : "", percent);
-        const RHI_Viewport& viewport = Renderer::GetViewport();
-        const bool match_viewport    = cvar_resolution_output_match_viewport.GetValueAs<bool>();
-        const bool viewport_mismatch = fabsf(viewport.width - output.x) > 1.0f || fabsf(viewport.height - output.y) > 1.0f;
-        const bool stretched_output  = viewport_mismatch && !match_viewport;
-        const char* output_caption   = viewport_mismatch ? (match_viewport ? "matching viewport..." : "stretched to viewport") : (match_viewport ? "matches viewport" : "final image");
-
-        const char* chip_text = upscaler_short_name();
-        ImVec4 chip_color     = style::color_accent_1;
+        const char* chip_text    = upscaler_short_name();
+        ImVec4 chip_color        = style::color_accent_1;
         if (native)
         {
             chip_text  = upscaler_is_temporal() ? upscaler_short_name() : "1:1";
@@ -531,39 +590,19 @@ namespace
             chip_text = "Downsample";
         }
 
-        ImDrawList* draw_list  = ImGui::GetWindowDrawList();
-        ImFont* font_big       = Editor::font_bold;
-        const float big_size   = ImGui::GetFontSize() * 1.2f;
-        const float small_size = ImGui::GetFontSize();
-        const float micro      = ui::micro_label_size();
-        const float padding    = ui::scaled(12.0f);
-        const float gap        = ui::scaled(4.0f);
-        const float width      = ImGui::GetContentRegionAvail().x;
-        const float height     = padding * 2.0f + micro + big_size + small_size + gap * 2.0f;
-        const ImVec2 min       = ImGui::GetCursorScreenPos();
-        const ImVec2 max       = ImVec2(min.x + width, min.y + height);
-        ui::draw_card(min, max, false, false, 6.0f, ImGui::GetID("##resolution_card"));
+        ImDrawList* draw_list = ImGui::GetWindowDrawList();
+        const float font_size = ImGui::GetFontSize();
+        const float padding   = ui::scaled(12.0f);
+        const ImVec2 min      = ImGui::GetCursorScreenPos();
+        const ImVec2 max      = ImVec2(min.x + ImGui::GetContentRegionAvail().x, min.y + ImGui::GetFrameHeight() + ui::scaled(8.0f));
+        ui::draw_card(min, max, false, false, 6.0f, ImGui::GetID("##resolution_line"));
 
-        const float y_micro   = min.y + padding;
-        const float y_big     = y_micro + micro + gap;
-        const float y_caption = y_big + big_size + gap;
-        const float left      = min.x + padding;
-        const float right     = max.x - padding;
-
-        // left block, render
-        ui::draw_text_tracked(draw_list, ImVec2(left, y_micro), ui::color(style::color_text_muted), "RENDER", micro * 0.12f, nullptr, micro);
-        draw_list->AddText(font_big, big_size, ImVec2(left, y_big), ui::color(style::color_text), render_text.c_str());
-        draw_list->AddText(ImVec2(left, y_caption), ui::color(style::color_text_faint), render_caption);
-        const float left_end = left + ImMax(font_big->CalcTextSizeA(big_size, FLT_MAX, 0.0f, render_text.c_str()).x, ImGui::CalcTextSize(render_caption).x);
-
-        // right block, output, right aligned
-        const float output_w  = font_big->CalcTextSizeA(big_size, FLT_MAX, 0.0f, output_text.c_str()).x;
-        const float caption_w = ImGui::CalcTextSize(output_caption).x;
-        const float label_w   = ui::calc_text_tracked("OUTPUT", micro * 0.12f, nullptr, micro);
-        ui::draw_text_tracked(draw_list, ImVec2(right - label_w, y_micro), ui::color(style::color_text_muted), "OUTPUT", micro * 0.12f, nullptr, micro);
-        draw_list->AddText(font_big, big_size, ImVec2(right - output_w, y_big), ui::color(style::color_text), output_text.c_str());
-        draw_list->AddText(ImVec2(right - caption_w, y_caption), ui::color(stretched_output ? style::color_warning : style::color_text_faint), output_caption);
-        const float right_start = right - ImMax(output_w, caption_w);
+        const float y_text      = IM_ROUND((min.y + max.y - font_size) * 0.5f);
+        const float left        = min.x + padding;
+        const float left_end    = left + Editor::font_bold->CalcTextSizeA(font_size, FLT_MAX, 0.0f, render_text.c_str()).x;
+        const float right_start = max.x - padding - Editor::font_bold->CalcTextSizeA(font_size, FLT_MAX, 0.0f, output_text.c_str()).x;
+        draw_list->AddText(Editor::font_bold, font_size, ImVec2(left, y_text), ui::color(style::color_text), render_text.c_str());
+        draw_list->AddText(Editor::font_bold, font_size, ImVec2(right_start, y_text), ui::color(style::color_text), output_text.c_str());
 
         // middle, an arrow carrying the upscaler, dropped when the panel is too narrow for it
         const ImVec2 chip_size = ImGui::CalcTextSize(chip_text);
@@ -572,10 +611,10 @@ namespace
         const float span_right = right_start - ui::scaled(10.0f);
         if (span_right - span_left > chip_size.x + chip_pad.x * 2.0f + ui::scaled(16.0f))
         {
-            const float y       = IM_ROUND(y_big + big_size * 0.5f);
-            const float center  = (span_left + span_right) * 0.5f;
-            const ImU32 line    = ui::color(ui::alpha(chip_color, 0.45f));
-            const float head    = ui::scaled(4.0f);
+            const float y      = IM_ROUND((min.y + max.y) * 0.5f);
+            const float center = (span_left + span_right) * 0.5f;
+            const ImU32 line   = ui::color(ui::alpha(chip_color, 0.45f));
+            const float head   = ui::scaled(4.0f);
             draw_list->AddLine(ImVec2(span_left, y), ImVec2(span_right, y), line, ImMax(1.0f, ui::scaled(1.0f)));
             draw_list->AddTriangleFilled(ImVec2(span_right, y), ImVec2(span_right - head * 1.5f, y - head), ImVec2(span_right - head * 1.5f, y + head), line);
 
@@ -587,12 +626,15 @@ namespace
             draw_list->AddText(ImVec2(chip_min.x + chip_pad.x, chip_min.y + chip_pad.y), ui::color(chip_color), chip_text);
         }
 
-        ImGui::Dummy(ImVec2(width, height));
+        ImGui::Dummy(ImVec2(max.x - min.x, max.y - min.y));
+        char tooltip[160];
+        snprintf(tooltip, sizeof(tooltip), "Renders %s, %.0f%% of the %s output%s", render_text.c_str(), percent, output_text.c_str(), cvar_dynamic_resolution.GetValueAs<bool>() ? ", adjusted automatically" : "");
+        ImGuiSp::tooltip(tooltip);
         ImGui::Dummy(ImVec2(0.0f, ui::scaled(2.0f)));
     }
 
     //= SECTION BODIES =========================================================
-    void section_resolution()
+    void section_upscaling()
     {
         const Vector2& output   = Renderer::GetResolutionOutput();
         const Vector2& render   = Renderer::GetResolutionRender();
@@ -601,11 +643,11 @@ namespace
         char summary[64];
         snprintf(summary, sizeof(summary), "%s%s%.0f%%", upscaler_short_name(), separator, percent);
 
-        if (section_begin("Resolution & Upscaling", summary))
+        if (section_begin(Page::Upscaling, "Upscaling", summary))
         {
             if (section_unfiltered())
             {
-                draw_resolution_card();
+                draw_resolution_line();
             }
 
             if (row_begin("Output resolution", "Size of the final image, after upscaling. Match viewport keeps it synced to the editor viewport as it resizes; fixed resolutions stretch to fit.", "r.resolution_output_match_viewport"))
@@ -613,6 +655,12 @@ namespace
                 const RHI_Viewport& viewport = Renderer::GetViewport();
                 resolution_combo(output, Renderer::SetResolutionOutput, "Match viewport", Vector2(viewport.width, viewport.height), "r.resolution_output_match_viewport");
                 row_end();
+
+                const bool mismatch = fabsf(viewport.width - output.x) > 1.0f || fabsf(viewport.height - output.y) > 1.0f;
+                if (mismatch && !cvar_resolution_output_match_viewport.GetValueAs<bool>())
+                {
+                    row_note("Stretched to fit the viewport.", style::color_warning);
+                }
             }
 
             if (row_begin("Render resolution", "Size of the frame the renderer draws before upscaling. Changing it reallocates render targets, use render scale for quick changes."))
@@ -800,7 +848,7 @@ namespace
         }
 
         uint32_t selection = !split_supported && mode > gi_split ? mode - 1 : mode;
-        if (section_begin("Lighting", modes[selection]))
+        if (section_begin(Page::Lighting, "Lighting", modes[selection]))
         {
             if (!rt_supported && section_unfiltered() && ensure_rows())
             {
@@ -883,19 +931,12 @@ namespace
         section_end();
 
         const bool selected = mode <= gi_split && (cvar_ray_traced_gi.GetValue() == 2.0f || cvar_ray_traced_reflections.GetValue() == 2.0f);
-        static bool was_selected = false;
         if (!selected || !split_supported)
         {
-            was_selected = false;
             return;
         }
-        if (!was_selected && !filter.IsActive())
-        {
-            ImGui::SetNextItemOpen(true);
-        }
-        was_selected = true;
 
-        if (section_begin("Split Radiance Cascades"))
+        if (section_begin(Page::Lighting, "Split Radiance Cascades"))
         {
             cvar_toggle("Enabled", "r.split_rc.enabled", "Pause the field and fall back to environment lighting while keeping both selections.");
             ImGui::BeginDisabled(!cvar_split_rc_enabled.GetValueAs<bool>());
@@ -932,15 +973,10 @@ namespace
         section_end();
     }
 
-    void section_post_processing()
+    void section_effects()
     {
-        static const vector<string> tonemappers = { "ACES", "AgX", "Reinhard", "ACES Nautilus", "Gran Turismo 7", "AgX Neutral", "Khronos PBR Neutral", "Off" };
-        const uint32_t tonemapper = cvar_tonemapping.GetValueAs<uint32_t>();
-        const string summary      = tonemapper < tonemappers.size() ? tonemappers[tonemapper] : "";
-
-        if (section_begin("Post-processing", summary))
+        if (section_begin(Page::Effects, "Effects"))
         {
-            cvar_combo("Tone mapping", "r.tonemapping", tonemappers, "Maps scene brightness to the display range and sets the overall look.");
             cvar_slider("Bloom", "r.bloom", "Light scattered into a glow around bright areas. 1 is subtle, 0 disables bloom.", 0.0f, 4.0f, "%.2f", 1.0f, 10.0f);
             if (cvar_get("r.bloom") > 0.0f)
             {
@@ -956,9 +992,16 @@ namespace
         section_end();
     }
 
-    void section_grading()
+    void section_colour()
     {
-        if (section_begin("Colour grading", "World"))
+        static const vector<string> tonemappers = { "ACES", "AgX", "Reinhard", "ACES Nautilus", "Gran Turismo 7", "AgX Neutral", "Khronos PBR Neutral", "Off" };
+        if (section_begin(Page::Colour, "Colour"))
+        {
+            cvar_combo("Tone mapping", "r.tonemapping", tonemappers, "Maps scene brightness to the display range and sets the overall look.");
+        }
+        section_end();
+
+        if (section_begin(Page::Colour, "Colour grading", "saved with the world"))
         {
             cvar_slider("Exposure trim", "r.grade.exposure", "Brightness offset in stops after camera metering.", -4.0f, 4.0f, "%+.2f EV");
             cvar_slider("Local exposure", "r.grade.local_exposure", "Keep detail in bright and shaded areas with automatic exposure. Zero disables local adjustment.", 0.0f, 1.0f, "%.2f");
@@ -1022,7 +1065,7 @@ namespace
         {
             summary += separator + string(RHI_FrameGeneration::GetVendorName(RHI_FrameGeneration::GetActiveVendor())) + " FG";
         }
-        if (section_begin("Display", summary))
+        if (section_begin(Page::Display, "Display", summary))
         {
             cvar_toggle("HDR", "r.hdr", "High dynamic range output on HDR displays. When off, output is SDR with the sRGB transfer.");
             cvar_toggle("VSync", "r.vsync", "Synchronise presentation with the monitor refresh, removes tearing and caps the frame rate to it.");
@@ -1083,54 +1126,9 @@ namespace
         section_end();
     }
 
-    void section_world()
-    {
-        Vector3 wind    = World::GetWind();
-        float strength  = wind.Length();
-        float direction = atan2f(wind.x, wind.z) * (180.0f / math::pi);
-        if (direction < 0.0f)
-        {
-            direction += 360.0f;
-        }
-
-        char summary[64];
-        snprintf(summary, sizeof(summary), "wind %.1f m/s", strength);
-        if (section_begin("Atmosphere & Wind", summary))
-        {
-            cvar_slider("Mist", "r.atmosphere.mist_density", "Extra haze and mist. 0 is clear air, the baseline atmosphere and light scattering always remain.", 0.0f, 5.0f, "%.2f", 1.0f, 100.0f);
-            cvar_slider("Height", "r.atmosphere.mist_height", "Altitude scale of the extra haze.", 1.0f, 5000.0f, "%.0f m", 1.0f, 0.0f, 1, ImGuiSliderFlags_Logarithmic);
-            cvar_slider("Ground mist", "r.atmosphere.ground_mist", "Mist hugging the ground relative to the mist amount, strongest in sheltered valleys.", 0.0f, 3.0f, "%.2f", 1.0f, 10.0f, 1);
-            cvar_slider("Variation", "r.atmosphere.mist_variation", "Wind driven patchiness of the mist.", 0.0f, 1.0f, "%.2f", 1.0f, 0.0f, 1);
-            cvar_toggle("Cloud motion", "r.atmosphere.cloud_motion", "Let clouds drift and change shape. Ground wind and the day cycle are independent.");
-            cvar_slider("Grass dryness", "r.grass_dryness", "Dry patches across grass blades and distant fields.", 0.0f, 1.0f, "%.0f%%", 100.0f);
-
-            bool changed = false;
-            if (row_begin("Wind strength", "Drives vegetation, cloth and mist movement."))
-            {
-                changed |= ImGui::SliderFloat("##wind_strength", &strength, 0.1f, 10.0f, "%.1f m/s", ImGuiSliderFlags_AlwaysClamp);
-                ui::decorate_field();
-                row_end();
-            }
-            if (row_begin("Wind direction", "Compass heading the wind blows towards, 0 is +Z."))
-            {
-                changed |= ImGui::SliderFloat("##wind_direction", &direction, 0.0f, 360.0f, "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
-                ui::decorate_field();
-                row_end();
-            }
-            if (changed)
-            {
-                const float radians = direction * (math::pi / 180.0f);
-                wind.x = sinf(radians) * strength;
-                wind.z = cosf(radians) * strength;
-                World::SetWind(wind);
-            }
-        }
-        section_end();
-    }
-
     void section_editor()
     {
-        if (section_begin("Editor", "", false))
+        if (section_begin(Page::Editor, "Editor"))
         {
             cvar_toggle("Grid", "r.grid");
             cvar_toggle("Selection outline", "r.selection_outline");
@@ -1145,14 +1143,8 @@ namespace
 
     void section_debug()
     {
-        uint32_t overlays = 0;
-        for (const char* cvar : { "r.physics", "r.ragdoll", "r.aabb", "r.volumes", "r.picking_ray", "r.wireframe" })
-        {
-            overlays += cvar_get(cvar) != 0.0f ? 1 : 0;
-        }
-        const string summary = overlays ? to_string(overlays) + " on" : "";
-
-        if (section_begin("Debug", summary, false))
+        const uint32_t overlays = debug_overlay_count();
+        if (section_begin(Page::Debug, "Debug", overlays ? to_string(overlays) + " on" : ""))
         {
             cvar_toggle("Physics", "r.physics", "Collision shapes and contacts.");
             cvar_toggle("Ragdoll", "r.ragdoll", "Capsules and joints, works while playing.");
@@ -1175,7 +1167,7 @@ RenderOptions::RenderOptions(Editor* editor) : Widget(editor)
     m_toolbar_icon  = static_cast<int>(spartan::IconType::Gear);
     m_alpha         = 1.0f;
     if (!Engine::IsStartupSmokeTest())
-        m_size_initial = Vector2(Display::GetWidth() * 0.25f, Display::GetHeight() * 0.6f);
+        m_size_initial = Vector2(Display::GetWidth() * 0.27f, Display::GetHeight() * 0.42f);
 }
 
 void RenderOptions::OnVisible()
@@ -1198,7 +1190,7 @@ void RenderOptions::OnVisible()
 
 void RenderOptions::OnTickVisible()
 {
-    // search stays pinned above the scrolling page and covers every section
+    // search stays pinned above everything and covers every page
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::scaled(5.0f));
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::SetNextItemShortcut(ImGuiMod_Ctrl | ImGuiKey_F, ImGuiInputFlags_Tooltip);
@@ -1210,26 +1202,69 @@ void RenderOptions::OnTickVisible()
     ImGui::PopStyleVar();
     ImGui::Dummy(ImVec2(0.0f, ui::scaled(4.0f)));
 
+    // a narrow panel has no room for the list on the side, a dropdown takes its place
+    if (ImGui::GetContentRegionAvail().x < ui::scaled(420.0f))
+    {
+        if (!filter.IsActive())
+        {
+            draw_page_combo();
+        }
+    }
+    else
+    {
+        if (ImGui::BeginChild("##render_options_pages", ImVec2(ui::scaled(112.0f), 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_None))
+        {
+            draw_page_list();
+        }
+        ImGui::EndChild();
+
+        const float gap  = ui::scaled(12.0f);
+        const ImVec2 min = ImGui::GetItemRectMin();
+        const ImVec2 max = ImGui::GetItemRectMax();
+        const float x    = IM_ROUND(max.x + gap * 0.5f);
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(x, min.y), ImVec2(x, max.y), ui::color(style::color_border), 1.0f);
+        ImGui::SameLine(0.0f, gap);
+    }
+
+    // one child per page, so each of them keeps its own scroll position
+    const string child_id = string("##render_options_") + (filter.IsActive() ? "search" : page_names[current_page()]);
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ui::scaled(ImVec2(6.0f, 4.0f)));
-    if (ImGui::BeginChild("##render_options_page", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_None))
+    if (ImGui::BeginChild(child_id.c_str(), ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_None))
     {
         visible_row_count = 0;
 
-        section_resolution();
-        section_lighting();
-        section_post_processing();
-        section_grading();
         section_display();
-        section_world();
+        section_upscaling();
+        section_lighting();
+        section_effects();
+        section_colour();
         section_editor();
         section_debug();
 
-        if (filter.IsActive() && visible_row_count == 0)
+        if (filter.IsActive())
         {
-            ImGui::Dummy(ImVec2(0.0f, ui::scaled(12.0f)));
-            ImGui::PushStyleColor(ImGuiCol_Text, style::color_text_muted);
-            ImGui::TextWrapped("No settings match \"%s\".", filter.InputBuf);
-            ImGui::PopStyleColor();
+            // the look of the world is not a renderer option, point there instead of coming up empty
+            const bool in_environment = strlen(filter.InputBuf) > 2 && filter.PassFilter("Atmosphere Haze Fog Mist height Ground mist Mist variation Cloud motion Grass dryness Wind strength Wind direction r.atmosphere.mist_density r.atmosphere.mist_height r.atmosphere.ground_mist r.atmosphere.mist_variation r.atmosphere.cloud_motion r.grass_dryness");
+            if (in_environment)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Text, style::color_text_muted);
+                ImGui::TextWrapped("Mist, clouds, grass and wind belong to the world, they are in the Environment window.");
+                ImGui::PopStyleColor();
+                if (ImGui::Button("Open Environment"))
+                {
+                    if (WorldEnvironment* environment = m_editor->GetWidget<WorldEnvironment>())
+                    {
+                        environment->Focus();
+                    }
+                }
+            }
+            else if (visible_row_count == 0)
+            {
+                ImGui::Dummy(ImVec2(0.0f, ui::scaled(12.0f)));
+                ImGui::PushStyleColor(ImGuiCol_Text, style::color_text_muted);
+                ImGui::TextWrapped("No settings match \"%s\".", filter.InputBuf);
+                ImGui::PopStyleColor();
+            }
         }
     }
     ImGui::EndChild();

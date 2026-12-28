@@ -16,6 +16,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../imgui/imgui_properties.h"
 #include "../imgui/source/imgui_internal.h"
 #include "core/engine.h"
+#include "commands/console/console_commands.h"
 #include "world/world.h"
 #include "world/entity.h"
 #include "world/environment/environment.h"
@@ -261,6 +262,42 @@ namespace
             World::SetWind(Vector3(speed * sinf(angle), wind.y, speed * cosf(angle)));
         }
     }
+
+    // some of the world's look lives in console variables, the world saves them and resets them on load,
+    // the slider covers the useful range and ctrl+click can type up to hard_max
+    void world_cvar_slider(const char* label, const char* cvar, const float max, const float hard_max, const char* format, const char* tooltip, const float min = 0.0f, const float display_scale = 1.0f, const ImGuiSliderFlags flags = ImGuiSliderFlags_None)
+    {
+        const string hint = string(tooltip) + "\n\nright-click the slider to reset, console: " + cvar;
+        float value       = ConsoleRegistry::Get().GetAs<float>(cvar) * display_scale;
+        bool changed      = property_slider(label, &value, min * display_scale, max * display_scale, format, hint.c_str(), flags);
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
+        {
+            if (const ConsoleVariable* variable = ConsoleRegistry::Get().Find(cvar))
+            {
+                value   = get<float>(variable->m_default_value) * display_scale;
+                changed = true;
+            }
+        }
+        if (changed)
+        {
+            ConsoleRegistry::Get().SetValueFromString(cvar, to_string(clamp(value / display_scale, min, hard_max)));
+        }
+    }
+
+    void atmosphere_rows()
+    {
+        world_cvar_slider("Mist", "r.atmosphere.mist_density", 5.0f, 100.0f, "%.2f", "extra haze and mist, 0 is clear air, the baseline atmosphere and light scattering always remain");
+        world_cvar_slider("Mist height", "r.atmosphere.mist_height", 5000.0f, 5000.0f, "%.0f m", "altitude scale of the extra haze", 1.0f, 1.0f, ImGuiSliderFlags_Logarithmic);
+        world_cvar_slider("Ground mist", "r.atmosphere.ground_mist", 3.0f, 10.0f, "%.2f", "mist hugging the ground relative to the mist amount, strongest in sheltered valleys");
+        world_cvar_slider("Mist variation", "r.atmosphere.mist_variation", 1.0f, 1.0f, "%.2f", "wind driven patchiness of the mist");
+        world_cvar_slider("Grass dryness", "r.grass_dryness", 1.0f, 1.0f, "%.0f%%", "dry patches across grass blades and distant fields", 0.0f, 100.0f);
+
+        bool cloud_motion = ConsoleRegistry::Get().GetAs<float>("r.atmosphere.cloud_motion") != 0.0f;
+        if (property_toggle("Cloud motion", &cloud_motion, "let clouds drift and change shape, ground wind and the day cycle are independent\n\nconsole: r.atmosphere.cloud_motion"))
+        {
+            ConsoleRegistry::Get().SetValueFromString("r.atmosphere.cloud_motion", cloud_motion ? "1" : "0");
+        }
+    }
 }
 
 WorldEnvironment::WorldEnvironment(Editor* editor) : Widget(editor)
@@ -335,7 +372,7 @@ void WorldEnvironment::OnTickVisible()
     if (is_in_game_mode)
     {
         ImGui::TextColored(ImGui::Style::color_warning, "Read-only during playback");
-        ImGui::TextDisabled("Stop playback to change the sky and weather.");
+        ImGui::TextDisabled("Stop playback to change the sky and weather. Mist and grass still work.");
         ImGui::Separator();
     }
 
@@ -434,6 +471,15 @@ void WorldEnvironment::OnTickVisible()
             stat_strip("##weather_stats", { { air, "air" }, { road, "road" }, { wet, "wetness" }, { moon, "moon lit" } });
         }
     }
+
+    // mist and grass are plain renderer inputs, they stay adjustable while the game runs
+    ImGui::EndDisabled();
+    snprintf(summary, sizeof(summary), "mist %.2f", ConsoleRegistry::Get().GetAs<float>("r.atmosphere.mist_density"));
+    if (auto _fold = layout::fold_scope("Mist and grass", false, summary))
+    {
+        atmosphere_rows();
+    }
+    ImGui::BeginDisabled(is_in_game_mode);
 
     // time, how the clock moves rather than what it reads
     if (sun)

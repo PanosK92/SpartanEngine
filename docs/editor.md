@@ -11,10 +11,10 @@ All panels dock and are listed under **View**. They are registered in [`editor_w
 | **Viewport** | The scene, with picking and the transform gizmo |
 | **World** | Entity hierarchy: drag to reparent, right-click to create |
 | **Properties** | Inspector for the selected entity's transform and components |
-| **Environment** | Time of day, date, location, clouds, rain, wind, puddles |
+| **Environment** | Time of day, date, location, clouds, rain, wind, puddles, mist, grass dryness |
 | **Assets** | Asset browser. Right-click for new folders, Luau scripts and materials; **Import Model** brings in meshes |
 | **Console** | Log output and the cvar prompt |
-| **Renderer Options** | Every renderer feature, quality setting and debug view |
+| **Renderer Options** | Renderer features, quality settings and debug views, one page per category. The search covers every page |
 | **Profiler** | CPU, graphics and async compute timelines |
 | **Memory** | CPU and GPU allocations and fragmentation |
 | **Resource Viewer** | Everything in the resource cache |

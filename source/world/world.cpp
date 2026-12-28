@@ -4001,7 +4001,7 @@ namespace spartan
                 };
 
                 // Reset world lighting, grading and vegetation on load. Track them
-                // even on older worlds so edits in Render Options survive saving.
+                // even on older worlds so edits in Environment and Renderer Options survive saving.
                 for (const char* name : { "r.atmosphere.mist_density", "r.atmosphere.mist_height",
                                          "r.atmosphere.ground_mist", "r.atmosphere.mist_variation",
                                          "r.atmosphere.cloud_motion",
