@@ -315,6 +315,59 @@ namespace spartan
                 if (h != 1500.0f) { error = "Short periodic road changed elevation"; return false; }
             return true;
         });
+        RunTest("Material.AlphaCoverage", [](std::string& error)
+        {
+            auto color = std::make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 4, 4, 1, 1, RHI_Format::R8G8B8A8_Unorm,
+                RHI_Texture_Srv | RHI_Texture_Transparent, "alpha_coverage");
+            color->AllocateMip();
+            auto& pixels = color->GetMip(0, 0)->bytes;
+            std::fill(pixels.begin(), pixels.end(), std::byte{180});
+            color->PrepareForGpu();
+
+            Material material;
+            material.SetTexture(MaterialTextureType::Color, color.get(), 0, false);
+            if (!material.UsesAlphaMask() || material.IsAlphaTested())
+            {
+                error = "Uniform alpha above the cutoff should retain decal coverage without clipping";
+                return false;
+            }
+            material.SetPropertyRuntime(MaterialProperty::AlphaCutoff, 180.0f / 255.0f);
+            if (!material.IsAlphaTested())
+            {
+                error = "Alpha equal to the cutoff must still be tested";
+                return false;
+            }
+            material.SetPropertyRuntime(MaterialProperty::AlphaCutoff, 0.6f);
+            material.SetPropertyRuntime(MaterialProperty::IsHair, 1.0f);
+            if (!material.IsAlphaTested())
+            {
+                error = "Hair must retain stochastic coverage";
+                return false;
+            }
+
+            if (RHI_Device::Caps().bc_compression)
+            {
+                auto mask = std::make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, 4, 4, 1, 2, RHI_Format::BC3_Unorm,
+                    RHI_Texture_Srv | RHI_Texture_Transparent, "alpha_coverage_bc3");
+                for (uint32_t mip = 0; mip < 2; ++mip)
+                {
+                    mask->AllocateMip();
+                    auto& block = mask->GetMip(0, mip)->bytes;
+                    block[0] = block[1] = std::byte{180};
+                }
+                // The smaller mip selects explicit zero despite both endpoints passing.
+                mask->GetMip(0, 1)->bytes[2] = std::byte{6};
+                mask->PrepareForGpu();
+                material.SetPropertyRuntime(MaterialProperty::IsHair, 0.0f);
+                material.SetTexture(MaterialTextureType::Color, mask.get(), 0, false);
+                if (!material.IsAlphaTested())
+                {
+                    error = "BC3 cutout in a lower mip was classified opaque";
+                    return false;
+                }
+            }
+            return true;
+        });
         RunTest("Material.CarFinishes", [](std::string& error)
         {
             Material material;

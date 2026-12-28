@@ -2108,18 +2108,41 @@ namespace spartan
         return GetProperty(MaterialProperty::Tessellation) > 0.0f && RHI_Device::Caps().tessellation;
     }
 
+    bool Material::UsesAlphaMask()
+    {
+        // Skid marks use texture alpha for multiplication, clipping would punch holes in the ribbon.
+        if (GetProperty(MaterialProperty::IsSkidMark) != 0.0f || GetProperty(MaterialProperty::AlphaCutoff) <= 0.0f)
+            return false;
+
+        const RHI_Texture* color = GetTexture(MaterialTextureType::Color);
+        return (color && color->IsSemiTransparent()) || HasTextureOfType(MaterialTextureType::AlphaMask);
+    }
+
     bool Material::IsAlphaTested()
     {
-        // hot path for draw sort and shadow passes, read slots directly
-        // skids keep texture alpha for a multiply mask, clipping would punch holes in the ribbon
-        if (GetProperty(MaterialProperty::IsSkidMark) != 0.0f || GetProperty(MaterialProperty::AlphaCutoff) <= 0.0f)
-        {
+        if (!UsesAlphaMask())
             return false;
+
+        // Only a regular opaque surface with every sample above the cutoff
+        // can skip the test. Hair and foliage also use alpha for coverage.
+        const RHI_Texture* color = GetTexture(MaterialTextureType::Color);
+        if (!color || color->GetAlphaLowerBound() <= GetProperty(MaterialProperty::AlphaCutoff) ||
+            HasTextureOfType(MaterialTextureType::AlphaMask))
+            return true;
+
+        for (uint8_t slot = 1; slot < slots_per_texture; ++slot)
+        {
+            if (GetTexture(MaterialTextureType::Color, slot))
+                return true;
         }
 
-        RHI_Texture* color = m_textures[static_cast<uint32_t>(MaterialTextureType::Color) * slots_per_texture];
-        const bool albedo_mask = color && color->IsSemiTransparent();
-        return HasTextureOfType(MaterialTextureType::AlphaMask) || albedo_mask;
+        return IsTransparent() ||
+            GetProperty(MaterialProperty::AlphaBlend) != 0.0f ||
+            GetProperty(MaterialProperty::IsHair) != 0.0f ||
+            GetProperty(MaterialProperty::IsFoliage) != 0.0f ||
+            GetProperty(MaterialProperty::IsGrassBlade) != 0.0f ||
+            GetProperty(MaterialProperty::IsFlower) != 0.0f ||
+            GetProperty(MaterialProperty::IsTerrain) != 0.0f;
     }
 
     float Material::EnumToIor(const MaterialIor ior)

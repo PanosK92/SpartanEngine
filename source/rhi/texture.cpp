@@ -592,6 +592,26 @@ namespace spartan
                 process_rows(0, new_height);
         }
 
+        uint8_t bc3_alpha_lower_bound(const uint8_t* block)
+        {
+            // Eight-alpha blocks interpolate between the two endpoints.
+            if (block[0] > block[1])
+                return block[1];
+
+            // Six-alpha blocks also have explicit zero (selector 6) and one (7).
+            uint64_t selectors = 0;
+            memcpy(&selectors, block + 2, 6);
+            while (selectors != 0)
+            {
+                if ((selectors & 7) == 6)
+                    return 0;
+
+                selectors >>= 3;
+            }
+
+            return block[0];
+        }
+
         constexpr uint32_t alpha_cutoff = 153; // 0.6 * 255, see get_alpha_threshold
 
         float cutout_coverage(const vector<std::byte>& pixels)
@@ -953,6 +973,7 @@ namespace spartan
         const ProgressMode progress_mode = ProgressTracker::IsLoading(ProgressType::World) ? ProgressMode::Loading : ProgressMode::Background;
         auto progress = ProgressTracker::Begin(ProgressType::Texture, FileSystem::GetFileNameFromFilePath(file_path), "Reading texture", progress_mode);
         ClearData();
+        m_alpha_lower_bound = 0.0f;
 
         {
             char marker[128];
@@ -1271,6 +1292,9 @@ namespace spartan
             return false;
         }
 
+        // A partial upload can introduce a cutout anywhere in the texture.
+        m_alpha_lower_bound = 0.0f;
+
         // keep the cpu copy honest so a later save or reupload does not resurrect the old pixels
         const size_t bytes_per_pixel = GetBytesPerPixel();
         if (bytes_per_pixel > 0 && !m_slices.empty() && !m_slices[0].mips.empty())
@@ -1333,6 +1357,50 @@ namespace spartan
         }
 
         return false;
+    }
+
+    float RHI_Texture::ComputeAlphaLowerBound() const
+    {
+        constexpr uint32_t excluded = RHI_Texture_Uav | RHI_Texture_Rtv | RHI_Texture_Mappable | RHI_Texture_ClearBlit | RHI_Texture_Packed;
+        const bool bc3 = m_format == RHI_Format::BC3_Unorm;
+        if (!IsSemiTransparent() || (m_flags & excluded) || (!bc3 && m_format != RHI_Format::R8G8B8A8_Unorm) ||
+            m_type != RHI_Texture_Type::Type2D || m_depth != 1 || m_slices.size() != 1 ||
+            m_mip_count == 0 || m_mip_count > rhi_max_mip_count || m_slices[0].mips.size() != m_mip_count)
+        {
+            return 0.0f;
+        }
+
+        uint8_t minimum = 255;
+        for (uint32_t mip = 0; mip < m_mip_count; ++mip)
+        {
+            const auto& bytes = m_slices[0].mips[mip].bytes;
+            const size_t expected = CalculateMipSize(max(1u, m_width >> mip), max(1u, m_height >> mip),
+                1, m_format, m_bits_per_channel, m_channel_count);
+            if (bytes.size() != expected)
+                return 0.0f;
+
+            const uint8_t* data = reinterpret_cast<const uint8_t*>(bytes.data());
+            if (bc3)
+            {
+                for (size_t i = 0; i < bytes.size(); i += 16)
+                {
+                    minimum = min(minimum, mips::bc3_alpha_lower_bound(data + i));
+                    if (minimum == 0)
+                        return 0.0f;
+                }
+            }
+            else
+            {
+                for (size_t i = 3; i < bytes.size(); i += 4)
+                {
+                    minimum = min(minimum, data[i]);
+                    if (minimum == 0)
+                        return 0.0f;
+                }
+            }
+        }
+
+        return minimum / 255.0f;
     }
 
     void RHI_Texture::PrepareForGpu(bool stream)
@@ -1456,6 +1524,9 @@ namespace spartan
             m_source_mips_key = 0;
             m_source_mips_cache_dir.clear();
         }
+
+        // Include merged masks, compression and every mip, including cached chains.
+        m_alpha_lower_bound = ComputeAlphaLowerBound();
 
         // upload to gpu
         if (!RHI_Device::IsDeviceLost())

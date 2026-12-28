@@ -93,7 +93,7 @@ float apply_decals(uint2 range, float3 position, float3 geometric_normal, float3
         if (d.source_material != 0xffffffffu)
         {
             MaterialParameters source = material_parameters[d.source_material];
-            float2 uv = q.xy * 0.5f + (source.is_alpha_tested() ? float2(0.5f, 0.5f) : frac(d.surface.z * float2(0.37f, 0.73f)));
+            float2 uv = q.xy * 0.5f + (d.use_texture_alpha != 0u ? float2(0.5f, 0.5f) : frac(d.surface.z * float2(0.37f, 0.73f)));
             float2 dx = float2(dot(dpdx, gx), dot(dpdx, gy)) * 0.5f;
             float2 dy = float2(dot(dpdy, gx), dot(dpdy, gy)) * 0.5f;
             if (source.has_texture_albedo())
@@ -102,7 +102,7 @@ float apply_decals(uint2 range, float3 position, float3 geometric_normal, float3
                 if (source.is_albedo_srgb()) texel.rgb = srgb_to_linear(texel.rgb);
                 deposit_color = lerp(deposit_color, texel.rgb * source.color.rgb, 0.65f);
                 // Authored alpha textures can supply arbitrary decal shapes (impacts, logos, etc.).
-                if (source.is_alpha_tested())
+                if (d.use_texture_alpha != 0u)
                 {
                     alpha = saturate(d.color.a * texel.a * source.color.a * facing * (1.0f - smoothstep(0.65f, 1.0f, abs(q.z))));
                     deposit_color = texel.rgb * source.color.rgb * d.color.rgb;

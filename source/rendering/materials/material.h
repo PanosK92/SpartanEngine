@@ -230,6 +230,7 @@ namespace spartan
         void SetPropertyRuntime(const MaterialProperty property_type, const float value) { SetPropertyInternal(property_type, value, false); }
         void SetColor(const Color& color);
         bool IsTransparent() const { return GetProperty(MaterialProperty::ColorA) < 1.0f; }
+        bool UsesAlphaMask();
         bool IsAlphaTested();
         // false on a device without hull and domain stages, the surface then draws through the regular path
         bool IsTessellated() const;

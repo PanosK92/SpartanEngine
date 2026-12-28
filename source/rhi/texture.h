@@ -164,6 +164,7 @@ namespace spartan
         uint32_t GetArrayLength() const { return (m_type == RHI_Texture_Type::Type3D) ? 1 : m_depth; }
         bool HasData() const            { return !m_slices.empty() && !m_slices[0].mips.empty() && !m_slices[0].mips[0].bytes.empty(); };
         bool HasAlphaPixels() const;
+        float GetAlphaLowerBound() const { return m_alpha_lower_bound.load(std::memory_order_relaxed); }
         RHI_Texture_Mip* GetMip(const uint32_t array_index, const uint32_t mip_index);
         RHI_Texture_Slice* GetSlice(const uint32_t array_index);
         void AllocateMip(uint32_t slice_index = 0);
@@ -244,6 +245,7 @@ namespace spartan
 
     private:
         friend class RHI_TextureStreaming;
+        std::atomic<float> m_alpha_lower_bound = 0.0f;
         uint32_t m_resident_mip = 0;
         uint64_t m_source_mips_key = 0;
         std::string m_source_mips_cache_dir;
@@ -256,6 +258,7 @@ namespace spartan
 
         void SetLayout(const RHI_Image_Layout layout, RHI_CommandList* cmd_list, uint32_t mip_index = rhi_all_mips, uint32_t mip_range = 0);
         bool ReadFromFile(const std::string& file_path);
+        float ComputeAlphaLowerBound() const;
         void ComputeMemoryUsage();
     };
 }

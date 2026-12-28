@@ -1280,7 +1280,7 @@ struct DecalParameters
     SHARED_FLOAT4 surface; // roughness, relief in metres, seed, grass fraction
     SHARED_UINT source_material SHARED_DEFAULT(0xffffffffu);
     SHARED_UINT kind SHARED_DEFAULT(0); // 0: deposit, 1: paint scratch (same buffer layout)
-    SHARED_UINT padding1 SHARED_DEFAULT(0);
+    SHARED_UINT use_texture_alpha SHARED_DEFAULT(0); // decals retain authored coverage even when no texel clips
     SHARED_UINT padding2 SHARED_DEFAULT(0);
 };
 

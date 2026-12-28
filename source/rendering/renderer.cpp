@@ -1562,8 +1562,9 @@ namespace spartan
                 {
                     if (m_decal_data.size() == renderer_max_decals) break;
                     auto decal = local.parameters;
-                    decal.world_to_decal = inverse * local.parameters.world_to_decal;
-                    decal.source_material = local.source_material ? local.source_material->GetIndex() : 0xffffffffu;
+                    decal.world_to_decal    = inverse * local.parameters.world_to_decal;
+                    decal.source_material   = local.source_material ? local.source_material->GetIndex() : 0xffffffffu;
+                    decal.use_texture_alpha = local.source_material && local.source_material->UsesAlphaMask() ? 1u : 0u;
                     m_decal_data.push_back(decal);
                 }
                 cached = m_decal_ranges.emplace(render, std::make_pair(
