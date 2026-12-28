@@ -70,8 +70,8 @@ void main_cs(uint2 group : SV_GroupID)
             rc_quality[sky] += float(rc_votes[sky]);
         }
     }
-    float4 sums   = rc_fluence[b];
-    float count   = rc_counts[b];
+    float4 sums   = float4(rc_fluence[b]);
+    float count   = float(rc_counts[b]);
     float passed  = sums.w;
     float3 rc_far = 0.0f;
     if (cascade + 1 < SPLIT_RC_NUM_CASCADES && WaveActiveAnyTrue(passed > 0))
@@ -104,19 +104,20 @@ void main_cs(uint2 group : SV_GroupID)
     // https://github.com/entropylost/chandra/blob/main/src/algorithm/rc.rs
     float4 value = 0.0f;
     float4 mean  = 0.0f;
-    if (count >= 0.0001f)
+    if (count > 0.0f)
     {
         mean  = sums / count;
         value = float4(mean.rgb + rc_far * mean.w, 1.0f);
     }
 
-    // keep the last two samples in sparse directions; both the sums and
-    // count are float32, so there is no independent fixed-point truncation
-    // that could brighten an unchanged bin as its count approaches zero
-    if (count > 2.0f)
+    // Keep two samples in sparse bins. Decay the sums by the change in
+    // rounded weight to preserve the mean as the history ages.
+    if (count > 2.0f * split_rc_sample_weight)
     {
-        rc_fluence[b] = sums * pass_float(pass_split_rc::falloff);
-        rc_counts[b]  = count * pass_float(pass_split_rc::falloff);
+        float weight  = round(count * pass_float(pass_split_rc::falloff));
+        float4 scaled = sums * (weight / count);
+        rc_counts[b]  = uint(weight);
+        rc_fluence[b] = uint4(scaled.rgb + bin_dither(b), round(min(scaled.w, weight)));
     }
 
     if (cascade == 0)

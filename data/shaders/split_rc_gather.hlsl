@@ -220,10 +220,10 @@ float4 sample_direction(float2 uv, uint cascade, uint address, bool raw, out flo
     count        = 0.0f;
     for (uint i = 0; i < 4; i++)
     {
-        value += (raw ? rc_fluence[address + bins[i]] : load_half(rc_merged[address + bins[i]])) * weights[i];
+        value += (raw ? float4(rc_fluence[address + bins[i]]) : load_half(rc_merged[address + bins[i]])) * weights[i];
         if (raw)
         {
-            count += rc_counts[address + bins[i]] * weights[i];
+            count += float(rc_counts[address + bins[i]]) * weights[i];
         }
     }
 
@@ -246,10 +246,10 @@ float4 sample_direction(float2 uv, uint cascade, uint address, bool raw, out flo
             for (uint x = 0; x < 8; x++)
             {
                 uint index = high | interleave_bits(x);
-                sum       += (raw ? rc_fluence[address + index] : load_half(rc_merged[address + index]));
+                sum       += (raw ? float4(rc_fluence[address + index]) : load_half(rc_merged[address + index]));
                 if (raw)
                 {
-                    total += rc_counts[address + index];
+                    total += float(rc_counts[address + index]);
                 }
             }
         }
@@ -312,7 +312,7 @@ float4 ggx_hemisphere(float3 pos, uint lod,
                 // In the broad lobe J0 is already merged. Recover its share
                 // with the same count and decay used by the merge.
                 uint index        = probe * SPLIT_RC_BASE_DIRECTIONS + bin;
-                float3 near_light = rc_fluence[index].rgb / max(rc_counts[index], 0.0001f);
+                float3 near_light = float3(rc_fluence[index].rgb) / max(float(rc_counts[index]), 1.0f);
                 value.rgb         = lerp(value.rgb, near_light, occlusion);
             }
             sum += value * weight;
@@ -431,7 +431,7 @@ float4 specular_cone(float3 pos, uint lod, int3 corner,
         }
         sums  = sum_corners(sums * spatial);
         count = sum_corners((count * spatial).xxxx).x;
-        if (count <= 1e-5f)
+        if (count <= 1e-5f * split_rc_sample_weight)
         {
             return 0.0f.xxxx;
         }

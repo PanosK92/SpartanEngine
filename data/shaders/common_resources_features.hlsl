@@ -205,13 +205,8 @@ RWStructuredBuffer<uint>     rc_life      : register(u98);
 RWStructuredBuffer<uint>     rc_free_list : register(u71);
 RWStructuredBuffer<uint>     rc_rays      : register(u72);
 RWStructuredBuffer<uint>     rc_totals    : register(u73);
-#if defined(RC_TRACE) || defined(RC_TRACE_SECONDARY)
 RWStructuredBuffer<uint4>    rc_fluence   : register(u74);
 RWStructuredBuffer<uint>     rc_counts    : register(u75);
-#else
-RWStructuredBuffer<float4>   rc_fluence   : register(u74);
-RWStructuredBuffer<float>    rc_counts    : register(u75);
-#endif
 RWStructuredBuffer<float>    rc_quality   : register(u76);
 RWStructuredBuffer<uint>     rc_votes     : register(u77);
 RWStructuredBuffer<uint2>    rc_merged    : register(u78);

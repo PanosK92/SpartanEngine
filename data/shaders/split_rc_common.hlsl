@@ -56,6 +56,20 @@ static const uint split_rc_multibounce_fine   = 3;
 static const uint split_rc_specular_preview   = 3;
 static const uint SPLIT_RC_FEEDBACK_OFFSET    = SPLIT_RC_MERGED_BINS;
 
+// RGB, transmission and weight use the same fixed-point units. The scale
+// cancels when a bin is normalized, including after spatial interpolation.
+static const uint split_rc_sample_weight = 4096u;
+
+// FP32 has 24 bits of precision. Clear the low 8 bits so UINT_MAX cannot round up to 2^32.
+static const float max_float_for_uint = float(~0u << 8);
+
+// Shift the rounding threshold over time so dim radiance can accumulate
+// even when a single contribution is smaller than one fixed-point step.
+float bin_dither(uint index)
+{
+    return hash_unit_high24(pcg_hash(index + buffer_frame.frame * 0x9e3779b9u));
+}
+
 // C1 and C2 occupy only 1/4 and 1/16 of their vote and quality strides.
 // Their unused upper halves hold one sky miss count per C0 probe, with the
 // same reset, lifetime and decay as the total number of C0 observations.

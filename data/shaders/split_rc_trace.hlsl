@@ -263,35 +263,20 @@ float3 hit_radiance(RaySurface surface, float3 view_dir)
     return surface.emission + reflected + diffuse * (direct * INV_PI + feedback);
 }
 
-// Accumulate directly into the FP32 history using 32-bit compare-exchange.
-// Channels 0..3 hold RGB and transmission. Channel 4 updates the sample count.
-void add_to_bin(uint bin, uint channel, float value)
+// Saturate on overflow so an intense light cannot wrap a bin to black.
+void add_fluence(uint bin, uint channel, uint amount)
 {
-    if (value == 0.0f)
+    if (amount == 0)
     {
         return;
     }
 
-    // Try zero first for empty bins. A failed exchange returns the current
-    // bits, so retries need no separate load and never drop a contribution.
-    uint observed = 0;
-    uint expected;
-#ifndef __spirv__
-    [allow_uav_condition]
-#endif
-    do
+    uint previous;
+    InterlockedAdd(rc_fluence[bin][channel], amount, previous);
+    if (previous + amount < previous)
     {
-        expected  = observed;
-        uint next = asuint(asfloat(expected) + value);
-        if (channel == 4)
-        {
-            InterlockedCompareExchange(rc_counts[bin], expected, next, observed);
-        }
-        else
-        {
-            InterlockedCompareExchange(rc_fluence[bin][channel], expected, next, observed);
-        }
-    } while (observed != expected);
+        InterlockedOr(rc_fluence[bin][channel], ~0u);
+    }
 }
 
 // Combine votes for each distinct probe in the wave. Matching lanes
@@ -319,7 +304,7 @@ void vote_for_probe(uint cascade, uint probe, bool sky_miss)
     }
 }
 
-void deposit(uint key, float2 uv, float distance, float3 radiance)
+void deposit(uint key, float2 uv, float distance, uint3 scaled_radiance)
 {
     uint3 cell;
     uint lod;
@@ -335,17 +320,22 @@ void deposit(uint key, float2 uv, float distance, float3 radiance)
         }
         uint2 grid = cascade_bin_grid(c);
         uint bin   = c * SPLIT_RC_BINS_PER_CASCADE + probe * grid.x * grid.y + dir_to_bin(uv, grid);
+        uint previous_count;
+        InterlockedAdd(rc_counts[bin], split_rc_sample_weight, previous_count);
         if (c == last)
         {
-            add_to_bin(bin, 0, radiance.r);
-            add_to_bin(bin, 1, radiance.g);
-            add_to_bin(bin, 2, radiance.b);
+            add_fluence(bin, 0, scaled_radiance.r);
+            add_fluence(bin, 1, scaled_radiance.g);
+            add_fluence(bin, 2, scaled_radiance.b);
         }
         else
         {
-            add_to_bin(bin, 3, 1.0f);
+            add_fluence(bin, 3, split_rc_sample_weight);
         }
-        add_to_bin(bin, 4, 1.0f);
+        if (previous_count + split_rc_sample_weight < previous_count)
+        {
+            InterlockedOr(rc_counts[bin], ~0u);
+        }
         vote_for_probe(c, probe, c == 0 && distance < 0.0f);
     }
 }
@@ -439,11 +429,13 @@ void main_cs(uint2 tile : SV_DispatchThreadID)
             rc_hits[pixel] = next;
         }
 #endif
-        float2 uv = direction_uv(ray.Direction);
-        deposit(key, uv, distance, radiance);
+        float2 uv             = direction_uv(ray.Direction);
+        float dither          = bin_dither(pixel + i * rc_width * rc_height);
+        uint3 scaled_radiance = uint3(clamp(radiance * split_rc_sample_weight + dither, 0.0f, max_float_for_uint));
+        deposit(key, uv, distance, scaled_radiance);
         if (upper)
         {
-            deposit(upper, uv, distance, radiance);
+            deposit(upper, uv, distance, scaled_radiance);
         }
     }
 }
