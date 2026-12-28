@@ -564,6 +564,7 @@ namespace spartan
                 }
             }
             pass.Set(pass_ray_traced_shadows::light_culling, cvar_rt_light_culling.GetValueAs<bool>());
+            pass.Set(pass_ray_traced_shadows::temporal_noise, RHI_VendorTechnology::RayReconstruction_IsActive());
 
             // the ray generation shader detects checkerboard from a launch narrower than its active rect.
             RHI_Shader* shader_fill = GetShader(fill_id);

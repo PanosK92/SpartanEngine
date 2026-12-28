@@ -852,7 +852,9 @@ namespace spartan
             }
         };
 
-        const auto shadow_quality = is_secondary_target_set() ? Renderer_RayTracingQuality::Auto : cvar_shadow_quality.GetValueAs<Renderer_RayTracingQuality>();
+        // Ray Reconstruction needs a ray in every pixel
+        const bool every_pixel    = !is_secondary_target_set() && RHI_VendorTechnology::RayReconstruction_IsActive();
+        const auto shadow_quality = every_pixel ? Renderer_RayTracingQuality::Full : is_secondary_target_set() ? Renderer_RayTracingQuality::Auto : cvar_shadow_quality.GetValueAs<Renderer_RayTracingQuality>();
         const uint32_t sw = rt_supported ? quality_size(shadow_quality, width, auto_width) : 1u;
         const uint32_t sh = rt_supported ? quality_size(shadow_quality, height, auto_height) : 1u;
         const auto rgba = RHI_Format::R16G16B16A16_Float;
@@ -862,7 +864,7 @@ namespace spartan
             m_pass_state.cleared_rt_shadows = false;
         }
 
-        const auto reflection_quality = need_rt_reflections ? cvar_reflection_quality.GetValueAs<Renderer_RayTracingQuality>() : Renderer_RayTracingQuality::Auto;
+        const auto reflection_quality = every_pixel ? Renderer_RayTracingQuality::Full : need_rt_reflections ? cvar_reflection_quality.GetValueAs<Renderer_RayTracingQuality>() : Renderer_RayTracingQuality::Auto;
         const uint32_t rw = quality_size(reflection_quality, width, auto_width);
         const uint32_t rh = quality_size(reflection_quality, height, auto_height);
         const bool resized = ensure(Target::reflections, rw, rh, rgba, "reflections");
@@ -1791,6 +1793,7 @@ namespace spartan
             { Renderer_Shader::dlss_reactivity_c,                      RHI_Shader_Type::Compute, "dlss_reactivity.hlsl"                                                     },
             { Renderer_Shader::upscaler_exposure_c,                   RHI_Shader_Type::Compute, "upscaler_exposure.hlsl"                                                     },
             { Renderer_Shader::ray_reconstruction_guides_c,           RHI_Shader_Type::Compute, "ray_reconstruction_guides.hlsl"                                             },
+            { Renderer_Shader::ray_reconstruction_reflections_c,      RHI_Shader_Type::Compute, "ray_reconstruction_reflections.hlsl"                                        },
             // synchronous so the shader compilation progress can be drawn while everything else compiles
             { Renderer_Shader::font_v,                                RHI_Shader_Type::Vertex,  "font.hlsl",                                  RHI_Vertex_Type::Pos2dUvCol8, nullptr, false },
             { Renderer_Shader::font_p,                                RHI_Shader_Type::Pixel,   "font.hlsl",                                  RHI_Vertex_Type::Max,         nullptr, false },

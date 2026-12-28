@@ -249,7 +249,7 @@ Frame generation (`r.frame_generation`) uses the technology of the selected upsc
 
 NVIDIA pauses DLSS frame generation while the window is not focused.
 
-DLSS Ray Reconstruction (`r.ray_reconstruction`, or Render Options → Lighting → Denoiser) replaces the reflection and shadow denoisers with one NVIDIA model that also upscales. It needs DirectX 12, the DLSS upscaler and ray-traced reflections or shadows. ReSTIR PT and reference path tracing keep their own denoisers. If it cannot start, the engine logs a warning and uses the regular denoisers.
+DLSS Ray Reconstruction (`r.ray_reconstruction`, or Render Options → Lighting → Denoiser) replaces the reflection and shadow denoisers with one NVIDIA model that also upscales. It needs DirectX 12, the DLSS upscaler and ray-traced reflections or shadows. ReSTIR PT and reference path tracing keep their own denoisers. It traces every pixel, whatever the ray tracing resolution is set to. If it cannot start, the engine logs a warning and uses the regular denoisers.
 
 ## Debugging
 

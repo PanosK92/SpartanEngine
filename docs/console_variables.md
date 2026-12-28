@@ -77,9 +77,9 @@ Split RC requires inline ray tracing and 32-lane waves. D3D12 uses DXR 1.1 and S
 
 Render Options → Lighting → Reflections controls specular GI independently of diffuse GI. `r.ray_traced_reflections` selects Off (0), Ray Traced (1) or Split RC (2) on supported GPUs. On GPUs without ray tracing, mode 1 appears as Screen Space and uses AMD FidelityFX SSSR with sky fallback. Start with `--no-ray-tracing` (D3D12) to see the second case. Split RC shares one field when selected for both GI and reflections. See the [Split Radiance Cascades reference implementation](https://github.com/entropylost/chandra).
 
-**Reflection quality** (`r.reflection_quality`) and **Shadow quality** (`r.shadow_quality`) set the resolution of ray-traced reflections and shadows independently. Auto (0) follows `r.rt_half_res`. Half scales both axes by approximately 0.707 to preserve the aspect ratio.
+**Ray tracing resolution** in Render Options → Lighting sets `r.reflection_quality` and `r.shadow_quality` together. The console can still set them apart. Auto (0) follows `r.rt_half_res`. Half scales both axes by approximately 0.707 to preserve the aspect ratio.
 
-**Reflection checkerboard** (`r.ray_traced_reflections_checkerboard`) and **Shadow checkerboard** (`r.ray_traced_shadows_checkerboard`) trace only some of those pixels each frame and rebuild the rest. Both are on by default. When Auto lowers the resolution, they also need `r.rt_half_res_checkerboard`.
+**Checkerboard** does the same for `r.ray_traced_reflections_checkerboard` and `r.ray_traced_shadows_checkerboard`. They trace only some of those pixels each frame and rebuild the rest. Both are on by default. When Auto lowers the resolution, they also need `r.rt_half_res_checkerboard`.
 
 | Quality | Pixels | Reflection launch with checkerboarding | Shadow launch with checkerboarding |
 | --- | --- | --- | --- |
@@ -89,11 +89,11 @@ Render Options → Lighting → Reflections controls specular GI independently o
 
 At 1920 × 1200, Quarter reflections trace a 480 × 600 checkerboard launch and denoise at 960 × 600. The shadow checkerboard also retraces pixels along shadow edges, so its real ray count is higher than the launch size. Below Full it needs the NRD shadow denoiser whenever the sun casts shadows. Sequencer playback and export disable the reflection checkerboard.
 
-With Ray Traced selected, Reflection denoiser (`r.reflection_denoiser`) selects Off (0), NVIDIA NRD (1) or AMD FidelityFX (2). Windows D3D12 and Vulkan builds default to NRD. GPUs without ray tracing use FidelityFX. Builds without NRD, including macOS, default to FidelityFX and switch an NRD selection to FidelityFX. Off stays off. The editor saves the denoiser and temporal stability settings independently of the upscaler. `r.fidelityfx_reflections_stability` controls the FidelityFX history weight (0.1 to 1, default 0.8).
+**Denoiser** in Render Options → Lighting is one list: Off, NVIDIA NRD, AMD FidelityFX and, where the GPU supports it, NVIDIA Ray Reconstruction. The first three set `r.reflection_denoiser` (0, 1 and 2). Ray-traced shadows use NRD with any of them. Windows D3D12 and Vulkan builds default to NRD. GPUs without ray tracing use FidelityFX. Builds without NRD, including macOS, default to FidelityFX and switch an NRD selection to FidelityFX. Off stays off. The editor saves the denoiser and temporal stability settings independently of the upscaler. `r.fidelityfx_reflections_stability` controls the FidelityFX history weight (0.1 to 1, default 0.8).
 
-`r.ray_reconstruction 1` (default 0) hands ray-traced reflections and shadows to NVIDIA DLSS Ray Reconstruction instead. It needs DirectX 12 and the DLSS upscaler (`r.antialiasing_upsampling 4`). While it is active, the reflection denoiser and both checkerboard settings have no effect. ReSTIR PT keeps its own denoiser.
+NVIDIA Ray Reconstruction sets `r.ray_reconstruction 1` (default 0) and hands ray-traced reflections and shadows to DLSS. It needs DirectX 12 and the DLSS upscaler (`r.antialiasing_upsampling 4`), which the list selects with it. While it is active it traces every pixel, so the quality, checkerboard and reflection denoiser settings have no effect. ReSTIR PT keeps its own denoiser.
 
-**RT sun shadows** (`r.ray_traced_sun_shadows`) and **RT local shadows** (`r.ray_traced_local_shadows`) are independent in Render Options → Lighting. Both default to 1 on ray-tracing devices. They control direct lighting and shadow visibility at indirect hits, including Split RC primary and multibounce hits. Each light still needs its Shadows flag. Changing either setting refreshes the field.
+**Ray traced shadows** in Render Options → Lighting picks Off, Sun, Lamps, or Sun and lamps. It sets `r.ray_traced_sun_shadows` and `r.ray_traced_local_shadows`. Both default to 1 on ray-tracing devices. They control direct lighting and shadow visibility at indirect hits, including Split RC primary and multibounce hits. Each light still needs its Shadows flag. Changing either setting refreshes the field.
 
 | Sun | Local | Direct lighting | Shadow rays at Split RC hits |
 | --- | --- | --- | --- |

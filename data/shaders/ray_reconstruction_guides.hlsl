@@ -61,7 +61,7 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     }
 
     float hit_distance = tex.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0).a;
-    hit_distance       = isfinite(hit_distance) ? clamp(hit_distance, 0.0f, FLT_MAX_16U) : 0.0f;
+    hit_distance       = isfinite(hit_distance) ? min(abs(hit_distance), FLT_MAX_16U) : 0.0f;
 
     tex_uav[thread_id.xy]  = float4(diffuse, 1.0f);
     tex_uav2[thread_id.xy] = float4(saturate(specular), 1.0f);

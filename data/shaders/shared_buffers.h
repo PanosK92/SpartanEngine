@@ -591,6 +591,7 @@ namespace pass_ray_traced_shadows
     static const SHARED_UINT light_culling       = 0; // bool
     static const SHARED_UINT local_shadow_lights = 1; // uint x nrd_local_shadow_max, light index per sigma slot, 0 is empty
     static const SHARED_UINT distant_start       = local_shadow_lights + nrd_local_shadow_max; // float, camera distance in metres
+    static const SHARED_UINT temporal_noise      = distant_start + 1; // bool, new rays every frame, for a denoiser that averages over time
 }
 
 // nrd_pack_shadows.hlsl and nrd_unpack_shadows.hlsl

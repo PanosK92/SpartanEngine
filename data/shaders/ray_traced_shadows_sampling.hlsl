@@ -18,10 +18,10 @@ float2 rt_shadow_receiver_uv(uint2 pixel, float2 resolution)
 
 // Keep a pixel's solar sample fixed when it switches between the trace and the
 // fill. A single sample must cover the whole disc, a pair mirrors the first half.
-float3 rt_sun_disk_offset(uint2 pixel, float3 light_dir, bool paired)
+float3 rt_sun_disk_offset(uint2 pixel, float3 light_dir, bool paired, bool temporal = false)
 {
     const float sun_radius = 0.00465f;
-    float2 noise     = noise_blue2(float2(pixel), false);
+    float2 noise     = noise_blue2(float2(pixel), temporal);
     float angle      = noise.y * (paired ? PI : 2.0f * PI);
     float3 up        = abs(light_dir.y) < 0.999f ? float3(0, 1, 0) : float3(1, 0, 0);
     float3 tangent   = normalize(cross(up, light_dir));

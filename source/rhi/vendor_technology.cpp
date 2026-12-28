@@ -285,6 +285,9 @@ namespace spartan
         if (RayReconstruction_IsActive())
         {
             filter.checkerboard = false;
+            RHI_Texture* unfiltered = GetRenderTarget(Target::nrd_out_spec_radiance);
+            if (unfiltered && ready(Renderer_Shader::ray_reconstruction_reflections_c))
+                filter.input = unfiltered;
             return;
         }
 
@@ -486,6 +489,14 @@ namespace spartan
         if (filter.checkerboard && filter.denoiser != Denoiser::Nrd)
         {
             RenderPass pass("reflections_checkerboard", Renderer_Shader::reflections_prepare_c);
+            pass.CommonTextures(request.eye_layer, false);
+            pass.Bind(Renderer_BindingsSrv::tex, request.input);
+            pass.Bind(Renderer_BindingsUav::tex, request.output);
+            pass.Dispatch(request.output, GetResolutionScale());
+        }
+        else if (filter.denoiser == Denoiser::Off && request.input != request.output)
+        {
+            RenderPass pass("ray_reconstruction_reflections", Renderer_Shader::ray_reconstruction_reflections_c);
             pass.CommonTextures(request.eye_layer, false);
             pass.Bind(Renderer_BindingsSrv::tex, request.input);
             pass.Bind(Renderer_BindingsUav::tex, request.output);

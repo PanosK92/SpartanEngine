@@ -402,6 +402,7 @@ namespace spartan
         dlss_reactivity_c,
         upscaler_exposure_c,
         ray_reconstruction_guides_c,
+        ray_reconstruction_reflections_c,
         film_grain_c,
         cinematic_c,
         lens_rain_c,

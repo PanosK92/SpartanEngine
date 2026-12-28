@@ -678,6 +678,105 @@ namespace
         section_end();
     }
 
+    void row_shadows(const bool sun_selectable)
+    {
+        const char* cvar_sun   = "r.ray_traced_sun_shadows";
+        const char* cvar_local = "r.ray_traced_local_shadows";
+        if (!sun_selectable)
+        {
+            // the path tracers always trace the sun
+            cvar_toggle("Ray traced lamp shadows", cvar_local, "Trace shadows to point, spot and area lights. Sun visibility and indirect paths remain traced.");
+            return;
+        }
+
+        if (!row_begin("Ray traced shadows", "Which lights trace their shadows, in direct lighting, GI and reflections. Off uses shadow maps for all of them. With only one kind picked, the other casts no shadows.",
+            nullptr, 0, "RT sun shadows RT local shadows r.ray_traced_sun_shadows r.ray_traced_local_shadows"))
+        {
+            return;
+        }
+
+        uint32_t index = (cvar_get(cvar_sun) != 0.0f ? 1u : 0u) | (cvar_get(cvar_local) != 0.0f ? 2u : 0u);
+        if (ImGuiSp::combo_box("##combo", { "Off", "Sun", "Lamps", "Sun and lamps" }, &index))
+        {
+            cvar_write(cvar_sun,   (index & 1u) != 0u ? 1.0f : 0.0f);
+            cvar_write(cvar_local, (index & 2u) != 0u ? 1.0f : 0.0f);
+        }
+        row_end();
+    }
+
+    // the one place that picks what cleans up ray tracing noise, it writes both denoiser variables
+    void row_denoiser()
+    {
+        const char* cvar_filter         = "r.reflection_denoiser";
+        const char* cvar_reconstruction = "r.ray_reconstruction";
+        const uint32_t index_reconstruction = 3;
+
+        vector<string> options = { "Off", "NVIDIA NRD", "AMD FidelityFX" };
+        if (RHI_VendorTechnology::RayReconstruction_IsSupported())
+        {
+            options.emplace_back("NVIDIA Ray Reconstruction");
+        }
+
+        if (row_begin("Denoiser",
+            "Removes the noise of ray-traced reflections and shadows. NRD and FidelityFX work with every upscaler. "
+            "Ray Reconstruction is part of DLSS, so picking it also selects the DLSS upscaler, and it traces every pixel, so it costs more. "
+            "Off and FidelityFX apply to reflections, shadows keep NRD.",
+            nullptr, 0, "NVIDIA NRD AMD FidelityFX DLSS Ray Reconstruction r.reflection_denoiser r.ray_reconstruction"))
+        {
+            uint32_t index = RHI_VendorTechnology::RayReconstruction_IsActive() ? index_reconstruction : static_cast<uint32_t>(cvar_get(cvar_filter));
+            if (ImGuiSp::combo_box("##combo", options, &index))
+            {
+                const bool reconstruction = index == index_reconstruction;
+                if (reconstruction)
+                {
+                    cvar_write("r.antialiasing_upsampling", static_cast<float>(Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss));
+                }
+                else
+                {
+                    cvar_write(cvar_filter, static_cast<float>(index));
+                }
+                cvar_write(cvar_reconstruction, reconstruction ? 1.0f : 0.0f);
+            }
+            row_end();
+        }
+
+        if (!RHI_VendorTechnology::RayReconstruction_IsActive() && cvar_get(cvar_filter) == static_cast<float>(RHI_VendorTechnology::ReflectionDenoiser::FidelityFx))
+        {
+            cvar_slider("Temporal stability", "r.fidelityfx_reflections_stability",
+                "Higher values retain more reflection history to reduce flicker. Lower values respond faster to movement and lighting changes.",
+                0.1f, 1.0f, "%.0f%%", 100.0f, 0.0f, 1);
+        }
+    }
+
+    // reflections and shadows share one ray count here, the console can still set them apart
+    void row_ray_count()
+    {
+        if (row_begin("Ray tracing resolution",
+            "Share of the pixels that trace reflections and shadows. Lower is faster and softer. Auto traces every pixel up to 1440p and a quarter of them above it.",
+            nullptr, 0, "Reflection quality Shadow quality Auto Quarter Half Full r.reflection_quality r.shadow_quality"))
+        {
+            uint32_t index = static_cast<uint32_t>(cvar_get(cvar_ray_traced_reflections.GetValue() == 1.0f ? "r.reflection_quality" : "r.shadow_quality"));
+            if (ImGuiSp::combo_box("##combo", { "Auto", "Quarter", "Half", "Full" }, &index))
+            {
+                cvar_write("r.reflection_quality", static_cast<float>(index));
+                cvar_write("r.shadow_quality",     static_cast<float>(index));
+            }
+            row_end();
+        }
+
+        if (row_begin("Checkerboard", "Traces only some of those pixels each frame and rebuilds the rest, about twice as fast. Switch off for the sharpest result.",
+            nullptr, 1, "Reflection checkerboard Shadow checkerboard r.ray_traced_reflections_checkerboard r.ray_traced_shadows_checkerboard"))
+        {
+            bool value = cvar_get("r.ray_traced_reflections_checkerboard") != 0.0f || cvar_get("r.ray_traced_shadows_checkerboard") != 0.0f;
+            if (ImGuiSp::toggle_switch("##toggle", &value))
+            {
+                cvar_write("r.ray_traced_reflections_checkerboard", value ? 1.0f : 0.0f);
+                cvar_write("r.ray_traced_shadows_checkerboard",     value ? 1.0f : 0.0f);
+            }
+            row_end();
+        }
+    }
+
     void section_lighting()
     {
         const bool rt_supported = RHI_Device::Caps().ray_tracing;
@@ -731,74 +830,35 @@ namespace
             }
             ImGui::EndDisabled();
 
-            // one denoiser for every ray traced effect, it lives in the upscaler so it follows it
-            const bool ray_reconstruction_selectable = cvar_antialiasing_upsampling.GetValueAs<Renderer_AntiAliasing_Upsampling>() == Renderer_AntiAliasing_Upsampling::AA_Dlss_Upscale_Dlss;
-            const bool ray_reconstruction = RHI_VendorTechnology::RayReconstruction_IsActive();
-            if (rt_supported && mode <= gi_split && RHI_VendorTechnology::RayReconstruction_IsSupported())
-            {
-                ImGui::BeginDisabled(!ray_reconstruction_selectable);
-                cvar_combo("Denoiser", "r.ray_reconstruction", { "Standard", "NVIDIA Ray Reconstruction" },
-                    "Standard filters each ray-traced effect on its own. NVIDIA Ray Reconstruction replaces those filters and denoises reflections and shadows "
-                    "together while DLSS upscales. It needs the DLSS upscaler and traces every pixel, so it costs more.",
-                    "DLSS Ray Reconstruction NRD denoiser");
-                ImGui::EndDisabled();
-            }
-
             const bool deferred = mode <= gi_split;
-            ImGui::BeginDisabled(!deferred || (mode == gi_split && Renderer::WantsSplitRc()));
-            cvar_toggle("Ambient occlusion", "r.ssao", "Screen-space ambient occlusion is bypassed for Split RC GI and path tracing.");
-            ImGui::EndDisabled();
-
             if (deferred)
             {
                 cvar_combo("Reflections", "r.ray_traced_reflections",
                     split_supported ? vector<string>{ "Off", "Ray Traced", "Split RC" } : vector<string>{ "Off", rt_supported ? "Ray Traced" : "Screen Space" },
                     "Off keeps environment reflections. Ray Traced includes off-screen surfaces. Split RC reuses the shared probes without extra reflection rays. "
                     "GPUs without ray tracing use screen-space reflections.", "Specular GI Ray Traced Split RC Screen Space");
-                if (rt_supported && cvar_ray_traced_reflections.GetValue() == 1.0f)
+            }
+
+            ImGui::BeginDisabled(!rt_supported);
+            row_shadows(deferred);
+            ImGui::EndDisabled();
+
+            const bool traced_reflections = cvar_ray_traced_reflections.GetValue() == 1.0f;
+            const bool traced_shadows     = cvar_ray_traced_shadows.GetValue() != 0.0f;
+            if (deferred && rt_supported && (traced_reflections || traced_shadows))
+            {
+                row_denoiser();
+
+                // Ray Reconstruction always traces every pixel, so there is no ray count to pick
+                if (!RHI_VendorTechnology::RayReconstruction_IsActive())
                 {
-                    cvar_combo("Reflection quality", "r.reflection_quality", { "Auto", "Quarter", "Half", "Full" },
-                        "Share of render pixels used for ray-traced reflections. Lower is faster and softer. "
-                        "Auto follows r.rt_half_res, which by default drops to Quarter above 1440p.",
-                        "Auto Quarter Half Full resolution", 1);
-                    ImGui::BeginDisabled(ray_reconstruction);
-                    cvar_toggle("Reflection checkerboard", "r.ray_traced_reflections_checkerboard",
-                        "Trace half of the reflection pixels each frame and rebuild the rest. Switch off to trace every reflection pixel, at about twice the rays. "
-                        "When Auto lowers the resolution, this also needs r.rt_half_res_checkerboard.", 1);
-                    cvar_combo("Reflection denoiser", "r.reflection_denoiser", { "Off", "NVIDIA NRD", "AMD FidelityFX" },
-                        "Filter ray-traced reflections independently of the upscaler. If NRD is unavailable, selecting it uses AMD FidelityFX.",
-                        "NVIDIA NRD AMD FidelityFX", 1);
-                    if (cvar_get("r.reflection_denoiser") == static_cast<float>(RHI_VendorTechnology::ReflectionDenoiser::FidelityFx))
-                    {
-                        cvar_slider("Temporal stability", "r.fidelityfx_reflections_stability",
-                            "Higher values retain more reflection history to reduce flicker. Lower values respond faster to movement and lighting changes.",
-                            0.1f, 1.0f, "%.0f%%", 100.0f, 0.0f, 2);
-                    }
-                    ImGui::EndDisabled();
-                }
-                ImGui::BeginDisabled(!rt_supported);
-                cvar_toggle("RT sun shadows", "r.ray_traced_sun_shadows",
-                    "Trace sun shadows in direct lighting, GI and reflections. With only RT local shadows on, sunlight passes through walls. Turn both off for raster shadows in direct lighting and Split RC.");
-                cvar_toggle("RT local shadows", "r.ray_traced_local_shadows",
-                    "Trace shadows from point, spot and area lights, including at Split RC hits. With only RT sun shadows on, local lights illuminate surfaces without casting shadows.");
-                ImGui::EndDisabled();
-                if (rt_supported && cvar_ray_traced_shadows.GetValue() != 0.0f)
-                {
-                    cvar_combo("Shadow quality", "r.shadow_quality", { "Auto", "Quarter", "Half", "Full" },
-                        "Share of render pixels used for ray-traced sun and local shadows. Lower is faster and softer. "
-                        "Auto follows r.rt_half_res, which by default drops to Quarter above 1440p.",
-                        "Auto Quarter Half Full resolution", 1);
-                    ImGui::BeginDisabled(ray_reconstruction);
-                    cvar_toggle("Shadow checkerboard", "r.ray_traced_shadows_checkerboard",
-                        "Trace a quarter of the shadow pixels each frame, rebuild the rest and retrace shadow edges. Switch off to trace every shadow pixel. "
-                        "When Auto lowers the resolution, this also needs r.rt_half_res_checkerboard.", 1);
-                    ImGui::EndDisabled();
+                    row_ray_count();
                 }
             }
-            else
+
+            if (deferred && !(mode == gi_split && Renderer::WantsSplitRc()))
             {
-                cvar_toggle("RT local shadows", "r.ray_traced_local_shadows",
-                    "Trace shadows to point, spot and area lights. Sun visibility and indirect paths remain traced.");
+                cvar_toggle("Ambient occlusion", "r.ssao", "Darkens corners and contact points in screen space.");
             }
             if (mode == gi_restir)
             {

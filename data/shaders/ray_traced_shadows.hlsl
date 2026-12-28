@@ -92,7 +92,8 @@ float2 area_shadow_rect_uv(uint sample_index, uint loop_index, float width, floa
 
     // 128x128 RG blue noise on contiguous checkerboard cell coordinates keeps spatial error isotropic
     // at high frequencies so light.hlsl's bilateral blur removes it cleanly without temporal flicker.
-    float2 bn          = noise_blue2(float2(cell), false);
+    // Ray Reconstruction averages over time instead, noise that stays put looks like texture to it.
+    float2 bn          = noise_blue2(float2(cell), pass_bool(pass_ray_traced_shadows::temporal_noise));
     float2 jitter      = frac(bn + float(loop_index) * float2(0.75487766625f, 0.56984029100f)) - 0.5f;
     float2 cell_center = float2(sample_index % nx, sample_index / nx) + 0.5f;
     return (cell_center + jitter * 0.90f) / float2(nx, ny) - 0.5f;
@@ -274,7 +275,7 @@ void ray_gen()
             float blocker = sun_range;
             bool blocked = false;
             const uint sun_samples = checkerboard && resolution.x < (uint)buffer_frame.resolution_render.x ? 1u : 2u;
-            float3 disk_offset     = rt_sun_disk_offset(pixel, light_dir, sun_samples == 2u);
+            float3 disk_offset     = rt_sun_disk_offset(pixel, light_dir, sun_samples == 2u, pass_bool(pass_ray_traced_shadows::temporal_noise));
             [unroll(2)] for (uint i = 0; i < sun_samples; ++i)
             {
                 float3 sample_dir  = normalize(light_dir + (i == 0u ? disk_offset : -disk_offset));
