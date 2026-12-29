@@ -22,7 +22,7 @@ ScriptEditor::ScriptEditor(Editor* editor)
     m_title           = "Script Editor";
     m_flags           = ImGuiWindowFlags_NoScrollbar;
     m_visible         = false;
-    m_toolbar_order   = 11;
+    m_toolbar_slot    = { ToolbarGroup::Authoring, 2 };
     m_toolbar_icon    = static_cast<int>(IconType::Script);
     m_alpha           = 1.0f;
 

@@ -26,6 +26,22 @@ enum class WidgetDock
     DownRight
 };
 
+enum class ToolbarGroup
+{
+    None,
+    World,
+    Rendering,
+    Authoring,
+    Diagnostics,
+    Project
+};
+
+struct ToolbarSlot
+{
+    ToolbarGroup group = ToolbarGroup::None;
+    int order = 0;
+};
+
 class Widget
 {
 public:
@@ -63,7 +79,7 @@ public:
 
     bool ShowInViewMenu()              const { return m_show_in_view_menu; }
     WidgetDock GetDock()               const { return m_dock; }
-    int GetToolbarOrder()              const { return m_toolbar_order; }
+    ToolbarSlot GetToolbarSlot()       const { return m_toolbar_slot; }
     int GetToolbarIcon()               const { return m_toolbar_icon; }
 
 protected:
@@ -71,7 +87,7 @@ protected:
     bool m_visible                        = true;
     bool m_show_in_view_menu              = true;
     int m_flags                           = ImGuiWindowFlags_NoCollapse;
-    int m_toolbar_order                   = 0;
+    ToolbarSlot m_toolbar_slot;
     int m_toolbar_icon                    = 0; // icontype value, 0 is none
     float m_height                        = 0;
     float m_alpha                         = -1.0f;

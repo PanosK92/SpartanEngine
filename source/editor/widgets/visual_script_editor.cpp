@@ -331,7 +331,7 @@ VisualScriptEditor::VisualScriptEditor(Editor* editor) : Widget(editor)
     m_title         = "Visual Script";
     m_flags         = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
     m_visible       = false;
-    m_toolbar_order = 13;
+    m_toolbar_slot  = { ToolbarGroup::Authoring, 3 };
     m_toolbar_icon  = static_cast<int>(IconType::Script);
     m_alpha         = 1.0f;
     m_size_initial  = spartan::math::Vector2(1400.0f, 800.0f);

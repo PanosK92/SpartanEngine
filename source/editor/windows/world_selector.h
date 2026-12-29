@@ -21,9 +21,10 @@ public:
 
     static bool GetVisible();
     static void SetVisible(bool visibility);
-    static void ShowDownloadPromptIfNeeded();
 
     static const std::vector<spartan::WorldMetadata>& GetWorlds();
-    static bool IsRecent(const std::string& file_path);
+    static bool IsPinned(const std::string& file_path);
+    static std::string LastOpenedLabel(const std::string& file_path);
+    static int DrawCardMenu(const std::string& file_path, const std::string& title);
     static bool OpenWorld(const std::string& file_path);
 };

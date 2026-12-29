@@ -1650,6 +1650,8 @@ namespace
 McpAssistant::McpAssistant(Editor* editor) : Widget(editor)
 {
     m_title        = "Spartan AI";
+    m_toolbar_slot = { ToolbarGroup::Project, 2 };
+    m_toolbar_icon = static_cast<int>(spartan::IconType::Mcp);
     m_visible      = false;
     m_size_initial = spartan::math::Vector2(920.0f, 700.0f);
     m_size_min     = spartan::math::Vector2(560.0f, 440.0f);

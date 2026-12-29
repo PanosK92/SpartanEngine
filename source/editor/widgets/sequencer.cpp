@@ -765,7 +765,7 @@ Sequencer::Sequencer(Editor* editor) : Widget(editor), m_drive(make_unique<drive
     m_title         = "Sequencer";
     m_visible       = false;
     m_dock          = WidgetDock::Down;
-    m_toolbar_order = 10;
+    m_toolbar_slot  = { ToolbarGroup::Authoring, 1 };
     m_toolbar_icon  = static_cast<int>(IconType::Sequencer);
 
     m_world_loaded_handle = SP_SUBSCRIBE_TO_EVENT(EventType::WorldLoaded, SP_EVENT_HANDLER(OnWorldLoaded));

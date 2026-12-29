@@ -8,3 +8,4 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "../../editor/windows/contributors.cpp"
 #include "../../editor/windows/world_selector.cpp"
+#include "../../editor/windows/project_dialog.cpp"

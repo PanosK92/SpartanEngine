@@ -12,6 +12,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "world_previews.h"
 #include "asset_thumbnails.h"
 #include "windows/world_selector.h"
+#include "windows/project_dialog.h"
 #include "windows/contributors.h"
 #include "imgui/source/imgui.h"
 #include "imgui/imgui_extension.h"
@@ -49,7 +50,6 @@ using namespace std;
 namespace
 {
     Editor* editor               = nullptr;
-    bool startup_world_requested = false;
 
     static void center_next_window(Editor* editor)
     {
@@ -832,8 +832,7 @@ void GeneralWindows::Initialize(Editor* editor_in)
     welcome::visible = !spartan::FileSystem::Exists(ImGui::GetIO().IniFilename);
 
     // a world given on the command line opens straight into it, the launcher and welcome would load it a second time
-    startup_world_requested = spartan::Engine::IsProjectMode() || spartan::Engine::HasArgument("--world");
-    if (startup_world_requested)
+    if (spartan::Engine::IsProjectMode() || spartan::Engine::HasArgument("--world"))
     {
         welcome::visible = false;
     }
@@ -850,31 +849,13 @@ void GeneralWindows::Tick()
     WorldPreviews::Tick();
     AssetThumbnails::Tick(editor);
 
-    // if content needs downloading, prompt once the welcome window has been dismissed (or on first tick)
-    static bool welcome_was_visible = welcome::visible;
-    if (welcome_was_visible && !welcome::visible)
-    {
-        welcome_was_visible = false;
-        if (!startup_world_requested)
-        {
-            WorldSelector::ShowDownloadPromptIfNeeded();
-        }
-    }
-
-    static bool first_tick = true;
-    if (first_tick)
-    {
-        first_tick = false;
-        if (!welcome::visible && !startup_world_requested)
-        {
-            WorldSelector::ShowDownloadPromptIfNeeded();
-        }
-    }
-
-    // windows
+    // Example downloads are offered through Browse All Worlds. Creating a project works offline.
     {
         Updates::Tick(!welcome::visible, WorldSelector::GetVisible());
         WorldSelector::Tick();
+#if !defined(__EMSCRIPTEN__)
+        ProjectDialog::Tick();
+#endif
         welcome::window();
         about::window();
         controls::window();

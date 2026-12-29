@@ -2,6 +2,14 @@
 
 The editor is the same executable as the game. It is an ImGui interface over the live engine ([`source/editor`](../source/editor)); pressing play simulates the world in place, and stopping restores it exactly.
 
+## Projects
+
+Choose **New Project** on the desktop startup screen or under **File**. Enter a name and choose the parent folder. Check the path below **Location** before selecting **Create & Open**. Spartan creates a new folder and leaves existing folders untouched.
+
+**Default** starts with a camera, sunlight and solid ground. **Blank** starts with only a camera. Both work offline and save the starting scene in `worlds/game.world`. The project opens in a separate editor window.
+
+To return to a project, choose **Open Project** and select the folder containing `worlds/`. To try examples without creating a project, choose **Browse All Worlds**.
+
 ## Panels
 
 All panels dock and are listed under **View**. They are registered in [`editor_widgets.cpp`](../source/editor/editor_widgets.cpp).

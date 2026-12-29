@@ -1122,7 +1122,7 @@ TextureViewer::TextureViewer(Editor* editor) : Widget(editor)
 {
     m_title         = "Texture Viewer";
     m_visible       = false;
-    m_toolbar_order = 5;
+    m_toolbar_slot  = { ToolbarGroup::Rendering, 3 };
     m_toolbar_icon  = static_cast<int>(spartan::IconType::Texture);
     m_size_initial = math::Vector2(1080.0f, 640.0f);
     m_size_min     = math::Vector2(880.0f, 440.0f);

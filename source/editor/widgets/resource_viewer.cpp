@@ -90,7 +90,7 @@ ResourceViewer::ResourceViewer(Editor* editor) : Widget(editor)
 {
     m_title         = "Resource Viewer";
     m_visible       = false;
-    m_toolbar_order = 2;
+    m_toolbar_slot  = { ToolbarGroup::Diagnostics, 2 };
     m_toolbar_icon  = static_cast<int>(IconType::ResourceCache);
     m_size_initial  = Vector2(1100, 700);
 }

@@ -1163,7 +1163,7 @@ RenderOptions::RenderOptions(Editor* editor) : Widget(editor)
 {
     m_title         = "Renderer Options";
     m_visible       = false;
-    m_toolbar_order = 4;
+    m_toolbar_slot  = { ToolbarGroup::Rendering, 1 };
     m_toolbar_icon  = static_cast<int>(spartan::IconType::Gear);
     m_alpha         = 1.0f;
     if (!Engine::IsStartupSmokeTest())

@@ -28,6 +28,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../general_windows.h"
 #include "../world_previews.h"
 #include "../windows/world_selector.h"
+#include "../windows/project_dialog.h"
 #include "../imgui/imgui_editor_ui.h"
 #include "../imgui/imgui_extension.h"
 #include "../imgui/imgui_style.h"
@@ -75,7 +76,13 @@ namespace
         bool  use_target          = false;
         bool  dragging            = false;
         bool  drag_moved          = false;
-        int   pressed_card_index  = -1;
+        bool  double_clicked      = false;
+        string pressed_path;
+        string selected_path;
+        string context_path;
+        string context_title;
+        string hovered_path;
+        double hover_start = 0.0;
         float drag_start_mouse_x  = 0.0f;
         float drag_start_scroll_x = 0.0f;
         float drag_last_mouse_x   = 0.0f;
@@ -317,7 +324,15 @@ namespace
         float peak_alpha;
     };
 
-    void draw_light_beam(ImDrawList* draw, const ImVec2& rect_min, float avail_w, float avail_h, float time, const ImVec2& parallax, const LightBeamSpec& b)
+    struct BeamProfile
+    {
+        ImVec2 center;
+        ImVec2 normal;
+        float half_width;
+        float intensity;
+    };
+
+    BeamProfile draw_light_beam(ImDrawList* draw, const ImVec2& rect_min, float avail_w, float avail_h, float time, const ImVec2& parallax, const LightBeamSpec& b)
     {
         const float diag    = sqrtf(avail_w * avail_w + avail_h * avail_h) * 0.78f;
         const float dir_x   = cosf(b.angle_rad);
@@ -384,6 +399,7 @@ namespace
                 draw->PrimWriteIdx(i00); draw->PrimWriteIdx(i11); draw->PrimWriteIdx(i10);
             }
         }
+        return { ImVec2(cx, cy), ImVec2(perp_x, perp_y), half_w, core_a };
     }
 
     struct PrismShardSpec
@@ -405,7 +421,139 @@ namespace
         bool  cast_caustic;
     };
 
-    void draw_prism_shard(ImDrawList* draw, const ImVec2& rect_min, float avail_w, float avail_h, float time, const ImVec2& parallax, float scale, const PrismShardSpec& p)
+    // Sample the moving shafts at the point where a ray meets the studio backdrop.
+    float sample_shafts(const BeamProfile* profiles, int count, float x, float y)
+    {
+        float light = 0.0f;
+        for (int i = 0; i < count; ++i)
+        {
+            const BeamProfile& beam = profiles[i];
+            const float distance = (x - beam.center.x) * beam.normal.x + (y - beam.center.y) * beam.normal.y;
+            const float u = distance / beam.half_width;
+            light += beam.intensity / (1.0f + 12.0f * u * u);
+        }
+        return light;
+    }
+
+    // Air to glass at the sloping face, glass to air at the flat back.
+    Vector3 transmit_prism(const Vector3& ray, const Vector3& normal)
+    {
+        constexpr float ior = 1.48f;
+        const float cosine = -ray.Dot(normal);
+        const float bend = sqrtf(ior * ior - 1.0f + cosine * cosine) - cosine;
+        const Vector3 exit = ray - normal * bend;
+        const float z2 = 1.0f - exit.x * exit.x - exit.y * exit.y;
+        return z2 > 0.0f ? Vector3(exit.x, exit.y, -sqrtf(z2)) : Vector3(0, 0, 0);
+    }
+
+    void draw_prism_light(ImDrawList* draw, const ImVec2& apex, const ImVec2& a, const ImVec2& b, float radius,
+                          float opacity, const BeamProfile* profiles, int profile_count)
+    {
+        const float dx = b.x - a.x;
+        const float dy = b.y - a.y;
+        const float height = radius * 0.24f;
+        const Vector3 normal = Vector3(dy * height, -dx * height, dx * (apex.y - a.y) - dy * (apex.x - a.x)).Normalized();
+        const Vector3 eye(0, 0, -1);
+        const Vector3 reflection = eye - normal * (2.0f * eye.Dot(normal));
+        const Vector3 transmission = transmit_prism(eye, normal);
+        const float fresnel = 0.04f + 0.96f * powf(1.0f - clamp(normal.z, 0.0f, 1.0f), 5.0f);
+        const float reach = radius / max(0.25f, -transmission.z);
+        const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+        const ImVec4 ice(0.57f, 0.84f, 0.97f, 1.0f);
+
+        // A triangular mesh follows the original facet exactly. Sample both paths
+        // per vertex so a shaft crossing a ridge breaks at the change in normal.
+        constexpr int steps = 14;
+        draw->PrimReserve(steps * steps * 3, (steps + 1) * (steps + 2) / 2);
+        for (int row = 0; row <= steps; ++row)
+        {
+            const float u = static_cast<float>(row) / steps;
+            for (int col = 0; col <= row; ++col)
+            {
+                const float v = static_cast<float>(col) / steps;
+                const float x = apex.x + (a.x - apex.x) * u + dx * v;
+                const float y = apex.y + (a.y - apex.y) * u + dy * v;
+                const float reflected = sample_shafts(profiles, profile_count, x + reflection.x * radius, y + reflection.y * radius);
+                const float refracted = transmission.z < 0.0f ? sample_shafts(profiles, profile_count, x + transmission.x * reach, y + transmission.y * reach) : 0.0f;
+                const float edge = min(1.0f - u, min(v, u - v));
+                const float bevel = 1.0f / (1.0f + 390.0f * edge * edge);
+                const float energy = reflected * (0.7f + 3.0f * fresnel) + refracted * (1.0f - fresnel);
+                const float alpha = opacity * (energy * 8.0f + bevel * (0.42f + 4.5f * energy));
+                const ImDrawIdx idx = static_cast<ImDrawIdx>(draw->_VtxCurrentIdx);
+                draw->PrimWriteVtx(ImVec2(x, y), uv, ImGui::EditorUi::color(ImGui::EditorUi::alpha(ice, alpha)));
+                if (col > 0)
+                {
+                    draw->PrimWriteIdx(idx - row - 1);
+                    draw->PrimWriteIdx(idx - 1);
+                    draw->PrimWriteIdx(idx);
+                    if (col < row)
+                    {
+                        draw->PrimWriteIdx(idx - row - 1);
+                        draw->PrimWriteIdx(idx);
+                        draw->PrimWriteIdx(idx - row);
+                    }
+                }
+            }
+        }
+
+        // Scatter the transmitted key light just beyond the cut. At grazing
+        // angles the back face reflects internally and no light escapes.
+        const Vector3 key = Vector3(0.38f, 0.5f, -1.0f).Normalized();
+        const Vector3 ray = transmit_prism(key, normal);
+        if (ray.z >= -0.05f)
+            return;
+
+        const float illumination = max(0.0f, -normal.Dot(key));
+        const float strength = opacity * illumination * min(1.0f, -ray.z * 3.0f);
+        const float length = radius * 0.94f / max(0.55f, -ray.z);
+        const float spread = radius * 0.14f;
+        const float focus = sample_shafts(profiles, profile_count, a.x, a.y);
+        draw_radial_glow(draw, a, spread, spread, ice, strength * (0.52f + focus * 9.0f), 16);
+        draw_radial_glow(draw, a, spread * 0.25f, spread * 0.25f, ice, strength * 2.1f, 12);
+
+        // Trace the two sides of a rounded cut. Spread the focused light over
+        // a finite footprint to avoid subpixel flicker at the tip.
+        const Vector3 axis = Vector3(dx, dy, 0.0f).Normalized();
+        const Vector3 left = transmit_prism(key, (normal - axis * 0.32f).Normalized());
+        const Vector3 right = transmit_prism(key, (normal + axis * 0.32f).Normalized());
+        const float speed = sqrtf(ray.x * ray.x + ray.y * ray.y);
+        if (speed < 0.01f)
+            return;
+
+        const ImVec2 cross_ray(-ray.y / speed, ray.x / speed);
+        const float divergence = abs((right.x - left.x) * cross_ray.x + (right.y - left.y) * cross_ray.y);
+        const float intensity = strength * (1.5f + focus * 14.0f);
+        constexpr int bands = 10;
+        constexpr int slices = 6;
+        draw->PrimReserve(bands * slices * 6, (bands + 1) * (slices + 1));
+        for (int i = 0; i <= bands; ++i)
+        {
+            const float u = 2.0f * i / bands - 1.0f;
+            const float weight = (1.0f - u * u) / (1.0f + 4.0f * u * u);
+            for (int j = 0; j <= slices; ++j)
+            {
+                const float t = static_cast<float>(j) / slices;
+                const float width = radius * 0.026f + t * length * (0.12f + divergence * 0.55f);
+                const ImVec2 pos(a.x + u * width * cross_ray.x + t * length * ray.x,
+                                 a.y + u * width * cross_ray.y + t * length * ray.y);
+                const float alpha = intensity * weight * (1.0f - t) * (1.0f - t) / (1.0f + divergence * t);
+                const ImDrawIdx idx = static_cast<ImDrawIdx>(draw->_VtxCurrentIdx);
+                draw->PrimWriteVtx(pos, uv, ImGui::EditorUi::color(ImGui::EditorUi::alpha(ice, alpha)));
+                if (i && j)
+                {
+                    const ImDrawIdx prev = idx - slices - 1;
+                    draw->PrimWriteIdx(prev - 1);
+                    draw->PrimWriteIdx(prev);
+                    draw->PrimWriteIdx(idx);
+                    draw->PrimWriteIdx(prev - 1);
+                    draw->PrimWriteIdx(idx);
+                    draw->PrimWriteIdx(idx - 1);
+                }
+            }
+        }
+    }
+
+    void draw_prism_shard(ImDrawList* draw, const ImVec2& rect_min, float avail_w, float avail_h, float time, const ImVec2& parallax, float scale, const PrismShardSpec& p, const BeamProfile* profiles, int profile_count)
     {
         const float min_dim = min(avail_w, avail_h);
         const float radius  = min_dim * p.size_ratio;
@@ -559,6 +707,11 @@ namespace
             draw->PrimWriteIdx(static_cast<ImDrawIdx>(fi + 2));
         }
 
+        for (int f = 0; f < v_count; ++f)
+        {
+            draw_prism_light(draw, apex, v[f], v[(f + 1) % v_count], radius, p.opacity, profiles, profile_count);
+        }
+
         // delicate internal crystal ridge hairlines
         const float ridge_w = max(1.0f, scale * 0.80f);
         for (int f = 0; f < v_count; ++f)
@@ -674,9 +827,10 @@ namespace
             { 0.65f, 0.91f, 0.18f, 0.028f, 0.16f, 0.20f, 4.1f, 0.38f, cyan_accent,  prism_warm,   0.042f },
             { 0.80f, 0.95f, 0.14f, 0.022f, 0.13f, 0.25f, 5.4f, 0.30f, prism_indigo, cyan_accent,  0.038f },
         };
-        for (const LightBeamSpec& beam : beams)
+        BeamProfile profiles[IM_ARRAYSIZE(beams)];
+        for (int i = 0; i < IM_ARRAYSIZE(beams); ++i)
         {
-            draw_light_beam(draw, rect_min, avail_w, avail_h, time, smoothed_parallax, beam);
+            profiles[i] = draw_light_beam(draw, rect_min, avail_w, avail_h, time, smoothed_parallax, beams[i]);
         }
 
         // 4. layered translucent 3d-beveled optical prism shards framing the viewport
@@ -700,7 +854,7 @@ namespace
         };
         for (const PrismShardSpec& shard : shards)
         {
-            draw_prism_shard(draw, rect_min, avail_w, avail_h, time, smoothed_parallax, scale, shard);
+            draw_prism_shard(draw, rect_min, avail_w, avail_h, time, smoothed_parallax, scale, shard, profiles, IM_ARRAYSIZE(profiles));
         }
 
         // 5. fine optical dust specks catching the diagonal light shafts
@@ -770,7 +924,13 @@ namespace
         ImFont* font_bold          = Editor::font_bold ? Editor::font_bold : ImGui::GetFont();
         ImFont* font_regular       = ImGui::GetFont();
         const float title_w        = ImGui::EditorUi::calc_text_tracked("SPARTAN", tracking, font_bold, title_size);
+#if defined(__EMSCRIPTEN__)
+        const bool projects = false;
+#else
+        const bool projects = !spartan::Engine::IsProjectMode();
+#endif
         const char* hint           = loading ? (World::IsPreparing() ? "Preparing scene" : "Opening world")
+                                             : projects ? "Explore a world or open a project"
                                              : "no world loaded  /  open a showcase or start from scratch";
         const float hint_w         = ImGui::EditorUi::micro_label_width(hint, Editor::font_mono_medium);
 
@@ -804,7 +964,9 @@ namespace
         const float header_gap     = ImGui::EditorUi::scaled(10.0f);
 
         const float hero_h         = title_size + rule_gap + 1.0f + hint_gap + ImGui::GetTextLineHeight();
-        const float actions_h      = actions_gap + btn_h;
+        const bool stack_actions   = projects && avail_w < ImGui::EditorUi::scaled(730.0f);
+        const float btn_gap        = ImGui::EditorUi::scaled(10.0f);
+        const float actions_h      = actions_gap + btn_h + (stack_actions ? btn_gap + btn_h : 0.0f);
         const float cards_block_h  = (card_count > 0) ? (section_gap + header_row_h + header_gap + card_h) : 0.0f;
 
         const bool show_actions    = !loading && avail_w >= ImGui::EditorUi::scaled(360.0f) && avail_h >= hero_h + actions_h + ImGui::EditorUi::scaled(48.0f);
@@ -868,20 +1030,33 @@ namespace
                 snprintf(count_badge, sizeof(count_badge), "%zu", worlds.size());
             }
 
-            const float btn_gap       = ImGui::EditorUi::scaled(10.0f);
-            const float browse_w      = ImGui::EditorUi::scaled(worlds.empty() ? 176.0f : 204.0f);
-            const float new_w         = ImGui::EditorUi::scaled(162.0f);
-            const float row_w         = browse_w + btn_gap + new_w;
-            const float row_x         = IM_ROUND(center_x - row_w * 0.5f);
+            const float browse_w    = min(ImGui::EditorUi::scaled(worlds.empty() ? 176.0f : 204.0f), avail_w * 0.50f);
+            const float new_w       = min(ImGui::EditorUi::scaled(162.0f), avail_w * 0.42f);
+            const float world_row   = browse_w + btn_gap + new_w;
+            const float project_w   = ImGui::EditorUi::scaled(142.0f);
+            const float project_row = project_w * 2 + btn_gap;
+            const float separation  = ImGui::EditorUi::scaled(24.0f);
+            const float row_w       = world_row + (projects && !stack_actions ? separation + project_row : 0.0f);
+            const float row_x       = IM_ROUND(center_x - row_w * 0.5f);
+            const bool has_worlds   = !projects || !worlds.empty();
 
-            if (draw_welcome_action_button("##welcome_browse_worlds", ImVec2(row_x, cursor_y), ImVec2(browse_w, btn_h), "Browse All Worlds", count_badge, true))
-            {
+            if (draw_welcome_action_button("##welcome_browse_worlds", ImVec2(row_x, cursor_y), ImVec2(browse_w, btn_h), "Browse All Worlds", count_badge, has_worlds))
                 GeneralWindows::SetVisibilityWorlds(true);
-            }
             if (draw_welcome_action_button("##welcome_new_world", ImVec2(row_x + browse_w + btn_gap, cursor_y), ImVec2(new_w, btn_h), "New Empty World", nullptr, false))
-            {
                 spartan::World::New();
+
+#if !defined(__EMSCRIPTEN__)
+            if (projects)
+            {
+                if (stack_actions)
+                    cursor_y += btn_h + btn_gap;
+                const float start = stack_actions ? IM_ROUND(center_x - project_row * 0.5f) : row_x + world_row + separation;
+                if (draw_welcome_action_button("##new_project", ImVec2(start, cursor_y), ImVec2(project_w, btn_h), "New Project", nullptr, !has_worlds))
+                    ProjectDialog::Show();
+                if (draw_welcome_action_button("##open_project", ImVec2(start + project_w + btn_gap, cursor_y), ImVec2(project_w, btn_h), "Open Project", nullptr, false))
+                    ProjectDialog::Show(true);
             }
+#endif
 
             cursor_y += btn_h;
         }
@@ -898,17 +1073,9 @@ namespace
             const float max_scroll = max(0.0f, content_w - strip_w);
             const bool scrollable  = max_scroll > 2.0f;
 
-            bool any_recent = false;
-            for (int i = 0; i < min(card_count, total_worlds); ++i)
-            {
-                if (WorldSelector::IsRecent(worlds[i].file_path))
-                {
-                    any_recent = true;
-                    break;
-                }
-            }
-
-            const char* section_label = any_recent ? "RECENT & FEATURED WORLDS" : "FEATURED EXAMPLE WORLDS";
+            const bool pinned_first = WorldSelector::IsPinned(worlds.front().file_path);
+            const bool has_history = pinned_first || !WorldSelector::LastOpenedLabel(worlds.front().file_path).empty();
+            const char* section_label = has_history ? "RECENT & FEATURED WORLDS" : "FEATURED EXAMPLE WORLDS";
             ImGui::EditorUi::draw_micro_label(draw, ImVec2(strip_x0, cursor_y), header_row_h, section_label, ImGui::Style::color_text_faint, Editor::font_mono_medium);
 
             if (total_worlds > card_count)
@@ -983,7 +1150,35 @@ namespace
                 }
             }
 
-            if (in_strip && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+            const auto card_under_mouse = [&]() -> int
+            {
+                if (!in_strip)
+                    return -1;
+
+                const float x = mouse_pos.x - strip_x0 + welcome_carousel.scroll_x;
+                const int idx = static_cast<int>(floor(x / step_pitch));
+                return idx >= 0 && idx < total_worlds && x - idx * step_pitch < card_w ? idx : -1;
+            };
+
+            if (in_strip && ImGui::IsMouseReleased(ImGuiMouseButton_Right) && !welcome_carousel.dragging)
+            {
+                const int idx = card_under_mouse();
+                if (idx >= 0)
+                {
+                    welcome_carousel.context_path = worlds[idx].file_path;
+                    welcome_carousel.context_title = format_world_display_name(worlds[idx].name);
+                    welcome_carousel.selected_path = welcome_carousel.context_path;
+                    welcome_carousel.scroll_velocity = 0.0f;
+                    welcome_carousel.use_target = false;
+                    ImGui::OpenPopup("##welcome_world_context");
+                }
+            }
+
+            const bool pressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+            if (!ImGui::IsPopupOpen("##welcome_world_context") && ((pressed && !in_strip) || WorldSelector::GetVisible() || !ImGui::IsWindowFocused()))
+                welcome_carousel.selected_path.clear();
+
+            if (in_strip && pressed)
             {
                 welcome_carousel.dragging            = true;
                 welcome_carousel.drag_moved          = false;
@@ -994,10 +1189,12 @@ namespace
                 welcome_carousel.drag_last_mouse_x   = mouse_pos.x;
                 welcome_carousel.drag_start_scroll_x = welcome_carousel.scroll_x;
 
-                const float local_x = (mouse_pos.x - strip_x0) + welcome_carousel.scroll_x;
-                const int idx       = static_cast<int>(floor(local_x / step_pitch));
-                const float in_card = local_x - idx * step_pitch;
-                welcome_carousel.pressed_card_index = (idx >= 0 && idx < total_worlds && in_card >= 0.0f && in_card <= card_w) ? idx : -1;
+                // ImGui reports a double-click on press. Wait for release so a drag can cancel it.
+                const int idx = card_under_mouse();
+                welcome_carousel.pressed_path = idx >= 0 ? worlds[idx].file_path : string();
+                welcome_carousel.double_clicked = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
+                    welcome_carousel.pressed_path == welcome_carousel.selected_path;
+                welcome_carousel.selected_path.clear();
             }
 
             if (welcome_carousel.dragging)
@@ -1042,17 +1239,20 @@ namespace
                         welcome_carousel.scroll_velocity = clamp(welcome_carousel.drag_smoothed_vel, -max_vel, max_vel);
                         welcome_carousel.use_target      = false;
                     }
-                    else if (welcome_carousel.pressed_card_index >= 0 && welcome_carousel.pressed_card_index < total_worlds && in_strip)
+                    else if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !ImGui::IsMouseDragPastThreshold(ImGuiMouseButton_Left))
                     {
-                        const float local_x = (mouse_pos.x - strip_x0) + welcome_carousel.scroll_x;
-                        const int idx       = static_cast<int>(floor(local_x / step_pitch));
-                        if (idx == welcome_carousel.pressed_card_index)
+                        const int idx = card_under_mouse();
+                        if (idx >= 0 && worlds[idx].file_path == welcome_carousel.pressed_path)
                         {
-                            WorldSelector::OpenWorld(worlds[idx].file_path);
+                            if (welcome_carousel.double_clicked)
+                                WorldSelector::OpenWorld(worlds[idx].file_path);
+                            else
+                                welcome_carousel.selected_path = worlds[idx].file_path;
                         }
                     }
-                    welcome_carousel.dragging           = false;
-                    welcome_carousel.pressed_card_index = -1;
+                    welcome_carousel.dragging = false;
+                    welcome_carousel.drag_moved = false;
+                    welcome_carousel.pressed_path.clear();
                 }
             }
             else if (welcome_carousel.use_target)
@@ -1110,6 +1310,39 @@ namespace
             // clip cards horizontally to the strip while giving generous vertical headroom for hover glow & lift
             const float glow_pad_y = ImGui::EditorUi::scaled(18.0f);
             draw->PushClipRect(ImVec2(strip_x0 - border_w, cursor_y - glow_pad_y), ImVec2(strip_x1 + border_w, cursor_y + card_h + glow_pad_y), true);
+
+            const auto select_card = [&](int index)
+            {
+                welcome_carousel.selected_path = worlds[index].file_path;
+                const float left = index * step_pitch;
+                // Duplicate can change the strip width after the cards were drawn.
+                const float end = max(0.0f, (worlds.size() - 1) * step_pitch + card_w - strip_w);
+                const float upper = min(left, end);
+                const float lower = clamp(left + card_w - strip_w, 0.0f, upper);
+                welcome_carousel.scroll_target_x = clamp(welcome_carousel.scroll_x, lower, upper);
+                welcome_carousel.scroll_velocity = 0.0f;
+                welcome_carousel.use_target = true;
+            };
+
+            const bool keyboard = ImGui::IsWindowFocused() && !WorldSelector::GetVisible() && !welcome_carousel.dragging &&
+                !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
+                !ImGuiSp::editor_shortcuts_blocked() && !ImGui::GetIO().KeyMods;
+            if (keyboard)
+            {
+                const int direction = ImGui::IsKeyPressed(ImGuiKey_RightArrow) - ImGui::IsKeyPressed(ImGuiKey_LeftArrow);
+                if (direction)
+                {
+                    const auto selected = find_if(worlds.begin(), worlds.end(), [](const auto& world)
+                    {
+                        return world.file_path == welcome_carousel.selected_path;
+                    });
+                    const int first = static_cast<int>(round(welcome_carousel.scroll_x / step_pitch));
+                    const int next = selected == worlds.end() ? first : static_cast<int>(selected - worlds.begin()) + direction;
+                    select_card(clamp(next, 0, total_worlds - 1));
+                }
+            }
+            const bool open_selection = keyboard && !welcome_carousel.selected_path.empty() &&
+                (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
 
             int hovered_world_index = -1;
             bool left_clipped       = false;
@@ -1177,6 +1410,12 @@ namespace
                         uv_min.y = (1.0f - image_aspect / frame_aspect) * 0.5f;
                         uv_max.y = 1.0f - uv_min.y;
                     }
+                    // Zoom the centre crop without changing the hit box or stretching the preview.
+                    const ImVec2 inset((uv_max.x - uv_min.x) * 0.018f * hover_t, (uv_max.y - uv_min.y) * 0.018f * hover_t);
+                    uv_min.x += inset.x;
+                    uv_min.y += inset.y;
+                    uv_max.x -= inset.x;
+                    uv_max.y -= inset.y;
                     const int tint_v = static_cast<int>(232.0f + 23.0f * hover_t);
                     draw->AddImageRounded(
                         reinterpret_cast<ImTextureID>(preview_tex),
@@ -1206,10 +1445,11 @@ namespace
                 const ImU32 scrim_bot = ImGui::EditorUi::color(ImGui::EditorUi::alpha(card_bg, 0.85f));
                 draw->AddRectFilledMultiColor(ImVec2(img_min.x, img_max.y - scrim_h), img_max, scrim_top, scrim_top, scrim_bot, scrim_bot);
 
-                // highlight only the most recently opened world so the rest of the thumbnails stay unobstructed
-                if (i == 0 && WorldSelector::IsRecent(world.file_path))
+                const bool pinned = WorldSelector::IsPinned(world.file_path);
+                const string last_opened = pinned ? "PINNED" : WorldSelector::LastOpenedLabel(world.file_path);
+                if (!last_opened.empty())
                 {
-                    const char* recent_txt = "LAST OPENED";
+                    const char* recent_txt = last_opened.c_str();
                     const float chip_fs    = ImGui::GetFontSize() * 0.72f;
                     const ImVec2 chip_ts   = font_bold->CalcTextSizeA(chip_fs, FLT_MAX, 0.0f, recent_txt);
                     const float chip_px    = ImGui::EditorUi::scaled(8.0f);
@@ -1219,22 +1459,6 @@ namespace
                     draw->AddRectFilled(ch_min, ch_max, ImGui::EditorUi::color(ImGui::EditorUi::alpha(ImGui::Style::color_void, 0.78f)), (ch_max.y - ch_min.y) * 0.5f);
                     draw->AddRect(ch_min, ch_max, ImGui::EditorUi::color(ImGui::EditorUi::alpha(accent, 0.55f)), (ch_max.y - ch_min.y) * 0.5f, border_w);
                     draw->AddText(font_bold, chip_fs, ImVec2(ch_min.x + chip_px, ch_min.y + chip_py), ImGui::EditorUi::color(ImGui::Style::color_accent_hi), recent_txt);
-                }
-
-                // subtle "OPEN" pill fading in on hover (top-right)
-                if (hover_t > 0.02f)
-                {
-                    const char* open_txt = "OPEN";
-                    const float chip_fs  = ImGui::GetFontSize() * 0.72f;
-                    const ImVec2 chip_ts = font_bold->CalcTextSizeA(chip_fs, FLT_MAX, 0.0f, open_txt);
-                    const float chip_px  = ImGui::EditorUi::scaled(8.0f);
-                    const float chip_py  = ImGui::EditorUi::scaled(3.0f);
-                    const float chip_w   = chip_ts.x + chip_px * 2.0f;
-                    const float chip_h   = chip_ts.y + chip_py * 2.0f;
-                    const ImVec2 ch_min(img_max.x - chip_w - ImGui::EditorUi::scaled(8.0f), img_min.y + ImGui::EditorUi::scaled(8.0f));
-                    const ImVec2 ch_max(ch_min.x + chip_w, ch_min.y + chip_h);
-                    draw->AddRectFilled(ch_min, ch_max, ImGui::EditorUi::color(ImGui::EditorUi::alpha(accent, 0.88f * hover_t)), chip_h * 0.5f);
-                    draw->AddText(font_bold, chip_fs, ImVec2(ch_min.x + chip_px, ch_min.y + chip_py), ImGui::EditorUi::color(ImGui::EditorUi::alpha(ImGui::Style::color_void, hover_t)), open_txt);
                 }
 
                 // card caption (formatted title + 1-line description)
@@ -1249,9 +1473,14 @@ namespace
                 draw->AddText(font_bold, name_fs, ImVec2(draw_min.x + pad_x, title_y), ImGui::EditorUi::color(name_c), display_name.c_str());
                 draw->AddText(font_regular, desc_fs, ImVec2(draw_min.x + pad_x, desc_y), ImGui::EditorUi::color(ImGui::Style::color_text_muted), desc_line.c_str());
 
-                // crisp border
-                const ImVec4 rim_col = ImGui::Style::lerp(ImGui::Style::color_border_strong, ImGui::EditorUi::alpha(accent, 0.85f), hover_t);
-                draw->AddRect(draw_min, draw_max, ImGui::EditorUi::color(rim_col), rounding, border_w);
+                const bool selected = world.file_path == welcome_carousel.selected_path;
+                const ImVec4 rim_col = selected ? accent : ImGui::Style::lerp(ImGui::Style::color_border_strong, ImGui::EditorUi::alpha(accent, 0.85f), hover_t);
+                draw->AddRect(draw_min, draw_max, ImGui::EditorUi::color(rim_col), rounding, selected ? border_w * 2.0f : border_w);
+                if (selected && open_selection && card_x < strip_x1 && card_x + card_w > strip_x0)
+                {
+                    welcome_carousel.selected_path.clear();
+                    WorldSelector::OpenWorld(world.file_path);
+                }
             }
 
             // soft obsidian edge fades appear only while a card is actively crossing an edge
@@ -1289,10 +1518,29 @@ namespace
                 welcome_carousel.scroll_velocity = 0.0f;
             }
 
-            // hover tooltip for the active card
-            if (hovered_world_index >= 0 && !welcome_carousel.dragging)
+            // A menu action can reorder or refresh the list. Finish drawing the strip first.
+            if (ImGui::IsPopupOpen("##welcome_world_context"))
+            {
+                const int changed = WorldSelector::DrawCardMenu(welcome_carousel.context_path, welcome_carousel.context_title);
+                if (changed >= 0)
+                    select_card(changed);
+                hovered_world_index = -1;
+            }
+
+            if (hovered_world_index < 0 || welcome_carousel.dragging || welcome_carousel.use_target ||
+                abs(welcome_carousel.scroll_velocity) > 0.0f)
+            {
+                welcome_carousel.hovered_path.clear();
+            }
+            else if (welcome_carousel.hovered_path != worlds[hovered_world_index].file_path)
+            {
+                welcome_carousel.hovered_path = worlds[hovered_world_index].file_path;
+                welcome_carousel.hover_start = ImGui::GetTime();
+            }
+            else if (ImGui::GetTime() - welcome_carousel.hover_start >= 0.55)
             {
                 const spartan::WorldMetadata& world = worlds[hovered_world_index];
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ImGui::EditorUi::scaled(12.0f), ImGui::EditorUi::scaled(10.0f)));
                 ImGui::BeginTooltip();
                 ImGui::TextUnformatted(format_world_display_name(world.name).c_str());
                 if (!world.description.empty())
@@ -1302,8 +1550,13 @@ namespace
                     ImGui::PopTextWrapPos();
                 }
                 ImGui::Spacing();
-                ImGui::TextColored(accent, scrollable ? "Click to open  /  Drag or scroll for more" : "Click to open");
+                const string opened = WorldSelector::LastOpenedLabel(world.file_path);
+                if (!opened.empty())
+                    ImGui::TextDisabled("Last opened %s", opened.c_str());
+                ImGui::TextColored(accent, "Double-click or press Enter to open");
+                ImGui::TextDisabled(scrollable ? "Right-click for options  /  Drag or scroll for more" : "Right-click for options");
                 ImGui::EndTooltip();
+                ImGui::PopStyleVar();
             }
 
             cursor_y += card_h;

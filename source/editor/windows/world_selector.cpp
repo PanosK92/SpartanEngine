@@ -100,7 +100,13 @@ namespace
 
     void load_selected_world();
 
-    unordered_map<string, int64_t> world_last_opened;
+    struct WorldHistory
+    {
+        int64_t last_opened = 0;
+        bool pinned = false;
+    };
+    unordered_map<string, WorldHistory> world_history;
+    string pending_pin_path;
 
     const char* world_recency_file = "settings/spartan_worlds.xml";
 
@@ -290,20 +296,15 @@ namespace
         return static_cast<int64_t>(chrono::duration_cast<chrono::milliseconds>(chrono::system_clock::now().time_since_epoch()).count());
     }
 
-    int64_t get_last_opened(const string& path)
+    WorldHistory history_for(const string& path)
     {
-        const auto it = world_last_opened.find(normalize_world_path(path));
-        if (it != world_last_opened.end())
-        {
-            return it->second;
-        }
-
-        return 0;
+        const auto it = world_history.find(normalize_world_path(path));
+        return it != world_history.end() ? it->second : WorldHistory{};
     }
 
     void load_world_recency()
     {
-        world_last_opened.clear();
+        world_history.clear();
 
         if (!spartan::FileSystem::Exists(world_recency_file))
         {
@@ -328,7 +329,7 @@ namespace
 
             try
             {
-                world_last_opened[path] = stoll(last_opened_text);
+                world_history[path] = { stoll(last_opened_text), world_node.attribute("pinned").as_bool() };
             }
             catch (...)
             {
@@ -342,12 +343,14 @@ namespace
         pugi::xml_document doc;
         pugi::xml_node root = doc.append_child("WorldRecency");
 
-        for (const auto& [path, last_opened] : world_last_opened)
+        for (const auto& [path, history] : world_history)
         {
-            const string last_opened_text = to_string(last_opened);
+            const string last_opened_text = to_string(history.last_opened);
             pugi::xml_node world_node = root.append_child("World");
             world_node.append_attribute("path").set_value(path.c_str());
             world_node.append_attribute("last_opened").set_value(last_opened_text.c_str());
+            if (history.pinned)
+                world_node.append_attribute("pinned").set_value(true);
         }
 
         if (!doc.save_file(world_recency_file))
@@ -358,7 +361,7 @@ namespace
 
     void record_world_opened(const string& path)
     {
-        world_last_opened[normalize_world_path(path)] = get_current_timestamp();
+        world_history[normalize_world_path(path)].last_opened = get_current_timestamp();
         save_world_recency();
     }
 
@@ -380,7 +383,9 @@ namespace
     {
         stable_sort(world_files.begin(), world_files.end(), [](const spartan::WorldMetadata& a, const spartan::WorldMetadata& b)
         {
-            return get_last_opened(a.file_path) > get_last_opened(b.file_path);
+            const WorldHistory lhs = history_for(a.file_path);
+            const WorldHistory rhs = history_for(b.file_path);
+            return lhs.pinned != rhs.pinned ? lhs.pinned : lhs.last_opened > rhs.last_opened;
         });
     }
 
@@ -741,17 +746,17 @@ namespace
     {
         const string old_key = normalize_world_path(old_path);
         const string new_key = normalize_world_path(new_path);
-        const auto it = world_last_opened.find(old_key);
-        if (it == world_last_opened.end())
+        const auto it = world_history.find(old_key);
+        if (it == world_history.end())
         {
             return;
         }
 
-        const int64_t last_opened = it->second;
-        world_last_opened.erase(it);
+        const WorldHistory history = it->second;
+        world_history.erase(it);
         if (!new_path.empty())
         {
-            world_last_opened[new_key] = last_opened;
+            world_history[new_key] = history;
         }
         save_world_recency();
     }
@@ -921,15 +926,15 @@ namespace
         refresh_world_list("");
     }
 
-    void apply_world_duplicate(const string& path)
+    int apply_world_duplicate(const string& path)
     {
         if (path.empty() || !spartan::FileSystem::Exists(path))
         {
-            return;
+            return -1;
         }
 
         if (spartan::World::GetResourceDirectory(path) == "./")
-            return;
+            return -1;
         const string new_path = unique_copy_world_path(path);
         if (!spartan::FileSystem::CopyFileFromTo(path, new_path))
         {
@@ -937,7 +942,7 @@ namespace
                 "Failed to duplicate world: %s",
                 path.c_str()
             );
-            return;
+            return -1;
         }
 
         const string new_name =
@@ -959,10 +964,29 @@ namespace
         }
 
         refresh_world_list(new_path);
+        return world_index_from_path(new_path);
     }
 
-    void process_pending_world_actions()
+    // Reorder or rescan only after the caller has finished drawing the cards.
+    int process_pending_world_actions()
     {
+        if (!pending_pin_path.empty())
+        {
+            const string path = exchange(pending_pin_path, {});
+            const string key = normalize_world_path(path);
+            WorldHistory& history = world_history[key];
+            history.pinned = !history.pinned;
+            if (!history.pinned && !history.last_opened)
+                world_history.erase(key);
+            save_world_recency();
+            sort_world_files();
+            selected_index = world_index_from_path(path);
+            rebuild_visible_indices();
+            scroll_to_selection = true;
+            last_click_index = -1;
+            return selected_index;
+        }
+
         if (!pending_rename_path.empty())
         {
             const string path = pending_rename_path;
@@ -976,8 +1000,9 @@ namespace
         {
             const string path = pending_duplicate_path;
             pending_duplicate_path.clear();
-            apply_world_duplicate(path);
+            return apply_world_duplicate(path);
         }
+        return -1;
     }
 
     void draw_delete_confirmation()
@@ -1043,35 +1068,63 @@ namespace
         }
     }
 
-    void draw_world_context_menu(int world_index)
+    bool begin_world_menu(const char* id)
     {
-        if (
-            world_index < 0 ||
-            world_index >= static_cast<int>(world_files.size())
-        )
-        {
-            return;
-        }
+        if (!ImGui::IsPopupOpen(id))
+            return false;
 
-        if (!ImGui::BeginPopupContextItem("##world_context"))
-        {
-            return;
-        }
+        // Both the viewport and the thumbnail grid can have zero window padding.
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, scaled_vec(14.0f, 12.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, scaled_vec(12.0f, 10.0f));
+        ImGui::SetNextWindowSizeConstraints(scaled_vec(220.0f, 0.0f), ImVec2(FLT_MAX, FLT_MAX));
+        if (ImGui::BeginPopup(id))
+            return true;
 
+        ImGui::PopStyleVar(2);
+        return false;
+    }
+
+    void end_world_menu()
+    {
+        ImGui::EndPopup();
+        ImGui::PopStyleVar(2);
+    }
+
+    void draw_world_actions(int world_index, const string& title, bool full_menu)
+    {
         const spartan::WorldMetadata& world = world_files[world_index];
-        select_visible_index(
-            visible_position_from_world_index(world_index)
-        );
-
-        ImGui::TextDisabled("%s", world.name.c_str());
+        ImGui::PushFont(Editor::font_bold, ImGui::GetFontSize());
+        const float max_width = scaled(260.0f);
+        if (ImGui::CalcTextSize(title.c_str()).x > max_width)
+        {
+            const char* end = nullptr;
+            const float width = max_width - ImGui::CalcTextSize("...").x;
+            ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(), width, 0.0f, title.c_str(), nullptr, &end);
+            ImGui::TextUnformatted((string(title.c_str(), end) + "...").c_str());
+            if (ImGui::BeginItemTooltip())
+            {
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + max_width);
+                ImGui::TextUnformatted(title.c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::EndTooltip();
+            }
+        }
+        else
+        {
+            ImGui::TextUnformatted(title.c_str());
+        }
+        ImGui::PopFont();
         ImGui::Separator();
 
         if (ImGui::MenuItem("Open", "Enter"))
         {
-            load_selected_world();
+            WorldSelector::OpenWorld(world.file_path);
         }
+        if (ImGui::MenuItem(history_for(world.file_path).pinned ? "Unpin" : "Pin"))
+            pending_pin_path = world.file_path;
+
         const bool can_edit = spartan::World::GetResourceDirectory(world.file_path) != "./";
-        if (ImGui::MenuItem("Rename", "F2", false, can_edit))
+        if (full_menu && ImGui::MenuItem("Rename", "F2", false, can_edit))
         {
             start_world_rename(world_index);
         }
@@ -1085,7 +1138,7 @@ namespace
         {
             ImGui::SetClipboardText(world.file_path.c_str());
         }
-        if (ImGui::MenuItem("Show in explorer"))
+        if (ImGui::MenuItem("Show in Explorer"))
         {
             error_code error;
             const filesystem::path absolute = filesystem::absolute(
@@ -1104,13 +1157,33 @@ namespace
             }
         }
 
-        ImGui::Separator();
-        if (ImGui::MenuItem("Delete", "Del", false, can_edit))
+        if (full_menu)
         {
-            pending_delete_path = world.file_path;
+            ImGui::Separator();
+            if (ImGui::MenuItem("Delete", "Del", false, can_edit))
+                pending_delete_path = world.file_path;
+        }
+    }
+
+    void draw_world_context_menu(int world_index)
+    {
+        if (
+            world_index < 0 ||
+            world_index >= static_cast<int>(world_files.size())
+        )
+        {
+            return;
         }
 
-        ImGui::EndPopup();
+        ImGui::OpenPopupOnItemClick("##world_context", ImGuiPopupFlags_MouseButtonRight);
+        if (!begin_world_menu("##world_context"))
+        {
+            return;
+        }
+
+        select_visible_index(visible_position_from_world_index(world_index));
+        draw_world_actions(world_index, world_files[world_index].name, true);
+        end_world_menu();
     }
 
     bool has_worlds_on_disk()
@@ -1982,31 +2055,44 @@ void WorldSelector::SetVisible(bool visibility)
     scroll_to_selection    = true;
 }
 
-void WorldSelector::ShowDownloadPromptIfNeeded()
-{
-    if (spartan::Engine::IsProjectMode() || Updates::IsBusy())
-    {
-        return;
-    }
-
-    download_failed            = false;
-    downloaded_and_extracted   = Updates::IsProjectInstalled();
-    const bool worlds_missing  = !worlds_prompt_declined && !has_worlds_on_disk();
-    prompt_missing_worlds_only = downloaded_and_extracted && worlds_missing;
-    if (!downloaded_and_extracted || worlds_missing)
-    {
-        visible_download_prompt = true;
-    }
-}
-
 const vector<spartan::WorldMetadata>& WorldSelector::GetWorlds()
 {
     return world_files;
 }
 
-bool WorldSelector::IsRecent(const string& file_path)
+bool WorldSelector::IsPinned(const string& file_path)
 {
-    return world_last_opened.find(normalize_world_path(file_path)) != world_last_opened.end();
+    return history_for(file_path).pinned;
+}
+
+string WorldSelector::LastOpenedLabel(const string& file_path)
+{
+    const int64_t timestamp = history_for(file_path).last_opened;
+    if (timestamp <= 0)
+        return {};
+
+    const int64_t minutes = (get_current_timestamp() - timestamp) / 60000;
+    if (minutes < 1)
+        return "just now";
+
+    const int64_t count = minutes < 60 ? minutes : minutes < 1440 ? minutes / 60 : minutes / 1440;
+    const char* unit = minutes < 60 ? "minute" : minutes < 1440 ? "hour" : "day";
+    return to_string(count) + " " + unit + (count == 1 ? " ago" : "s ago");
+}
+
+int WorldSelector::DrawCardMenu(const string& file_path, const string& title)
+{
+    if (!begin_world_menu("##welcome_world_context"))
+        return -1;
+
+    const int index = world_index_from_path(file_path);
+    if (index >= 0)
+        draw_world_actions(index, title, false);
+    else
+        ImGui::CloseCurrentPopup();
+
+    end_world_menu();
+    return process_pending_world_actions();
 }
 
 bool WorldSelector::OpenWorld(const string& file_path)

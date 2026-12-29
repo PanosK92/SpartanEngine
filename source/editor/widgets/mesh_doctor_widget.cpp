@@ -239,7 +239,7 @@ MeshDoctor::MeshDoctor(Editor* editor) : Widget(editor)
 {
     m_title         = "Mesh Doctor";
     m_visible       = false;
-    m_toolbar_order = 6;
+    m_toolbar_slot  = { ToolbarGroup::Rendering, 4 };
     m_toolbar_icon  = static_cast<int>(IconType::Model);
     m_backdrop      = Renderer_SecondaryViewBackdrop::Slate;
     m_next_request  = chrono::steady_clock::now();

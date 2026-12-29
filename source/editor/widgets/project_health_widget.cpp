@@ -79,7 +79,7 @@ ProjectHealthWidget::ProjectHealthWidget(Editor* editor) : Widget(editor)
 {
     m_title         = "Project Health";
     m_visible       = false;
-    m_toolbar_order = 14;
+    m_toolbar_slot  = { ToolbarGroup::Diagnostics, 4 };
     m_toolbar_icon  = static_cast<int>(spartan::IconType::Folder);
     m_size_initial  = spartan::math::Vector2(840, 540);
     m_size_min      = spartan::math::Vector2(560, 420);

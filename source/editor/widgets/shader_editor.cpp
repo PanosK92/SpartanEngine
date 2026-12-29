@@ -151,7 +151,7 @@ ShaderEditor::ShaderEditor(Editor* editor) : Widget(editor)
     m_title           = "Shader Editor";
     m_flags           = ImGuiWindowFlags_NoScrollbar;
     m_visible         = false;
-    m_toolbar_order   = 3;
+    m_toolbar_slot    = { ToolbarGroup::Rendering, 2 };
     m_toolbar_icon    = static_cast<int>(spartan::IconType::Shader);
     m_alpha           = 1.0f;
     m_index_displayed = -1;

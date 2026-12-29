@@ -70,7 +70,7 @@ Profiler::Profiler(Editor* editor) : Widget(editor)
 {
     m_title = "Profiler";
     m_visible = false;
-    m_toolbar_order = 1;
+    m_toolbar_slot  = { ToolbarGroup::Diagnostics, 1 };
     m_toolbar_icon = static_cast<int>(spartan::IconType::Profiler);
     if (!spartan::Engine::IsStartupSmokeTest())
     {

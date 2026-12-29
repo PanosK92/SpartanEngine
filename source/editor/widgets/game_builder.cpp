@@ -155,7 +155,7 @@ GameBuilder::GameBuilder(Editor* editor) : Widget(editor)
     m_size_initial      = math::Vector2(680.0f, 1040.0f);
     m_size_min          = math::Vector2(520.0f, 400.0f);
     m_flags            |= ImGuiWindowFlags_NoDocking;
-    m_toolbar_order     = 12;
+    m_toolbar_slot      = { ToolbarGroup::Project, 1 };
     m_toolbar_icon      = static_cast<int>(IconType::Exe);
 }
 

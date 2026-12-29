@@ -32,6 +32,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../mcp/mcp_assistant.h"
 #include "../world_previews.h"
 #include "../general_windows.h"
+#include "../windows/project_dialog.h"
 #include "../imgui/imgui_editor_ui.h"
 #include "../imgui/imgui_style.h"
 #include "../imgui/imgui_transform_gizmo.h"
@@ -210,6 +211,13 @@ namespace
             const bool world_saving = spartan::World::IsSaving();
             if (begin_menu("File"))
             {
+#if !defined(__EMSCRIPTEN__)
+                if (ImGui::MenuItem("New Project..."))
+                    ProjectDialog::Show();
+                if (ImGui::MenuItem("Open Project..."))
+                    ProjectDialog::Show(true);
+                ImGui::Separator();
+#endif
                 if (
                     ImGui::MenuItem(
                         "New World",
@@ -445,7 +453,7 @@ namespace
     namespace buttons_toolbar
     {
         float button_size = 18.0f;
-        vector<pair<spartan::IconType, Widget*>> widgets;
+        vector<Widget*> widgets;
 
         float dpi()
         {
@@ -497,6 +505,36 @@ namespace
             return tool_icon_size() + tool_padding().y * 2.0f;
         }
 
+        float tool_row_y(float menubar_height)
+        {
+            return IM_ROUND(menubar_height - tool_button_height() - dpi());
+        }
+
+        const char* group_label(ToolbarGroup group)
+        {
+            switch (group)
+            {
+                case ToolbarGroup::World:       return "WORLD";
+                case ToolbarGroup::Rendering:   return "RENDERING";
+                case ToolbarGroup::Authoring:   return "AUTHORING";
+                case ToolbarGroup::Diagnostics: return "DIAGNOSTICS";
+                case ToolbarGroup::Project:     return "PROJECT";
+                default:                        return "";
+            }
+        }
+
+        void draw_group_label(const char* label, float x, float width, float menubar_height)
+        {
+            const float size     = 10.0f * dpi();
+            const float tracking = size * 0.10f;
+            const float text_w   = ImGui::EditorUi::calc_text_tracked(label, tracking, Editor::font_bold, size);
+            const ImVec2 origin  = ImGui::GetWindowPos();
+            const ImVec2 pos(IM_ROUND(origin.x + x + (width - text_w) * 0.5f),
+                             IM_ROUND(origin.y + (tool_row_y(menubar_height) - size) * 0.5f));
+            const ImVec4 tint = ImGui::Style::lerp(ImGui::Style::color_text_faint, ImGui::Style::color_text_muted, 0.55f);
+            ImGui::EditorUi::draw_text_tracked(ImGui::GetWindowDrawList(), pos, ImGui::EditorUi::color(tint), label, tracking, Editor::font_bold, size);
+        }
+
         ImVec2 transport_padding()
         {
             return ImVec2(11.0f * dpi(), 5.0f * dpi());
@@ -543,9 +581,24 @@ namespace
             return icon_group_width(6.0f);
         }
 
+        // Worlds is the fixed first button, followed by the registered panels.
+        bool starts_group(size_t index)
+        {
+            const ToolbarGroup previous = index == 0 ? ToolbarGroup::World : widgets[index - 1]->GetToolbarSlot().group;
+            return widgets[index]->GetToolbarSlot().group != previous;
+        }
+
         float panel_group_width(size_t visible_widget_count = widgets.size(), bool show_overflow = false)
         {
-            return icon_group_width(2.0f + static_cast<float>(visible_widget_count) + (show_overflow ? 1.0f : 0.0f));
+            float width = icon_group_width(1.0f + static_cast<float>(visible_widget_count));
+            if (show_overflow)
+                width += group_gap() + tool_button_width();
+            for (size_t i = 0; i < visible_widget_count; ++i)
+            {
+                if (starts_group(i))
+                    width += group_gap() - button_gap();
+            }
+            return width;
         }
 
         float capture_group_width()
@@ -609,7 +662,7 @@ namespace
                 ImGui::SetCursorPosX(cursor_pos_x);
             }
 
-            ImGui::SetCursorPosY(centered_y(ImGui::GetWindowHeight(), tool_button_height()));
+            ImGui::SetCursorPosY(tool_row_y(ImGui::GetWindowHeight()));
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, tool_padding());
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, group_rounding());
             push_button_colors(is_active);
@@ -662,7 +715,7 @@ namespace
         )
         {
             ImGui::SetCursorPosX(cursor_pos_x);
-            ImGui::SetCursorPosY(centered_y(menubar_height, tool_button_height()));
+            ImGui::SetCursorPosY(tool_row_y(menubar_height));
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, tool_padding());
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, group_rounding());
             push_button_colors(active);
@@ -687,7 +740,7 @@ namespace
         {
             const bool is_world = ImGui::TransformGizmo::space() == ::TransformGizmo::Space::World;
             ImGui::SetCursorPosX(cursor_pos_x);
-            ImGui::SetCursorPosY(centered_y(menubar_height, tool_button_height()));
+            ImGui::SetCursorPosY(tool_row_y(menubar_height));
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, tool_padding());
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, group_rounding());
             push_button_colors(false);
@@ -711,7 +764,7 @@ namespace
             bool snap_enabled = spartan::cvar_transform_snap.GetValueAs<bool>();
 
             ImGui::SetCursorPosX(cursor_pos_x);
-            ImGui::SetCursorPosY(centered_y(menubar_height, tool_button_height()));
+            ImGui::SetCursorPosY(tool_row_y(menubar_height));
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, tool_padding());
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, group_rounding());
             push_button_colors(snap_enabled);
@@ -766,7 +819,7 @@ namespace
             {
                 ImGui::SetCursorPosX(cursor_pos_x);
             }
-            ImGui::SetCursorPosY(centered_y(menubar_height, tool_button_height()));
+            ImGui::SetCursorPosY(tool_row_y(menubar_height));
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, tool_padding());
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, group_rounding());
             push_button_colors(is_running || is_visible);
@@ -896,15 +949,29 @@ namespace
             }
         }
 
+        void draw_panel_menu(size_t first, bool follows_worlds)
+        {
+            for (size_t i = first; i < widgets.size(); ++i)
+            {
+                if (starts_group(i))
+                {
+                    if (i != first || follows_worlds)
+                        ImGui::Separator();
+                    ImGui::TextDisabled("%s", group_label(widgets[i]->GetToolbarSlot().group));
+                }
+                menu_entry(widgets[i]);
+            }
+        }
+
         void draw_overflow_button(float menubar_height, size_t first_hidden_widget)
         {
             bool has_active_widget = false;
             for (size_t i = first_hidden_widget; i < widgets.size(); i++)
             {
-                has_active_widget |= widgets[i].second->GetVisible();
+                has_active_widget |= widgets[i]->GetVisible();
             }
 
-            ImGui::SetCursorPosY(centered_y(menubar_height, tool_button_height()));
+            ImGui::SetCursorPosY(tool_row_y(menubar_height));
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, group_rounding());
             push_button_colors(has_active_widget);
 
@@ -920,14 +987,7 @@ namespace
 
             if (ImGui::BeginPopup("##toolbar_overflow"))
             {
-                for (size_t i = first_hidden_widget; i < widgets.size(); i++)
-                {
-                    Widget* widget = widgets[i].second;
-                    if (ImGui::MenuItem(widget->GetTitle(), nullptr, widget->GetVisible()))
-                    {
-                        widget->SetVisible(!widget->GetVisible());
-                    }
-                }
+                draw_panel_menu(first_hidden_widget, false);
                 ImGui::EndPopup();
             }
         }
@@ -937,12 +997,14 @@ namespace
             float group_x = cursor_pos_x;
 
             {
+                draw_group_label("TRANSFORM", group_x, snap_group_width(), menubar_height);
                 draw_transform_group(menubar_height, group_x);
                 group_x += snap_group_width() + group_gap();
             }
 
             {
-                float width = capture_group_width();
+                const float width = capture_group_width();
+                draw_group_label("CAPTURE", group_x, width, menubar_height);
                 draw_title_separator(group_x - group_gap() * 0.5f, menubar_height);
 
                 static auto screenshot_visible = [](Widget*) { return false; };
@@ -977,31 +1039,51 @@ namespace
             }
 
             {
-                float width = panel_group_width(visible_widget_count, show_overflow);
                 draw_title_separator(group_x - group_gap() * 0.5f, menubar_height);
 
                 static auto world_visible = [](Widget*) { return GeneralWindows::GetVisibilityWorlds(); };
                 static auto world_press   = [](Widget*) { GeneralWindows::SetVisibilityWorlds(!GeneralWindows::GetVisibilityWorlds()); };
                 toolbar_button(spartan::IconType::World, "Worlds", world_visible, world_press, nullptr, group_x + group_padding_x());
 
-                ImGui::SameLine(0, button_gap());
-                draw_mcp_button(menubar_height, -1.0f);
-
-                for (size_t i = 0; i < visible_widget_count; i++)
+                ToolbarGroup group = ToolbarGroup::World;
+                float x = group_x + group_padding_x();
+                for (size_t i = 0; i < visible_widget_count; ++i)
                 {
-                    ImGui::SameLine(0, button_gap());
+                    x += tool_button_width();
+                    if (starts_group(i))
+                    {
+                        draw_group_label(group_label(group), group_x, x - group_x, menubar_height);
+                        draw_title_separator(x + group_gap() * 0.5f, menubar_height);
+                        x += group_gap();
+                        group_x = x;
+                        group = widgets[i]->GetToolbarSlot().group;
+                    }
+                    else
+                    {
+                        x += button_gap();
+                    }
 
-                    auto& widget_it                = widgets[i];
-                    Widget* widget_ptr             = widget_it.second;
-                    spartan::IconType icon         = widget_it.first;
-                    static auto is_widget_visible  = [](Widget* w) { return w->GetVisible(); };
-                    static auto set_widget_visible = [](Widget* w) { w->SetVisible(!w->GetVisible()); };
-                    toolbar_button(icon, widget_ptr->GetTitle(), is_widget_visible, set_widget_visible, widget_ptr);
+                    Widget* widget = widgets[i];
+                    const auto icon = static_cast<spartan::IconType>(widget->GetToolbarIcon());
+                    if (icon == spartan::IconType::Mcp)
+                    {
+                        draw_mcp_button(menubar_height, x);
+                        continue;
+                    }
+
+                    static auto is_visible = [](Widget* w) { return w->GetVisible(); };
+                    static auto toggle     = [](Widget* w) { w->SetVisible(!w->GetVisible()); };
+                    toolbar_button(icon, widget->GetTitle(), is_visible, toggle, widget, x);
                 }
 
+                x += tool_button_width();
+                draw_group_label(group_label(group), group_x, x - group_x, menubar_height);
                 if (show_overflow)
                 {
-                    ImGui::SameLine(0, button_gap());
+                    draw_title_separator(x + group_gap() * 0.5f, menubar_height);
+                    x += group_gap();
+                    draw_group_label("MORE", x, tool_button_width(), menubar_height);
+                    ImGui::SetCursorPosX(x);
                     draw_overflow_button(menubar_height, visible_widget_count);
                 }
             }
@@ -1016,6 +1098,7 @@ namespace
             }
             if (ImGui::BeginPopup("##compact_tools"))
             {
+                ImGui::TextDisabled("TRANSFORM");
                 const auto operation = ImGui::TransformGizmo::operation();
                 if (ImGui::MenuItem("Translate", "W", operation == ::TransformGizmo::Operation::Translate))
                     ImGui::TransformGizmo::set_operation(::TransformGizmo::Operation::Translate);
@@ -1031,13 +1114,12 @@ namespace
                 if (ImGui::MenuItem("Transform snapping", nullptr, snap))
                     spartan::ConsoleRegistry::Get().SetValueFromString("r.transform_snap", snap ? "0" : "1");
                 ImGui::Separator();
+                ImGui::TextDisabled("WORLD");
                 if (ImGui::MenuItem("Worlds", nullptr, GeneralWindows::GetVisibilityWorlds()))
                     GeneralWindows::SetVisibilityWorlds(!GeneralWindows::GetVisibilityWorlds());
-                if (McpAssistant* assistant = editor->GetWidget<McpAssistant>())
-                    menu_entry(assistant);
-                for (const auto& entry : widgets)
-                    menu_entry(entry.second);
+                draw_panel_menu(0, true);
                 ImGui::Separator();
+                ImGui::TextDisabled("CAPTURE");
                 if (ImGui::MenuItem("Screenshot"))
                     spartan::Renderer::Screenshot();
 #if defined(_WIN32)
@@ -1067,11 +1149,15 @@ namespace
                 {
                     break;
                 }
-                visible_widget_count--;
+                // Keep the label centered over a complete group as the window narrows.
+                do
+                {
+                    --visible_widget_count;
+                } while (visible_widget_count > 0 && !starts_group(visible_widget_count));
             }
 
             const float transport_max_x  = right_start_x - transport_width - group_gap();
-            if (transport_min_x > transport_max_x)
+            if (transport_min_x > transport_max_x || (show_overflow && visible_widget_count == 0))
             {
                 draw_transport_group(menubar_height, transport_min_x);
                 draw_compact_tools(menubar_height, transport_min_x + transport_width + group_gap());
@@ -1187,22 +1273,18 @@ void MenuBar::Initialize(Editor* _editor)
     editor      = _editor;
     file_dialog = make_unique<FileDialog>(true, FileDialog_Type_FileSelection, FileDialog_Op_Open, FileDialog_Filter_World);
 
-    vector<pair<int, Widget*>> toolbar;
+    auto& toolbar = buttons_toolbar::widgets;
     editor->ForEachWidget([&toolbar](Widget* widget)
     {
-        if (widget->GetToolbarOrder() > 0)
-        {
-            toolbar.push_back({ widget->GetToolbarOrder(), widget });
-        }
+        if (widget->GetToolbarSlot().group != ToolbarGroup::None)
+            toolbar.push_back(widget);
     });
-    sort(toolbar.begin(), toolbar.end());
-    for (const auto& [order, widget] : toolbar)
+    stable_sort(toolbar.begin(), toolbar.end(), [](Widget* a, Widget* b)
     {
-        buttons_toolbar::widgets.push_back({
-            static_cast<spartan::IconType>(widget->GetToolbarIcon()),
-            widget
-        });
-    }
+        const ToolbarSlot lhs = a->GetToolbarSlot();
+        const ToolbarSlot rhs = b->GetToolbarSlot();
+        return lhs.group != rhs.group ? lhs.group < rhs.group : lhs.order < rhs.order;
+    });
 
     spartan::Engine::SetFlag(spartan::EngineMode::Playing, false);
 }

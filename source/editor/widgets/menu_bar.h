@@ -22,5 +22,5 @@ public:
     static void ShowWorldLoadDialog();
 
     static float GetPaddingX() { return 14.0f; }
-    static float GetPaddingY() { return 10.0f; }
+    static float GetPaddingY() { return 16.0f; }
 };

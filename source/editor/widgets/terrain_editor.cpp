@@ -228,7 +228,7 @@ TerrainEditor::TerrainEditor(Editor* editor) : Widget(editor)
     m_size_initial        = Vector2(460.0f, 760.0f);
     // the header packs three buttons, a status line and the opacity slider, below this it wraps
     m_size_min            = Vector2(380.0f, 300.0f);
-    m_toolbar_order       = 7;
+    m_toolbar_slot        = { ToolbarGroup::World, 1 };
     m_toolbar_icon        = static_cast<int>(IconType::Terrain);
     m_brush.target_height = 0.0f;
 }
