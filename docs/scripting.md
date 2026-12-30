@@ -271,6 +271,8 @@ Use `RoadRace.SetCourseMargins(start, runoff)` to share timing lines with the ed
 
 Operates on the player car, or on the entity passed as the first argument: `GetPlayerCar`, `GetName`, `IsOccupied`, `SetHeld`, `PlaceAt`, `GetStage`/`SetStage`/`GetStageMax` per part, `GetSetting`/`SetSetting`/`GetSettings`, `Service`, `GetDirt`, `Wash`, `GetTireWear`, `ReplaceTires`, `SetNitrous`, `GetStats`, `PreviewStats`, `Save`, `Load`, `ResetAll`.
 
+`CarTuning.SetPhysicsMeshes(car, enabled)` shows a drivable car's simulated parts in place of the bodywork. Pass `false` to restore the body. This changes only the visuals. It returns `false` if the car is unavailable or a scripted camera move prevents the switch.
+
 Register a project's tuning rules once in its world script before loading saved setups.
 The engine supplies a fresh copy of the stock specification to each evaluation.
 Keep the callbacks deterministic so previews, installed parts and restored cars agree.

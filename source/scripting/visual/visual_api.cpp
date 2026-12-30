@@ -143,6 +143,7 @@ namespace spartan::scripting::visual
             { "CarTuning.SetCameraScripted",   "car, scripted -> ok" },
             { "CarTuning.ExitTo",              "car, eye position, look direction -> ok" },
             { "CarTuning.SetView",             "car, view -> ok" },
+            { "CarTuning.SetPhysicsMeshes",    "car, enabled -> ok" },
             { "CarTuning.Service",             "car, service" },
             { "CarTuning.PreviewStats",        "car, part, stage -> stats" },
             { "WorldSystems.SetLayeredRoads",  "parent name, material directory, material prefix" },

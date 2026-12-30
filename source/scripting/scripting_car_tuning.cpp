@@ -725,6 +725,17 @@ namespace spartan::scripting
             return car ? car->GetBodyEntity() : nullptr;
         };
 
+        tuning["SetPhysicsMeshes"] = [](std::optional<Entity*> entity, bool enabled)
+        {
+            Car* car = resolve_car(entity);
+            if (!car || !car->IsDrivable() || (enabled && (!car->GetBodyEntity() || car->IsCameraScripted())))
+                return false;
+            if (enabled)
+                car->SetSkeletonShowCollision(false);
+            car->SetVisualizationPreset(enabled ? CarVisualizationPreset::PhysicsMeshes : CarVisualizationPreset::Full);
+            return true;
+        };
+
         // Tail to nose, in metres relative to the car root (+X right, +Y up, +Z forward).
         tuning["GetBodyProfile"] = [](lua_State* s, std::optional<Entity*> entity)
         {

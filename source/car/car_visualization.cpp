@@ -606,7 +606,7 @@ namespace spartan
             // play stop can delete play spawned body meshes while the car object survives
             if (has_dead)
             {
-                ClearBodyRenderStates(false);
+                // Restore surviving parts before recording their visibility again.
                 ApplySkeletonBodyVisibility();
             }
         }

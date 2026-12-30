@@ -935,6 +935,8 @@ namespace spartan
     {
         if (m_visualization_preset == preset) return;
         m_visualization_preset = preset;
+        if (IsViewed() && (m_current_view == CarView::Hood || m_current_view == CarView::Interior))
+            ConfigureCameraForView();
         ApplySkeletonBodyVisibility();
     }
 
@@ -2009,6 +2011,15 @@ namespace spartan
 
     void Car::MountCamera(Entity* camera)
     {
+        // Keep the hood and driver views live when their painted parent is hidden.
+        if (m_visualization_preset != CarVisualizationPreset::Full && camera->GetParent() == m_body_entity)
+        {
+            const math::Vector3 position = camera->GetPosition();
+            const math::Quaternion rotation = camera->GetRotation();
+            camera->SetParent(m_vehicle_entity);
+            camera->SetPosition(position);
+            camera->SetRotation(rotation);
+        }
         m_camera_mount_position = camera->GetPositionLocal();
         m_camera_mount_rotation = camera->GetRotationLocal();
         m_camera_vibration      = {};
@@ -4272,7 +4283,7 @@ namespace spartan
         }
 
         Entity* camera = FindCameraEntity();
-        Entity* mount  = m_current_view == CarView::Wheel ? m_vehicle_entity : m_body_entity;
+        Entity* mount  = m_current_view == CarView::Wheel || m_visualization_preset != CarVisualizationPreset::Full ? m_vehicle_entity : m_body_entity;
         if (!camera || !mount || camera->GetParent() != mount)
         {
             return;
@@ -4333,6 +4344,8 @@ namespace spartan
         // halfway through a scripted way in or out the key waits, a car whose script owns entry only gets asked
         if (!m_camera_scripted && (Input::GetKeyDown(KeyCode::E) || (Input::GetKeyDown(KeyCode::Button_West) && !road_race::ConsumesCarInput())))
         {
+            // The door script lives on the body and cannot answer while it is hidden.
+            const bool scripted = m_entry_scripted && m_visualization_preset == CarVisualizationPreset::Full;
             if (m_is_occupied)
             {
                 // don't allow exit if car is moving too fast
@@ -4349,7 +4362,7 @@ namespace spartan
                     }
                 }
 
-                if (m_entry_scripted)
+                if (scripted)
                 {
                     m_exit_requested = true;
                 }
@@ -4360,7 +4373,7 @@ namespace spartan
             }
             else if (IsPlayerInRange())
             {
-                if (m_entry_scripted)
+                if (scripted)
                 {
                     m_enter_requested = true;
                 }
