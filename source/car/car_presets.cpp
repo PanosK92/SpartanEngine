@@ -289,6 +289,12 @@ namespace car
             require(preset.engine_sound_cylinders >= 1 && preset.engine_sound_cylinders <= max_engine_cylinders, "engine_sound_cylinders");
             require(preset.engine_sound_banks >= 1 && preset.engine_sound_banks <= 2, "engine_sound_banks");
             require(finite_range(preset.engine_displacement_l, 0.1f, 20.0f) && finite_range(preset.engine_bore_mm, 30.0f, 200.0f) && finite_range(preset.engine_stroke_mm, 30.0f, 200.0f) && finite_range(preset.engine_compression_ratio, 5.0f, 25.0f), "engine_sound_geometry");
+            require(finite_range(preset.engine_piston_mass, 0.0f, 5.0f) && finite_range(preset.engine_rod_mass, 0.0f, 5.0f) &&
+                finite_range(preset.engine_reciprocating_mass_scale, 0.1f, 3.0f), "engine_reciprocating_mass");
+            require(!preset.engine_rod_length_mm || finite_range(preset.engine_rod_length_mm, 0.55f * preset.engine_stroke_mm, 600.0f), "engine_rod_length_mm");
+            require(!preset.engine_block_mass || finite_range(preset.engine_block_mass, 1.0f, 1200.0f), "engine_block_mass");
+            require(!preset.engine_mount_frequency || finite_range(preset.engine_mount_frequency, 5.0f, 35.0f), "engine_mount_frequency");
+            require(!preset.engine_mount_damping_ratio || finite_range(preset.engine_mount_damping_ratio, 0.01f, 2.0f), "engine_mount_damping_ratio");
             require(finite_range(preset.exhaust_primary_length_m, 0.05f, 3.0f) && finite_range(preset.exhaust_collector_length_m, 0.1f, 10.0f), "engine_sound_exhaust");
             require(finite_range(preset.engine_bank_angle_deg, 0.0f, 180.0f) && finite_range(preset.exhaust_tailpipe_length_m, 0.05f, 5.0f) && finite_range(preset.exhaust_muffler_level, 0.0f, 1.0f), "engine_sound_layout");
             bool firing_order_used[max_engine_cylinders] = {};
@@ -396,7 +402,6 @@ namespace car
             require(finite_range(preset.tire_probe_arc, 0.0f, 0.7f), "tire_probe_arc");
             require(finite_range(preset.tire_tread_width_ratio, 0.01f, 1.0f), "tire_tread_width_ratio");
             require(finite_range(preset.tire_crown_drop, 0.0f, 0.03f), "tire_crown_drop");
-            require(preset.tire_substeps >= 1 && preset.tire_substeps <= 8, "tire_substeps");
             require(finite_range(preset.bushing_stiffness_radial, 1.0e5f, 1.0e10f), "bushing_stiffness_radial");
             require(finite_range(preset.bushing_stiffness_axial, 1.0e5f, 1.0e10f), "bushing_stiffness_axial");
             require(preset.bushing_stiffness_axial <= preset.bushing_stiffness_radial, "bushing_stiffness_order");
@@ -669,6 +674,13 @@ namespace car
                 { "engine_displacement_l",            &car_preset::engine_displacement_l },
                 { "engine_bore_mm",                   &car_preset::engine_bore_mm },
                 { "engine_stroke_mm",                 &car_preset::engine_stroke_mm },
+                { "engine_piston_mass",               &car_preset::engine_piston_mass },
+                { "engine_rod_mass",                  &car_preset::engine_rod_mass },
+                { "engine_rod_length_mm",             &car_preset::engine_rod_length_mm },
+                { "engine_reciprocating_mass_scale",  &car_preset::engine_reciprocating_mass_scale },
+                { "engine_block_mass",                &car_preset::engine_block_mass },
+                { "engine_mount_frequency",           &car_preset::engine_mount_frequency },
+                { "engine_mount_damping_ratio",       &car_preset::engine_mount_damping_ratio },
                 { "engine_compression_ratio",         &car_preset::engine_compression_ratio },
                 { "exhaust_primary_length_m",         &car_preset::exhaust_primary_length_m },
                 { "exhaust_collector_length_m",       &car_preset::exhaust_collector_length_m },
@@ -891,7 +903,6 @@ namespace car
                 { "tire_model_type",           &car_preset::tire_model_type },
                 { "tire_probe_rows",           &car_preset::tire_probe_rows },
                 { "tire_probe_columns",        &car_preset::tire_probe_columns },
-                { "tire_substeps",             &car_preset::tire_substeps },
                 { "drivetrain_type",           &car_preset::drivetrain_type },
                 { "diff_type",                 &car_preset::diff_type },
                 { "engine_stage_max",          &car_preset::engine_stage_max },
@@ -910,6 +921,7 @@ namespace car
                 { "yaw_control_enabled",        &car_preset::yaw_control_enabled },
                 { "inertia_is_assembled",       &car_preset::inertia_is_assembled },
                 { "engine_torque_is_net",       &car_preset::engine_torque_is_net },
+                { "engine_rotary",              &car_preset::engine_rotary },
                 { "turbo_bypass_valve",         &car_preset::turbo_bypass_valve },
                 { "solid_lifters",              &car_preset::solid_lifters },
                 { "individual_throttle_bodies", &car_preset::individual_throttle_bodies },

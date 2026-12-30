@@ -17,7 +17,6 @@ namespace car
     // patch finds its own balance between the squash of the tire and the sink of the soil.
     constexpr int tire_patch_columns = 25;
     constexpr int tire_strip_nodes = 64;
-    constexpr float tire_contact_step = 0.001f; // s, the tire, hub and soil advance at 1000 Hz
 
     // Stress per metre of depth of a plate pushed through grains, relative to a flat plate pushed straight
     // down. Li, Zhang and Goldman, A Terradynamics of Legged Locomotion on Granular Media, Science 339,

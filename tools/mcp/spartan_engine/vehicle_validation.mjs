@@ -485,7 +485,7 @@ export async function vehicle_catalogue(project_root, engine_root, start_world =
 
 // Runs the actual C++ vehicle model. The renderer and live engine are not involved.
 export async function run_vehicle_validation(project_root, {
-  hz = 200, tire_temperature_c = 20, car, use_exported_chassis = false, air_c = 20, road_c = 20, pressure_pa = 101325, wind_ms = [0, 0, 0],
+  hz = 1000, tire_temperature_c = 20, car, use_exported_chassis = false, air_c = 20, road_c = 20, pressure_pa = 101325, wind_ms = [0, 0, 0],
   test_payload_kg, use_placard_pressures = false
 } = {}, engine_root = project_root, start_world = null) {
   if (running) throw new Error("A vehicle validation run is already active.");

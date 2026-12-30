@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "pch.h"
 #include "../error_handling/crash_handler.h"
 #include "physics_world.h"
+#include "physics_step.h"
 #include "../core/thread_pool.h"
 #include "progress_tracker.h"
 #include "../profiling/profiler.h"
@@ -145,7 +146,6 @@ namespace spartan
     namespace settings
     {
         float gravity = -9.81f; // gravity value in m/s^2
-        constexpr float hz = 200.0f; // simulation frequency in hz
     }
     
     namespace
@@ -617,17 +617,16 @@ namespace spartan
         bool in_flight       = false;
         bool exit_requested  = false;
         uint32_t step_count  = 0;
-        float step_size      = 0.0f;
         uint32_t queued_steps = 0;
-        float queued_step_size = 0.0f;
 
         double elapsed_ms(chrono::steady_clock::time_point start)
         {
             return chrono::duration<double, milli>(chrono::steady_clock::now() - start).count();
         }
 
-        void run_steps(uint32_t count, float step)
+        void run_steps(uint32_t count)
         {
+            constexpr float step = physics_step::seconds;
             const auto batch_start = chrono::steady_clock::now();
             double callbacks_ms    = 0.0;
             for (uint32_t step_index = 0; step_index < count; ++step_index)
@@ -727,9 +726,8 @@ namespace spartan
                 }
 
                 const uint32_t count = step_count;
-                const float step     = step_size;
                 lock.unlock();
-                run_steps(count, step);
+                run_steps(count);
                 lock.lock();
                 step_count = 0;
                 in_flight  = false;
@@ -841,14 +839,14 @@ namespace spartan
         SP_PROFILE_CPU();
         WaitForSimulation();
         simulation_thread::queued_steps = 0;
-        static float accumulated_time = 0.0f;
+        static double pending_steps = 0.0;
         static bool starting_play = false;
 
         // Loading, play boot and paused/editor time are not simulation debt.
         if (ProgressTracker::IsLoading() || World::IsPlayBooting() || !Engine::IsPlayingUnpaused())
         {
             starting_play = World::IsPlayBooting();
-            accumulated_time = 0.0f;
+            pending_steps = 0.0;
             return;
         }
 
@@ -856,37 +854,25 @@ namespace spartan
         {
             // simulation (frozen while paused)
             {
-                const float fixed_time_step   = 1.0f / settings::hz;
-                // At 60 FPS this is normally three or four steps. A load, debugger
-                // stop or streaming hitch must not cause an unbounded catch-up spiral.
-                // The cap is 40 ms of simulation per frame, so below 25 FPS the world
-                // runs in slow motion. Keep that in mind when judging vehicle behaviour.
-                constexpr uint32_t max_steps_per_frame = 8;
-                // slow motion keeps the real step cadence and shortens each step, stepping less often
-                // would leave frames with no step at all and the world would visibly stutter
-                const float time_scale = static_cast<float>(Timer::GetTimeScale());
-                if (time_scale <= 0.0f)
+                if (Timer::GetTimeScale() <= 0.0)
                 {
-                    accumulated_time = 0.0f;
+                    pending_steps = 0.0;
                     lock_guard<mutex> lock(contact_mutex);
                     pending_contacts.clear();
                     return;
                 }
-                const float step_scale = min(time_scale, 1.0f);
-                // The first delta spans Play callbacks, before any simulation
-                // ran. Start with one step instead of catching up editor time.
-                const float elapsed = starting_play && !Timer::GetFixedDeltaSec() ? fixed_time_step :
-                    max(static_cast<float>(Timer::GetDeltaTimeRealSec()), 0.0f) * max(time_scale, 1.0f);
+                // Scale the number of ticks, never the integration interval. Cap real-time
+                // catch-up at 40 ms. Fixed-rate captures can legitimately need longer frames.
+                const bool fixed = Timer::GetFixedDeltaSec() > 0.0;
+                const double elapsed = max(Timer::GetDeltaTimeSec(), 0.0);
+                const double seconds = min(elapsed, fixed ? 1.0 : 0.04);
+                // The first real delta spans Play callbacks, before any simulation ran.
+                pending_steps += starting_play && !fixed ? 1.0 : seconds * physics_step::hz;
                 starting_play = false;
-                accumulated_time += min(elapsed, fixed_time_step * max_steps_per_frame);
 
-                // the steps run in Simulate, after World::Tick has applied this frame's inputs
-                while (accumulated_time >= fixed_time_step)
-                {
-                    ++simulation_thread::queued_steps;
-                    accumulated_time -= fixed_time_step;
-                }
-                simulation_thread::queued_step_size = fixed_time_step * step_scale;
+                // Carry fractional ticks across render frames, including slow motion.
+                simulation_thread::queued_steps = static_cast<uint32_t>(pending_steps + 1e-9);
+                pending_steps -= simulation_thread::queued_steps;
             }
             // object picking, a physics toy behind alt so a plain click stays free for gameplay (doors, stalks, menus)
             // skip when right is held so cube shoot does not also grab, and when a script outlined what the click will use
@@ -939,14 +925,13 @@ namespace spartan
 
         if (!cvar_physics_threaded.GetValue() || !simulation_thread::worker.joinable())
         {
-            simulation_thread::run_steps(count, simulation_thread::queued_step_size);
+            simulation_thread::run_steps(count);
             return;
         }
 
         {
             lock_guard<mutex> lock(simulation_thread::batch_mutex);
             simulation_thread::step_count = count;
-            simulation_thread::step_size  = simulation_thread::queued_step_size;
             simulation_thread::in_flight  = true;
         }
         simulation_thread::batch_ready.notify_one();
@@ -1096,7 +1081,7 @@ namespace spartan
     
     float PhysicsWorld::GetFixedTimeStep()
     {
-        return 1.0f / settings::hz;
+        return physics_step::seconds;
     }
 
     void PhysicsWorld::SetCollisionFilter(CollisionFilter filter)

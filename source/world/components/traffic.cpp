@@ -175,7 +175,6 @@ namespace spartan
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_car_file, string);
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_car_prefab, string);
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_car_count, uint32_t);
-        SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_simulation_frequency, float);
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_physics_radius, float);
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_physics_exit_radius, float);
         SP_REGISTER_ATTRIBUTE_VALUE_VALUE(m_follow_roads, bool);
@@ -717,7 +716,6 @@ namespace spartan
         entity->SetPosition(position);
         entity->SetRotation(rotation);
         physics->SetBodyTransform(position, rotation);
-        CarPhysics::Get(*physics).SetVehicleSimulationFrequency(m_simulation_frequency);
         CarPhysics::Get(*physics).SetManualTransmission(false);
         if (m_follow_roads)
         {
@@ -2522,7 +2520,6 @@ namespace spartan
         node.append_attribute("bounds_max_x") = m_bounds_max.x;
         node.append_attribute("bounds_max_y") = m_bounds_max.y;
         node.append_attribute("bounds_max_z") = m_bounds_max.z;
-        node.append_attribute("simulation_frequency") = m_simulation_frequency;
         node.append_attribute("physics_radius") = m_physics_radius;
         node.append_attribute("physics_exit_radius") = m_physics_exit_radius;
     }
@@ -2539,7 +2536,6 @@ namespace spartan
         m_bounds_max.x = node.attribute("bounds_max_x").as_float(m_bounds_max.x);
         m_bounds_max.y = node.attribute("bounds_max_y").as_float(m_bounds_max.y);
         m_bounds_max.z = node.attribute("bounds_max_z").as_float(m_bounds_max.z);
-        m_simulation_frequency = std::clamp(node.attribute("simulation_frequency").as_float(m_simulation_frequency), 20.0f, 100.0f);
         m_physics_radius = std::clamp(node.attribute("physics_radius").as_float(m_physics_radius), 20.0f, 300.0f);
         m_physics_exit_radius = std::clamp(node.attribute("physics_exit_radius").as_float(m_physics_exit_radius), m_physics_radius + 5.0f, 350.0f);
         m_car_count = std::min(m_car_count, 64u);

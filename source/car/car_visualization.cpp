@@ -1201,30 +1201,57 @@ namespace spartan
             draw_skeleton_cylinder(nodes[i], nodes[i+1], 0.024f, skeleton_color_frame);
         draw_skeleton_cylinder((nodes[0]+nodes[2])*0.5f, (nodes[1]+nodes[3])*0.5f, 0.022f, skeleton_color_frame);
 
-        // Mount the estimated powertrain packages to the nearest crossmember.
-        // These are illustration supports, never constraints in the solver.
+        static const Section isolator = {{0.0f,0.0f},{0.0f,1.0f},{0.12f,1.0f},{0.18f,0.82f},
+            {0.82f,0.82f},{0.88f,1.0f},{1.0f,1.0f},{1.0f,0.0f}};
+        if (auto* block = multibody.engine_block)
+        {
+            // The inertia box would obscure the cutaway. Show it with the other
+            // actor shapes only when the collision view is requested.
+            if (m_skeleton_show_collision)
+                draw_skeleton_actor_shapes(block, skeleton_color_drivetrain, to_render);
+
+            const auto crank_center = to_render(block->getGlobalPose().p);
+            for (const auto* joint : multibody.engine_mounts)
+            {
+                physx::PxTransform chassis_anchor, block_anchor;
+                if (!::car::joint_world_frames(joint, chassis_anchor, block_anchor)) continue;
+                // The spring anchors coincide at design height. Offset the two
+                // seats in their own frames so the isolator shears with the block.
+                const auto foot = to_render(chassis_anchor.transform(physx::PxVec3(0, -0.025f, 0)));
+                const auto lug = to_render(block_anchor.transform(physx::PxVec3(0, 0.025f, 0)));
+                if (m_skeleton_show_collision)
+                {
+                    draw_skeleton_spring(foot, lug, vehicle_rotation * math::Vector3::Forward, 0.028f, skeleton_color_drivetrain);
+                    draw_visualization_sphere(to_render(chassis_anchor.p), 0.008f, 5, skeleton_color_frame);
+                    draw_visualization_sphere(to_render(block_anchor.p), 0.006f, 5, skeleton_color_drivetrain);
+                }
+                else
+                {
+                    int nearest = 0;
+                    for (int i = 1; i < 4; ++i)
+                        if ((foot-nodes[i]).LengthSquared() < (foot-nodes[nearest]).LengthSquared()) nearest = i;
+                    draw_skeleton_cylinder(nodes[nearest], foot, 0.018f, skeleton_color_frame);
+                    draw_turned("Engine isolator", foot, lug, 0.035f, isolator, Finish::seal, skeleton_color_drivetrain);
+                    draw_skeleton_cylinder(lug, crank_center, 0.018f, skeleton_color_frame);
+                }
+            }
+        }
+
+        // Gearbox supports are illustrative. Its input follows the moving clutch.
         if (!m_skeleton_show_collision)
         {
-            auto support = [&](const ::car::component_packaging& part, bool engine)
+            const auto& part = preset.packaging.gearbox;
+            const auto center = to_world(math::Vector3(part.position[0],part.position[1],part.position[2]));
+            const auto across = vehicle_rotation * math::Vector3::Right;
+            const auto up = vehicle_rotation * math::Vector3::Up;
+            const int axle = (center-nodes[0]).LengthSquared() < (center-nodes[2]).LengthSquared() ? 0 : 2;
+            for (int side = 0; side < 2; ++side)
             {
-                const auto center = to_world(math::Vector3(part.position[0],part.position[1],part.position[2]));
-                const auto across = vehicle_rotation * math::Vector3::Right;
-                const auto up = vehicle_rotation * math::Vector3::Up;
-                const int axle = (center-nodes[0]).LengthSquared() < (center-nodes[2]).LengthSquared() ? 0 : 2;
-                for (int side = 0; side < 2; ++side)
-                {
-                    const float offset = engine ? 0.11f : part.size[0]*0.35f;
-                    const auto lug = center + across*(side ? offset : -offset) - up*(engine ? 0.035f : part.size[1]*0.5f);
-                    const auto foot = lug - up*0.035f;
-                    static const Section mount = {{0.0f,0.0f},{0.0f,1.0f},{0.12f,1.0f},{0.18f,0.82f},
-                        {0.82f,0.82f},{0.88f,1.0f},{1.0f,1.0f},{1.0f,0.0f}};
-                    draw_turned("Powertrain isolator",foot,lug,0.035f,mount,Finish::seal,skeleton_color_frame);
-                    draw_skeleton_cylinder(nodes[axle+side],foot,0.018f,skeleton_color_frame);
-                    if (engine) draw_skeleton_cylinder(lug,center,0.018f,skeleton_color_frame);
-                }
-            };
-            support(preset.packaging.engine,true);
-            support(preset.packaging.gearbox,false);
+                const auto lug = center + across*((side ? 1.0f : -1.0f)*part.size[0]*0.35f) - up*(part.size[1]*0.5f);
+                const auto foot = lug - up*0.035f;
+                draw_turned("Gearbox isolator",foot,lug,0.035f,isolator,Finish::seal,skeleton_color_frame);
+                draw_skeleton_cylinder(nodes[axle+side],foot,0.018f,skeleton_color_frame);
+            }
         }
 
         auto draw_physical_anti_roll = [&](const ::car::anti_roll_bar& bar)
@@ -1640,7 +1667,7 @@ namespace spartan
         for (int actor_index = 0; actor_index < multibody.actor_count; actor_index++)
         {
             physx::PxRigidDynamic* actor = multibody.actors[actor_index];
-            if (!actor || actor == multibody.rack || is_driveline_actor(actor) || is_arb_actor(actor))
+            if (!actor || actor == multibody.rack || actor == multibody.engine_block || is_driveline_actor(actor) || is_arb_actor(actor))
             {
                 continue;
             }

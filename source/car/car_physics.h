@@ -167,7 +167,6 @@ namespace spartan
         car::Simulation* GetVehicleSimulation() const;
         uint32_t GetVehicleCollisionGroup() const;
         void SetVehiclePreset(const car::car_preset& preset);
-        void SetVehicleSimulationFrequency(float frequency);
         static void TickAllVehiclesSubstep(float dt);
 
     private:

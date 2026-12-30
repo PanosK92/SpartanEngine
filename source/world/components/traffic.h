@@ -260,7 +260,6 @@ namespace spartan
         };
         std::vector<PartFit> m_car_fit;
         uint32_t m_car_count = 20;
-        float m_simulation_frequency = 50.0f;
         float m_physics_radius = 80.0f;
         float m_physics_exit_radius = 100.0f;
         uint32_t m_random_state = 0x6d2b79f5;

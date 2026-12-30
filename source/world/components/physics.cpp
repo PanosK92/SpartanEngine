@@ -2639,7 +2639,7 @@ namespace spartan
         }
 
         // Keep all components for origin shifts, but only visit eligible bodies
-        // when applying buoyancy at the 200 Hz simulation frequency.
+        // when applying buoyancy on each physics step.
         if (!m_is_static && !m_is_kinematic && !m_actors.empty() &&
             m_body_type != BodyType::Controller && m_body_type != BodyType::Custom &&
             m_body_type != BodyType::Cloth && m_body_type != BodyType::Plane)
@@ -5389,7 +5389,8 @@ namespace spartan
     void Physics::StepCloth(float dt, void* colliders_data, uint32_t collider_count)
     {
         ClothCollider* colliders = static_cast<ClothCollider*>(colliders_data);
-        const float damping            = 1.0f - m_cloth_damping;
+        // Existing cloth damping is the fraction of velocity lost over 5 ms.
+        const float damping            = powf(1.0f - m_cloth_damping, dt / 0.005f);
         const Vector3 gravity_step     = PhysicsWorld::GetGravity() * (dt * dt);
         const uint32_t iterations      = max(2u, static_cast<uint32_t>(ceilf(static_cast<float>(m_cloth_iterations) * dt / cloth_reference_step)));
 

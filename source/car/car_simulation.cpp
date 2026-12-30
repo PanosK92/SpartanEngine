@@ -8,12 +8,15 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ============
 #include "pch.h"
 #include "car_simulation.h"
+#include "car_engine_mounts.h"
+#include "../physics/physics_step.h"
 #include <physx/PxPhysicsAPI.h>
 #include <physx/extensions/PxGearJoint.h>
 #include <physx/cooking/PxCooking.h>
 #include "../../third_party/pugixml/pugixml.hpp"
 #include <filesystem>
 #include <memory>
+#include <cfloat>
 #include <cmath>
 #ifdef SPARTAN_VALIDATION_CONTACT
 #include "tire_comparison.h"
@@ -25,6 +28,17 @@ Commercial use requires written permission and negotiated payment terms.
 
 namespace car
 {
+    // Live vehicles advance once per PhysX tick. The validation rig can supply
+    // longer ticks, so subdivide those uniformly for every vehicle solver.
+    static int integration_steps(float dt)
+    {
+        if (dt <= spartan::physics_step::seconds) return 1;
+        const float ticks = dt * spartan::physics_step::hz;
+        // A rounded whole multiple of the tick must not trigger another step.
+        return static_cast<int>(ceilf(ticks - 2.0f * FLT_EPSILON * ticks));
+    }
+
+
     Simulation::~Simulation()
     { close_telemetry(); destroy(); }
 
@@ -96,7 +110,7 @@ namespace car
 
 
     float Simulation::get_engine_rotation() const
-    { return engine_rotation; }
+    { return crank_cycle >= PxTwoPi ? crank_cycle - PxTwoPi : crank_cycle; }
 
 
     void Simulation::advance_visual_rotations(float dt)
@@ -106,7 +120,7 @@ namespace car
             if (std::isfinite(speed)) angle = fmodf(angle + speed * dt, period);
             if (!std::isfinite(angle)) angle = 0;
         };
-        advance(visual_rotations.combustion_cycle, engine_rpm * PxTwoPi / 60.0f, 2 * PxTwoPi);
+        visual_rotations.combustion_cycle = crank_cycle;
         if (spec.turbo_enabled && spec.forced_induction != 0)
             advance(visual_rotations.supercharger, engine_rpm * PxTwoPi / 60.0f * spec.supercharger_drive_ratio);
         advance(visual_rotations.gearbox_input, gearbox_input_angular_velocity);
@@ -175,7 +189,7 @@ namespace car
     {
             if (mechanism_simulation_enabled != enabled) previous_axle_dt = 0;
             mechanism_simulation_enabled = enabled;
-            // Cheap traffic has no suspension constraints. Keeping 64/4 on its
+            // Cheap traffic has no suspension constraints. Keeping full iterations on its
             // chassis makes its contact island pay the full closed-loop budget.
             // Restore that budget before enabling the physical suspension again.
             if (body)
@@ -250,22 +264,6 @@ namespace car
                         actor->setLinearVelocity(PxVec3(0));
                         actor->setAngularVelocity(PxVec3(0));
                     }
-                }
-            }
-    }
-
-
-    void Simulation::set_force_retention(bool enabled)
-    {
-            if (body)
-            {
-                body->setRigidBodyFlag(PxRigidBodyFlag::eRETAIN_ACCELERATIONS, enabled);
-            }
-            for (int i = 0; i < multibody.actor_count; i++)
-            {
-                if (multibody.actors[i])
-                {
-                    multibody.actors[i]->setRigidBodyFlag(PxRigidBodyFlag::eRETAIN_ACCELERATIONS, enabled);
                 }
             }
     }
@@ -1420,6 +1418,7 @@ namespace car
                 }
             }
             state.rack = capture_actor_motion(multibody.rack);
+            state.engine_block = capture_actor_motion(multibody.engine_block);
             state.valid = true;
             return state;
     }
@@ -1445,6 +1444,7 @@ namespace car
                 }
             }
             restore_actor_motion(multibody.rack, state.rack);
+            restore_actor_motion(multibody.engine_block, state.engine_block);
     }
 
 
@@ -3337,6 +3337,12 @@ namespace car
                 destroy_multibody();
                 return false;
             }
+            if (!create_engine_mounts())
+            {
+                SP_LOG_WARNING("engine mounts could not be built");
+                destroy_multibody();
+                return false;
+            }
 
             update_assembled_center_of_mass();
             multibody.initialized = true;
@@ -3853,7 +3859,7 @@ namespace car
             const float compression = planar ? planar_tread_contact(row_center, wheel_axis, normal, row_radius, height, point)
                                              : row_radius - height;
             const float penetration = PxClamp(compression, 0.0f, max_penetration);
-            // a row that lands within this step is kept, the 1000 Hz contact finds the moment it touches
+            // Keep approaching rows for longer validation ticks. Only positive overlap carries load.
             if (!(compression > -PxMax(approach, 0.0f)) || compression == 0.0f) return tire_probe_row();
             if (!is_finite_vec(point))
             {
@@ -3960,6 +3966,8 @@ namespace car
             const int column_count = PxClamp(spec.tire_probe_columns, 1, max_tire_probe_columns);
             const float arc = PxClamp(spec.tire_probe_arc, 0.0f, 0.7f);
             const float rows_inverse = 1.0f / static_cast<float>(row_count);
+            const int contact_steps = integration_steps(dt);
+            const float contact_dt = dt / static_cast<float>(contact_steps);
 
             for (int i = 0; i < wheel_count; i++)
             {
@@ -4067,10 +4075,6 @@ namespace car
                 float load_sum = 0.0f;
                 float deepest = 0.0f;
 
-                // The tire and the soil are far stiffer than the suspension, so they advance at 1000 Hz
-                // with the hub moving between them. The other loads on the hub are held for the step.
-                const int contact_steps = PxMax(static_cast<int>(ceilf(dt / tire_contact_step - 0.01f)), 1);
-                const float contact_dt = dt / static_cast<float>(contact_steps);
                 const float hub_mass = PxMax(wheel_actor ? cfg.wheel_mass + spec.upright_mass : cfg.mass * 0.25f, 1.0f);
                 float separating[max_tire_probe_rows] = {};
                 float row_impulse[max_tire_probe_rows] = {};
@@ -5033,7 +5037,7 @@ namespace car
             // that a locked clutch prevented. Integrate over the two endpoints.
             const float heat = PxMax(0.0f, 0.5f * impulse * ((initial_engine - input) + (engine - gearbox)));
             const float loss = h * (damping * relative * relative + power * (loss_factor - 1.0f));
-            return shaft_step{engine, gearbox, angle, torque, heat, loss};
+            return shaft_step{engine, gearbox, angle, torque, heat, loss, impulse};
         };
 
         // Damping can reverse torque before the spring unwinds. Check power
@@ -5126,7 +5130,7 @@ namespace car
         const float blip = downshift_blip_timer > 0 ? spec.downshift_blip_amount : 0.0f;
         bool starting = !intake_flooded && (starter_requested || (!engine_running && demand > spec.input_deadzone && fabsf(wheel_speed) < 2));
         starter_engaged = starting && !engine_running;
-        const int steps = PxMax(1, static_cast<int>(ceilf(dt / 0.0005f)));
+        const int steps = integration_steps(dt);
         const float h = dt / steps;
         // An automatic clutch lets the engine build torque before taking up
         // load. Only arm from rest in first gear, never reopen after lockup.
@@ -5264,6 +5268,14 @@ namespace car
         const float nitrous_flow = nitrous_requested ? effects.nitrous_flow : 0.0f;
         float shaft_sum = 0, combustion_sum = 0, net_sum = 0, demand_sum = 0;
         float drag_sum = 0, pumping_sum = 0, exhaust_sum = 0, tc_cut_sum = 0;
+        float clutch_impulse = 0.0f;
+        PxVec3 shaking_force(0), rocking_moment(0);
+        // A parked display car can settle and sleep. The stand still runs the
+        // crank and clutch even though the rigid bodies are disabled.
+        const bool reciprocating = !spec.engine_rotary && (!parked || dyno.mounted);
+        const bool mounted_pistons = reciprocating && multibody.engine_block && !dyno.mounted;
+        float spin_change = 0, spin_sum = 0;
+        cylinder_torque = cylinder_pressure = piston_friction_torque = piston_side_load = 0.0f;
         float initial_engine_speed = engine_speed, initial_gearbox_speed = gearbox_input_angular_velocity;
         for (int j = 0; j < steps; ++j)
         {
@@ -5392,7 +5404,28 @@ namespace car
             const float losses = drag + pumping_loss;
             net_sum += combustion + idle_torque - losses;
             const float initial_speed = engine_speed;
-            engine_speed = PxMax(0.0f, engine_speed + h * (combustion + idle_torque + starter - losses) / ie);
+            // The map supplies cycle-average work to the cylinders. Resolve that work
+            // at the actual crank angle before solving the clutch, keeping the ECU
+            // and dyno channels on their existing mean-torque convention.
+            float crank_inertia = ie;
+            float crank_torque = combustion + idle_torque + starter - losses;
+            if (reciprocating)
+            {
+                const float filling = charge * (0.25f + 0.75f * step_demand);
+                const float external_nm = starter - (drag - friction) - pumping_loss - previous_clutch_torque;
+                const auto pulse = engine.evaluate(crank_cycle, engine_speed, h, combustion + idle_torque, friction, filling,
+                    external_nm, full_load * charge, charge);
+                drag_sum += pulse.mean_friction - friction;
+                net_sum -= pulse.mean_friction - friction;
+                crank_inertia = pulse.inertia;
+                crank_torque = pulse.gas_torque + pulse.inertia_torque + starter - pulse.friction_torque -
+                    (drag - friction) - pumping_loss;
+                cylinder_torque = pulse.gas_torque;
+                cylinder_pressure = pulse.pressure_pa;
+                piston_friction_torque = pulse.ring_friction + pulse.skirt_friction;
+                piston_side_load = pulse.side_load_n;
+            }
+            engine_speed = PxMax(0.0f, engine_speed + h * crank_torque / crank_inertia);
             combustion_sum += combustion + idle_torque;
             bool connected = fabsf(ratio) > 0.001f && (!is_shifting || power_shift);
             // Launch/anti-stall clutch controller modulates capacity, not RPM.
@@ -5436,6 +5469,7 @@ namespace car
                 }
             }
             float shaft_torque = 0;
+            previous_clutch_torque = 0.0f;
             if (connected)
             {
                 // While selecting a lower ratio under power, accelerate
@@ -5445,7 +5479,9 @@ namespace car
                 const float damping = matching_downshift ? 0.0f : PxMax(spec.driveshaft_damping, 0.0f);
                 const float free_axle_speed = axle_speed + h * external;
                 const auto solved = solve_shaft(initial_speed, engine_speed, gearbox_input_angular_velocity,
-                    free_axle_speed, driveshaft_twist, ie, ig, ratio, efficiency, stiffness, damping, capacity, h, mobility);
+                    free_axle_speed, driveshaft_twist, crank_inertia, ig, ratio, efficiency, stiffness, damping, capacity, h, mobility);
+                clutch_impulse += solved.clutch_impulse;
+                previous_clutch_torque = solved.clutch_impulse / h;
                 axle_speed = free_axle_speed + h * mobility * solved.torque;
 #ifdef SPARTAN_VALIDATION_SHAFT_WORK
                 // Integrate only work delivered through the elastic shaft.
@@ -5475,6 +5511,16 @@ namespace car
                 gearbox_input_angular_velocity /= 1 + h * spec.bearing_friction;
                 gearbox_loss_j += 0.5f * ig * (before - gearbox_input_angular_velocity) * (before + gearbox_input_angular_velocity);
             }
+            if (mounted_pistons)
+            {
+                const auto load = engine.reaction(crank_cycle, initial_speed, engine_speed, h);
+                shaking_force += load.force;
+                rocking_moment += load.moment;
+                spin_change += load.spin_change;
+                spin_sum += load.mean_spin;
+            }
+            crank_cycle = fmodf(crank_cycle + 0.5f * (initial_speed + engine_speed) * h, 2.0f * PxTwoPi);
+            if (crank_cycle < 0.0f) crank_cycle += 2.0f * PxTwoPi;
             shaft_sum += shaft_torque;
         }
         if (is_shifting && !power_shift && fabsf(ratio) > 0.001f)
@@ -5538,16 +5584,24 @@ namespace car
         if (electric_axle * wheel_speed < 0) regen_axle_torque = fabsf(electric_axle);
         axle_drive_torque = driveshaft_torque + electric_axle;
         engine_brake_torque = driveshaft_torque * wheel_speed < 0 ? fabsf(driveshaft_torque) : 0;
-        PxVec3 crank(spec.engine_crank_axis_x, spec.engine_crank_axis_y, spec.engine_crank_axis_z);
-        // The engine mounts react rotor acceleration even with an open clutch
-        // (neutral revs and shifts). Clutch state controls torque transmission,
-        // not conservation of the engine/chassis angular momentum.
-        const float acceleration_torque = (ie * (engine_speed - initial_engine_speed)
-            + ig * (gearbox_input_angular_velocity - initial_gearbox_speed)) / dt;
-        const float momentum = 0.5f * (ie * (engine_speed + initial_engine_speed)
-            + ig * (gearbox_input_angular_velocity + initial_gearbox_speed));
-        const PxVec3 axis = body->getGlobalPose().q.rotate(crank.getNormalized());
-        safe_add_torque(body, rotor_reaction(axis, body->getAngularVelocity(), acceleration_torque, momentum));
+        // React crank acceleration and clutch load on the block. Only the mounts
+        // transmit these to the shell. The equal clutch impulse goes to the gearbox
+        // casing, which is still rigidly attached to the chassis.
+        PxRigidDynamic* block = multibody.engine_block ? multibody.engine_block : body;
+        const PxTransform block_pose = block->getGlobalPose();
+        const PxVec3 crank = PxVec3(spec.engine_crank_axis_x, spec.engine_crank_axis_y, spec.engine_crank_axis_z).getNormalized();
+        const PxVec3 axis = block_pose.q.rotate(crank);
+        const PxVec3 clutch_reaction = axis * (clutch_impulse / dt);
+        const float inverse_steps = 1.0f / static_cast<float>(steps);
+        const float change = mounted_pistons ? spin_change : ie * (engine_speed - initial_engine_speed);
+        const float spin = mounted_pistons ? spin_sum * inverse_steps : 0.5f * ie * (engine_speed + initial_engine_speed);
+        safe_add_torque(block, rotor_reaction(axis, block->getAngularVelocity(), change / dt, spin)
+            - clutch_reaction + block_pose.q.rotate(rocking_moment * inverse_steps));
+        if (!shaking_force.isZero())
+            safe_add_force_at_pos(block, block_pose.q.rotate(shaking_force * inverse_steps), block_pose.p);
+        safe_add_torque(body, clutch_reaction + rotor_reaction(body->getGlobalPose().q.rotate(crank), body->getAngularVelocity(),
+            ig * (gearbox_input_angular_velocity - initial_gearbox_speed) / dt,
+            0.5f * ig * (gearbox_input_angular_velocity + initial_gearbox_speed)));
         apply_drive_torque(axle_drive_torque, dt);
         // Staggered centre gearing also reacts against the transfer case.
         float reaction = -axle_drive_torque;
@@ -5921,14 +5975,7 @@ namespace car
                 float rolling_work, brake_work, sector_power[tire_thermal::sectors];
             };
             tire_step tires[wheel_count] = {};
-            // The configured wheel integration resolution is specified at
-            // the engine's 200 Hz fixed step. Preserve it on longer frames so
-            // slip relaxation and unloaded wheel spin through a shift do not
-            // acquire twice the integration delay at 100 Hz. Bound catch-up
-            // work for reduced-frequency traffic.
-            const int resolution = PxClamp(spec.tire_substeps, 1, 8);
-            const float scale = PxClamp(dt * 200.0f, 1.0f, 2.0f);
-            const int substep_count = static_cast<int>(ceilf(resolution * scale));
+            const int substep_count = integration_steps(dt);
             const float substep = dt / static_cast<float>(substep_count);
             const float substep_inverse = 1.0f / static_cast<float>(substep_count);
             const bool use_brush = spec.tire_model_type == static_cast<int>(tire_model::brush);
@@ -6589,6 +6636,7 @@ namespace car
 
     void Simulation::compute_constants()
     {
+            engine.configure(spec);
             // geometry floors keep wheel placement and force math finite
             float wb_safe = PxMax(cfg.wheelbase,   0.5f);
             float tf_safe = PxMax(cfg.track_front, 0.5f);
@@ -6902,7 +6950,9 @@ namespace car
             starter_engaged = false;
             regen_axle_torque = 0;
             engine_rpm = spec.engine_idle_rpm;
-            engine_rotation = 0.0f;
+            crank_cycle = 0.0f;
+            previous_clutch_torque = 0.0f;
+            cylinder_torque = cylinder_pressure = piston_friction_torque = piston_side_load = 0.0f;
             visual_rotations = {};
             current_gear = (spec.gear_count > 2) ? 2 : 1;
             shift_timer = 0.0f;
@@ -7641,8 +7691,7 @@ namespace car
     void Simulation::tick_dyno(float dt)
     {
         if (!dyno.running) return;
-        // Keep the fixture integration independent of the scene/render timestep.
-        const int steps = PxMax(1, static_cast<int>(ceilf(dt / 0.0005f)));
+        const int steps = integration_steps(dt);
         const float h = dt / steps;
         for (int step = 0; step < steps && dyno.running; ++step)
         {
@@ -7670,7 +7719,6 @@ namespace car
             turn_shaft_poses(h);
             update_vehicle_condition(h);
             integrate_powertrain(h);
-            engine_rotation = fmodf(engine_rotation + engine_rpm * PxTwoPi / 60 * h, PxTwoPi);
             advance_visual_rotations(h);
             dyno.sample_clock += h;
             if (dyno.sample_clock >= 0.02f)
@@ -7914,7 +7962,9 @@ namespace car
             // reverse request threshold it shifts there after a stop. Below that
             // a held brake only holds the car, so it may sleep on the pedal.
             bool brake_drives = input.brake > spec.input_deadzone && (is_brake_reverse_throttle() || (!manual_shifting && !braking_to_stop && input.brake > 0.8f));
-            bool motion_requested = input.throttle > spec.input_deadzone || brake_changed || brake_drives || steering_adjusting || starter_requested;
+            // The engine still excites the mounts at a standstill with the clutch open.
+            bool motion_requested = input.throttle > spec.input_deadzone || brake_changed || brake_drives || steering_adjusting ||
+                starter_requested || (!parked && engine_running && multibody.engine_block);
             update_vehicle_condition(dt);
 
             // Apply the same thermal boundary conditions to moving, parked
@@ -8020,12 +8070,7 @@ namespace car
             update_tire_condition();
             apply_drivetrain(forward_speed * 3.6f, dt);
             update_handbrake();
-            engine_rotation = fmodf(engine_rotation + engine_rpm * PxPi * 2.0f / 60.0f * dt, PxPi * 2.0f);
             advance_visual_rotations(dt);
-            if (!std::isfinite(engine_rotation))
-            {
-                engine_rotation = 0.0f;
-            }
 
             apply_tire_forces(dt);
             apply_self_aligning_torque();

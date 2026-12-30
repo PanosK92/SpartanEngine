@@ -16,10 +16,10 @@ namespace car
     static constexpr int max_suspension_joints  = 128;
     static constexpr int max_multibody_actors   = wheel_count * (max_suspension_members + 2) + 32;
     static constexpr float wheel_inertia_shape_radius_scale = 0.75f;
-    // The closed suspension loops need enough position iterations to keep ball
-    // joints within 1 mm under gear-change loads, without locking rear toe.
-    static constexpr PxU32 suspension_position_iterations = 64;
-    static constexpr PxU32 suspension_velocity_iterations = 4;
+    // TGS advances the assembly on every position pass. At 1 ms, 16 passes
+    // give 62.5 us per pass, finer than the previous 5 ms / 64.
+    static constexpr PxU32 suspension_position_iterations = 16;
+    static constexpr PxU32 suspension_velocity_iterations = 2;
 
     // Pivots of a half shaft. The inner joint sits at the side of the differential casing,
     // the outer one on the wheel axis behind the bearing.
@@ -163,6 +163,8 @@ namespace car
         anti_roll_bar front_arb;
         anti_roll_bar rear_arb;
         driveline_assembly driveline;
+        PxRigidDynamic* engine_block = nullptr;
+        PxD6Joint* engine_mounts[4] = {};
         PxRigidDynamic* rack = nullptr;
         PxD6Joint* rack_joint = nullptr;
         steering_column column;
@@ -196,6 +198,7 @@ namespace car
     {
         corner_motion_state corners[wheel_count];
         actor_motion_state rack;
+        actor_motion_state engine_block;
         bool valid = false;
     };
 

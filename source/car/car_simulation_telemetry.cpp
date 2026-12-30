@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include "pch.h"
 #include "car_simulation.h"
+#include "../physics/physics_step.h"
 #include <physx/PxPhysicsAPI.h>
 #include <deque>
 #include <fstream>
@@ -189,6 +190,14 @@ namespace car
             out << "]}";
         }
         out << "],\"rack\":" << actor_id(multibody.rack) << ",\"rack_joint\":" << joint_id(multibody.rack_joint);
+        out << ",\"engine\":{\"block\":" << actor_id(multibody.engine_block) << ",\"mounts\":[";
+        for (int i = 0; i < 4; ++i) { if (i) out << ','; out << joint_id(multibody.engine_mounts[i]); }
+        out << "],\"crank_rad\":"; number(crank_cycle);
+        out << ",\"cylinder_torque_nm\":"; number(cylinder_torque);
+        out << ",\"peak_gauge_pa\":"; number(cylinder_pressure);
+        out << ",\"side_load_n\":"; number(piston_side_load);
+        out << ",\"ring_skirt_nm\":"; number(piston_friction_torque);
+        out << '}';
         auto arb = [&](const char* name, const anti_roll_bar& bar) {
             out << ",\"" << name << "\":{\"actors\":[" << actor_id(bar.left_half) << ',' << actor_id(bar.right_half) << ','
                 << actor_id(bar.left_drop) << ',' << actor_id(bar.right_drop) << "],\"torsion_joint\":" << joint_id(bar.torsion_joint)
@@ -412,7 +421,8 @@ namespace car
                     fprintf(file, ",%s_patch_length_m,%s_patch_width_m", prefix, prefix);
                 for (const char* prefix : {"fl", "fr", "rl", "rr"}) fprintf(file, ",%s_lateral_response_m", prefix);
                 fputs(",steering_rack,center_slip_rad_s,center_transfer_nm,shift_lateral_load,rack_position_m,rack_reaction_n,rack_fraction,direct_rack,handwheel_900_nm,active_pinion_ratio,transfer_ratio,overall_ratio", file);
-                fputs(",air_c,road_c,pressure_pa,air_density_kg_m3,wind_x_ms,wind_y_ms,wind_z_ms,aero_front_z_m,aero_rear_z_m,aero_front_downforce_n,aero_rear_downforce_n,aero_lift_power_w,aero_center_y_m,aero_side_front_n,aero_side_rear_n,aero_side_yaw_nm,column_twist_deg,physics_skeleton_json", file);
+                fputs(",air_c,road_c,pressure_pa,air_density_kg_m3,wind_x_ms,wind_y_ms,wind_z_ms,aero_front_z_m,aero_rear_z_m,aero_front_downforce_n,aero_rear_downforce_n,aero_lift_power_w,aero_center_y_m,aero_side_front_n,aero_side_rear_n,aero_side_yaw_nm,column_twist_deg", file);
+                fputs(",crank_cycle_rad,cylinder_torque_nm,peak_cylinder_gauge_pa,piston_side_load_n,piston_friction_nm,physics_skeleton_json", file);
                 fputc('\n', file);
                 frame_counter = 0;
                 elapsed_time  = 0.0f;
@@ -569,7 +579,7 @@ namespace car
                     cfg.mass, spec.tire_friction, spec.brake_force, spec.engine_peak_torque,
                     pose.q.x, pose.q.y, pose.q.z, pose.q.w, vel.x, vel.y, vel.z, ang_vel.x, ang_vel.y, ang_vel.z,
                     input_target.throttle, input_target.brake, input_target.steering, input_target.handbrake,
-                    spec.gear_ratios[current_gear], shift_timer, shift_cooldown, last_shift_direction, engine_rotation, gearbox_input_angular_velocity, boost_pressure, motor_torque, engine_output_torque, axle_drive_torque, driveshaft_twist, driveshaft_torque, rev_limiter_active ? 1 : 0, downshift_blip_timer, abs_phase, vehicle_sleeping ? 1 : 0, vehicle_sleep_timer, drs_active ? 1 : 0, burnout_active ? 1 : 0,
+                    spec.gear_ratios[current_gear], shift_timer, shift_cooldown, last_shift_direction, get_engine_rotation(), gearbox_input_angular_velocity, boost_pressure, motor_torque, engine_output_torque, axle_drive_torque, driveshaft_twist, driveshaft_torque, rev_limiter_active ? 1 : 0, downshift_blip_timer, abs_phase, vehicle_sleeping ? 1 : 0, vehicle_sleep_timer, drs_active ? 1 : 0, burnout_active ? 1 : 0,
                     assisted_actuators.engine_torque_scale, assisted_actuators.brake_torque_scale[front_left], assisted_actuators.brake_torque_scale[front_right], assisted_actuators.brake_torque_scale[rear_left], assisted_actuators.brake_torque_scale[rear_right],
                     aero_debug.valid ? 1 : 0, aero_debug.ride_height, aero_debug.yaw_angle, aero_debug.ground_effect_factor, aero_debug.drag_force.x, aero_debug.drag_force.y, aero_debug.drag_force.z, aero_debug.front_downforce.x, aero_debug.front_downforce.y, aero_debug.front_downforce.z, aero_debug.rear_downforce.x, aero_debug.rear_downforce.y, aero_debug.rear_downforce.z, aero_debug.side_force.x, aero_debug.side_force.y, aero_debug.side_force.z);
                 for (int i = 0; i < wheel_count; i++)
@@ -638,6 +648,7 @@ namespace car
                     aero_debug.side_load[0].dot(aero_right), aero_debug.side_load[1].dot(aero_right),
                     aero_debug.side_yaw_nm);
                 fprintf(file, ",%.7g", column_twist * 180.0f / PxPi);
+                fprintf(file, ",%.7g,%.7g,%.7g,%.7g,%.7g", crank_cycle, cylinder_torque, cylinder_pressure, piston_side_load, piston_friction_torque);
                 fputs(",\"", file);
                 if (log_skeleton)
                 {
@@ -652,7 +663,7 @@ namespace car
                 fputc('"', file);
                 fputc('\n', file);
 
-                if (frame_counter % 200 == 0)
+                if (frame_counter % spartan::physics_step::hz == 0)
                 {
                     fflush(file);
                 }

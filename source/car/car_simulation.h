@@ -15,6 +15,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "car_inertia.h"
 #include "car_calibration.h"
 #include "car_multibody.h"
+#include "car_engine_dynamics.h"
 #include "car_dyno.h"
 #include "car_contact_give.h"
 #include <functional>
@@ -40,6 +41,7 @@ namespace car
     {
         float engine_speed, input_speed, twist, torque;
         float clutch_heat, gearbox_loss;
+        float clutch_impulse; // signed angular impulse delivered to the gearbox, N m s
     };
     shaft_step solve_shaft(float initial_engine, float free_engine, float input, float wheel, float twist,
         float ie, float ig, float ratio, float efficiency, float stiffness, float damping, float capacity, float h,
@@ -186,7 +188,13 @@ namespace car
         bool            launch_control_active  = false;
         bool            launching              = false;
         float           engine_rpm              = 800.0f;
-        float           engine_rotation         = 0.0f;
+        engine_dynamics engine;
+        float crank_cycle = 0.0f; // rad, 720-degree working cycle
+        float cylinder_torque = 0.0f;
+        float cylinder_pressure = 0.0f;
+        float piston_friction_torque = 0.0f;
+        float piston_side_load = 0.0f;
+        float previous_clutch_torque = 0.0f; // previous reaction for the crank-angle predictor
         powertrain_visual_state visual_rotations;
         void advance_visual_rotations(float dt);
         int             current_gear            = 1;
@@ -323,6 +331,11 @@ namespace car
         bool get_rev_limiter_active() const;
         float get_clutch() const;
         float get_engine_rotation() const;
+        const engine_dynamics& get_engine_dynamics() const { return engine; }
+        float get_cylinder_torque() const { return cylinder_torque; }
+        float get_cylinder_pressure() const { return cylinder_pressure; }
+        float get_piston_friction_torque() const { return piston_friction_torque; }
+        float get_piston_side_load() const { return piston_side_load; }
         const powertrain_visual_state& get_visual_rotations() const { return visual_rotations; }
         void set_simulation_enabled(bool enabled);
         // toggles suspension multibody actors only, chassis stays as set by set_simulation_enabled
@@ -331,13 +344,12 @@ namespace car
         bool ensure_multibody(PxPhysics* physics, PxScene* scene);
         // places the chassis and carries the suspension assembly rigidly with it, velocities are zeroed
         void set_assembly_pose(const PxTransform& pose);
-        void set_force_retention(bool enabled);
         void clear_force_accumulators();
 
     private:
         FILE* file          = nullptr;
         int   frame_counter = 0;
-        float elapsed_time  = 0.0f;
+        double elapsed_time = 0.0;
         void close_telemetry();
         void flush_telemetry();
 
@@ -466,6 +478,7 @@ namespace car
         bool create_coilover(int wheel_index);
         bool create_driveline_shafts();
         bool create_driveline();
+        bool create_engine_mounts();
         bool has_physical_coilover(int wheel_index) const;
         bool has_physical_driveline() const;
         float read_driveline_twist() const;

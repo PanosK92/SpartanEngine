@@ -4232,7 +4232,6 @@ namespace spartan
             return; // a paused camera holds the pose it stopped in
         }
 
-        const car::car_preset& spec = simulation->get_spec();
         car_camera::VibrationInput input;
         input.position    = m_vehicle_entity->GetPosition();
         input.velocity    = physics->GetLinearVelocity();
@@ -4241,28 +4240,6 @@ namespace spartan
         input.forward     = m_vehicle_entity->GetForward();
         input.velocity_dt = PhysicsWorld::GetStepStatistics().simulated_seconds;
 
-        // how far the power strokes stray from an even beat, zero intervals mean they do not
-        const int cylinders = std::clamp(spec.engine_sound_cylinders, 1, car::max_engine_cylinders);
-        const float even_interval = 720.0f / static_cast<float>(cylinders);
-        float unevenness = 0.0f;
-        for (int i = 0; i < cylinders; i++)
-        {
-            if (spec.engine_firing_intervals_deg[i] > 0.0f)
-            {
-                unevenness += fabsf(spec.engine_firing_intervals_deg[i] - even_interval) / (even_interval * static_cast<float>(cylinders));
-            }
-        }
-        input.engine = car_camera::EngineCharacter::From(cylinders, spec.engine_sound_banks, spec.engine_bank_angle_deg,
-            spec.engine_displacement_l, spec.engine_peak_torque, spec.engine_redline_rpm, unevenness);
-        input.engine.transverse = fabsf(spec.engine_crank_axis_x) > 0.7f;
-        input.running     = simulation->get_engine_running();
-        input.cranking    = simulation->get_starter_engaged();
-        input.limiter     = simulation->get_rev_limiter_active();
-        input.gear        = simulation->get_current_gear();
-        input.rpm         = CarPhysics::Get(*physics).GetEngineRPM();
-        input.idle_rpm    = CarPhysics::Get(*physics).GetIdleRPM();
-        input.redline_rpm = CarPhysics::Get(*physics).GetRedlineRPM();
-        input.torque      = simulation->get_engine_output_torque() / std::max(spec.engine_peak_torque, 1.0f);
         input.abs         = simulation->is_abs_active_any();
 
         m_camera_road = 0.0f;
@@ -4306,8 +4283,13 @@ namespace spartan
         math::Vector3 angle(0.0f);
         if (m_camera_shake)
         {
-            offset = interior ? m_camera_vibration.cabin_offset + m_camera_vibration.head_offset : m_camera_vibration.body_offset;
-            angle  = interior ? m_camera_vibration.cabin_angle + m_camera_vibration.head_angle : m_camera_vibration.body_angle;
+            offset = m_camera_vibration.body_offset;
+            angle  = m_camera_vibration.body_angle;
+            if (interior)
+            {
+                offset += m_camera_vibration.head_offset;
+                angle  += m_camera_vibration.head_angle;
+            }
         }
 
         // the body is yawed and scaled into the vehicle frame, undo both so the camera moves and turns about the car's own axes

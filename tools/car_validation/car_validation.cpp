@@ -10,6 +10,7 @@
 #include <physx/PxPhysicsAPI.h>
 #include "physics/physics_scene_config.h"
 #include "physics/physics_scene_origin.h"
+#include "physics/physics_step.h"
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -1848,7 +1849,7 @@ struct fixture
     static void check_differential()
     {
         using car::differential_transfer;
-        for (float dt : {0.01f, 0.005f, 0.0025f})
+        for (float dt : {0.01f, 0.005f, 0.0025f, spartan::physics_step::seconds})
         {
             const float a = dt / 1.5f, b = dt / 2.0f;
             // At 2 rad/s of slip, 120 Nm of clutch friction plus 60 Nm/(rad/s)
@@ -1870,7 +1871,8 @@ struct fixture
                     differential_transfer(sign * a, 0, a, b, 2, 2, 120, 60) != 0)
                     throw std::runtime_error("Differential and caliper hold disagree");
             }
-            const float stick = differential_transfer(1, 0, a, b, 0, 0, 500, 0);
+            // Removing 1 rad/s of slip in 1 ms requires about 857 Nm with these inertias.
+            const float stick = differential_transfer(1, 0, a, b, 0, 0, 1000, 0);
             const float drag = differential_transfer(1, 0, a, b, 0, 0, 0, 60);
             if (fabsf(1 - stick * (a + b)) > 1e-5f || fabsf(drag - 60 * (1 - drag * (a + b))) > 1e-4f)
                 throw std::runtime_error("Differential locking or viscous response failed");
@@ -1890,7 +1892,7 @@ struct fixture
         // 36 Nm to accelerate the crank and input shaft through 10:1.
         if (fabsf(car::traction_crank_torque(1200, 4.5f, 4 / 0.3f, 0.27f, 10, 0.9f) - 176) > 0.001f)
             throw std::runtime_error("Incorrect locked driveline traction budget");
-        constexpr float ie = 0.2f, ig = 0.05f, dt = 0.0005f, efficiency = 0.9f;
+        constexpr float ie = 0.2f, ig = 0.05f, efficiency = 0.9f;
         // Signed work across the cone and gear mesh, including reverse.
         // The shaft solver holds the wheel boundary speed for one substep.
         for (float ratio : {-8.0f, 8.0f})
@@ -1921,6 +1923,7 @@ struct fixture
         }
         // Powered downshift with the output disconnected. A 100 Nm
         // input accelerates both rotors without borrowing wheel torque.
+        constexpr float dt = spartan::physics_step::seconds;
         const auto free = car::solve_shaft(200, 200 + 100 * dt / ie, 200, 70, 0, ie, ig, 10, efficiency, 0, 0, 500, dt);
         if (!(free.torque == 0 && free.gearbox_loss == 0 && free.clutch_heat == 0 &&
             free.engine_speed == free.input_speed && fabsf(free.engine_speed - (200 + 100 * dt / (ie + ig))) < 0.0001f))
@@ -1979,7 +1982,7 @@ struct fixture
         };
         constexpr float radius = 0.1905f + 0.205f * 0.65f;
         constexpr float width = 0.205f, speed = 60 / 3.6f, load = 4000;
-        constexpr float step = 0.005f, ambient = 20, rolling = 0.013f;
+        constexpr float step = spartan::physics_step::seconds, ambient = 20, rolling = 0.013f;
         constexpr float shares[] = {1 / 3.0f, 1 / 3.0f, 1 / 3.0f};
         const float slip_speed = speed * sinf(8 * PxPi / 180);
         const float omega = speed * cosf(8 * PxPi / 180) / radius;
@@ -3187,8 +3190,86 @@ struct fixture
         if (fabsf(firm.force - expected) > expected * 0.02f) fail("rock does not match the hard road law");
 
         car::chassis_torsion frame;
-        for (int i = 0; i < 4000; ++i) frame.advance(3000, -3000, 3000, 400, 0.005f);
+        for (unsigned i = 0; i < 20 * spartan::physics_step::hz; ++i)
+            frame.advance(3000, -3000, 3000, 400, spartan::physics_step::seconds);
         if (fabsf(frame.angle * 57.29578f - 1.0f) > 0.01f) fail("3000 Nm on 3000 Nm per degree is not one degree");
+    }
+
+    // With no drive torque at the wheels, only the mounts should carry engine
+    // shake to the shell. Exercise idle, a neutral throttle blip and overrun.
+    void engine_test(const car::car_preset& preset, const std::string& id, std::ostream& out) const
+    {
+        car::Simulation vehicle;
+        initialize(vehicle, preset);
+        vehicle.set_manual_transmission(true);
+        vehicle.shift_to_neutral();
+        vehicle.set_handbrake(1);
+        record(vehicle, "engine_trace.csv");
+        const auto& mb = vehicle.get_multibody_state();
+        if (!mb.engine_block) throw std::runtime_error("Missing engine block");
+        float mass = vehicle.get_body()->getMass();
+        for (int i = 0; i < mb.actor_count; ++i) mass += mb.actors[i]->getMass();
+        if (fabsf(mass - preset.mass) > 0.1f) throw std::runtime_error("Engine changed assembled vehicle mass");
+
+        const int ticks = static_cast<int>(1.0f / dt + 0.5f);
+        float min_idle = PX_MAX_F32, max_idle = 0, peak_rpm = 0, travel = 0, roll = 0, load = 0, peak_pressure = 0;
+        double friction_work = 0;
+        double rate_sum = 0, sine = 0, cosine = 0, rate_sine = 0, rate_cosine = 0;
+        for (int i = 0; i < 3 * ticks; ++i)
+        {
+            vehicle.set_throttle(i >= ticks && i < ticks + ticks / 3 ? 0.65f : 0.0f);
+            step(vehicle);
+            const float rpm = vehicle.get_current_engine_rpm();
+            if (!std::isfinite(rpm) || !vehicle.get_engine_running() || vehicle.get_current_gear() != 1)
+                throw std::runtime_error("Engine failed to run in neutral");
+            if (i < ticks)
+            {
+                min_idle = PxMin(min_idle, rpm);
+                max_idle = PxMax(max_idle, rpm);
+                // Measure the chassis, after mount isolation. Project its angular
+                // velocity onto the firing frequency during settled idle.
+                if (i >= ticks / 2)
+                {
+                    const auto* chassis = vehicle.get_body();
+                    const auto axis = chassis->getGlobalPose().q.rotate(vehicle.get_engine_dynamics().axis);
+                    const float rate = chassis->getAngularVelocity().dot(axis);
+                    const float angle = 0.5f * preset.engine_sound_cylinders * vehicle.get_visual_rotations().combustion_cycle;
+                    rate_sum += rate;
+                    sine += sinf(angle);
+                    cosine += cosf(angle);
+                    rate_sine += rate * sinf(angle);
+                    rate_cosine += rate * cosf(angle);
+                }
+            }
+            peak_rpm = PxMax(peak_rpm, rpm);
+            const auto relative = vehicle.get_body()->getGlobalPose().transformInv(mb.engine_block->getGlobalPose());
+            if (!relative.isValid()) throw std::runtime_error("Invalid engine block pose");
+            roll = PxMax(roll, fabsf(relative.q.getImaginaryPart().dot(vehicle.get_engine_dynamics().axis)));
+            for (auto* mount : mb.engine_mounts)
+            {
+                if (!mount) throw std::runtime_error("Missing engine mount");
+                travel = PxMax(travel, mount->getRelativeTransform().p.magnitude());
+                PxVec3 force, moment;
+                mount->getConstraint()->getForce(force, moment);
+                if (!force.isFinite()) throw std::runtime_error("Invalid mount force");
+                load = PxMax(load, force.magnitude());
+            }
+            peak_pressure = PxMax(peak_pressure, vehicle.get_cylinder_pressure());
+            const float torque = vehicle.get_piston_friction_torque();
+            if (!(torque >= 0)) throw std::runtime_error("Invalid cylinder friction");
+            friction_work += torque * (rpm * PxTwoPi / 60.0f) * dt;
+        }
+        const int samples = ticks - ticks / 2;
+        const double response = (360.0 / PxPi) * std::hypot(rate_sine - sine * rate_sum / samples,
+            rate_cosine - cosine * rate_sum / samples) / samples;
+        out << id << ',' << mass << ',' << mb.engine_block->getMass() << ',' << min_idle << ',' << max_idle << ','
+            << peak_rpm << ',' << peak_pressure << ',' << friction_work << ',' << travel * 1000 << ','
+            << 2 * asinf(PxMin(roll, 1.0f)) * 180 / PxPi << ',' << load << ',' << response << std::endl;
+        if (!(load > 0 && travel > 0 && travel < 0.05f && peak_rpm > max_idle && std::isfinite(response)))
+            throw std::runtime_error("Engine failed mount or throttle response check");
+        if (preset.engine_rotary ? (peak_pressure != 0 || friction_work != 0) :
+            !(peak_pressure > 0 && (friction_work > 0 || preset.engine_friction == 0)))
+            throw std::runtime_error("Incorrect piston contribution");
     }
 
     void landing(const car::car_preset& preset, const std::string& id, std::ostream& out) const
@@ -3673,12 +3754,13 @@ try
     const bool obstacles = argc >= 6 && std::string(argv[argc - 1]) == "--obstacles";
     const bool landing = argc >= 6 && std::string(argv[argc - 1]) == "--landing";
     const bool sand = argc >= 6 && std::string(argv[argc - 1]) == "--sand";
-    const bool subset = road_load_only || launch_grid || straight || slide || rotation || assists || obstacles || landing || sand;
+    const bool engine_test = argc >= 6 && std::string(argv[argc - 1]) == "--engine";
+    const bool subset = road_load_only || launch_grid || straight || slide || rotation || assists || obstacles || landing || sand || engine_test;
     if (subset) --argc;
     const bool replay = !subset && argc == 8 && std::string(argv[6]) == "--replay" && std::string(argv[5]) != "-";
     const bool turn = !subset && argc == 10 && std::string(argv[6]) == "--turn" && std::string(argv[5]) != "-";
     if (!replay && !turn && argc != 5 && argc != 6 && argc != 12)
-        throw std::runtime_error("Expected catalogue, output directory, Hz, tire C, [car or - [air C, road C, Pa, wind X Y Z in m/s]] [--road-load | --launch-grid | --straight | --speed | --brakes | --dirt | --slide [TURN_RAD GAIN [PEDAL_SWING]] | --slide-grid | --rotation | --assists | --obstacles [--rigid] | --landing | --sand | --turn CSV KMH GEAR [--suspension FRONT_HZ REAR_HZ FRONT_ARB_N_M REAR_ARB_N_M]] [--setup FILE] [--hulls CSV]");
+        throw std::runtime_error("Expected catalogue, output directory, Hz, tire C, [car or - [air C, road C, Pa, wind X Y Z in m/s]] [--road-load | --launch-grid | --straight | --speed | --brakes | --dirt | --slide [TURN_RAD GAIN [PEDAL_SWING]] | --slide-grid | --rotation | --assists | --obstacles [--rigid] | --landing | --sand | --engine | --turn CSV KMH GEAR [--suspension FRONT_HZ REAR_HZ FRONT_ARB_N_M REAR_ARB_N_M]] [--setup FILE] [--hulls CSV]");
     if (suspension && !turn) throw std::runtime_error("Suspension overrides require a steering trace");
     if (replay && !setups.empty()) throw std::runtime_error("Replay requires the original vehicle setup");
     const bool single = argc > 5 && std::string(argv[5]) != "-";
@@ -3773,6 +3855,12 @@ try
         output.exceptions(std::ios::badbit | std::ios::failbit);
         output.open(fs::path(argv[2]) / (rigid ? "obstacles_rigid.csv" : "obstacles.csv"));
         output << "car,obstacle,target_kmh,entry_kmh,lowest_kmh,after_half_s_kmh,exit_kmh,worst_step_loss_kmh,rise_m,climb_ms,pitch_deg,travel_m\n";
+    }
+    else if (engine_test)
+    {
+        output.exceptions(std::ios::badbit | std::ios::failbit);
+        output.open(fs::path(argv[2]) / "engine.csv");
+        output << "car,mass_kg,engine_kg,idle_min_rpm,idle_max_rpm,peak_rpm,peak_gauge_pa,wall_friction_j,peak_mount_mm,peak_roll_deg,peak_mount_n,idle_chassis_firing_deg_s\n";
     }
     else if (landing)
     {
@@ -3918,6 +4006,8 @@ try
                 rig.assists(preset, id, output);
             else if (obstacles)
                 rig.obstacles(preset, id, output);
+            else if (engine_test)
+                rig.engine_test(preset, id, output);
             else if (landing)
                 rig.landing(preset, id, output);
             else if (sand)

@@ -68,6 +68,7 @@ namespace spartan::scripting
         constexpr tuning_field tuning_fields[] = {
             TUNABLE(engine_peak_torque), TUNABLE(engine_redline_rpm), TUNABLE(engine_max_rpm),
             TUNABLE(engine_inertia), TUNABLE(engine_friction), TUNABLE(engine_displacement_l), TUNABLE(engine_stroke_mm),
+            TUNABLE(engine_reciprocating_mass_scale),
             TUNABLE(boost_max_pressure), TUNABLE(boost_spool_rate), TUNABLE(boost_wastegate_rpm),
             TUNABLE(boost_torque_mult), TUNABLE(boost_min_rpm), TUNABLE(compressor_efficiency),
             TUNABLE(intercooler_effectiveness), TUNABLE(exhaust_muffler_level),
@@ -96,6 +97,7 @@ namespace spartan::scripting
             auto t = luau::create_table(lua, 0, static_cast<int>(std::size(tuning_fields)) + 20);
             for (const auto& field : tuning_fields) t.set(field.name, base.*field.member);
             t.set("engine_idle_rpm", base.engine_idle_rpm);
+            t.set("engine_rotary", base.engine_rotary);
             t.set("turbo_enabled", base.turbo_enabled);
             t.set("yaw_control_enabled", base.yaw_control_enabled);
             t.set("forced_induction", base.forced_induction);

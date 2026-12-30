@@ -86,9 +86,9 @@ namespace car
         float skidpad_g_max = 1.50f;
     };
 
-    // Render packaging in chassis actor coordinates: metres, X right/Y up/Z forward.
-    // Position is the component centre (engine: crank centre); size is local XYZ.
-    // Axis is local +Z (gearbox input-to-output, motor shaft). No added solver mass.
+    // Packaging in chassis actor coordinates, metres, X right/Y up/Z forward.
+    // The block and its mounts use the engine position as the crank centre.
+    // Size is local XYZ and axis is local +Z (gearbox input-to-output, motor shaft).
     struct component_packaging
     {
         float position[3] = {};
@@ -144,6 +144,7 @@ namespace car
             engine_displacement_l = 2.0f;
             engine_bore_mm = 86.0f;
             engine_stroke_mm = 86.0f;
+            engine_reciprocating_mass_scale = 1.0f;
             engine_compression_ratio = 10.0f;
             exhaust_primary_length_m = 0.45f;
             exhaust_collector_length_m = 2.0f;
@@ -183,7 +184,6 @@ namespace car
             tire_probe_arc = 0.32f;
             tire_crown_drop = 0.004f;
             tire_tread_width_ratio = 0.74f; // measured 151-153 mm on a 205 mm section at 4.8 kN
-            tire_substeps = 4;
             tire_surface_heat_capacity = 0.0f;
             tire_core_heat_capacity = 12000.0f;
             tire_surface_core_conductance = 60.0f;
@@ -291,6 +291,7 @@ namespace car
         float engine_peak_torque;
         // Net crankshaft curve at steady full-load boost, versus legacy gross combustion torque.
         bool engine_torque_is_net;
+        bool engine_rotary; // equivalent firing data does not imply reciprocating pistons
         float engine_peak_torque_rpm;
         float engine_inertia;
         float engine_friction;
@@ -305,6 +306,15 @@ namespace car
         float engine_displacement_l;
         float engine_bore_mm;
         float engine_stroke_mm;
+        // Zero selects an estimate from the engine geometry. Masses in kg,
+        // per piston/rod and for the complete engine including moving parts.
+        float engine_piston_mass;
+        float engine_rod_mass;
+        float engine_rod_length_mm;
+        float engine_reciprocating_mass_scale;
+        float engine_block_mass;
+        float engine_mount_frequency; // vertical, Hz
+        float engine_mount_damping_ratio;
         float engine_compression_ratio;
         float exhaust_primary_length_m;
         float exhaust_collector_length_m;
@@ -493,10 +503,6 @@ namespace car
         float tire_probe_arc;            // rad, half angle of the sampled arc either side of bottom dead centre
         float tire_tread_width_ratio;    // usable tread width / nominal section width
         float tire_crown_drop;           // m, shoulder radius drop from the tread centre
-
-        // how many times the tire and wheel spin loop iterates inside one physics step, the stiff
-        // part of a tire is slip building and a wheel locking, neither survives a coarse step
-        int   tire_substeps; // minimum wheel integration steps per 5 ms physics tick
 
         // suspension
         float front_spring_freq;

@@ -387,7 +387,7 @@ namespace spartan
         {
             // Pause full multibody simulation on unoccupied, unspectated parked cars far from the camera
             // (well inside the 120 m static collision radius so they freeze cleanly on their floor and
-            // never keep 150+ rigid bodies and 240+ TGS constraints solving at 200 Hz kilometres away).
+            // never keep 150+ rigid bodies and 240+ TGS constraints solving kilometres away).
             if (VehicleState().vehicle_sim_mode == VehicleSimMode::Full)
             {
                 const bool idle_parked = VehicleState().car &&
@@ -438,7 +438,7 @@ namespace spartan
             Quaternion physics_rot;
             from_px_transform(actor->getGlobalPose(), physics_pos, physics_rot);
 
-            // render the latest completed 200 Hz physics pose without prediction or blending
+            // render the latest completed physics pose without prediction or blending
             VehicleState().vehicle_physics_position = physics_pos;
             VehicleState().vehicle_physics_rotation = physics_rot;
             VehicleState().vehicle_render_position  = physics_pos;
@@ -605,20 +605,6 @@ namespace spartan
         // Derive parking from ownership every physics step, including spawn,
         // reset and driver exit. Traffic and external controllers own their inputs.
         VehicleState().vehicle_simulation->set_parked(IsParked());
-
-        // explicit spring, damper and tire forces held over several physx steps go unstable,
-        // so a reduced rate only applies to the kinematic cheap mode
-        if (VehicleState().vehicle_simulation_interval > 0.0f && VehicleState().vehicle_sim_mode == VehicleSimMode::Cheap)
-        {
-            VehicleState().vehicle_simulation_accumulator += dt;
-            if (VehicleState().vehicle_simulation_accumulator + 0.000001f < VehicleState().vehicle_simulation_interval)
-            {
-                return;
-            }
-            dt = VehicleState().vehicle_simulation_accumulator;
-            VehicleState().vehicle_simulation_accumulator = 0.0f;
-            VehicleState().vehicle_simulation->clear_force_accumulators();
-        }
 
         if (VehicleState().vehicle_sim_mode == VehicleSimMode::Cheap)
         {
@@ -862,8 +848,7 @@ namespace spartan
             Vector3 correction = (error - lane_forward * Vector3::Dot(error, lane_forward)) * 6.0f;
             if (correction.LengthSquared() > 4.0f) correction = correction.Normalized() * 2.0f;
             velocity = lane_forward * std::max(signed_speed, 0.0f) + correction;
-            // PhysX takes multiple steps between cheap updates. Carry the
-            // grade through those steps instead of stair-stepping every 20 ms.
+            // Keep the integrated velocity tangent to the lane between road samples.
             const Vector3 normal = VehicleState().vehicle_road_normal;
             velocity.y = -(normal.x * velocity.x + normal.z * velocity.z) / std::max(normal.y, 0.1f);
             yaw_rate = 0.0f; // orientation follows the same graded lane above
@@ -907,14 +892,9 @@ namespace spartan
 
         lock_guard<recursive_mutex> physx_lock(PhysicsWorld::GetMutex());
         car::Simulation* simulation = EnsureVehicleSimulation();
-        if (!active)
-        {
-            simulation->set_force_retention(false);
-        }
         simulation->set_simulation_enabled(active);
         if (active)
         {
-            simulation->set_force_retention(VehicleState().vehicle_simulation_interval > 0.0f && VehicleState().vehicle_sim_mode == VehicleSimMode::Cheap);
             VehicleState().wheel_offsets_synced = false;
 
             if (VehicleState().vehicle_sim_mode == VehicleSimMode::Cheap)
@@ -922,7 +902,6 @@ namespace spartan
                 simulation->set_mechanism_simulation_enabled(false);
             }
         }
-        VehicleState().vehicle_simulation_accumulator = 0.0f;
         VehicleState().vehicle_simulation_active = active;
     }
 
@@ -986,20 +965,6 @@ namespace spartan
         }
 
         VehicleState().vehicle_sim_mode = mode;
-        VehicleState().vehicle_simulation_accumulator = 0.0f;
-        VehicleState().vehicle_simulation->set_force_retention(VehicleState().vehicle_simulation_interval > 0.0f && mode == VehicleSimMode::Cheap);
-
-    }
-
-    void CarPhysics::SetVehicleSimulationFrequency(float frequency)
-    {
-        car::Simulation* simulation = EnsureVehicleSimulation();
-        const float fixed_time_step = PhysicsWorld::GetFixedTimeStep();
-        const float requested_interval = frequency > 0.0f ? 1.0f / frequency : 0.0f;
-        VehicleState().vehicle_simulation_interval = requested_interval > fixed_time_step ? requested_interval : 0.0f;
-        VehicleState().vehicle_simulation_accumulator = 0.0f;
-        simulation->clear_force_accumulators();
-        simulation->set_force_retention(VehicleState().vehicle_simulation_interval > 0.0f && VehicleState().vehicle_sim_mode == VehicleSimMode::Cheap);
     }
 
     void CarPhysics::SetVehicleThrottle(float value)

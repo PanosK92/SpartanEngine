@@ -94,8 +94,6 @@ namespace spartan
         // car owner (ticked automatically through entity system)
         class Car* car = nullptr;
         std::unique_ptr<car::Simulation> vehicle_simulation;
-        float vehicle_simulation_interval = 0.0f;
-        float vehicle_simulation_accumulator = 0.0f;
 
         std::unique_ptr<TireVisualState> tire_visuals[4];
         std::unique_ptr<TireVisualState> prepared_tires[4];

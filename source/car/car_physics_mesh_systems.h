@@ -9,11 +9,8 @@ Commercial use requires written permission and negotiated payment terms.
 
 namespace spartan
 {
-    // Scalar models have no housing transforms or CAD geometry. Their cutaway
-    // packaging comes from the per-car catalogue or XML; estimated mounts are labelled.
-    // Dimensions supplied by the preset and every
-    // animated degree of freedom below come from the simulation. These entities
-    // are render-only and must never add mass, collision or forces to the solver.
+    // Render the solver's poses and crank mechanism in both cutaway views.
+    // Housing profiles, valves and accessories are illustrative render geometry.
     inline void CarPhysicsMeshView::draw_systems(Entity* root, Entity* vehicle, CarPhysics& physics, ::car::Simulation& sim)
     {
         const auto& p = sim.get_spec();
@@ -131,15 +128,28 @@ namespace spartan
             }
             return g.finish();
         };
+        // The block origin is the crank centre. Work in scene coordinates until
+        // the two actor poses are relative, preserving small mount displacements.
+        const Vector3 engine = vec(layout.engine.position);
+        Vector3 block_center = engine;
+        Quaternion block_rotation = Quaternion::Identity;
+        if (mb.engine_block && sim.get_body() && physics.GetVehicleSimMode() == VehicleSimMode::Full)
+        {
+            const auto pose = sim.get_body()->getGlobalPose().transformInv(mb.engine_block->getGlobalPose());
+            block_center = vector(pose.p);
+            block_rotation = Quaternion(pose.q.x, pose.q.y, pose.q.z, pose.q.w);
+        }
+        auto on_block = [&](const Vector3& point) { return block_center + block_rotation * (point - engine); };
+        bool engine_space = false;
         auto part = [&](const std::string& name, const std::string& kind, const Vector3& center,
             const Quaternion& orientation, const Vector3& size, const std::shared_ptr<Material>& finish, int teeth = 32)
         {
+            const auto c = world(engine_space ? on_block(center) : center);
+            const auto q = chassis_rotation * (engine_space ? block_rotation * orientation : orientation);
             if (!root)
             {
                 // A sparse wire cutaway uses the same moving parts. Omit small
                 // fasteners, decorative ribs and individual valve train details.
-                const auto q = chassis_rotation * orientation;
-                const auto c = world(center);
                 const auto x = q * Vector3::Right * (size.x*0.5f);
                 const auto y = q * Vector3::Up * size.y;
                 const auto z = q * Vector3::Forward * size.z;
@@ -179,7 +189,7 @@ namespace spartan
                 if (kind == "gear") line(c+x,c+x+y);
                 return;
             }
-            draw(root, name, "system/" + kind + (kind == "gear" ? std::to_string(teeth) : ""), world(center), chassis_rotation * orientation, size, finish, [&]
+            draw(root, name, "system/" + kind + (kind == "gear" ? std::to_string(teeth) : ""), c, q, size, finish, [&]
             {
                 return build_unit_part(kind, teeth);
             });
@@ -230,52 +240,44 @@ namespace spartan
             }
         }
 
-        Vector3 crank(p.engine_crank_axis_x,p.engine_crank_axis_y,p.engine_crank_axis_z);
-        if (crank.LengthSquared() < 0.0001f) crank = Vector3::Right;
-        crank.Normalize();
-        Vector3 up = Vector3::Up - crank * Vector3::Dot(Vector3::Up,crank);
-        if (up.LengthSquared() < 0.0001f) up = Vector3::Forward;
-        up.Normalize();
-        const Vector3 across = Vector3::Cross(crank,up).Normalized();
-        const int cylinders = std::clamp(p.engine_sound_cylinders,1,::car::max_engine_cylinders);
-        const int banks = std::clamp(p.engine_sound_banks,1,2);
-        const float bore = p.engine_bore_mm > 0 ? p.engine_bore_mm * 0.001f : 0.086f;
-        const float stroke = p.engine_stroke_mm > 0 ? p.engine_stroke_mm * 0.001f : 0.086f;
-        const float pitch = bore * 1.22f;
-        const int rows = (cylinders + banks - 1) / banks;
-        const float engine_length = static_cast<float>(rows) * pitch;
-        const Vector3 engine = vec(layout.engine.position);
-        const float bank_angle = (p.engine_bank_angle_deg > 0 ? p.engine_bank_angle_deg : cylinders == 12 ? 60.0f : 90.0f) * math::deg_to_rad;
+        engine_space = true;
+        const auto& dynamics = sim.get_engine_dynamics();
+        const Vector3 crank = vector(dynamics.axis);
+        const Vector3 up = vector(dynamics.up);
+        const Vector3 across = vector(dynamics.across);
+        const int cylinders = p.engine_rotary ? 0 : dynamics.count;
+        const int banks = dynamics.banks;
+        const float bore = dynamics.bore, stroke = dynamics.stroke, rod_length = dynamics.rod_length;
+        const float head_height = rod_length + stroke;
+        const float engine_length = ((dynamics.count + banks - 1) / banks) * dynamics.pitch;
         const float crank_angle = phases.combustion_cycle;
-        link("Engine / crankshaft",engine-crank*engine_length*0.6f,engine+crank*engine_length*0.6f,0.022f,chrome,crank_angle);
-        // Open crankcase rails preserve visibility of the individual cylinders.
-        for (int side : {-1,1})
+        link(p.engine_rotary ? "Engine / eccentric shaft" : "Engine / crankshaft",
+            engine-crank*engine_length*0.6f, engine+crank*engine_length*0.6f, 0.022f, chrome, crank_angle);
+        if (p.engine_rotary)
         {
-            const Vector3 offset = across * (static_cast<float>(side) * bore * 0.85f) - up*0.035f;
-            link("Engine / crankcase rail " + std::to_string(side),engine+offset-crank*engine_length*0.55f,
-                engine+offset+crank*engine_length*0.55f,0.025f,alloy);
+            disc("Engine / rotary housing","cylinder",engine,crank,engine_length,0.16f,0,alloy);
         }
-        int bank_rows[2] = {};
+        else
+        {
+            // Open crankcase rails preserve visibility of the individual cylinders.
+            for (int side : {-1,1})
+            {
+                const Vector3 offset = across * (static_cast<float>(side) * bore * 0.85f) - up*0.035f;
+                link("Engine / crankcase rail " + std::to_string(side),engine+offset-crank*engine_length*0.55f,
+                    engine+offset+crank*engine_length*0.55f,0.025f,alloy);
+            }
+        }
         for (int cylinder = 0; cylinder < cylinders; ++cylinder)
         {
-            const int bank = banks == 1 ? 0 : std::clamp(static_cast<int>(p.engine_cylinder_bank[cylinder]),0,1);
-            const float bank_rotation = banks == 1 ? 0 : (bank == 0 ? -0.5f : 0.5f) * bank_angle;
-            const Vector3 direction = Quaternion::FromAxisAngle(crank,bank_rotation) * up;
-            const Vector3 side = Vector3::Cross(crank,direction).Normalized();
-            // Stagger the banks so the two big ends have distinct journals.
-            const float stagger = banks == 1 ? 0.0f : (bank - 0.5f) * bore * 0.32f;
-            const Vector3 base = engine + crank * ((static_cast<float>(bank_rows[bank]++) - (rows-1)*0.5f)*pitch + stagger);
-            float firing_phase = 0;
-            for (int firing = 0; firing < cylinders; ++firing)
-            {
-                if (static_cast<int>(p.engine_firing_order[firing]) == cylinder) break;
-                firing_phase += p.engine_firing_intervals_deg[firing] > 0 ? p.engine_firing_intervals_deg[firing] * math::deg_to_rad : 4*math::pi/static_cast<float>(cylinders);
-            }
-            const float phase = crank_angle - firing_phase;
-            const float throw_radius = stroke*0.5f, rod_length = stroke*1.7f;
-            const Vector3 pin = base + direction*(cosf(phase)*throw_radius) + side*(sinf(phase)*throw_radius);
-            const float travel = cosf(phase)*throw_radius + sqrtf(std::max(rod_length*rod_length-throw_radius*throw_radius*sinf(phase)*sinf(phase),0.0f));
-            const Vector3 piston = base + direction*travel;
+            const auto& geometry = dynamics.cylinders[cylinder];
+            const auto pose = dynamics.position(cylinder, crank_angle);
+            const int bank = geometry.bank;
+            const Vector3 direction = vector(geometry.direction);
+            const Vector3 side = vector(geometry.side);
+            const Vector3 base = engine + vector(geometry.offset);
+            const float phase = pose.phase;
+            const Vector3 pin = engine + vector(pose.pin);
+            const Vector3 piston = engine + vector(pose.piston);
             const std::string name = "Engine / cylinder " + std::to_string(cylinder+1);
             const auto rod = (piston-pin).Normalized();
             Quaternion rod_frame;
@@ -297,8 +299,8 @@ namespace spartan
             // An open liner frame, not an opaque block that hides piston travel.
             for (int rib : {-1,1})
                 link(name+" liner cutaway "+std::to_string(rib),base+side*(static_cast<float>(rib)*bore*0.54f),
-                    base+direction*(rod_length+stroke)+side*(static_cast<float>(rib)*bore*0.54f),0.006f,alloy);
-            const Vector3 head = base + direction*(rod_length+stroke);
+                    base+direction*head_height+side*(static_cast<float>(rib)*bore*0.54f),0.006f,alloy);
+            const Vector3 head = base + direction*head_height;
             disc(name+" cylinder head","ring",head,direction,0.025f,bore*0.64f,0,alloy);
             const int valves = std::clamp(p.valves_per_cylinder,2,5);
             const auto inward = side * (bank == 0 ? 1.f : -1.f);
@@ -344,15 +346,15 @@ namespace spartan
             disc(name+" throttle plate","cylinder",intake-throat*0.018f,butterfly,0.002f,bore*0.17f,0,copper);
             const auto bend = head-inward*bore*1.10f-up*0.035f;
             link(name+" exhaust primary",head-inward*bore*0.5f,bend,0.018f,brake);
-            const auto collector = engine+direction*(rod_length+stroke)-inward*bore*1.32f-up*0.10f;
+            const auto collector = engine+direction*head_height-inward*bore*1.32f-up*0.10f;
             link(name+" exhaust branch",bend,collector+crank*Vector3::Dot(base-engine,crank),0.018f,brake);
         }
-        for (int bank = 0; bank < banks; ++bank)
+        for (int bank = 0; !p.engine_rotary && bank < banks; ++bank)
         {
-            const Vector3 direction = Quaternion::FromAxisAngle(crank,banks == 1 ? 0 : (bank == 0 ? -0.5f : 0.5f)*bank_angle)*up;
+            const Vector3 direction = Quaternion::FromAxisAngle(crank,banks == 1 ? 0 : (bank == 0 ? -0.5f : 0.5f)*dynamics.bank_angle)*up;
             const Vector3 side = Vector3::Cross(crank,direction).Normalized();
             const Vector3 inward = side * (bank == 0 ? 1.f : -1.f);
-            const auto collector = engine+direction*(stroke*2.7f)-inward*bore*1.32f-up*0.10f;
+            const auto collector = engine+direction*head_height-inward*bore*1.32f-up*0.10f;
             link("Engine / collector "+std::to_string(bank),collector-crank*engine_length*0.53f,
                 collector+crank*engine_length*0.53f,0.028f,brake);
             if (p.camshafts_per_bank == 0 && bank != 0) continue;
@@ -360,7 +362,7 @@ namespace spartan
             for (int cam = 0; cam < cam_count; ++cam)
             {
                 const Vector3 center = p.camshafts_per_bank == 0 ? engine+up*(stroke*0.92f) :
-                    engine+direction*(stroke*2.7f+0.055f)+side*((cam-(cam_count-1)*0.5f)*bore*0.45f);
+                    engine+direction*(head_height+0.055f)+side*((cam-(cam_count-1)*0.5f)*bore*0.45f);
                 const std::string name = "Engine / bank "+std::to_string(bank)+" cam "+std::to_string(cam);
                 link(name,center-crank*engine_length*0.55f,center+crank*engine_length*0.55f,0.012f,chrome,crank_angle*0.5f);
                 disc(name+" timing sprocket","gear",center-crank*engine_length*0.58f,crank,0.012f,0.045f,crank_angle*0.5f,steel);
@@ -377,6 +379,7 @@ namespace spartan
         disc("Engine / starter motor","cylinder",starter,crank,0.14f,0.045f,0,steel);
         disc("Engine / starter pinion","gear",starter+crank*0.08f,crank,0.016f,0.025f,sim.get_starter_engaged() ? crank_angle*5 : 0,chrome);
 
+        engine_space = false;
         const int gear_count = std::clamp(p.gear_count,2,::car::max_gears);
         const float gearbox_length = layout.gearbox.size[2];
         const float gear_pitch = gearbox_length * 0.80f / gear_count;
@@ -405,7 +408,7 @@ namespace spartan
         {
             return phases.gearbox_outputs[gear] - sim.get_driveshaft_twist() * p.output_ratio(gear);
         };
-        link("Gearbox / input connection",clutch_center,input-gear_axis*gearbox_length*0.5f,0.025f,chrome,phases.gearbox_input);
+        link("Gearbox / input connection",on_block(clutch_center),input-gear_axis*gearbox_length*0.5f,0.025f,chrome,phases.gearbox_input);
         link("Gearbox / input shaft",input-gear_axis*gearbox_length*0.55f,input+gear_axis*gearbox_length*0.55f,0.018f,chrome,phases.gearbox_input);
         const int selected = std::clamp(sim.get_current_gear(),0,gear_count-1);
         for (int slot = 0; slot < count; ++slot)
@@ -548,6 +551,7 @@ namespace spartan
 
         if (sim.get_turbo_enabled())
         {
+            engine_space = true;
             const int count = std::clamp(p.turbo_count,1,4);
             for (int turbo = 0; turbo < count; ++turbo)
             {
@@ -599,6 +603,7 @@ namespace spartan
                 const auto outlet = center+frame(mounting)*Vector3(radius*0.8f,radius*0.5f,0);
                 link(name+" boost pipe",outlet,engine+up*(stroke*3.2f),0.025f,alloy);
             }
+            engine_space = false;
         }
         // Assists have controller state, not separately simulated hydraulic hardware.
         // Explicit status modules avoid implying that their physical internals are solved.

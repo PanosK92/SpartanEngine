@@ -1,6 +1,6 @@
 # Vehicle validation
 
-Run `vehicle_validate` through the engine bridge on Windows with MSVC, the x64 PhysX libraries and the local car catalogue. It builds a standalone executable in a temporary directory, runs the registered driveable presets and returns a path to `summary.csv` and `report.json`. Traffic-only models are excluded. Default settings are 200 Hz and 20 °C initial tire temperature.
+Run `vehicle_validate` through the engine bridge on Windows with MSVC, the x64 PhysX libraries and the local car catalogue. It builds a standalone executable in a temporary directory, runs the registered driveable presets and returns a path to `summary.csv` and `report.json`. Traffic-only models are excluded. Default settings are 1000 Hz and 20 °C initial tire temperature.
 
 The engine examples use `models/cars`. With an external project, the bridge looks first for `resources/<world>/cars` matching `SPARTAN_START_WORLD` (`cars/` for `game.world`), then the project's shared `models/cars`. Without either it can use a single world catalogue. For standalone tests, pass the directory that contains the preset folders. Some comparisons below use additional presets outside the example fleet.
 
@@ -9,18 +9,31 @@ For full telemetry on one car, pass the optional `car` file stem to `vehicle_val
 ```powershell
 $run = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 pwsh -File tools/car_validation/build.ps1 -OutputDirectory "$run/build"
-& "$run/build/car_validation.exe" models/cars "$run/results" 200 20 rubra
+& "$run/build/car_validation.exe" models/cars "$run/results" 1000 20 rubra
 ```
+
+### Pistons and engine mounts
+
+```powershell
+& "$run/build/car_validation.exe" models/cars "$run/engines" 1000 20 - --engine
+& "$run/build/car_validation.exe" models/cars "$run/trace" 1000 20 rubra --engine
+```
+
+The car idles in neutral for a second, receives 65% throttle for a third of a second and coasts until three seconds have elapsed. The test checks assembled mass, idle, throttle response, block travel, mount forces, cylinder pressure and friction work. In `engine.csv`, `idle_chassis_firing_deg_s` estimates the amplitude of chassis angular velocity around the crank axis at the firing frequency over the last half-second of idle. A single-car run adds `engine_trace.csv`. Compare the same car with different mount settings to measure isolation.
+
+Full physics uses a rigid engine block on four spring-damper mounts. Each piston and connecting rod follows the crank geometry. The solver integrates work over each 1 ms crank sweep and transfers changes in linear and angular momentum to the block. Pressure pulses use the preset torque curve for average work. Ring and skirt friction share the calibrated mechanical losses. A rotary engine uses the mean torque model with the same mounted block.
+
+Optional `<engine>` attributes include `engine_piston_mass` (kg including pin and rings), `engine_rod_mass` (kg per rod), `engine_rod_length_mm` and `engine_block_mass` (kg for the assembled engine, included in curb mass). Geometry supplies estimates when measurements are missing. `engine_reciprocating_mass_scale` scales stock piston and rod masses for upgrades. `engine_mount_frequency` sets vertical frequency in Hz and `engine_mount_damping_ratio` sets the damping ratio. Estimates default to 10.5 Hz and 0.22. Set `engine_rotary="true"` for a rotary with equivalent sound firing data.
 
 ### Driving aids and rotation
 
 Use the same executable and catalogue for the following runs. A catalogue can place an optional `assists.xml` next to the preset folders. Its `<assists>` root overrides the corresponding preset switches, normalized strengths and steering settings. Keep it with the catalogue when archiving or comparing runs.
 
 ```powershell
-& "$run/build/car_validation.exe" models/cars "$run/aids" 200 20 - --assists
-& "$run/build/car_validation.exe" models/cars "$run/turns" 200 20 - --rotation
-& "$run/build/car_validation.exe" models/cars "$run/slides" 200 20 - --slide
-& "$run/build/car_validation.exe" models/cars "$run/loose" 200 20 - --dirt
+& "$run/build/car_validation.exe" models/cars "$run/aids" 1000 20 - --assists
+& "$run/build/car_validation.exe" models/cars "$run/turns" 1000 20 - --rotation
+& "$run/build/car_validation.exe" models/cars "$run/slides" 1000 20 - --slide
+& "$run/build/car_validation.exe" models/cars "$run/loose" 1000 20 - --dirt
 ```
 
 * **Assists** writes 45 rows per car to `assists.csv`. Sweep Off through 5 independently. Use the four-second dirt launch for mean positive slip across grounded driven contacts. Use the 100 km/h stops for distance, time near lock per wheel above 20 km/h and peak body slip. The split lane starts with 3 mm of water on the left and a dry right side. Its boundary stays fixed in the world as the car moves. The split stability sweep keeps ABS at 4. Other single-aid trials disable the remaining aids after a common approach. The stability and stick trials use an 80 km/h, 0.7 Hz sine with a 0.5 s dwell and a 270° handwheel request. Residual yaw is divided by peak absolute yaw. This is an engineering comparison, not a regulatory test. The input checks compare a 70% to 80% throttle step in forward and automatic reverse with a different brake rate, then verify the separate manual reverse service brake. The wet-road checks sample both sides of the 0.2 mm water threshold. The direct-wheel trials compare the actual PhysX drive position to the steering command and the handwheel position to the preceding completed step. The final trials also check switching traction and ABS off during intervention. An incomplete trial or intervention from a disabled controller fails the command.
@@ -46,9 +59,9 @@ Use `--obstacles` to drive each car into kerbs, 25° hills and walls at 10, 30, 
 Run all three modes into the same fresh folder. Repeat with the earlier executable and unchanged catalogue for a paired comparison. The last directory argument is optional.
 
 ```powershell
-& "$run/build/car_validation.exe" $catalogue "$run/candidate" 200 20 -
-& "$run/build/car_validation.exe" $catalogue "$run/candidate" 200 20 - --speed
-& "$run/build/car_validation.exe" $catalogue "$run/candidate" 200 20 - --brakes
+& "$run/build/car_validation.exe" $catalogue "$run/candidate" 1000 20 -
+& "$run/build/car_validation.exe" $catalogue "$run/candidate" 1000 20 - --speed
+& "$run/build/car_validation.exe" $catalogue "$run/candidate" 1000 20 - --brakes
 node tools/car_validation/compare.mjs --json --measurements "$catalogue/measurements.json" "$run/candidate" "$run/baseline"
 ```
 
@@ -86,7 +99,7 @@ $run = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 foreach ($law in "Production", "ConstantSlide", "TMsimple") {
     pwsh -File tools/car_validation/build.ps1 -OutputDirectory "$run/$law/build" -ContactLaw $law
     if ($LASTEXITCODE) { throw "Build failed for $law" }
-    & "$run/$law/build/car_validation.exe" models/cars "$run/$law/results" 200 20 rubra
+    & "$run/$law/build/car_validation.exe" models/cars "$run/$law/results" 1000 20 rubra
     if ($LASTEXITCODE) { throw "Test failed for $law" }
 }
 node tools/car_validation/compare.mjs "$run/Production/results/summary.csv" "$run/ConstantSlide/results/summary.csv"
@@ -108,7 +121,7 @@ Missing inputs keep their preset values. The bridge saves the applied rows to `s
 
 ```powershell
 'mitsubishi_lancer_evo_ix 0 220 200' | Set-Content -Encoding ascii "$run/setup.txt"
-& "$run/build/car_validation.exe" $cars "$run/evo" 200 20 mitsubishi_lancer_evo_ix --setup "$run/setup.txt"
+& "$run/build/car_validation.exe" $cars "$run/evo" 1000 20 mitsubishi_lancer_evo_ix --setup "$run/setup.txt"
 ```
 
 ### Match the in-game chassis
@@ -118,7 +131,7 @@ Cars with a borrowed visual model use the preset dimensions in both the engine a
 Append `--hulls` and the path to that export as the last two CLI arguments for a single-car run or a replay. For example, after exporting the Rubra, use
 
 ```powershell
-& "$run/build/car_validation.exe" models/cars "$run/rubra" 200 20 rubra --hulls car_validation_hulls.csv
+& "$run/build/car_validation.exe" models/cars "$run/rubra" 1000 20 rubra --hulls car_validation_hulls.csv
 ```
 
 For a single car, `inertia.csv` compares design targets with the assembled PhysX tensor before settling. All moments are in kg m². X is pitch, Y yaw and Z roll. A `sprung` target applies only to the body, so its assembled values include additional component inertia. For `assembled` and `estimated` targets the fixture checks all six independent entries after adding the wheels, links and driveline back in. A shape fallback on an infeasible tensor can fail this check.
@@ -129,14 +142,14 @@ To reproduce a small external check, use [NHTSA VIMF records 466, 505, 496 and 4
 
 The fixture cooks each hull once with the engine's convex mesh code. Each maneuver attaches the complete compound before settling and runs the same inertia and aerodynamic calculations as the game. Compare the initial `assembled_ixx`, `assembled_iyy` and `assembled_izz` channels of overlapping runs. The export contains geometry only. Wheel placement, upgrades and controller inputs must still be checked separately.
 
-For frequency checks, compare the same car, inputs and temperatures at 100, 150 and 200 Hz. The wheel solver treats `tire_substeps` as the minimum number of integration steps per physics tick. Below 200 Hz it increases the count to maintain the nominal wheel integration interval, up to twice the configured count. The chassis, controls and suspension still advance at the requested physics rate.
+The live game runs at 1000 Hz. The validation rig accepts 100–1000 Hz for comparison. At lower rates PhysX advances at the requested rate while the tire, contact and drivetrain solvers divide each tick into equal steps of at most 1 ms. Keep the car, inputs and temperatures fixed when comparing rates.
 
 ### Repeating a playground run
 
 To approximate the environment in a recorded run, copy the starting tire temperature and average air, road, pressure and world-space wind over the maneuver. The CLI accepts six extra numbers after the car selector, in the same order as the following example from the GT3 playground. The road stays dry. Conditions stay constant, so gusts, gradual warming, contact geometry and other traffic can still cause differences.
 
 ```powershell
-& "$run/build/car_validation.exe" models/cars "$run/warm" 200 28 porsche_911_gt3 28.0393 34.7661 101325 0.9606 0.017 0.4161
+& "$run/build/car_validation.exe" models/cars "$run/warm" 1000 28 porsche_911_gt3 28.0393 34.7661 101325 0.9606 0.017 0.4161
 ```
 
 The bridge accepts `air_c`, `road_c`, `pressure_pa` and `wind_ms` (a three-element array). Defaults are 20 °C air and road, 101325 Pa and zero wind. Density follows the engine's dry-air equation, pressure / (287.05 × absolute air temperature). This gives 1.204 kg/m³ at the defaults. Earlier runs used a fixed 1.225 kg/m³.
@@ -146,7 +159,7 @@ The bridge accepts `air_c`, `road_c`, `pressure_pa` and `wind_ms` (a three-eleme
 For a dry, flat run starting from rest, the standalone executable can instead consume a fresh, single-car playground CSV from frame zero. Use the recorded physics rate, initial tire temperature and car stem. For example, after the build above run
 
 ```powershell
-& "$run/build/car_validation.exe" models/cars "$run/replay" 200 28 porsche_911_gt3 --replay "$run/playground.csv"
+& "$run/build/car_validation.exe" models/cars "$run/replay" 1000 28 porsche_911_gt3 --replay "$run/playground.csv"
 ```
 
 The output is `replay.csv` in the chosen directory. The simulation receives the target controls and weather on each tick. It does not copy the recorded velocities, tire loads, steering correction or gear changes. An airborne spawn uses the first recorded height above the flat ground. Grounded cars start settled. Use a forward-facing car with automatic shifts on a level, unobstructed surface. The flat scene has no track objects or traffic. Exclude any samples after a collision in the source. A different hull, initial state or surface can change the outcome. Use the current telemetry format with weather columns and disable skeleton logging to keep the recording small.
@@ -319,7 +332,7 @@ When the automated driver finishes selecting a higher gear in a manual gearbox, 
 
 On a powered automatic upshift the clutch controller requests predicted engine torque at the new road speed and damps shaft twist rate through plate pressure. With TC enabled, the slipping clutch shares the driven tires' remaining force budget with the electric motor. Crank deceleration requires torque equal to engine inertia times the angular speed gap divided by remaining shift time. The controller reduces firing torque when plate capacity cannot transmit both engine torque and that inertia torque. The shaft solver still determines lockup time and heat. A shift can outlast its nominal timer.
 
-For a repeatable upshift check, start at the rising gear number in `staged.csv` with `is_shifting` set. Over the following 0.4 seconds, record the largest positive slip ratio across all four wheels, minimum and maximum `driveshaft_torque`, minimum `long_accel` and change in `clutch_heat_j` from the pre-shift sample. Estimate synchronization at the first absolute crank to input speed difference below 2 rpm. Flag truncated windows and shifts without synchronization separately. Compare 100, 200 and 400 Hz. These are simulation diagnostics. Published acceleration times constrain overall performance but cannot validate individual clutch transients.
+For a repeatable upshift check, start at the rising gear number in `staged.csv` with `is_shifting` set. Over the following 0.4 seconds, record the largest positive slip ratio across all four wheels, minimum and maximum `driveshaft_torque`, minimum `long_accel` and change in `clutch_heat_j` from the pre-shift sample. Estimate synchronization at the first absolute crank to input speed difference below 2 rpm. Flag truncated windows and shifts without synchronization separately. Compare 100, 200, 400 and 1000 Hz. These are simulation diagnostics. Published acceleration times constrain overall performance but cannot validate individual clutch transients.
 
 For a powered automatic downshift the engine spins up the combined crank and input inertia while disconnected from the output. The driveshaft takes load when the input matches the new ratio. A brake or handbrake request during synchronization cancels the powered blip. Before engagement the selector can choose a taller ratio closer to the current input speed and allow the synchronizer to finish with the clutch open. The remaining time estimate is input inertia × speed mismatch / synchronizer torque. This is a reduced model of the [inertia phase](https://doi.org/10.4271/2021-01-0320). It does not simulate both clutch packs, hydraulic fill or a torque converter. An independent momentum check verifies that the free rotors do not draw wheel torque.
 
@@ -346,7 +359,7 @@ The 30% surface and 28% deeper rubber shares of dissipated slip work are empiric
 
 For a limited-slip axle, each tire substep predicts both hub speeds relative to their uprights from the current drive, road and bearing torques. The dry clutch capacity per side is `(lsd_preload + abs(axle_torque) * lsd_lock_ratio) / 2` Nm. Drive and overrun use separate ratios. The [locking ratio definition in equation 1](https://device.report/m/e862aa7970fbcb5a4bdfba1289239797875318f57cb1eb8ad7bdc815c197b921.pdf#page=81) uses the difference between output torques divided by total input torque. Transferring 20 Nm from an even 50/50 Nm split gives 70/30 Nm and a 40% lock ratio. The simulation interprets preload and viscous coefficients on that same output-difference basis. Halve both for the per-side solver. See the [ramp and torque diagrams in Revisiting the Mechanical Limited-Slip Differential](https://shura.shu.ac.uk/30090/1/Lenzo-RevisitingMechanicalLimited-slip%28VoR%29.pdf#page=11). The coefficients remain estimates unless backed by measurements.
 
-The viscous term uses the speed difference **after** coupling. With no braking, the magnitude is the smaller of the torque needed to equalize speeds and `(capacity + viscous * abs(free_delta)) / (1 + viscous * mobility)`, where `mobility = substep * (1/I_left + 1/I_right)`. With braking, the solver also accounts for either caliper holding its hub still. The fixture checks steady slip, symmetry, clutch lock, viscous drag and brake hold at 100, 200 and 400 Hz. To check whole-car sensitivity, repeat the single-car command at those frequencies in separate directories and compare reversal entry speed, peak body slip and both yaw residuals. Rate agreement checks numerical consistency. Real handling still requires independent measurements.
+The viscous term uses the speed difference **after** coupling. With no braking, the magnitude is the smaller of the torque needed to equalize speeds and `(capacity + viscous * abs(free_delta)) / (1 + viscous * mobility)`, where `mobility = substep * (1/I_left + 1/I_right)`. With braking, the solver also accounts for either caliper holding its hub still. The fixture checks steady slip, symmetry, clutch lock, viscous drag and brake hold at 100, 200, 400 and 1000 Hz. To check whole-car sensitivity, repeat the single-car command at those frequencies in separate directories and compare reversal entry speed, peak body slip and both yaw residuals. Rate agreement checks numerical consistency. Real handling still requires independent measurements.
 
 ### Clutch and shaft coupling
 

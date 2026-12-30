@@ -14,6 +14,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include "car.h"
 #include "car_state.h"
 #include "car_simulation.h"
+#include "car_debug.h"
+#include "../physics/physics_world.h"
+#include <physx/extensions/PxD6Joint.h>
 #include "car_presets.h"
 #include "car_paints.h"
 #include "ai_driver.h"
@@ -816,6 +819,7 @@ namespace spartan::car_hud
         ImGui::SeparatorText("Camera");
         bool shake = car_instance->GetCameraShake();
         if (ImGui::Checkbox("Camera shake", &shake)) car_instance->SetCameraShake(shake);
+        hud_tooltip("Adds road, wind and head motion. Mounted cameras always follow the chassis.");
         bool speed = car_instance->GetCameraSpeedEffects();
         if (ImGui::Checkbox("Speed effects", &speed)) car_instance->SetCameraSpeedEffects(speed);
     }
@@ -1978,19 +1982,67 @@ namespace spartan::car_hud
         auto& s = *simulation;
         const auto& p = s.get_spec();
         const auto& rotations = s.get_visual_rotations();
-        ImGui::TextWrapped("Physics bodies use solved poses. Powertrain mounts and housing sizes follow this car's packaging preset; motion follows simulation time.");
-        ImGui::TextWrapped(!p.packaging.authored ? "Mounts: generic fallback (no packaging preset)." : p.packaging.estimated ? "Mounts: per-car engineering estimates, not factory measurements." : "Mounts: authored measured packaging.");
-        ImGui::TextDisabled("Cylinder and valve internals are kinematic illustrations.");
-        if (CarPhysics::Get(*physics).GetVehicleSimMode() == VehicleSimMode::Cheap)
-            ImGui::TextWrapped("Cheap simulation: select Full simulation to inspect the complete mechanical assembly.");
+        const bool full = CarPhysics::Get(*physics).GetVehicleSimMode() == VehicleSimMode::Full;
+        ImGui::TextWrapped(!p.packaging.authored ? "Using the generic powertrain layout." : p.packaging.estimated ?
+            "Powertrain placement is estimated for this car." : "Powertrain placement uses the car's measured layout.");
+        if (!full)
+            ImGui::TextWrapped("Select Full physics in Setup to run the engine and suspension.");
         if (ImGui::CollapsingHeader("Engine and combustion", ImGuiTreeNodeFlags_DefaultOpen))
         {
-            ImGui::Text("%d cylinders / %d banks / %.2f litres", p.engine_sound_cylinders, p.engine_sound_banks, p.engine_displacement_l);
-            ImGui::Text("%s   %.0f RPM   %.1f Nm", s.get_engine_running() ? "RUNNING" : "STOPPED", s.get_current_engine_rpm(), s.get_engine_output_torque());
-            ImGui::Text("Bore / stroke: %.1f / %.1f mm", p.engine_bore_mm, p.engine_stroke_mm);
-            ImGui::Text("Crank: %.1f deg / 720", rotations.combustion_cycle * 180.0f / pi);
-            ImGui::Text("Starter: %s   Intake: %s", s.get_starter_engaged() ? "engaged" : "off", s.get_intake_flooded() ? "FLOODED" : "clear");
-            ImGui::Text("Limiter: %s", s.get_rev_limiter_active() ? "FUEL CUT" : "off");
+            if (full)
+                ImGui::Text("%s   %.0f RPM   Mean %.1f Nm", s.get_engine_running() ? "RUNNING" : "STOPPED", s.get_current_engine_rpm(), s.get_engine_output_torque());
+            if (p.engine_rotary)
+            {
+                ImGui::TextWrapped("Rotary engine. The cutaway shows the housing and output shaft. Rotor motion is not simulated.");
+            }
+            else
+            {
+                const auto& engine = s.get_engine_dynamics();
+                ImGui::Text("%d cylinders / %d banks / %.2f litres", engine.count, engine.banks, p.engine_displacement_l);
+                ImGui::Text("Bore %.1f mm   Stroke %.1f mm", engine.bore * 1000, engine.stroke * 1000);
+                ImGui::Text("Rod length %.1f mm", engine.rod_length * 1000);
+                ImGui::Text("Piston %.0f g    Rod %.0f g", engine.piston_mass * 1000, engine.rod_mass * 1000);
+                if (!p.engine_rod_length_mm || !p.engine_piston_mass || !p.engine_rod_mass)
+                    ImGui::TextDisabled("Missing rod or piston data is estimated.");
+                if (full)
+                {
+                    ImGui::Text("Crank %.1f deg / 720", rotations.combustion_cycle * 180.0f / pi);
+                    if (!s.is_parked() || s.dyno.mounted)
+                    {
+                        ImGui::Text("Gas torque %.1f Nm", s.get_cylinder_torque());
+                        ImGui::Text("Highest cylinder pressure %.1f bar", s.get_cylinder_pressure() * 1.e-5f);
+                        ImGui::Text("Total piston side load %.0f N", s.get_piston_side_load());
+                        ImGui::Text("Ring and skirt friction %.2f Nm", s.get_piston_friction_torque());
+                        ImGui::TextWrapped("Pistons and rods follow the crank model. Valve motion is illustrative.");
+                    }
+                    else
+                        ImGui::TextDisabled("Parked. Cylinder forces are off.");
+                }
+            }
+            if (full)
+            {
+                ImGui::Text("Starter %s   Intake %s", s.get_starter_engaged() ? "engaged" : "off", s.get_intake_flooded() ? "FLOODED" : "clear");
+                ImGui::Text("Limiter %s", s.get_rev_limiter_active() ? "FUEL CUT" : "off");
+            }
+        }
+        const auto& assembly = s.get_multibody_state();
+        if (full && assembly.engine_block && !s.dyno.mounted && ImGui::CollapsingHeader("Engine mounts"))
+        {
+            std::lock_guard<std::recursive_mutex> lock(PhysicsWorld::GetMutex());
+            ImGui::Text("Engine mass %.1f kg%s", assembly.engine_block->getMass(), p.engine_block_mass ? "" : " (estimated)");
+            ImGui::TextWrapped("Mount travel is the distance between the chassis and block anchors. Force includes static load.");
+            int index = 0;
+            for (const auto* joint : assembly.engine_mounts)
+            {
+                ++index;
+                physx::PxTransform chassis, block;
+                if (!::car::joint_world_frames(joint, chassis, block)) continue;
+                const auto* constraint = joint->getConstraint();
+                if (!constraint || !constraint->getScene()) continue;
+                physx::PxVec3 force, moment;
+                constraint->getForce(force, moment);
+                ImGui::Text("Mount %d     %.3f mm     %.0f N", index, (chassis.p - block.p).magnitude() * 1000, force.magnitude());
+            }
         }
         if (ImGui::CollapsingHeader("Clutch, gearbox and driveshaft", ImGuiTreeNodeFlags_DefaultOpen))
         {

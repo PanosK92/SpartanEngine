@@ -505,6 +505,7 @@ namespace spartan::mcp_engine
         {
             const auto stats = PhysicsWorld::GetStepStatistics();
             std::string json = "{\"ok\":true,\"steps\":" + std::to_string(stats.steps);
+            json += ",\"simulated_seconds\":" + std::to_string(stats.simulated_seconds);
             json += ",\"assisted_tasks\":" + std::to_string(stats.assisted_tasks);
             json += ",\"active_bodies\":" + std::to_string(stats.active_bodies);
             json += ",\"active_constraints\":" + std::to_string(stats.active_constraints);
