@@ -28,7 +28,7 @@
     <td align="center" width="160"><h2>12</h2><sub>YEARS IN DEVELOPMENT</sub></td>
     <td align="center" width="160"><h2>1</h2><sub>ENGINEER</sub></td>
     <td align="center" width="160"><h2>600+</h2><sub>ENGINEERS ON DISCORD</sub></td>
-    <td align="center" width="160"><h2>200 Hz</h2><sub>VEHICLE SIMULATION</sub></td>
+    <td align="center" width="160"><h2>1,000 Hz</h2><sub>VEHICLE SIMULATION</sub></td>
   </tr>
 </table>
 
@@ -53,7 +53,7 @@
 
 ## Overview
 
-Spartan combines a GPU-driven C++ renderer with a 200 Hz vehicle simulation. Stream terrain and vegetation as you drive, build roads with splines and light the scene with real-time ray tracing.
+Spartan combines a GPU-driven C++ renderer with a 1,000 Hz vehicle simulation. Stream terrain and vegetation as you drive, build roads with splines and light the scene with real-time ray tracing.
 
 The editor includes tools for building and shipping games.
 
@@ -128,7 +128,7 @@ Both screenshots come straight from the game running in Spartan. Follow my work 
   <tr>
     <td width="33%" valign="top" align="center"><h3>Open-world streaming</h3><sub>Stream terrain tiles, vegetation and road geometry as the camera moves.</sub></td>
     <td width="33%" valign="top" align="center"><h3>No bake, one draw</h3><sub>Aether global illumination, ReSTIR path tracing, hardware RT reflections & shadows, and GPU-driven virtualized geometry in a single indirect draw per pass.</sub></td>
-    <td width="33%" valign="top" align="center"><h3>200 Hz simulation</h3><sub>Racing-sim vehicle dynamics, Pacejka tires, thermal brakes and aero inside a general-purpose engine.</sub></td>
+    <td width="33%" valign="top" align="center"><h3>1,000 Hz simulation</h3><sub>PhysX advances the engine, suspension, tires and chassis together every millisecond.</sub></td>
   </tr>
 </table>
 
@@ -202,23 +202,24 @@ Geometry, materials, textures, lights, transforms and bounds live in persistent,
 </details>
 
 <details>
-<summary><b>Vehicle dynamics at 200 Hz</b> &nbsp;·&nbsp; <sub>Pacejka tires, thermal brakes, LSD, aero, force feedback</sub></summary>
+<summary><b>Vehicle dynamics at 1,000 Hz</b> &nbsp;·&nbsp; <sub>Brush and Pacejka tires, thermal brakes, LSD, aero, force feedback</sub></summary>
 
 <br/>
 
-A full vehicle dynamics model running inside the PhysX fixed-timestep loop. Not a gameplay approximation: racing-sim fidelity inside a general-purpose engine.
+The [vehicle simulation](docs/physics_and_vehicles.md#simulation-step) shares a fixed 1 ms step with the PhysX scene. Each step updates the powertrain, suspension and tire forces before PhysX advances the car.
 
 | System              | Details                                                                                            |
 | ------------------- | -------------------------------------------------------------------------------------------------- |
-| **Tires**           | Pacejka MF 5.2 with combined slip, thermal model, pressure, wear and multiple surfaces             |
+| **Tires**           | Brush or Pacejka MF 5.2, combined slip, temperature, pressure, wear and multiple surfaces |
 | **Suspension**      | Convex hull sweep contact, spring-damper, anti-roll bars, bump stops, bump steer, camber and toe   |
 | **Weight transfer** | Geometric and elastic lateral split via roll centre heights and roll stiffness                     |
-| **Drivetrain**      | Engine torque curve, turbo, 7-speed gearbox, rev-match, open, locked and limited-slip differentials, RWD, FWD and AWD |
+| **Engine**          | Piston and rod inertia, cylinder pressure and friction, with a rigid engine block on four compliant mounts |
+| **Drivetrain**      | Turbo, clutch, gearbox, rev matching, open, locked and limited-slip differentials, RWD, FWD and AWD |
 | **Brakes**          | Thermal model with fade, front/rear bias and slip-threshold ABS                                    |
 | **Aerodynamics**    | Drag, front and rear downforce, ground effect, DRS and rolling resistance                          |
 | **Steering**        | Ackermann geometry, high-speed reduction and self-aligning torque                                  |
 | **Assists**         | ABS, traction control and handbrake                                                                |
-| **Integration**     | Semi-implicit Euler with consolidated net torque per wheel                                         |
+| **Integration**     | One vehicle update per 1 ms PhysX step, independent of rendering frame rate |
 | **Input**           | Controllers and steering wheels with haptic feedback                                               |
 | **Camera**          | GT7-inspired chase camera with speed-based dynamics                                                |
 
@@ -352,7 +353,7 @@ tools/premake5 --file=tools/premake.lua --skip-setup xcode4 metal
   </tr>
   <tr>
     <td valign="top"><b><a href="docs/rendering.md">Rendering</a></b><br/><sub>Frame pass order, bindless GPU-driven design, RHI, shaders, materials</sub></td>
-    <td valign="top"><b><a href="docs/physics_and_vehicles.md">Physics and vehicles</a></b><br/><sub>PhysX, cloth, the 200 Hz car model, <code>.car</code> files, AI, input</sub></td>
+    <td valign="top"><b><a href="docs/physics_and_vehicles.md">Physics and vehicles</a></b><br/><sub>PhysX, cloth, the 1,000 Hz car model, <code>.car</code> files, AI, input</sub></td>
     <td valign="top"><b><a href="docs/systems.md">Engine systems</a></b><br/><sub>Animation, audio, video, navigation, networking, terrain, weather, cinematics, XR, Steam</sub></td>
     <td valign="top"><b><a href="docs/console_variables.md">Console variables</a></b><br/><sub>The cvar system and every registered cvar</sub></td>
   </tr>

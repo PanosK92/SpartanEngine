@@ -87,7 +87,7 @@ while window is open
 | 1 | `Input::PreTick`, `McpServer::Tick` (runs queued bridge commands on the main thread), `Steam::Tick` |
 | 2 | Global keys: **F12** screenshot, **Ctrl+0** toggles OpenXR |
 | 3 | `Window::Tick`, `Input::Tick`, fire `InputTicked`, then `Network::Tick` receives packets and applies replicated transforms |
-| 4 | `PhysicsWorld::Tick` decides how many 5 ms physics steps this frame needs |
+| 4 | `PhysicsWorld::Tick` accumulates simulation time and schedules one physics step per full millisecond (1,000 Hz) |
 | 5 | `World::Tick` runs entities and components, fires `WorldTicked`, then `Network::PostTick` sends transform snapshots |
 | 6 | `PhysicsWorld::Simulate` starts the physics steps on a worker |
 | 7 | `Xr::Tick`, `Renderer::Tick` render while physics runs |
@@ -153,7 +153,7 @@ The main thread owns the world, the renderer and the Luau state. Bridge commands
 
 ## Timing
 
-[`Timer`](../source/core/timer.h): `GetDeltaTimeSec()`, `GetTimeSec()`, smoothed deltas, `SetTimeScale()` (slow motion also scales physics steps), `SetFpsLimit()`. Physics runs on its own fixed step regardless of frame rate.
+[`Timer`](../source/core/timer.h) provides `GetDeltaTimeSec()`, `GetTimeSec()`, smoothed deltas, `SetTimeScale()` and `SetFpsLimit()`. Slow motion schedules fewer [physics steps](physics_and_vehicles.md#fixed-timestep) per second of real time. Each step still advances the simulation by 1 ms.
 
 ## Settings
 

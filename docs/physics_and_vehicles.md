@@ -6,7 +6,9 @@ Spartan uses **PhysX** ([`source/physics/physics_world.cpp`](../source/physics/p
 
 ### Fixed timestep
 
-Physics steps at **200 Hz** (5 ms), independent of frame rate, while the engine is playing and not paused. Each frame `PhysicsWorld::Tick` accumulates time and schedules up to 8 steps; slow motion (`Timer::SetTimeScale`) shrinks the step. The steps run on a worker thread while the frame renders:
+Spartan advances the PhysX scene at **1,000 Hz**, using a [fixed 1 ms step](../source/physics/physics_step.h). `PhysicsWorld::Tick` accumulates elapsed game time and carries fractional milliseconds into the next frame. At 60 FPS and normal speed, most frames schedule 16 or 17 steps. Slow motion reduces the number of steps per frame while keeping each step at 1 ms.
+
+Real-time play caps catch-up at 40 ms per frame. Fixed-rate captures allow up to one second per frame. Loading and pausing clear the accumulator. By default, physics runs on a worker while the frame renders.
 
 ```
 PhysicsWorld::Tick         decide step count
@@ -16,7 +18,7 @@ Renderer::Tick             render in parallel
 PhysicsWorld::WaitForSimulation
 ```
 
-Code that must run once per physics step (vehicles, buoyancy, kinematic bodies) registers with `PhysicsWorld::RegisterStepCallback(owner, callback)`, which runs before each PhysX step. Rendered transforms are interpolated between the previous and current step.
+Vehicles and cloth register with `PhysicsWorld::RegisterStepCallback(owner, callback)`. Each step runs those callbacks, applies buoyancy, updates kinematic bodies and then advances PhysX. Cars render from the latest completed physics pose.
 
 `physics.threaded` (default on) controls the worker; `physics.assist` lets the waiting thread help PhysX.
 
@@ -65,14 +67,14 @@ A `Cloth` body turns the vertices of the entity's `Render` mesh into particles, 
 | `cloth_pin_direction` | World direction that picks the pinned edge, `0 1 0` pins the top |
 | `cloth_stiffness` | Resistance to stretching. It also sets the slack of the tethers that hold each free particle to its nearest pin, about 2% at 1 and 12% at 0 |
 | `cloth_bending` | Resistance to folding. Around 0.3 for a flag: below about 0.1 a sheet in wind folds over itself |
-| `cloth_damping` | Velocity lost per step |
-| `cloth_iterations` | Solver passes per 1/120 s, scaled to the 200 Hz step |
+| `cloth_damping` | Fraction of velocity lost over a 5 ms reference interval. The solver scales damping to each 1 ms step. |
+| `cloth_iterations` | Solver passes per 1/120 s, scaled to each 1 ms step and rounded up, with a minimum of two |
 | `cloth_wind_enabled` | Whether the world's wind blows it; air drag applies either way |
 | `restitution` | How much of an impact the sheet gives back: 0.75 makes a trampoline, 0.05 a hammock |
 
 Changing the pin mode or direction rebuilds the cloth. `ReleaseCloth` drops the pins and `ResetCloth` returns the sheet to its rest pose; the MCP exposes them as the `cloth_release` and `cloth_reset` component actions.
 
-**Simulation.** `Physics::StepClothAll` runs inside the 200 Hz physics step, before PhysX integrates it, with all cloths in parallel. Each step applies wind and drag per triangle, integrates the particles (Verlet), and then solves stretch, bending and tether constraints and collisions together for several iterations. The main thread only uploads the new vertices. Do not move cloth back to a per-frame tick: bodies would run a frame ahead of the sheet and tunnel through it.
+**Simulation.** `Physics::StepClothAll` updates all cloths in parallel before each 1 ms PhysX step. Each step applies wind and drag per triangle, integrates the particles (Verlet), and then solves stretch, bending and tether constraints and collisions together for several iterations. The main thread only uploads the new vertices. Do not move cloth back to a per-frame tick: bodies would run a frame ahead of the sheet and tunnel through it.
 
 **Collisions.** A cloth collides with every PhysX shape that overlaps its bounds.
 - Static and kinematic shapes push the cloth out.
@@ -128,29 +130,31 @@ The [`Destructible`](../source/world/components/destructible.h) component turns 
 ### Queries and contacts
 
 - `PhysicsWorld::RaycastStatic`, `BoxCastStatic` and `SphereCast` for C++; `World.Raycast` for Luau.
-- Contacts from the last step are available through `PhysicsWorld::GetFrameContacts()`. Vehicles install a contact observer for chassis impacts.
+- Contacts from all physics steps in the latest frame are available through `PhysicsWorld::GetFrameContacts()`. Vehicles install a contact observer for chassis impacts.
 - [`physics_collision_policy.cpp`](../source/physics/physics_collision_policy.cpp) defines which groups (characters, vehicles, pedestrians, ragdolls) collide and report contacts.
 - Large worlds rebase the PhysX origin around the camera ([`physics_scene_origin.h`](../source/physics/physics_scene_origin.h)).
 
 ## Vehicles
 
-A vehicle is an entity with a `Physics` component of type `Custom`, backed by [`CarPhysics`](../source/car/car_physics.h), plus the [`Car`](../source/car/car.h) object that owns the entity hierarchy, player control, cameras, audio and effects. The model runs inside the 200 Hz physics step.
+A vehicle is an entity with a `Physics` component of type `Custom`, backed by [`CarPhysics`](../source/car/car_physics.h), plus the [`Car`](../source/car/car.h) object that owns the entity hierarchy, player control, cameras, audio and effects.
 
 ### Simulation step
 
-[`car::Simulation::tick`](../source/car/car_simulation.cpp) runs once per physics step:
+In full physics mode, [`car::Simulation::tick`](../source/car/car_simulation.cpp) updates the car once per **1 ms** scene step. The engine, drivetrain, suspension, tires and chassis share the same **1,000 Hz** clock.
 
-1. **Input**: smoothed throttle, brake, steering and handbrake; assists.
-2. **Suspension**: tread contact by convex sweeps, spring-damper, anti-roll bars, bump stops, bump steer, camber and toe.
-3. **Drivetrain**: engine torque curve, turbo, clutch, gearbox (manual or automatic with rev-match), differentials (open, locked, limited-slip, AWD split with a centre coupling, `center_diff_coupling`, that drags torque from the faster axle to the slower one).
-4. **Tires**: a physical brush model by default, Pacejka MF 5.2 with combined slip as the alternative ([`car_pacejka.h`](../source/car/car_pacejka.h)), sub-stepped. Cornering stiffness comes from tread stiffness and patch geometry and bends over with load through carcass twist (`tire_carcass_twist`). Tread rubber softens as it warms, so a cold tire is stiffer but grips less. The relaxation length follows the same load curve as the cornering stiffness. The pneumatic trail is the exact brush result, so the steering goes light before the grip peak.
-5. **Chassis**: self-aligning torque, aerodynamic drag and downforce, ground effect, DRS, rolling resistance.
-6. **Assists**: ABS, traction control, stability control.
-7. **Condition**: tire and brake temperatures, tire wear and pressure, brake fade, oil and chassis condition.
-8. **Telemetry** recording.
+1. **Input** smooths throttle, braking, steering and handbrake requests.
+2. **Suspension** resolves tread contact, spring and damper forces, anti-roll bars, bump stops, bump steer, camber and toe.
+3. **Powertrain** uses the torque curve to set average combustion work. For piston engines, the [crank model](../source/car/car_engine_dynamics.h) resolves cylinder pressure, piston and rod inertia, and ring and skirt friction over the angle swept in each step. The model also handles turbo boost, the clutch, manual or automatic gear changes, rev matching and open, locked or limited-slip differentials. In AWD cars, `center_diff_coupling` transfers torque from the faster axle to the slower one.
+4. **Tires** use a physical brush model by default or [Pacejka MF 5.2](../source/car/car_pacejka.h) with combined slip. Cornering stiffness comes from tread stiffness and patch geometry and bends over with load through carcass twist (`tire_carcass_twist`). Tread rubber softens as it warms, so a cold tire is stiffer but grips less. The relaxation length follows the same load curve as the cornering stiffness. The pneumatic trail is the exact brush result, so the steering goes light before the grip peak.
+5. **Chassis** forces include self-aligning torque, aerodynamic drag and downforce, ground effect, DRS and rolling resistance.
+6. **Assists** apply ABS, traction control and stability control.
+7. **Condition** tracks tire and brake temperatures, tire wear and pressure, brake fade, oil and chassis condition.
+8. **Telemetry** records the step when logging is enabled.
 
-PhysX then integrates the chassis. Traffic uses a cheaper mode (`VehicleSimMode::Cheap`) with kinematic wheels.
+PhysX then advances the chassis, wheels, suspension and engine block together. Four [spring-damper mounts](../source/car/car_engine_mounts.h) transmit engine reactions to the chassis. The block counts toward the car's curb mass. **F3 → Systems** shows cylinder pressure, piston friction and the travel and force at each mount.
 
+Traffic in `VehicleSimMode::Cheap` uses the same 1 ms step with simplified motion and visual wheel rotation. Unoccupied parked cars can sleep. The [validation rig](../tools/car_validation/readme.md) also supports lower rates for controlled comparisons.
+The player can enter and exit cars in play mode. `CarReset` returns the player car to its spawn point. `CarView` offers a speed-dependent chase camera, hood, interior and wheel views. Cameras attached to the car inherit engine vibration through the chassis. **Camera shake** controls the additional road, wind and head motion in [`car_camera_shake.h`](../source/car/car_camera_shake.h). Turning it off leaves the physical motion intact. **F3** or the gamepad touchpad opens the [driving panel](../source/car/car_hud.cpp).
 ### Defining a car
 
 Cars are `.car` XML files, loaded by `car::load_car_file` in [`car_presets.cpp`](../source/car/car_presets.cpp) and validated by `validate_preset`. Every car owns a folder, `models/cars/<car>/`, holding `<car>.car` and, when the car has one, its body model (part of the downloaded project, not in Git). A `.car` file describes:
