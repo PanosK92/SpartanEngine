@@ -10573,6 +10573,11 @@ namespace spartan
     {
         SP_PROFILE_CPU();
 
+        // The primary view owns the page pool. Ray tracing and views without a sun skip the raster pass.
+        auto& vsm = m_pass_state.virtual_shadows;
+        if (vsm.depth && !IsSecondaryViewActive() && vsm.frame + 1 < GetFrameNumber())
+            vsm = {};
+
         // ReSTIR readers and writers share a reservoir layout. When the common
         // hit or miss program changes, all ray pipelines also share a payload.
         // Keep the old modules live until every affected replacement is ready.

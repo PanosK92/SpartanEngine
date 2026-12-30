@@ -1724,6 +1724,15 @@ namespace spartan
             { Renderer_Shader::shadow_cull_clear_c,                   RHI_Shader_Type::Compute, "shadow_cull.hlsl",                           RHI_Vertex_Type::Max,         "SHADOW_CULL_CLEAR" },
             { Renderer_Shader::shadow_cull_c,                         RHI_Shader_Type::Compute, "shadow_cull.hlsl"                                                                                 },
             { Renderer_Shader::shadow_cull_args_c,                    RHI_Shader_Type::Compute, "shadow_cull.hlsl",                           RHI_Vertex_Type::Max,         "SHADOW_CULL_ARGS"  },
+            { Renderer_Shader::virtual_shadow_reset_c,                RHI_Shader_Type::Compute, "virtual_shadow_pages.hlsl",                  RHI_Vertex_Type::Max, "VSM_RESET" },
+            { Renderer_Shader::virtual_shadow_mark_c,                 RHI_Shader_Type::Compute, "virtual_shadow_pages.hlsl",                  RHI_Vertex_Type::Max, "VSM_MARK" },
+            { Renderer_Shader::virtual_shadow_cull_c,                 RHI_Shader_Type::Compute, "virtual_shadow_pages.hlsl",                  RHI_Vertex_Type::Max, "VSM_CULL" },
+            { Renderer_Shader::virtual_shadow_allocate_c,             RHI_Shader_Type::Compute, "virtual_shadow_pages.hlsl",                  RHI_Vertex_Type::Max, "VSM_ALLOCATE" },
+            { Renderer_Shader::virtual_shadow_args_c,                 RHI_Shader_Type::Compute, "virtual_shadow_pages.hlsl",                  RHI_Vertex_Type::Max, "VSM_ARGS" },
+            { Renderer_Shader::virtual_shadow_clear_v,                RHI_Shader_Type::Vertex,  "virtual_shadow_clear.hlsl" },
+            { Renderer_Shader::virtual_shadow_depth_v,                RHI_Shader_Type::Vertex,  "depth_light.hlsl",                           RHI_Vertex_Type::PosUvNorTan, "VIRTUAL_SHADOW" },
+            { Renderer_Shader::virtual_shadow_light_c,                RHI_Shader_Type::Compute, "light.hlsl",                                 RHI_Vertex_Type::Max, "VIRTUAL_SHADOW" },
+            { Renderer_Shader::virtual_shadow_light_standard_c,       RHI_Shader_Type::Compute, "light.hlsl",                                 RHI_Vertex_Type::Max, "VIRTUAL_SHADOW", true, false, "LIGHT_STANDARD" },
             { Renderer_Shader::tessellated_cull_c,                    RHI_Shader_Type::Compute, "tessellated_cull.hlsl"                                                                                 },
 
             // g-buffer
@@ -1989,6 +1998,11 @@ namespace spartan
 
         for (const ShaderEntry& e : table)
         {
+            if (e.id >= Renderer_Shader::virtual_shadow_reset_c && e.id <= Renderer_Shader::virtual_shadow_light_standard_c &&
+                !RHI_Device::Caps().shader_clip_distance)
+            {
+                continue;
+            }
             if (e.id >= Renderer_Shader::split_rc_reset_c && e.id <= Renderer_Shader::split_rc_diagnostic_c && !SupportsSplitRc())
             {
                 continue;

@@ -63,6 +63,7 @@ namespace spartan
         bool     tessellation                             = true;
         // whether a vertex shader can recover firstInstance from an indirect draw
         bool     shader_base_instance                     = false;
+        bool     shader_clip_distance                     = false;
         bool     bc_compression                           = true;
         // storage textures a compute shader can bind
         uint32_t max_storage_textures                     = UINT32_MAX;

@@ -257,6 +257,19 @@ namespace spartan
         };
         TConsoleVar<bool> cvar_shadows_gpu_driven("r.shadows_gpu_driven", true,
             "cull shadow casters per atlas slice and instance on the gpu; disable for the cpu path");
+        TConsoleVar<bool> cvar_virtual_shadows("r.virtual_shadow_maps", false,
+            "Cache directional shadow pages for opaque surfaces when both ray traced shadow groups are off");
+        TConsoleVar<int32_t> cvar_virtual_shadow_debug("r.virtual_shadow_debug", 0,
+            "Virtual sun shadows: 0 normal, 1 clip levels and pages, 2 cached (green) and redrawn (red)");
+        struct ShadowGroup
+        {
+            RHI_Buffer* vertex_buffer = nullptr;
+            RHI_Buffer* index_buffer  = nullptr;
+            RHI_CullMode cull_mode    = RHI_CullMode::Back;
+            bool alpha_tested         = false;
+            uint32_t first            = 0;
+            vector<Sb_ShadowCaster> casters;
+        };
         // upper bound of (slice, instance) survivors, 8 bytes each
         constexpr uint32_t shadow_visible_capacity_max = 8u * 1024u * 1024u;
         // Matches GrassWheelContact in grass_interaction.hlsl.
@@ -822,7 +835,10 @@ namespace spartan
             return;
         }
 
-        if (cvar_shadows_gpu_driven.GetValue() && Pass_ShadowMaps_GpuDriven())
+        if (m_pass_state.virtual_shadows.depth && !IsSecondaryViewActive() && !cvar_virtual_shadows.GetValue())
+            m_pass_state.virtual_shadows = {};
+
+        if ((cvar_shadows_gpu_driven.GetValue() || cvar_virtual_shadows.GetValue()) && Pass_ShadowMaps_GpuDriven())
         {
             return;
         }
@@ -1153,27 +1169,222 @@ namespace spartan
         }
     }
 
+    // The page pass and the atlas reuse the same counters. Never consume indirect arguments
+    // until every dispatch that populates them is ready, including after a shader reload.
+    static bool shadow_compute_ready(RHI_Shader* shader)
+    {
+        RHI_PipelineState pso;
+        pso.name = shader->GetObjectName().c_str();
+        pso.shaders[RHI_Shader_Type::Compute] = shader;
+        pso.Prepare();
+        RHI_Pipeline* pipeline = nullptr;
+        RHI_Device::GetOrCreatePipeline(pso, pipeline);
+        return pipeline != nullptr;
+    }
+
+    // A draw skipped during async pipeline compilation must never become a cache hit.
+    static bool virtual_shadow_pipelines_ready(const vector<ShadowGroup>& groups, RHI_Texture* depth, RHI_Shader* alpha, uint64_t& hash)
+    {
+        bool ready = true;
+        auto prepare = [&](RHI_PipelineState& pso)
+        {
+            pso.Prepare();
+            RHI_Pipeline* pipeline = nullptr;
+            RHI_Device::GetOrCreatePipeline(pso, pipeline);
+            ready &= pipeline != nullptr;
+        };
+        for (uint32_t id = static_cast<uint32_t>(Renderer_Shader::virtual_shadow_reset_c);
+             id <= static_cast<uint32_t>(Renderer_Shader::virtual_shadow_light_standard_c); ++id)
+        {
+            RHI_Shader* shader = Renderer::GetShader(static_cast<Renderer_Shader>(id));
+            if (!shader || !shader->IsCompiled())
+                return false;
+            hash = rhi_hash_combine(hash, shader->GetHash());
+            if (shader->GetShaderStage() == RHI_Shader_Type::Compute)
+                ready &= shadow_compute_ready(shader);
+        }
+        hash = rhi_hash_combine(hash, alpha->GetHash());
+        RHI_PipelineState pso;
+        pso.SetDepthTarget(depth);
+        pso.name = "virtual_shadow_clear";
+        pso.shaders[RHI_Shader_Type::Vertex] = Renderer::GetShader(Renderer_Shader::virtual_shadow_clear_v);
+        pso.depth_mode = RHI_DepthMode::WriteAlways;
+        pso.cull_mode = RHI_CullMode::None;
+        prepare(pso);
+
+        pso.name = "virtual_shadow_depth";
+        pso.shaders[RHI_Shader_Type::Vertex] = Renderer::GetShader(Renderer_Shader::virtual_shadow_depth_v);
+        pso.depth_mode = RHI_DepthMode::ReadWrite;
+        pso.rasterizer_mode = RHI_RasterizerMode::SolidNoDepthClip;
+        bool checked[2][static_cast<size_t>(RHI_CullMode::Max)] = {};
+        for (const auto& group : groups)
+        {
+            bool& seen = checked[group.alpha_tested][static_cast<size_t>(group.cull_mode)];
+            if (seen)
+                continue;
+            seen = true;
+            pso.shaders[RHI_Shader_Type::Pixel] = group.alpha_tested ? alpha : nullptr;
+            pso.cull_mode = group.cull_mode;
+            prepare(pso);
+        }
+        return ready;
+    }
+
+    static void render_virtual_shadows(const vector<ShadowGroup>& groups, uint32_t caster_count, uint32_t task_count,
+        RHI_Buffer* casters, RHI_Buffer* tasks, RHI_Buffer* counts, RHI_Shader* alpha)
+    {
+        using namespace Renderer;
+        auto& cache = m_pass_state.virtual_shadows;
+        if (!cache.depth)
+        {
+            cache.depth = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, vsm_atlas_size, vsm_atlas_size, 1, 1,
+                RHI_Format::D32_Float, RHI_Texture_Rtv | RHI_Texture_Srv, "virtual_shadow_depth");
+            cache.table = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, 16, vsm_table_count, nullptr, false, "vsm_table");
+            cache.slots = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, 16, vsm_pool_count, nullptr, false, "vsm_slots");
+        }
+        uint64_t shader_hash = 0;
+        if (!virtual_shadow_pipelines_ready(groups, cache.depth.get(), alpha, shader_hash))
+        {
+            cache.frame = GetFrameNumber();
+            cache.valid = false;
+            return;
+        }
+        const Vector3 direction = m_bindless_lights[0].direction;
+        const Vector3 right = m_bindless_lights[0].direction_right;
+        const Vector3 eye = Renderer::view().frame.camera_position;
+        const Vector3 origin(floorf(eye.x / 4096.0f + 0.5f), floorf(eye.y / 4096.0f + 0.5f), floorf(eye.z / 4096.0f + 0.5f));
+        const bool reset = !cache.valid || cache.frame + 1 != GetFrameNumber() || cache.direction != direction ||
+            cache.right != right || cache.depth_origin != origin || cache.shader_hash != shader_hash;
+        cache.direction    = direction;
+        cache.right        = right;
+        cache.depth_origin = origin;
+        cache.shader_hash  = shader_hash;
+        cache.debug        = static_cast<uint32_t>(clamp(cvar_virtual_shadow_debug.GetValue(), 0, 2));
+        cache.frame        = GetFrameNumber();
+
+        // An overfull instance list drops the affected pages back to cascades, never a partial shadow.
+        constexpr uint32_t capacity = 256u * 1024u;
+        RHI_Buffer* visible = EnsureBufferCapacity(Renderer_Buffer::VirtualShadowVisible, 16, capacity, "vsm_visible");
+        RHI_Buffer* offsets = EnsureBufferCapacity(Renderer_Buffer::VirtualShadowOffsets, sizeof(uint32_t), caster_count, "vsm_offsets");
+        RHI_Buffer* args    = EnsureBufferCapacity(Renderer_Buffer::VirtualShadowArgs, sizeof(Sb_IndirectDrawArgs), caster_count, "vsm_args");
+        {
+            RenderPass pass("virtual_shadow_pages");
+            pass.Set(pass_virtual_shadow::light_index, cache.light);
+            pass.Set(pass_virtual_shadow::caster_count, caster_count);
+            pass.Set(pass_virtual_shadow::task_count, task_count);
+            pass.Set(pass_virtual_shadow::capacity, capacity);
+            pass.Set(pass_virtual_shadow::reset, reset);
+            pass.Shader(Renderer_Shader::virtual_shadow_reset_c);
+            pass.Bind("vsm_table", cache.table.get());
+            pass.Bind("vsm_slots", cache.slots.get());
+            pass.Bind("shadow_counts", counts);
+            pass.Dispatch((max(vsm_table_count, caster_count + 1u) + 63u) / 64u, 1, 1);
+
+            pass.Shader(Renderer_Shader::virtual_shadow_mark_c);
+            pass.Bind("vsm_table", cache.table.get());
+            pass.Bind("tex_depth", Renderer_RenderTarget::gbuffer_depth);
+            pass.Dispatch(Renderer_RenderTarget::gbuffer_depth, GetResolutionScale());
+
+            auto cull = [&](uint32_t phase)
+            {
+                pass.Shader(Renderer_Shader::virtual_shadow_cull_c);
+                pass.Set(pass_virtual_shadow::phase, phase);
+                pass.Bind("vsm_table", cache.table.get());
+                pass.Bind("shadow_casters", casters);
+                pass.Bind("shadow_tasks", tasks);
+                pass.Bind("shadow_counts", counts);
+                pass.Bind("vsm_visible", visible);
+                pass.Dispatch(min(task_count, INSTANCE_CULL_DISPATCH_WIDTH), (task_count + INSTANCE_CULL_DISPATCH_WIDTH - 1) / INSTANCE_CULL_DISPATCH_WIDTH, 1);
+            };
+            cull(0); // fingerprint the casters overlapping each requested page
+
+            pass.Shader(Renderer_Shader::virtual_shadow_allocate_c);
+            pass.Bind("vsm_table", cache.table.get());
+            pass.Bind("vsm_slots", cache.slots.get());
+            pass.Dispatch(1, 1, 1);
+
+            cull(1); // count instances on dirty pages
+            pass.Shader(Renderer_Shader::virtual_shadow_args_c);
+            pass.Bind("shadow_casters", casters);
+            pass.Bind("shadow_counts", counts);
+            pass.Bind("shadow_args", args);
+            pass.Bind("vsm_offsets", offsets);
+            pass.Dispatch((caster_count + 63u) / 64u, 1, 1);
+            cull(2); // fill the indirect draw ranges
+        }
+        {
+            RenderPass pass("virtual_shadow_clear", Renderer_Shader::virtual_shadow_clear_v);
+            pass.DepthTarget(cache.depth.get());
+            pass.Depth(RHI_DepthMode::WriteAlways);
+            pass.CullMode(RHI_CullMode::None);
+            pass.Bind("vsm_slots", cache.slots.get());
+            pass.Draw(vsm_pool_count * 6u);
+        }
+        {
+            RHI_Shader* vertex = GetShader(Renderer_Shader::virtual_shadow_depth_v);
+            RenderPass pass("virtual_shadow_depth", vertex);
+            pass.DepthTarget(cache.depth.get());
+            pass.Depth(RHI_DepthMode::ReadWrite);
+            pass.Rasterizer(RHI_RasterizerMode::SolidNoDepthClip);
+            pass.Blend(RHI_BlendMode::Off);
+            pass.Set(pass_depth_light::light_index, cache.light);
+            for (const auto& group : groups)
+            {
+                pass.Shaders(vertex, group.alpha_tested ? alpha : nullptr);
+                pass.Bind("vsm_slots", cache.slots.get());
+                pass.Bind("vsm_visible", visible);
+                pass.CullMode(group.cull_mode);
+                pass.VertexBuffer(group.vertex_buffer);
+                pass.IndexBuffer(group.index_buffer);
+                constexpr uint32_t stride = sizeof(Sb_IndirectDrawArgs);
+                const uint32_t count = static_cast<uint32_t>(group.casters.size());
+                if (RHI_Device::Caps().shader_base_instance)
+                {
+                    pass.DrawIndexedIndirect(args, group.first * stride, count);
+                }
+                else
+                {
+                    pass.Bind("vsm_offsets", offsets);
+                    for (uint32_t i = group.first; i < group.first + count; ++i)
+                    {
+                        pass.Set(pass_depth_light::instance_base, i);
+                        pass.DrawIndexedIndirect(args, i * stride);
+                    }
+                }
+            }
+        }
+        cache.valid = true;
+    }
+
     bool Renderer::Pass_ShadowMaps_GpuDriven()
     {
         SP_ASSERT_MSG(!IsRayTracedShadowsActive(), "Shadow techniques are mutually exclusive: GPU raster shadow pass entered with RT shadows active");
-        // The raster pass finds its range of the visible list through firstInstance.
-        if (IsRayTracedShadowsActive() || !RHI_Device::Caps().shader_base_instance)
+        if (IsRayTracedShadowsActive())
         {
             return false;
         }
 
+        // Slot zero is the sun. Use the same effective shadow flag and transforms as the uploaded frame.
+        const bool sun = cvar_virtual_shadows.GetValue() && !IsSecondaryViewActive() && !IsStereoView() &&
+            RHI_Device::Caps().shader_clip_distance && m_bindless_lights[0].intensity > 0.0f && (m_bindless_lights[0].flags & (1u << 3));
+
+        // Virtual pages also work on backends that require a separate argument offset per draw.
+        bool gpu_atlas = cvar_shadows_gpu_driven.GetValue() && RHI_Device::Caps().shader_base_instance;
         RHI_Shader* shader_clear  = GetShader(Renderer_Shader::shadow_cull_clear_c);
         RHI_Shader* shader_cull   = GetShader(Renderer_Shader::shadow_cull_c);
         RHI_Shader* shader_args   = GetShader(Renderer_Shader::shadow_cull_args_c);
         RHI_Shader* shader_vertex = GetShader(Renderer_Shader::depth_light_gpu_v);
         RHI_Shader* shader_alpha  = GetShader(Renderer_Shader::depth_light_alpha_color_p);
-        for (RHI_Shader* shader : { shader_clear, shader_cull, shader_args, shader_vertex, shader_alpha })
+        if (gpu_atlas)
         {
-            if (!shader || !shader->IsCompiled())
+            gpu_atlas = shader_vertex && shader_vertex->IsCompiled();
+            for (RHI_Shader* shader : { shader_clear, shader_cull, shader_args })
             {
-                return false;
+                gpu_atlas &= shader && shader->IsCompiled() && shadow_compute_ready(shader);
             }
         }
+        if ((!sun && !gpu_atlas) || !shader_alpha || !shader_alpha->IsCompiled())
+            return false;
 
         // slices, the gpu culls every caster against each of them
         struct ShadowSlice
@@ -1207,15 +1418,6 @@ namespace spartan
         }
 
         // casters, grouped by the state an indirect draw cannot change, each group is a contiguous range
-        struct ShadowGroup
-        {
-            RHI_Buffer* vertex_buffer = nullptr;
-            RHI_Buffer* index_buffer  = nullptr;
-            RHI_CullMode cull_mode    = RHI_CullMode::Back;
-            bool alpha_tested         = false;
-            uint32_t first            = 0;
-            vector<Sb_ShadowCaster> casters;
-        };
         static vector<ShadowGroup> groups;
         static unordered_map<IndexedBatchKey, uint32_t, IndexedBatchKeyHash> group_lookup;
         groups.clear();
@@ -1287,6 +1489,37 @@ namespace spartan
                 root.bounds_min = bounds.GetMin();
                 root.bounds_max = bounds.GetMax();
                 root.max_shadow_distance = per_instance ? shadow_distance : 0.0f;
+                if (sun)
+                {
+                    uint64_t revision = render->GetObjectId();
+                    auto mix = [&](uint64_t value) { revision = (revision ^ value) * 1099511628211ull; };
+                    const auto& draw = m_draw_data_cpu[draw_call.draw_data_index % renderer_max_draw_calls];
+                    for (uint32_t word : bit_cast<array<uint32_t, 16>>(draw.transform))
+                        mix(word);
+                    if (alpha_tested)
+                    {
+                        // Streaming can replace the alpha mask's view without changing the material.
+                        if (const RHI_Texture* color = material->GetTexture(MaterialTextureType::Color))
+                        {
+                            mix(reinterpret_cast<uintptr_t>(color->GetRhiSrv()));
+                            mix(color->GetResidentMip());
+                        }
+                        mix(bit_cast<uint64_t>(draw.uv_tiling));
+                        mix(bit_cast<uint64_t>(draw.uv_offset));
+                        mix(bit_cast<uint64_t>(draw.uv_invert));
+                        mix(bit_cast<uint32_t>(draw.uv_rotation));
+                        mix(bit_cast<uint32_t>(draw.uv_world_space));
+                    }
+                    mix(render->GetInstanceRevision());
+                    mix(render->GetMesh()->GetObjectId());
+                    mix(material->GetObjectId());
+                    mix(material->GetRevision());
+                    if (wind || material->GetProperty(MaterialProperty::IsFlower) != 0.0f ||
+                        render->GetMesh()->IsSkinned() || render->HasBoundingBoxOverride() ||
+                        (material->IsTessellated() && material->GetProperty(MaterialProperty::IsTerrain) != 0.0f))
+                        mix(GetFrameNumber());
+                    root.shadow_revision = static_cast<uint32_t>(revision ^ (revision >> 32u));
+                }
                 // A caster can be outside the camera view and still cover shadow texels.
                 // Choose the finest resolution requested by any light slice using this geometry.
                 auto light_density = [&](const BoundingBox& box)
@@ -1344,6 +1577,14 @@ namespace spartan
                     tasks.push_back({ caster_index, instance });
                 }
                 casters.push_back(caster);
+                if (sun)
+                {
+                    // Streamed clusters can change the rasterized geometry without moving the entity.
+                    auto& revision = casters.back().shadow_revision;
+                    revision = (revision ^ caster.first_index_directional) * 16777619u;
+                    revision = (revision ^ caster.index_count_directional) * 16777619u;
+                    revision = (revision ^ static_cast<uint32_t>(caster.vertex_offset_directional)) * 16777619u;
+                }
             }
         }
 
@@ -1353,21 +1594,29 @@ namespace spartan
         const uint32_t pair_count    = slice_count * caster_count;
         const uint32_t visible_count = static_cast<uint32_t>(min<uint64_t>(instance_total * slice_count, shadow_visible_capacity_max));
 
+        if (!gpu_atlas && pair_count == 0)
+            return false;
+
         RHI_Buffer* buffer_args    = nullptr;
         RHI_Buffer* buffer_visible = nullptr;
         if (pair_count != 0)
         {
             RHI_Buffer* buffer_casters = EnsureBufferCapacity(Renderer_Buffer::ShadowCasters, sizeof(Sb_ShadowCaster), caster_count, "shadow_casters");
             RHI_Buffer* buffer_tasks   = EnsureBufferCapacity(Renderer_Buffer::ShadowTasks, sizeof(uint32_t) * 2, task_count, "shadow_tasks");
+            RHI_Buffer* buffer_counts  = EnsureBufferCapacity(Renderer_Buffer::ShadowCounts, sizeof(uint32_t), (gpu_atlas ? pair_count : caster_count) + 1, "shadow_counts");
+            RHI_CommandList::UpdateBuffer(buffer_casters, 0, caster_count * sizeof(Sb_ShadowCaster), casters.data(), false);
+            RHI_CommandList::UpdateBuffer(buffer_tasks, 0, task_count * sizeof(uint32_t) * 2, tasks.data(), false);
+            if (sun)
+                render_virtual_shadows(groups, caster_count, task_count, buffer_casters, buffer_tasks, buffer_counts, shader_alpha);
+            if (!gpu_atlas)
+                return false;
+
             RHI_Buffer* buffer_slices  = EnsureBufferCapacity(Renderer_Buffer::ShadowSlices, sizeof(uint32_t) * 4, slice_count, "shadow_slices");
-            RHI_Buffer* buffer_counts  = EnsureBufferCapacity(Renderer_Buffer::ShadowCounts, sizeof(uint32_t), pair_count + 1, "shadow_counts");
             buffer_args                = EnsureBufferCapacity(Renderer_Buffer::ShadowArgs, sizeof(Sb_IndirectDrawArgs), pair_count, "shadow_args");
             buffer_visible             = EnsureBufferCapacity(Renderer_Buffer::ShadowVisible, sizeof(uint32_t) * 2, visible_count, "shadow_visible");
 
             {
                 RenderPass pass("shadow_cull");
-                RHI_CommandList::UpdateBuffer(buffer_casters, 0, caster_count * sizeof(Sb_ShadowCaster), casters.data(), false);
-                RHI_CommandList::UpdateBuffer(buffer_tasks, 0, task_count * sizeof(uint32_t) * 2, tasks.data(), false);
                 RHI_CommandList::UpdateBuffer(buffer_slices, 0, slice_count * sizeof(uint32_t) * 4, slice_data.data(), false);
 
                 pass.Set(pass_shadow_cull::slice_count, slice_count);

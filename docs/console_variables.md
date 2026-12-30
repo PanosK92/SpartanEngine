@@ -102,7 +102,16 @@ NVIDIA Ray Reconstruction sets `r.ray_reconstruction 1` (default 0) and hands ra
 | 0 | 1 | Unshadowed sun, RT local lights | Point, spot and area lights |
 | 1 | 1 | RT shadows for both groups | Both groups |
 
-A view uses one shadow technique. Turning off one RT group leaves those lights unshadowed while the other RT group is on. With both off, Split RC samples the same raster shadow atlas as direct lighting at primary and multibounce hits. The usual atlas range and capacity limits apply.
+Turning off one RT group leaves those lights unshadowed while the other RT group is on. With both off, Split RC samples the raster shadow atlas at primary and multibounce hits. The usual atlas range and capacity limits apply.
+
+In deferred rendering, **Render Options → Lighting → Virtual shadow maps** enables cached sun shadows for opaque surfaces in the main mono view. Turn **Ray traced shadows** off first on devices with ray tracing. DirectX 12, Vulkan, Metal and WebGPU use the same [shadow pass](rendering.md#virtual-shadow-maps). Devices without shader clip distances keep using cascades and hide the checkbox.
+
+| Command | Effect |
+| --- | --- |
+| `r.virtual_shadow_maps 1` | Enable virtual sun shadows. Set to `0` (default) for the ordinary raster atlas. |
+| `r.virtual_shadow_debug 1` | Tint sunlight by clipmap level and alternate the shade of adjacent pages. |
+| `r.virtual_shadow_debug 2` | Show reused pages in green and newly rendered pages in red. |
+| `r.virtual_shadow_debug 0` | Restore normal shading (default). |
 
 Split RC evaluates normal-mapped sun hits with roughness-dependent diffuse and GGX reflection, including conductors. The sun uses cloud transmission. Indirect sky lookups exclude the analytic sun disc. Local irradiance is converted to diffuse radiance with a single factor of 1/π.
 

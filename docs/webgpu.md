@@ -33,6 +33,12 @@ The renderer is bindless and keeps buffers persistently mapped. WebGPU has neith
 - **Storage texture formats**: WGSL storage textures declare a format. When the bound texture's format differs from the reflected one, the backend creates a pipeline variant with the WGSL patched to match (`pipeline_variant`).
 - **No dynamic state**: cull mode, blend and similar states are baked into pipelines, and variants are created on first use. A variant that is still compiling logs a one-off `can't bind` warning.
 
+## Virtual shadow maps
+
+The native Dawn backend and the [browser shell](../tools/web/shell.html) request the optional `clip-distances` feature when the adapter supports it. The vertex shader uses four clip planes to keep each draw inside its shadow page. Devices without this feature keep cascaded shadows.
+
+Enable **Render Options → Lighting → Virtual shadow maps** or set `r.virtual_shadow_maps 1`. WebGPU fits the same 1,024 pages into a 4096² depth texture by using 120 interior texels and two four-texel borders per axis. The [rendering guide](rendering.md#virtual-shadow-maps) covers page reuse, memory cost and debugging.
+
 ## Running a release
 
 Every CI release on master carries two WebGPU downloads:

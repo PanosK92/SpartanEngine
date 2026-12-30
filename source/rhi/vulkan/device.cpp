@@ -1941,6 +1941,7 @@ namespace spartan
                     // depth clamp
                     SP_ASSERT(support.features.depthClamp == VK_TRUE);
                     features.features.depthClamp = VK_TRUE;
+                    features.features.shaderClipDistance = support.features.shaderClipDistance;
 
                     // 64-bit integers in shaders (needed for buffer device address)
                     SP_ASSERT(support.features.shaderInt64 == VK_TRUE);
@@ -2470,6 +2471,7 @@ namespace spartan
 
             // SPIR-V InstanceIndex already includes firstInstance.
             m_caps.shader_base_instance = true;
+            m_caps.shader_clip_distance = device_features::features.features.shaderClipDistance == VK_TRUE;
             m_caps.dlss = GetPrimaryPhysicalDevice() && GetPrimaryPhysicalDevice()->IsNvidia();
 
             // create

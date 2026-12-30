@@ -16,6 +16,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include "common.hlsl"
 #include "brdf.hlsl"
 #include "shadow_mapping.hlsl"
+#ifdef VIRTUAL_SHADOW
+#include "virtual_shadow_sampling.hlsl"
+#endif
 #include "sky/cloud_shadow.hlsl"
 #include "light_cluster.hlsl"
 #include "subsurface_scattering.hlsl"
@@ -487,7 +490,15 @@ void evaluate_light(
             }
             else if (use_shadow_maps)
             {
+            #ifdef VIRTUAL_SHADOW
+                float fallback = 1.0f;
+                if (light.is_directional() && light.index == pass_uint(pass_light::virtual_light))
+                    L_shadow_primary = sample_virtual_shadow(surface, light, fallback);
+                [branch] if (fallback > 0.0f)
+                    L_shadow_primary = lerp(L_shadow_primary, compute_shadow(surface, light), fallback);
+            #else
                 L_shadow_primary = compute_shadow(surface, light);
+            #endif
             }
         #endif
 

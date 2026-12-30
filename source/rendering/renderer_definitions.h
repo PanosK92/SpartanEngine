@@ -395,6 +395,15 @@ namespace spartan
         shadow_cull_clear_c,
         shadow_cull_c,
         shadow_cull_args_c,
+        virtual_shadow_reset_c,
+        virtual_shadow_mark_c,
+        virtual_shadow_cull_c,
+        virtual_shadow_allocate_c,
+        virtual_shadow_args_c,
+        virtual_shadow_clear_v,
+        virtual_shadow_depth_v,
+        virtual_shadow_light_c,
+        virtual_shadow_light_standard_c,
         tessellated_cull_c,
         cull_phase_c,
         fxaa_c,
@@ -948,6 +957,9 @@ namespace spartan
         ShadowCounts,              // one counter per (slice, caster) plus the visible list allocator
         ShadowArgs,                // one DrawIndexedIndirect entry per (slice, caster)
         ShadowVisible,             // (draw data index, global instance) per surviving instance
+        VirtualShadowOffsets,
+        VirtualShadowArgs,
+        VirtualShadowVisible,
         CullPhase,                 // where the early cull survivors end in the meshlet and triangle lists
         InstanceVisibility,        // one bit per cull task lane, whether the early cull drew that instance
         TessellatedDraws,          // tessellated draws culled on the gpu

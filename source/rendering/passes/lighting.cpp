@@ -2140,6 +2140,10 @@ namespace spartan
 
     void Renderer::Pass_Light(const bool is_transparent_pass, uint32_t eye_layer /*= rhi_all_mips*/)
     {
+        const auto& vsm = m_pass_state.virtual_shadows;
+        const bool virtual_sun = vsm.valid && vsm.frame == GetFrameNumber() && !is_transparent_pass &&
+            !IsSecondaryViewActive() && !IsStereoView() && !IsRayTracedShadowsActive() && !IsRestirActive();
+        const auto light_shader = virtual_sun ? Renderer_Shader::virtual_shadow_light_c : Renderer_Shader::light_c;
         const auto& fluid        = m_pass_state.particle_fluid;
         const bool fluid_active  = fluid.valid && fluid.cell_size > 0.0f && fluid.scalar[fluid.current] != nullptr;
         const bool volume_active = fluid.resolved_volume != nullptr;
@@ -2154,6 +2158,13 @@ namespace spartan
             pass.Bind(Renderer_BindingsSrv::tex4, Renderer_RenderTarget::ray_traced_shadows);
             pass.Bind(Renderer_BindingsSrv::rt_shadows_local, Renderer_RenderTarget::ray_traced_shadows_local);
             pass.Bind(Renderer_BindingsSrv::tex5, Renderer_RenderTarget::cloud_shadow);
+            if (virtual_sun)
+            {
+                pass.Set(pass_light::virtual_light, vsm.light);
+                pass.Set(pass_light::virtual_debug, vsm.debug);
+                pass.Bind("tex_vsm_depth", vsm.depth.get());
+                pass.Bind("vsm_table", vsm.table.get());
+            }
             pass.Bind(Renderer_BindingsUav::tex, Renderer_RenderTarget::light_diffuse);
             pass.Bind(Renderer_BindingsUav::tex2, Renderer_RenderTarget::light_specular);
 
@@ -2196,14 +2207,14 @@ namespace spartan
         const uint32_t tile_category_screen   = 2u;
 
         RHI_Shader* shader_classify = GetShader(Renderer_Shader::light_classify_c);
-        RHI_Shader* shader_standard = GetShader(Renderer_Shader::light_standard_c);
+        RHI_Shader* shader_standard = GetShader(virtual_sun ? Renderer_Shader::virtual_shadow_light_standard_c : Renderer_Shader::light_standard_c);
         const bool  tiled           =
             !is_transparent_pass &&
             shader_classify && shader_classify->IsCompiled() &&
             shader_standard && shader_standard->IsCompiled();
         if (!tiled)
         {
-            RenderPass pass(is_transparent_pass ? "light_transparent" : "light", Renderer_Shader::light_c);
+            RenderPass pass(is_transparent_pass ? "light_transparent" : "light", light_shader);
             bind_light(pass);
             pass.Bind(96u, buf_tiles);
             pass.Set(pass_light::tile_category, tile_category_screen);
@@ -2254,7 +2265,7 @@ namespace spartan
         }
 
         {
-            RenderPass pass("light", Renderer_Shader::light_c);
+            RenderPass pass("light", light_shader);
             bind_light(pass);
             pass.Bind(96u, buf_tiles);
             pass.Set(pass_light::tile_category, tile_category_special);

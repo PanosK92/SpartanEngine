@@ -535,10 +535,22 @@ namespace pass_tessellated_cull
     static const SHARED_UINT late           = 4; // bool
 }
 
+namespace pass_virtual_shadow
+{
+    static const SHARED_UINT light_index  = 0;
+    static const SHARED_UINT caster_count = 1;
+    static const SHARED_UINT task_count   = 2;
+    static const SHARED_UINT capacity     = 3;
+    static const SHARED_UINT reset        = 4;
+    static const SHARED_UINT phase        = 5;
+}
+
 namespace pass_light
 {
     static const SHARED_UINT tile_category   = 0; // uint
     static const SHARED_UINT foliage_special = 1; // bool
+    static const SHARED_UINT virtual_light   = 2;
+    static const SHARED_UINT virtual_debug   = 3;
 }
 
 namespace pass_reflections_ssr
@@ -1468,6 +1480,23 @@ inline SHARED_UINT visibility_meshlet(SHARED_UINT id)
 #define shadow_caster_lod_shift         3u
 #define shadow_caster_lod_count_shift   6u
 #define shadow_cull_group_size          64u
+
+// The directory wraps in world space. Only the inner 12 pages on either side of the camera are requested.
+static const SHARED_UINT vsm_levels        = 8u;
+static const SHARED_UINT vsm_grid          = 32u;
+static const SHARED_UINT vsm_table_count   = vsm_levels * vsm_grid * vsm_grid;
+static const SHARED_UINT vsm_pool_width    = 32u;
+static const SHARED_UINT vsm_pool_count    = vsm_pool_width * vsm_pool_width;
+#if defined(API_GRAPHICS_WEBGPU) || defined(API_WEBGPU)
+// Leave room for both filter borders within WebGPU's 4096-wide shadow budget.
+static const SHARED_UINT vsm_page_texels   = 120u;
+#else
+static const SHARED_UINT vsm_page_texels   = 128u;
+#endif
+static const SHARED_UINT vsm_border        = 4u;
+static const SHARED_UINT vsm_tile_size     = vsm_page_texels + 2u * vsm_border;
+static const SHARED_UINT vsm_atlas_size    = vsm_pool_width * vsm_tile_size;
+
 struct ShadowCaster
 {
     SHARED_UINT draw_data_index        SHARED_DEFAULT(0);
@@ -1480,7 +1509,7 @@ struct ShadowCaster
     SHARED_UINT index_count_local      SHARED_DEFAULT(0);
     SHARED_UINT first_index_local      SHARED_DEFAULT(0);
     SHARED_INT  vertex_offset_local    SHARED_DEFAULT(0);
-    SHARED_UINT padding0               SHARED_DEFAULT(0);
+    SHARED_UINT shadow_revision        SHARED_DEFAULT(0);
     SHARED_UINT padding1               SHARED_DEFAULT(0);
     SHARED_FLOAT3 bounds_min           SHARED_DEFAULT(spartan::math::Vector3::Zero);
     SHARED_FLOAT  max_shadow_distance  SHARED_DEFAULT(0.0f); // 0 disables the per instance distance test

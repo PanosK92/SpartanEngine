@@ -303,6 +303,7 @@ namespace spartan
         ReadEqual,
         ReadGreaterEqual,
         ReadWrite,
+        WriteAlways,
         Max
     };
 
@@ -380,6 +381,7 @@ namespace spartan
             case RHI_DepthMode::ReadEqual:        return { true,  false, RHI_Comparison_Function::Equal };
             case RHI_DepthMode::ReadGreaterEqual: return { true,  false, RHI_Comparison_Function::GreaterEqual };
             case RHI_DepthMode::ReadWrite:        return { true,  true,  RHI_Comparison_Function::GreaterEqual };
+            case RHI_DepthMode::WriteAlways:      return { true,  true,  RHI_Comparison_Function::Always };
             default:                              return { false, false, RHI_Comparison_Function::Never };
         }
     }

@@ -892,7 +892,12 @@ namespace
             ImGui::EndDisabled();
 
             const bool traced_reflections = cvar_ray_traced_reflections.GetValue() == 1.0f;
-            const bool traced_shadows     = cvar_ray_traced_shadows.GetValue() != 0.0f;
+            const bool traced_shadows     = rt_supported && cvar_ray_traced_shadows.GetValue() != 0.0f;
+            if (deferred && !traced_shadows && RHI_Device::Caps().shader_clip_distance)
+            {
+                cvar_toggle("Virtual shadow maps", "r.virtual_shadow_maps",
+                    "Cache high-resolution sun shadows for visible opaque surfaces. Cascades cover distant or missing pages. Uses about 68 to 77 MiB of additional GPU memory.");
+            }
             if (deferred && rt_supported && (traced_reflections || traced_shadows))
             {
                 row_denoiser();

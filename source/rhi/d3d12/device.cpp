@@ -881,6 +881,7 @@ namespace spartan
             // SV_StartInstanceLocation evaluates to 0 under ExecuteIndirect even when D3D12_OPTIONS21::ExtendedCommandInfoSupported
             // reports true, which breaks indirect shadow-map draw indexing; keep base-instance batching disabled on D3D12
             m_caps.shader_base_instance = false;
+            m_caps.shader_clip_distance = true;
 
             // xess requires shader model 6.4 or newer
             m_caps.xess = caps::highest_shader_model >= D3D_SHADER_MODEL_6_4;

@@ -37,7 +37,7 @@ namespace spartan
     // hlsl becomes spir-v through dxc, spir-v becomes wgsl through tint, the browser only ever sees the cached wgsl
     namespace
     {
-        const char* cache_version = "webgpu_shader_v6";
+        const char* cache_version = "webgpu_shader_v7";
 
         // wgsl can't test for nan/inf, has no non-uniform indexing qualifier and browsers don't allow subgroups in every stage
         // so the wave intrinsics run as a single lane, every lane is its own wave which keeps the per-wave atomics correct
@@ -387,6 +387,34 @@ namespace spartan
                 bindings.push_back(binding);
             }
             return bindings;
+        }
+
+        // Tint can pass a storage matrix to a row-major load helper by pointer. The pointer's
+        // access mode must match its buffer, including when the pointee has nested type arguments.
+        void rewrite_storage_access(string& wgsl, const string& from, const string& to)
+        {
+            replace_all(wgsl, "var<storage, " + from + ">", "var<storage, " + to + ">");
+            const string prefix = "ptr<storage, ";
+            const string suffix = ", " + from + ">";
+            const string replacement = ", " + to + ">";
+            size_t pos = 0;
+            while ((pos = wgsl.find(prefix, pos)) != string::npos)
+            {
+                pos += prefix.size();
+                uint32_t depth = 1;
+                while (pos < wgsl.size() && depth)
+                {
+                    if (wgsl[pos] == '<') ++depth;
+                    if (wgsl[pos] == '>') --depth;
+                    ++pos;
+                }
+                if (pos >= suffix.size() && wgsl.compare(pos - suffix.size(), suffix.size(), suffix) == 0)
+                {
+                    pos -= suffix.size();
+                    wgsl.replace(pos, suffix.size(), replacement);
+                    pos += replacement.size();
+                }
+            }
         }
 
         // tint declares every storage texture read_write, which only a few formats allow, the ones nothing reads become write only
@@ -1216,12 +1244,12 @@ namespace spartan
             // writable, compute can always declare read-only storage as read_write (vertex stages can't)
             if (m_shader_type == RHI_Shader_Type::Compute)
             {
-                replace_all(wgsl, "var<storage, read>", "var<storage, read_write>");
+                rewrite_storage_access(wgsl, "read", "read_write");
             }
             else if (m_shader_type == RHI_Shader_Type::Vertex)
             {
                 // the vertex stage can't write storage, the uavs it declares are only ever read
-                replace_all(wgsl, "var<storage, read_write>", "var<storage, read>");
+                rewrite_storage_access(wgsl, "read_write", "read");
             }
             restrict_unread_storage_textures(wgsl);
 

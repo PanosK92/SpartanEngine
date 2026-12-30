@@ -252,6 +252,17 @@ namespace spartan
             bool cleared_reflections     = false;
             bool cleared_rt_reflections  = false;
             bool cleared_rt_shadows      = false;
+            struct VirtualShadows
+            {
+                std::shared_ptr<RHI_Texture> depth;
+                std::shared_ptr<RHI_Buffer> table, slots;
+                math::Vector3 direction, right, depth_origin;
+                uint64_t frame = 0;
+                uint64_t shader_hash = 0;
+                static constexpr uint32_t light = 0;
+                uint32_t debug = 0;
+                bool valid = false;
+            } virtual_shadows;
             uint64_t sun_history_frame   = 0;
             uint64_t sun_history_id      = 0;
             bool cleared_reactivity      = false;

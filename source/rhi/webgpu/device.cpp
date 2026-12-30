@@ -995,6 +995,7 @@ namespace spartan
             WGPUFeatureName_TextureCompressionBC,
             WGPUFeatureName_IndirectFirstInstance,
             WGPUFeatureName_DepthClipControl,
+            WGPUFeatureName_ClipDistances,
             WGPUFeatureName_DualSourceBlending,
             WGPUFeatureName_PrimitiveIndex,
             #if !defined(__EMSCRIPTEN__)
@@ -1171,6 +1172,7 @@ namespace spartan
         m_caps.max_depth_target_dimension = 4096; // keeps the shadow atlas within a browser's memory budget
         m_caps.vrs                  = false;
         m_caps.shader_base_instance = false;
+        m_caps.shader_clip_distance = webgpu::has_feature(WGPUFeatureName_ClipDistances);
         m_caps.bc_compression       = webgpu::has_feature(WGPUFeatureName_TextureCompressionBC);
         m_caps.xess                 = false;
         m_caps.dlss                 = false;

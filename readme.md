@@ -158,6 +158,7 @@ Choose a method in **Render Options → Lighting → Global Illumination**. All 
 - **Froxel volumetric fog**: one view-aligned volume for height and distance fog, sun shafts and underwater caustic shafts, with temporal reprojection and shadowing
 - **FFT ocean** with a Tessendorf spectrum and multi-cascade IFFT in compute, driving a camera-following clipmap with choppy displacement, dynamic normals and crest foam
 - **Screen-space shadows** (inspired by Days Gone) and **XeGTAO** ambient occlusion
+- **[Virtual shadow maps](docs/rendering.md#virtual-shadow-maps)** for detailed sun shadows on DirectX 12, Vulkan, Metal and WebGPU devices with clip distances. The GPU caches visible shadow pages across eight clipmap levels and redraws them as objects move.
 - **Shadow map atlas** with fast filtering and penumbra estimation
 
 </details>

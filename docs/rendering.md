@@ -1,6 +1,6 @@
 # Rendering
 
-The GPU-driven, bindless renderer supports hybrid deferred lighting, ReSTIR PT and a reference path tracer. It is written once in HLSL and C++ against the RHI, which has DirectX 12, Vulkan and Metal backends.
+The GPU-driven, bindless renderer supports hybrid deferred lighting, ReSTIR PT and a reference path tracer. It is written once in HLSL and C++ against the RHI, which has DirectX 12, Vulkan, Metal and WebGPU backends.
 
 The public API is the `spartan::Renderer` static class in [`renderer.h`](../source/rendering/renderer.h). The whole frame is readable top to bottom in `Renderer::ProduceFrame()` in [`renderer.cpp`](../source/rendering/renderer.cpp).
 
@@ -99,9 +99,26 @@ The engine reads shaders from `data/shaders/` beside the executable. Edits in a 
 
 - **Physical units**: intensity in lux (directional) or lumens (point, spot, area), color from temperature in kelvin. Presets (`LightIntensity`) cover common bulbs through to stadium lights.
 - **IES profiles**: spot lights can use an LM-63 profile for a measured beam, sampled from a shared atlas (up to 16 profiles) in direct lighting, volumetric fog and path tracing.
-- **Shadows**: one 8192² shadow atlas with per-light regions, filtered with penumbra estimation, rendered GPU-driven. Ray-traced shadows replace it when enabled; screen-space shadows add contact detail.
+- **Shadows** use a raster atlas with per-light regions, optional [virtual shadow maps](#virtual-shadow-maps) for the sun and screen-space contact shadows. Ray-traced shadows replace the raster paths when enabled.
 - **Clustered shading**: lights are assigned to a logarithmic-Z cluster grid on the GPU, so many local lights cost near-constant time per pixel.
 - The directional light drives the sun, sky, time of day and clouds.
+
+### Virtual shadow maps
+
+In deferred rendering, turn **Ray traced shadows** off if available and enable **Virtual shadow maps** in Render Options → Lighting. This adds detail to direct sunlight on opaque surfaces in the main mono view. Local lights, transparency, fog, secondary views and indirect hits still use the ordinary shadow atlas. Cascades still render every frame to cover missing pages and distant surfaces.
+
+1. [Page marking](../data/shaders/virtual_shadow_pages.hlsl) projects opaque depth into a world-aligned sun grid. Eight clipmap levels double the page width from 0.5 m to 64 m. Each level covers receivers out to twelve page widths. The final level fades into cascades at 768 m.
+2. A wrapped directory maps world coordinates to 1,024 physical pages. Each page has a four-texel border. Near levels have priority when the pool fills.
+3. Caster bounds contribute to a signature per requested page. Moving or removing a caster changes the affected signatures. Wind and skinning invalidate overlapping pages every frame. Rotating the sun or rebasing the depth origin resets the cache.
+4. [Indirect depth draws](../data/shaders/depth_light.hlsl) clip casters to dirty pages, including their borders. [Deferred lighting](../data/shaders/virtual_shadow_sampling.hlsl) looks up the page and filters it with four comparison samples. Missing or incomplete pages use cascades.
+
+| Backend | Interior per page | Depth pool | Requirement |
+| --- | --- | --- | --- |
+| DirectX 12 and Metal 4 | 128² | 4352² (72.25 MiB) | Vertex clip distances |
+| Vulkan | 128² | 4352² (72.25 MiB) | `shaderClipDistance` |
+| [WebGPU](webgpu.md#virtual-shadow-maps) | 120² | 4096² (64 MiB) | `clip-distances` |
+
+The pool and roughly 4 MiB of draw data are additional to the ordinary atlas. A moving sun, dense animated foliage and large meshes spanning many dirty pages increase raster cost. To check reuse, hold the camera and sun still and set `r.virtual_shadow_debug 2`. Static pages turn green while newly drawn pages appear red. See the [console controls](console_variables.md) for both debug views and inspect `virtual_shadow_pages`, `virtual_shadow_clear` and `virtual_shadow_depth` in the GPU profiler.
 
 ## Global illumination
 

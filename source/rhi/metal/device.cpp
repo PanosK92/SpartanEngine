@@ -226,6 +226,7 @@ namespace spartan
         m_caps.mesh_shaders         = true; // every metal 4 gpu has mesh shaders
         m_caps.vrs                  = false;
         m_caps.shader_base_instance = false;
+        m_caps.shader_clip_distance = true; // Metal 4 vertex shaders can clip draws to individual shadow pages.
         m_caps.xess                 = false;
         m_caps.dlss                 = false;
         m_caps.metalfx              = MTLFX::TemporalScalerDescriptor::supportsDevice(RHI_Context::device);

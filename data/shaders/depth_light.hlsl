@@ -11,6 +11,15 @@ Commercial use requires written permission and negotiated payment terms.
 #include "common_vertex_processing.hlsl"
 //======================================
 
+#if defined(VIRTUAL_SHADOW)
+#include "virtual_shadow.hlsl"
+StructuredBuffer<uint4> vsm_visible : register(t97);
+StructuredBuffer<uint4> vsm_slots   : register(t98);
+#if defined(API_D3D12) || defined(API_WEBGPU)
+StructuredBuffer<uint>  vsm_offsets : register(t99);
+#endif
+#endif
+
 // Cutouts need the wind-displaced world position because SV_POSITION is in light space.
 struct shadow_vertex
 {
@@ -18,6 +27,9 @@ struct shadow_vertex
     float3 position_world               : TEXCOORD0;
     float2 uv                           : TEXCOORD1;
     nointerpolation uint material_index : TEXCOORD2;
+#if defined(VIRTUAL_SHADOW)
+    float4 tile_clip                    : SV_ClipDistance0;
+#endif
 };
 
 shadow_vertex main_vs(Vertex_PosUvNorTan_Cpu cpu_input, uint instance_id : SV_InstanceID
@@ -31,8 +43,16 @@ shadow_vertex main_vs(Vertex_PosUvNorTan_Cpu cpu_input, uint instance_id : SV_In
     // Vulkan already includes firstInstance in SV_InstanceID.
     instance_id += start_instance;
 #endif
-#if defined(SHADOW_GPU_DRIVEN)
+#if defined(SHADOW_GPU_DRIVEN) || defined(VIRTUAL_SHADOW)
+#if defined(VIRTUAL_SHADOW)
+#if defined(API_D3D12) || defined(API_WEBGPU)
+    // D3D12, Metal and WebGPU draw with firstInstance zero and supply their own visible range.
+    instance_id += vsm_offsets[pass_uint(pass_depth_light::instance_base)];
+#endif
+    uint4 visible            = vsm_visible[instance_id];
+#else
     uint2 visible            = shadow_visible[instance_id];
+#endif
     _draw                    = draw_data[visible.x];
     input.instance_transform = pull_instance_transform(visible.y, 0u);
     instance_id              = visible.y;
@@ -89,7 +109,17 @@ shadow_vertex main_vs(Vertex_PosUvNorTan_Cpu cpu_input, uint instance_id : SV_In
     }
 
     shadow_vertex output;
+#if defined(VIRTUAL_SHADOW)
+    // Clip to all four sides of this padded tile so large triangles cannot touch neighbouring pages.
+    uint4 slot            = vsm_slots[visible.z];
+    float3 projected      = vsm_project(position_world, index_light);
+    float2 page_uv        = projected.xy / vsm_page_size(slot.z) - float2(asint(slot.xy));
+    float2 tile           = page_uv * vsm_page_texels + vsm_border;
+    output.tile_clip      = float4(tile, vsm_tile_size - tile);
+    output.position       = float4(uv_to_ndc((vsm_pool_origin(visible.z) + tile) / vsm_atlas_size), projected.z, 1.0f);
+#else
     output.position       = mul(float4(position_world, 1.0f), light_parameters[index_light].transform[index_array]);
+#endif
     output.position_world = position_world;
     output.uv             = vertex.uv_misc.xy;
     output.material_index = _draw.material_index;
