@@ -375,6 +375,41 @@ return MyScript
         return buffer;
     }
 
+    bool asset_preview_tooltip(const FileDialogItem& item)
+    {
+        if (item.IsDirectory() || !ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_Stationary) ||
+            ImGui::IsMouseDown(0) || ImGui::GetDragDropPayload())
+            return false;
+
+        RHI_Texture* texture = item.GetThumbnail() ? item.GetThumbnail().get() : AssetThumbnails::Get(item.GetPath());
+        if (!texture || !texture->GetRhiResource())
+            return false;
+
+        namespace ui = ImGui::EditorUi;
+        const auto& kind = kind_of(item.GetKind());
+        const float size = min(ui::scaled(238), ImGui::GetMainViewport()->WorkSize.y * 0.38f);
+        const float ratio = static_cast<float>(texture->GetWidth()) / max(1u, texture->GetHeight());
+        const ImVec2 extent(size * min(1.0f,ratio),size / max(1.0f,ratio));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui::scaled(12),ui::scaled(12)));
+        if (ImGui::BeginTooltip())
+        {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+size);
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX()+(size-extent.x)*0.5f);
+            ImGui::Image(reinterpret_cast<ImTextureID>(texture),extent);
+            ImGui::Spacing();
+            ImGui::TextUnformatted(item.GetLabel().c_str());
+            ImGui::TextColored(kind.tint,"%s",kind.name);
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s   %s",format_size(item.GetSizeBytes()).c_str(),format_age(item.GetModified()).c_str());
+            ImGui::Separator();
+            ImGui::TextDisabled("%s",kind.hint);
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        }
+        ImGui::PopStyleVar();
+        return true;
+    }
+
     // the longest prefix of [begin, end) that fits in width
     const char* fit_prefix(const char* begin, const char* end, const float width)
     {
@@ -1541,6 +1576,7 @@ void FileDialog::RenderGridView()
         ImGui::InvisibleButton("##card", ImVec2(card_width, card_max.y - card_min.y));
         const ImGuiID card_id  = ImGui::GetItemID();
         const bool is_hovered  = ImGui::IsItemHovered();
+        const bool has_preview = is_hovered && asset_preview_tooltip(item);
         const bool is_selected = m_selected_item_id == item.GetId();
 
         ItemDrag(&item);
@@ -1655,7 +1691,7 @@ void FileDialog::RenderGridView()
                 tag_y = second_y + line_height + 2.0f;
             }
 
-            if (is_hovered && truncated)
+            if (is_hovered && truncated && !has_preview)
             {
                 ImGui::SetTooltip("%s", label.c_str());
             }
@@ -1788,6 +1824,7 @@ void FileDialog::RenderListView()
             {
                 ItemReleased(&item);
             }
+            asset_preview_tooltip(item);
             ItemDrag(&item);
 
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_RectOnly))

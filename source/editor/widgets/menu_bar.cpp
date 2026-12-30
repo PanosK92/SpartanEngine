@@ -194,6 +194,144 @@ namespace
         return ImGui::Style::lerp(ImGui::Style::color_text, ImGui::Style::color_text_muted, 0.45f);
     }
 
+    namespace buttons_toolbar { const char* group_label(ToolbarGroup group); }
+
+    bool palette_requested = false;
+
+    bool scene_tools_available()
+    {
+        return !spartan::World::IsLoadingFromFile() && spartan::World::GetCamera() &&
+            !spartan::Engine::IsFlagSet(spartan::EngineMode::Playing);
+    }
+
+    void command_palette()
+    {
+        namespace ui = ImGui::EditorUi;
+        namespace style = ImGui::Style;
+        constexpr const char* id = "##find_editor_tool";
+        static char query[128] = {};
+        static int selected = 0;
+        if (palette_requested)
+        {
+            palette_requested = false;
+            query[0] = 0;
+            selected = 0;
+            ImGui::OpenPopup(id);
+        }
+        if (!ImGui::IsPopupOpen(id))
+            return;
+
+        const auto* view = ImGui::GetMainViewport();
+        const float width = min(ui::scaled(544), view->WorkSize.x - ui::scaled(30));
+        ImGui::SetNextWindowPos(ImVec2(view->GetWorkCenter().x,view->WorkPos.y+view->WorkSize.y*0.17f),ImGuiCond_Always,ImVec2(0.5f,0));
+        ImGui::SetNextWindowSize(ImVec2(width,0));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(width,0),ImVec2(width,view->WorkSize.y*0.8f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(ui::scaled(14),ui::scaled(14)));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,ui::scaled(10));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(ui::scaled(8),ui::scaled(5)));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(ui::scaled(11),ui::scaled(9)));
+        if (ImGui::BeginPopupModal(id,nullptr,ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove))
+        {
+            if (ImGui::IsWindowAppearing())
+                ImGui::SetKeyboardFocusHere();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::InputTextWithHint("##query","Find a tool or command...",query,sizeof(query)))
+                selected = 0;
+
+            struct Result
+            {
+                const char* title;
+                const char* group;
+                function<void()> run;
+                int score;
+            };
+            vector<Result> results;
+            auto lower = [](string value)
+            {
+                transform(value.begin(),value.end(),value.begin(),[](unsigned char c){ return static_cast<char>(tolower(c)); });
+                return value;
+            };
+            const string term = lower(query);
+            auto add = [&](const char* title, const char* group, function<void()> run, const char* aliases = "")
+            {
+                const string name = lower(title);
+                const int score = name.starts_with(term) ? 0 : name.find(term) != string::npos ? 1 : 2;
+                if (score < 2 || lower(string(group)+" "+aliases).find(term) != string::npos)
+                    results.push_back({title,group,move(run),score});
+            };
+            if (scene_tools_available())
+            {
+                add(Viewport::IsComparing() ? "Close comparison" : "Compare with frozen frame","Viewport",Viewport::ToggleComparison,"compare before after lighting split");
+                add("Presentation mode","Viewport   F11",Viewport::TogglePresentation,"cinematic fullscreen");
+                add("Take screenshot","Capture",[]{ spartan::Renderer::Screenshot(); });
+            }
+            add("Performance overlay","Viewport   F7",Viewport::TogglePerformanceOverlay,"fps gpu profiler metrics");
+            add("Browse worlds","World",[]{ GeneralWindows::SetVisibilityWorlds(true); });
+#if !defined(__EMSCRIPTEN__)
+            add("New project","Project",[]{ ProjectDialog::Show(); },"create");
+            add("Open project","Project",[]{ ProjectDialog::Show(true); });
+#endif
+            editor->ForEachWidget([&](Widget* widget)
+            {
+                if (!widget->ShowInViewMenu() && widget->GetToolbarSlot().group == ToolbarGroup::None)
+                    return;
+                const auto group = widget->GetToolbarSlot().group;
+                add(widget->GetTitle(),group == ToolbarGroup::None ? "Workspace" : buttons_toolbar::group_label(group),[widget]
+                {
+                    widget->SetVisible(true);
+                    ImGui::SetWindowFocus(widget->GetTitle());
+                });
+            });
+            stable_sort(results.begin(),results.end(),[](const Result& a,const Result& b){return a.score < b.score;});
+            const int count = static_cast<int>(results.size());
+            if (ImGui::IsKeyPressed(ImGuiKey_DownArrow))
+                ++selected;
+            if (ImGui::IsKeyPressed(ImGuiKey_UpArrow))
+                --selected;
+            if (ImGui::IsWindowHovered() && ImGui::GetIO().MouseWheel != 0.0f)
+                selected += ImGui::GetIO().MouseWheel > 0.0f ? -1 : 1;
+            selected = clamp(selected,0,max(0,count-1));
+            const int rows = clamp(static_cast<int>((view->WorkSize.y*0.8f-ui::scaled(125))/ui::scaled(41)),1,8);
+            const int first = max(0,selected-rows+1);
+            int activate = -1;
+            ImGui::Spacing();
+            if (!count)
+                ImGui::TextDisabled("No matches. Try a tool name or category.");
+            for (int i=first; i<min(first+rows,count); ++i)
+            {
+                const auto& result = results[i];
+                ImGui::PushID(i);
+                const ImVec2 a = ImGui::GetCursorScreenPos();
+                if (ImGui::InvisibleButton("##result",ImVec2(ImGui::GetContentRegionAvail().x,ui::scaled(36))))
+                    activate = i;
+                const ImVec2 b = ImGui::GetItemRectMax();
+                auto* draw = ImGui::GetWindowDrawList();
+                const bool hover = ImGui::IsItemHovered();
+                if (hover)
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                if (selected == i || hover)
+                    draw->AddRectFilled(a,b,ui::color(selected == i ? ui::alpha(style::color_accent_1,0.16f) : style::color_surface_hover),ui::scaled(5));
+                const float y = IM_ROUND((a.y+b.y-ImGui::GetFontSize())*0.5f);
+                const float inset = ui::scaled(12);
+                const float right = b.x-inset-ImGui::CalcTextSize(result.group).x;
+                draw->AddText(ImVec2(a.x+inset,y),ui::color(selected == i ? style::color_accent_1 : style::color_text),result.title);
+                if (right > a.x+2*inset+ImGui::CalcTextSize(result.title).x)
+                    draw->AddText(ImVec2(right,y),ui::color(style::color_text_muted),result.group);
+                ImGui::PopID();
+            }
+            ImGui::Separator();
+            ImGui::TextDisabled("%d %s    /    Up, Down to select    /    Enter to open    /    Esc to close", count, count == 1 ? "match" : "matches");
+            if (count && (ImGui::IsKeyPressed(ImGuiKey_Enter,false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter,false)))
+                activate = selected;
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape,false) || activate >= 0)
+                ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+            if (activate >= 0)
+                results[activate].run();
+        }
+        ImGui::PopStyleVar(4);
+    }
+
     namespace buttons_menu
     {
         // the soft color is popped before the menu's items are drawn, so only the label is affected
@@ -346,6 +484,13 @@ namespace
         {
             if (begin_menu("View"))
             {
+                if (ImGui::MenuItem("Find tool or command...", "Ctrl+K"))
+                    palette_requested = true;
+                if (ImGui::MenuItem("Compare with frozen frame", "Ctrl+Shift+C", Viewport::IsComparing(), scene_tools_available()))
+                    Viewport::ToggleComparison();
+                if (ImGui::MenuItem("Presentation mode", "F11", false, scene_tools_available()))
+                    Viewport::TogglePresentation();
+                ImGui::Separator();
                 if (ImGui::MenuItem("Reset workspace layout"))
                 {
                     editor_layout::reset();
@@ -1298,6 +1443,19 @@ void MenuBar::Shutdown()
 
 void MenuBar::Tick()
 {
+    if (!ImGuiSp::editor_shortcuts_blocked() && !ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopup))
+    {
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_K,false))
+            palette_requested = true;
+        if (scene_tools_available())
+        {
+            if (ImGui::IsKeyPressed(ImGuiKey_F11,false))
+                Viewport::TogglePresentation();
+            if (ImGui::GetIO().KeyCtrl && ImGui::GetIO().KeyShift && ImGui::IsKeyPressed(ImGuiKey_C,false))
+                Viewport::ToggleComparison();
+        }
+    }
+
     // Global history shortcuts also work when the hierarchy window is closed.
     if (ImGui::GetIO().KeyCtrl && !ImGuiSp::editor_shortcuts_blocked() && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
     {
@@ -1531,6 +1689,8 @@ void MenuBar::Tick()
     }
 
     windows::DrawFileDialog();
+    command_palette();
+    Viewport::DrawPresentation();
 }
 
 void MenuBar::ShowWorldSaveDialog()

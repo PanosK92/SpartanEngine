@@ -25,6 +25,10 @@ public:
 
     // hides the performance overlay or brings it back in the layout it had, full or compact
     static void TogglePerformanceOverlay();
+    static void ToggleComparison();
+    static bool IsComparing();
+    static void TogglePresentation();
+    static void DrawPresentation();
 
 private:
     spartan::math::Vector2 m_offset = spartan::math::Vector2::Zero;

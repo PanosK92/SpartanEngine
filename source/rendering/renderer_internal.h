@@ -692,6 +692,7 @@ namespace spartan
             math::Vector2                 m_resolution_output;
             RHI_Viewport                  m_viewport;
             bool m_present_in_renderer = true;
+            bool clean_view = false;
             bool m_first_frame_completed = false;
             uint64_t                      m_frame_num;
             FramePacket                   m_frame_packet;

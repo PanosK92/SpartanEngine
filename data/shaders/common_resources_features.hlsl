@@ -355,7 +355,7 @@ StructuredBuffer<uint>  rain_paint    : register(t76);
 RWStructuredBuffer<RainParticle> rain_particles : register(u77);
 RWStructuredBuffer<uint>         rain_pool      : register(u78);
 RWStructuredBuffer<RainLoad>     rain_loads     : register(u80);
-RWStructuredBuffer<uint>         rain_film      : register(u82); // Linear scratch permits atomic accumulation on backends without texture atomics.
+RWStructuredBuffer<uint>         rain_film      : register(u82); // Linear scratch permits atomic accumulatio on backends without texture atomics.
 RWStructuredBuffer<CarRainDrop>  rain_draw      : register(u76); // read back as car_rain_drops
 RWStructuredBuffer<RainLink>     rain_links     : register(u79);
 

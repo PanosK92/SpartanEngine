@@ -1590,7 +1590,7 @@ namespace ImGui::RHI
                             flags |= (snap.preview_flags & Visualise_Sample_Point) ? (1u << 8) : 0;
                         }
                         flags |= is_texture_visualised ? (1u << 9) : 0;
-                        flags |= is_frame_texture      ? (1u << 10) : 0;
+                        flags |= (is_frame_texture || (texture_cmd && texture_cmd == Renderer::GetFrameReference())) ? (1u << 10) : 0;
                         flags |= sdr_capture           ? (1u << 11) : 0;
                         flags |= is_frame_texture && !sdr_capture && cvar_dithering.GetValueAs<bool>() ? (1u << 13) : 0;
 
@@ -2350,7 +2350,7 @@ namespace ImGui::RHI
                                 flags |= (spartan::gui::GetTexturePreview().flags & Visualise_Sample_Point) ? (1u << 8) : 0;
                             }
                             flags |= is_texture_visualised ? (1u << 9) : 0;
-                            flags |= is_frame_texture      ? (1u << 10) : 0;
+                            flags |= (is_frame_texture || (texture_cmd && texture_cmd == Renderer::GetFrameReference())) ? (1u << 10) : 0;
                             flags |= sdr_capture           ? (1u << 11) : 0;
                             flags |= is_frame_texture && !sdr_capture && cvar_dithering.GetValueAs<bool>() ? (1u << 13) : 0;
 

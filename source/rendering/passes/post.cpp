@@ -658,7 +658,8 @@ namespace spartan
         if (!(IsStereoView()) && !IsSecondaryViewActive())
         {
             RHI_FrameGeneration::CaptureScene(rt_frame_output);
-            Pass_PostProcess_EditorOverlays(rt_frame_output);
+            if (!state().clean_view)
+                Pass_PostProcess_EditorOverlays(rt_frame_output);
         }
         RHI_CommandList::EndMarker();
     }

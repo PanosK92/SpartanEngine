@@ -901,7 +901,109 @@ namespace
         draw->AddRectFilledMultiColor(ImVec2(rect_min.x, rect_max.y - vig_h), rect_max, vig_lo, vig_lo, vig_hi, vig_hi);
     }
 
-    void draw_empty_viewport_welcome(const ImVec2& rect_min, const ImVec2& rect_max, bool loading = false)
+    struct LoadingCover
+    {
+        string path;
+        string title;
+        string step;
+        float fraction = -1.0f;
+        float fade = 0.0f;
+    };
+
+    LoadingCover cover;
+    bool compare_requested = false;
+    bool compare_active = false;
+    bool presenting = false;
+    float split = 0.5f;
+
+    void draw_loading_cover(ImVec2 a, ImVec2 b, bool loading)
+    {
+        namespace ui = ImGui::EditorUi;
+        if (loading)
+        {
+            if (cover.fade <= 0)
+                cover = {};
+            const ProgressDisplay display = ProgressTracker::GetDisplay();
+            for (uint32_t i = 0; i < display.count; ++i)
+            {
+                const ProgressSnapshot& task = display.tasks[i];
+                if (task.type != ProgressType::World)
+                    continue;
+                const string stem = FileSystem::GetFileNameWithoutExtensionFromFilePath(task.title);
+                cover.path = "worlds/" + stem + ".world";
+                cover.title = format_world_display_name(stem);
+                cover.step = task.step;
+                cover.fraction = task.fraction;
+                break;
+            }
+            cover.fade = 1.0f;
+        }
+        else
+        {
+            cover.fade = max(0.0f, cover.fade - min(ImGui::GetIO().DeltaTime, 0.05f) / 0.42f);
+            if (cover.fade <= 0)
+                return;
+        }
+
+        const float width = b.x - a.x;
+        const float height = b.y - a.y;
+        // The initial dock layout can briefly give us just a few pixels.
+        if (width < 220 || height < 120)
+            return;
+
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->PushClipRect(a, b, true);
+        const auto tint = [](ImVec4 color, float alpha = 1.0f)
+        {
+            return ui::color(ui::alpha(color, alpha * cover.fade));
+        };
+        const ImVec4 dark(0.025f, 0.046f, 0.075f, 1);
+        auto* texture = cover.path.empty() ? nullptr : WorldPreviews::GetTexture(cover.path);
+        if (texture && texture->GetRhiResource() && texture->GetHeight() && texture->GetWidth())
+        {
+            const float aspect = (width / height) * texture->GetHeight() / texture->GetWidth();
+            const float zoom = 1.0f + (1.0f - cover.fade) * 0.035f;
+            const float u = 0.5f * min(1.0f, aspect) / zoom;
+            const float v = 0.5f * min(1.0f, 1.0f / aspect) / zoom;
+            draw->AddImage(reinterpret_cast<ImTextureID>(texture), a, b, ImVec2(0.5f-u, 0.5f-v), ImVec2(0.5f+u, 0.5f+v),
+                           tint(ImVec4(1,1,1,1)));
+        }
+        else if (loading)
+        {
+            draw_welcome_atmosphere(draw, a, b, ui::scaled(1.0f));
+        }
+        draw->AddRectFilledMultiColor(a, b, tint(dark,0.94f), tint(dark,0.12f), tint(dark,0.28f), tint(dark,0.98f));
+
+        const float scale = min(ui::scaled(1.0f), min(width / 470.0f, height / 230.0f));
+        const float x = a.x + width * 0.075f;
+        const float y = a.y + height * 0.5f - 62 * scale;
+        const ImVec4 accent = ImGui::Style::color_accent_1;
+        const ImU32 white = tint(ImVec4(0.97f,0.98f,1,1));
+        ui::draw_text_tracked(draw, ImVec2(x,y), tint(accent), "SPARTAN", 3.0f*scale, Editor::font_bold, 12*scale);
+        const string title = truncate_single_line(Editor::font_bold, 40*scale, cover.title.empty() ? "Opening world" : cover.title, width*0.82f);
+        draw->AddText(Editor::font_bold, 40*scale, ImVec2(x,y+21*scale), white, title.c_str());
+        const float bar = 310*scale;
+        const string step = truncate_single_line(ImGui::GetFont(), 15*scale, cover.step.empty() ? "Preparing scene" : cover.step, bar);
+        draw->AddText(ImGui::GetFont(), 15*scale, ImVec2(x,y+82*scale), white, step.c_str());
+        const float baseline = y + 111*scale;
+        draw->AddRectFilled(ImVec2(x,baseline), ImVec2(x+bar,baseline+3*scale), tint(ImVec4(1,1,1,1),0.2f));
+        float start = 0;
+        float end = clamp(cover.fraction, 0.0f, 1.0f);
+        if (cover.fraction < 0)
+        {
+            start = 0.38f * (1.0f - cosf(static_cast<float>(ImGui::GetTime())*3));
+            end = start + 0.24f;
+        }
+        else
+        {
+            const string percent = to_string(static_cast<int>(round(end*100))) + "%";
+            draw->AddText(Editor::font_mono_medium, 13*scale, ImVec2(x+bar+12*scale,baseline-6*scale), white, percent.c_str());
+        }
+        draw->AddRectFilled(ImVec2(x+bar*start,baseline), ImVec2(x+bar*end,baseline+3*scale), tint(accent));
+        draw->PopClipRect();
+    }
+
+    void draw_empty_viewport_welcome(const ImVec2& rect_min, const ImVec2& rect_max)
     {
         const float avail_w = rect_max.x - rect_min.x;
         const float avail_h = rect_max.y - rect_min.y;
@@ -929,8 +1031,7 @@ namespace
 #else
         const bool projects = !spartan::Engine::IsProjectMode();
 #endif
-        const char* hint           = loading ? (World::IsPreparing() ? "Preparing scene" : "Opening world")
-                                             : projects ? "Explore a world or open a project"
+        const char* hint           = projects ? "Explore a world or open a project"
                                              : "no world loaded  /  open a showcase or start from scratch";
         const float hint_w         = ImGui::EditorUi::micro_label_width(hint, Editor::font_mono_medium);
 
@@ -949,7 +1050,7 @@ namespace
         {
             max_cards = 3;
         }
-        const int card_count       = loading ? 0 : min(max_cards, static_cast<int>(worlds.size()));
+        const int card_count       = min(max_cards, static_cast<int>(worlds.size()));
         const float card_w         = card_count > 0 ? floor((strip_w - card_gap * (card_count - 1)) / static_cast<float>(card_count)) : 0.0f;
         const float thumb_h        = floor(card_w * 0.56f);
         const float footer_h       = ImGui::EditorUi::scaled(56.0f);
@@ -969,7 +1070,7 @@ namespace
         const float actions_h      = actions_gap + btn_h + (stack_actions ? btn_gap + btn_h : 0.0f);
         const float cards_block_h  = (card_count > 0) ? (section_gap + header_row_h + header_gap + card_h) : 0.0f;
 
-        const bool show_actions    = !loading && avail_w >= ImGui::EditorUi::scaled(360.0f) && avail_h >= hero_h + actions_h + ImGui::EditorUi::scaled(48.0f);
+        const bool show_actions    = avail_w >= ImGui::EditorUi::scaled(360.0f) && avail_h >= hero_h + actions_h + ImGui::EditorUi::scaled(48.0f);
         const bool show_cards      = show_actions && card_count > 0 && strip_w >= ImGui::EditorUi::scaled(360.0f) && avail_h >= hero_h + actions_h + cards_block_h + ImGui::EditorUi::scaled(64.0f);
 
         const float total_h        = hero_h + (show_actions ? actions_h : 0.0f) + (show_cards ? cards_block_h : 0.0f);
@@ -1013,12 +1114,6 @@ namespace
 
         // ProgressDialog owns the live task rows along the bottom. Never
         // enumerate previews or present world actions during an open.
-        if (loading)
-        {
-            draw->PopClipRect();
-            return;
-        }
-
         // 2. action buttons
         if (show_actions)
         {
@@ -1961,6 +2056,184 @@ namespace
             }
         }
     }
+    bool draw_comparison(ImVec2 a, ImVec2 b)
+    {
+        namespace ui = ImGui::EditorUi;
+        auto* reference = Renderer::GetFrameReference();
+        if (!reference || b.x <= a.x || b.y <= a.y)
+            return false;
+
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const float w = b.x - a.x;
+        const float y = (a.y + b.y) * 0.5f;
+        const float r = ui::scaled(16);
+        const float pad = ui::scaled(14);
+        const auto tint = IM_COL32(10,16,23,224);
+        const auto white = IM_COL32(237,245,251,255);
+        const auto accent = ui::color(ImGui::Style::color_accent_1);
+        const ImVec2 mouse = ImGui::GetMousePos();
+        static bool dragging = false;
+        const bool hover = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(a,b);
+        const bool over_line = hover && fabsf(mouse.x - (a.x + w*split)) < (fabsf(mouse.y-y) < r ? r : r*0.5f);
+        if (over_line && ImGui::IsMouseClicked(0))
+            dragging = true;
+        if (!ImGui::IsMouseDown(0))
+            dragging = false;
+        if (dragging)
+            split = clamp((mouse.x - a.x)/w, 0.02f, 0.98f);
+        if (over_line || dragging)
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+
+        const float x = IM_ROUND(a.x + w*split);
+        draw->AddImage(reinterpret_cast<ImTextureID>(reference), a, ImVec2(x,b.y), ImVec2(0,0), ImVec2(split,1));
+        draw->AddLine(ImVec2(x,a.y),ImVec2(x,b.y),white,ui::scaled(1.5f));
+        draw->AddCircleFilled(ImVec2(x,y),r,tint);
+        draw->AddCircle(ImVec2(x,y),r,over_line || dragging ? accent : white,0,ui::scaled(1.5f));
+        for (float side : {-1.0f,1.0f})
+        {
+            const ImVec2 tip(x+side*r*0.55f,y);
+            for (float dy : {-0.25f,0.25f})
+                draw->AddLine(tip,ImVec2(x+side*r*0.3f,y+r*dy),white,ui::scaled(1.6f));
+        }
+
+        auto badge = [&](float left, const char* label, bool action)
+        {
+            const ImVec2 top(left,a.y+pad);
+            const ImVec2 bottom(left+ImGui::CalcTextSize(label).x+pad*1.5f,top.y+pad*2);
+            const bool hot = action && hover && ImGui::IsMouseHoveringRect(top,bottom);
+            draw->AddRectFilled(top,bottom,hot ? ui::color(ImGui::Style::color_surface_hover) : tint,ui::scaled(6));
+            draw->AddText(ImVec2(left+pad*0.75f,top.y+pad*0.5f),hot ? accent : white,label);
+            if (hot)
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            return hot && ImGui::IsMouseClicked(0);
+        };
+        if (x-a.x > ui::scaled(124))
+            badge(a.x+pad,"A   Frozen",false);
+        const float close_x = b.x - pad*2.5f - ImGui::CalcTextSize("Close").x;
+        if (close_x-x > ui::scaled(108))
+            badge(close_x-pad*2-ImGui::CalcTextSize("B   Live").x,"B   Live",false);
+        if (badge(close_x,"Close",true) || (ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape)))
+            compare_requested = false;
+        return hover || dragging;
+    }
+
+    bool draw_selection_actions(Editor* owner, Camera& camera, ImVec2 a, ImVec2 b)
+    {
+        namespace ui = ImGui::EditorUi;
+        static uint64_t previous_id = 0;
+        static double changed = 0;
+        Entity* entity = Selection::GetSelectedEntity();
+        const uint64_t id = entity ? entity->GetObjectId() : 0;
+        if (id != previous_id)
+        {
+            previous_id = id;
+            changed = ImGui::GetTime();
+        }
+        if (!entity || b.x-a.x < ui::scaled(340) || b.y-a.y < ui::scaled(150) || camera.GetFlag(CameraFlags::IsControlled))
+            return false;
+
+        const float t = min(1.0f, static_cast<float>(ImGui::GetTime()-changed)/0.22f);
+        const float ease = 1.0f - powf(1.0f-t,3.0f);
+        const uint32_t count = Selection::GetSelectedEntityCount();
+        const string title = count > 1 ? to_string(count) + " selected" : entity->GetObjectName();
+        const string text = truncate_single_line(Editor::font_bold, ImGui::GetFontSize(), title, min(ui::scaled(195),b.x-a.x-ui::scaled(225)));
+        const float label_w = Editor::font_bold->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0, text.c_str()).x;
+        const float width = label_w + ui::scaled(197);
+        const float x = IM_ROUND((a.x+b.x-width)*0.5f);
+        const float y = IM_ROUND(b.y-ui::scaled(55)+ui::scaled(9)*(1-ease));
+        const ImVec2 top(x,y), bottom(x+width,y+ui::scaled(36));
+        const bool hover = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(top,bottom);
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ease);
+        const auto accent = ui::color(ImGui::Style::color_accent_1);
+        const auto white = ui::color(ImGui::Style::color_text);
+        const float cy = y+ui::scaled(18);
+        draw->AddRectFilled(top,bottom,ImGui::GetColorU32(ImVec4(0.05f,0.067f,0.09f,0.94f)),ui::scaled(9));
+        draw->AddRect(top,bottom,ui::color(ImGui::Style::color_border_strong),ui::scaled(9));
+        draw->AddCircleFilled(ImVec2(x+ui::scaled(14),cy),ui::scaled(3),accent);
+        draw->AddText(Editor::font_bold,ImGui::GetFontSize(),ImVec2(x+ui::scaled(25),cy-ImGui::GetFontSize()*0.5f),white,text.c_str());
+        float left = x+label_w+ui::scaled(37);
+        draw->AddLine(ImVec2(left,cy-ui::scaled(9)),ImVec2(left,cy+ui::scaled(9)),ui::color(ImGui::Style::color_border_strong));
+        auto action = [&](const char* caption, float size, const char* tip)
+        {
+            const ImVec2 lo(left,y+ui::scaled(4)), hi(left+ui::scaled(size),bottom.y-ui::scaled(4));
+            left = hi.x;
+            const bool hot = hover && ImGui::IsMouseHoveringRect(lo,hi);
+            if (hot)
+            {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                draw->AddRectFilled(lo,hi,ui::color(ImGui::Style::color_surface_hover),ui::scaled(5));
+                ImGui::SetTooltip("%s",tip);
+            }
+            draw->AddText(ImVec2((lo.x+hi.x-ImGui::CalcTextSize(caption).x)*0.5f,cy-ImGui::GetFontSize()*0.5f),hot ? accent : white,caption);
+            return hot && ImGui::IsMouseClicked(0);
+        };
+        if (action("Focus",55,"Focus selection (F)"))
+            CameraController::Get(camera).Focus(entity,Selection::GetSelectedInstance());
+        if (action("Inspect",66,"Show properties"))
+        {
+            auto* properties = owner->GetWidget<Properties>();
+            properties->SetVisible(true);
+            Properties::ClearMaterialInspection();
+            ImGui::SetWindowFocus(properties->GetTitle());
+        }
+        if (action("x",34,"Clear selection"))
+            Selection::ClearSelection();
+        ImGui::PopStyleVar();
+        return hover;
+    }
+}
+
+void Viewport::ToggleComparison()
+{
+    compare_requested = !compare_requested;
+}
+
+bool Viewport::IsComparing()
+{
+    return compare_requested;
+}
+
+void Viewport::TogglePresentation()
+{
+    presenting = !presenting;
+}
+
+void Viewport::DrawPresentation()
+{
+    constexpr const char* id = "##viewport_presentation";
+    if (World::IsLoadingFromFile() || !World::GetCamera())
+        presenting = false;
+    Renderer::SetCleanView(presenting || compare_active);
+    if (presenting && !ImGui::IsPopupOpen(id))
+        ImGui::OpenPopup(id);
+    if (!ImGui::IsPopupOpen(id))
+        return;
+
+    const auto* view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(view->Pos);
+    ImGui::SetNextWindowSize(view->Size);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0,0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    if (ImGui::BeginPopupModal(id,nullptr,ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking))
+    {
+        const auto size = GetScreenSize();
+        const float factor = min(view->Size.x/max(size.x,1.0f),view->Size.y/max(size.y,1.0f));
+        const ImVec2 half(size.x*factor*0.5f,size.y*factor*0.5f);
+        const ImVec2 center = view->GetCenter();
+        auto* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(view->Pos,ImVec2(view->Pos.x+view->Size.x,view->Pos.y+view->Size.y),IM_COL32_BLACK);
+        draw->AddImage(reinterpret_cast<ImTextureID>(Renderer::GetRenderTarget(Renderer_RenderTarget::frame_output)),
+                       ImVec2(center.x-half.x,center.y-half.y),ImVec2(center.x+half.x,center.y+half.y));
+        if (!presenting || ImGui::IsKeyPressed(ImGuiKey_Escape,false) || (!ImGui::IsWindowAppearing() && ImGui::IsKeyPressed(ImGuiKey_F11,false)))
+        {
+            presenting = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar(3);
 }
 
 void Viewport::TogglePerformanceOverlay()
@@ -1992,6 +2265,16 @@ void Viewport::OnTickVisible()
     const uint32_t width  = static_cast<uint32_t>(max(0.0f, ImGui::GetContentRegionAvail().x));
     const uint32_t height = static_cast<uint32_t>(max(0.0f, ImGui::GetContentRegionAvail().y));
     const bool loading    = World::IsLoadingFromFile();
+
+    if (loading || Engine::IsFlagSet(EngineMode::Playing) || !World::GetCamera())
+        compare_requested = false;
+    if (compare_requested != compare_active)
+    {
+        Renderer::SetCleanView(presenting || compare_requested);
+        Renderer::SetFrameReference(compare_requested);
+        compare_active = compare_requested;
+        split = 0.5f;
+    }
 
     // update engine's viewport
     if (!first_frame && RHI_Device::IsValidResolution(width, height))
@@ -2064,7 +2347,7 @@ void Viewport::OnTickVisible()
         clear_preview_state();
         preview_drag_was_active = false;
         ImGui::Dummy(ImVec2(m_screen_size.x, m_screen_size.y));
-        draw_empty_viewport_welcome(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), true);
+        draw_loading_cover(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), true);
         return;
     }
 
@@ -2080,7 +2363,7 @@ void Viewport::OnTickVisible()
     ImVec2 image_rect_max = ImGui::GetItemRectMax();
 
     // the overlay covers the scene, so clicks on it belong to its controls and never pick through it
-    const PerformanceOverlayControls overlay_controls = performance_overlay_controls(image_rect_min, image_rect_max);
+    const PerformanceOverlayControls overlay_controls = compare_active || presenting ? PerformanceOverlayControls{} : performance_overlay_controls(image_rect_min, image_rect_max);
 
     // let the input system know if the mouse is within the viewport
     Input::SetMouseIsInViewport(ImGui::IsItemHovered());
@@ -2196,8 +2479,13 @@ void Viewport::OnTickVisible()
     }
 
     Camera* camera = World::GetCamera();
-    const PlayHintOverlay play_hint = play_hint_overlay_compute(image_rect_min, image_rect_max, is_playing, camera);
-    const bool ui_overlay_hovered   = overlay_controls.hovered || play_hint.hovered;
+    const PlayHintOverlay play_hint = compare_active || presenting ? PlayHintOverlay{} : play_hint_overlay_compute(image_rect_min, image_rect_max, is_playing, camera);
+    const bool tools_hovered = camera && !is_playing && !presenting &&
+        (compare_active ? draw_comparison(image_rect_min, image_rect_max)
+                        : draw_selection_actions(m_editor, *camera, image_rect_min, image_rect_max));
+    const bool ui_overlay_hovered = overlay_controls.hovered || play_hint.hovered || tools_hovered;
+    if (tools_hovered)
+        Input::SetMouseIsInViewport(false);
 
     // double-click to focus on entity
     if (!is_playing && camera && ImGui::IsMouseDoubleClicked(0) && ImGui::IsItemHovered() && !ui_overlay_hovered && ImGui::TransformGizmo::allow_picking() && !TerrainEditor::IsSculptActive())
@@ -2270,9 +2558,15 @@ void Viewport::OnTickVisible()
         draw_empty_viewport_welcome(image_rect_min, image_rect_max);
     }
 
+    if (cover.fade > 0 && camera)
+        draw_loading_cover(image_rect_min, image_rect_max, false);
+    else if (!camera)
+        cover = {};
+
     // The gizmo projects its own pivot, which can be the geometry center of a hierarchy.
     // Culling by the selected entity's origin hides visible gizmos on offset geometry.
-    ImGui::TransformGizmo::tick();
+    if (!compare_active && !presenting && !tools_hovered)
+        ImGui::TransformGizmo::tick();
 
     // drawn last, the tooltip would otherwise become the item the hover tests above read
     performance_overlay_controls_draw(overlay_controls);

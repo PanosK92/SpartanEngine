@@ -903,6 +903,8 @@ namespace spartan
         uint64_t secondary_view_active_generation = 0;
         uint64_t secondary_view_ready_generation = 0;
         shared_ptr<RHI_Texture> secondary_view_output;
+        shared_ptr<RHI_Texture> frame_reference;
+        atomic<bool> reference_pending = false;
         Renderer::ViewState primary_view;
         Renderer::ViewState preview_view;
         Renderer::ViewState* active_view = &primary_view;
@@ -1857,6 +1859,7 @@ namespace spartan
             RHI_Device::DestroySwapChain();
             m_tlas                = nullptr;
             state().distant_shadows = {};
+            frame_reference.reset();
             secondary_view_output.reset();
             ReleaseSecondaryRenderTargets();
             preview_view = {};
@@ -2332,6 +2335,29 @@ namespace spartan
         RHI_Device::TransferFrameListsOut(m_frame_packet.frame_lists, m_frame_packet.frame_bound);
     }
 
+    void Renderer::SetCleanView(bool enabled)
+    {
+        if (state().clean_view != enabled)
+        {
+            RenderThread::WaitForIdle();
+            state().clean_view = enabled;
+        }
+    }
+
+    void Renderer::SetFrameReference(bool capture)
+    {
+        // Called before building the viewport draw list. The previous UI packet
+        // can still be sampling the old reference on the render thread.
+        RenderThread::WaitForIdle();
+        frame_reference.reset();
+        reference_pending = capture;
+    }
+
+    RHI_Texture* Renderer::GetFrameReference()
+    {
+        return reference_pending.load(memory_order_acquire) ? nullptr : frame_reference.get();
+    }
+
     void Renderer::ExecuteFrame(const bool with_ui_snapshot)
     {
         const bool on_render_thread = RenderThread::IsRenderThread();
@@ -2353,6 +2379,22 @@ namespace spartan
         if (render_world)
         {
             ProduceFrame();
+            if (reference_pending && m_frame_packet.scene_recorded && !secondary_render_root_active)
+            {
+                RHI_Texture* frame = GetRenderTarget(Renderer_RenderTarget::frame_output);
+                // Use the actual output dimensions after any pending viewport resize.
+                frame_reference = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, frame->GetWidth(), frame->GetHeight(), 1, 1,
+                    frame->GetFormat(), RHI_Texture_Srv | RHI_Texture_Rtv | RHI_Texture_ClearBlit, "editor_frame_reference");
+                if (frame_reference->GetRhiResource())
+                {
+                    RHI_CommandList::Copy(frame, frame_reference.get(), false);
+                }
+                else
+                {
+                    frame_reference.reset();
+                }
+                reference_pending.store(false, memory_order_release);
+            }
             // A cold start can clear the output to black until the first scene
             // pipelines finish. Later background compiles need not interrupt a clip.
             if (!video_ready && m_frame_packet.scene_recorded && !m_pass_state.skip_rt_trace && RHI_Device::GetPipelineCompilingCount() == 0)
@@ -10719,7 +10761,7 @@ namespace spartan
             if (refresh_sky)
                 Pass_Skysphere();
             Pass_PathTracing(refresh_sky);
-            Pass_Text(rt_output, true);
+            Pass_Text(rt_output, true, state().clean_view);
             if (!secondary_render_root_active)
                 m_frame_packet.scene_recorded = true;
             return;
@@ -11243,7 +11285,7 @@ namespace spartan
                 }
             }
 
-            Pass_Text(rt_output, true);
+            Pass_Text(rt_output, true, state().clean_view);
         }
 
         if (!secondary_render_root_active)

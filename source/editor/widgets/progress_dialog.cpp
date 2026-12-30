@@ -15,6 +15,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../imgui/imgui_editor_ui.h"
 #include "../imgui/imgui_style.h"
 #include "rendering/renderer.h"
+#include "world/world.h"
 #include "rhi/compiler.h"
 #include <algorithm>
 #include <cmath>
@@ -125,7 +126,22 @@ void ProgressDialog::OnTick()
     const double dt  = std::clamp(static_cast<double>(ImGui::GetIO().DeltaTime), 0.0, 0.1);
 
     // 1. Poll general progress tracker (worlds, downloads, imports, terrain, textures)
-    const ProgressDisplay tracker = ProgressTracker::GetDisplay();
+    ProgressDisplay tracker = ProgressTracker::GetDisplay();
+    // The loading cover already shows the world's current step and progress.
+    Viewport* viewport_widget = m_editor->GetWidget<Viewport>();
+    if (viewport_widget && viewport_widget->GetVisible() && World::IsLoadingFromFile())
+    {
+        for (uint32_t i = 0; i < tracker.count; ++i)
+        {
+            if (tracker.tasks[i].type == ProgressType::World)
+            {
+                tracker.tasks[i] = tracker.tasks[--tracker.count];
+                if (tracker.active_count > 0)
+                    --tracker.active_count;
+                break;
+            }
+        }
+    }
     bool show_tracker = false;
     if (tracker.count > 0)
     {

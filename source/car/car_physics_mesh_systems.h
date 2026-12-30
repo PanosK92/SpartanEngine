@@ -446,15 +446,22 @@ namespace spartan
             gear_axis,0.018f,0.035f,output_angle(selected),copper);
 
         const Vector3 shaft_start = output+gear_axis*gearbox_length*0.5f;
-        Vector3 shaft_elbow = shaft_start;
-        if (p.transfer_ratio != 1.0f)
+        // The driveshafts start at the solved gearbox output on the centre line. A gear pair and a
+        // shaft along the gearbox reach it, so an offset or transverse gearbox never slants them.
+        const Vector3 coupling = mb.driveline.gearbox_output ? local_actor(mb.driveline.gearbox_output->getGlobalPose().p) :
+            Vector3(0,(wheel_center(0).y+wheel_center(2).y)*0.5f,gearbox.z);
+        const float transfer_offset = std::clamp(Vector3::Dot(coupling-gearbox,gear_axis),-gearbox_length*0.5f,gearbox_length*0.5f);
+        const Vector3 transfer_driver = output+gear_axis*transfer_offset;
+        const Vector3 transfer_driven = coupling-gear_axis*Vector3::Dot(coupling-transfer_driver,gear_axis);
+        const float transfer_spacing = (transfer_driven-transfer_driver).Length();
+        const float transfer_angle = phases.pinions[selected] + sim.get_driveshaft_twist()*p.pinion_ratio(selected);
+        if (transfer_spacing > 0.03f)
         {
-            const float driver = shaft_spacing / (1 + p.transfer_ratio);
-            shaft_elbow = input+gear_axis*gearbox_length*0.5f;
-            disc("Transfer / driver","gear",shaft_start,gear_axis,gear_pitch*0.4f,driver,output_angle(selected),alloy);
-            disc("Transfer / driven","gear",shaft_elbow,gear_axis,gear_pitch*0.4f,shaft_spacing-driver,
-                phases.pinions[selected] + sim.get_driveshaft_twist()*p.pinion_ratio(selected),steel);
+            const float driver = transfer_spacing / (1 + p.transfer_ratio);
+            disc("Transfer / driver","gear",transfer_driver,gear_axis,gear_pitch*0.4f,driver,output_angle(selected),alloy);
+            disc("Transfer / driven","gear",transfer_driven,gear_axis,gear_pitch*0.4f,transfer_spacing-driver,transfer_angle,steel);
         }
+        link("Transfer / output shaft",transfer_driven,coupling,0.02f,chrome,Vector3::Dot(coupling-transfer_driven,gear_axis) < 0 ? -transfer_angle : transfer_angle);
         for (int axle = 0; axle < 2; ++axle)
         {
             if ((axle == 0 && p.drivetrain_type == 0) || (axle == 1 && p.drivetrain_type == 1)) continue;
@@ -465,11 +472,13 @@ namespace spartan
             const auto* differential = slot < mb.driveline.differential_count ? mb.driveline.differential[slot] : nullptr;
             const Vector3 diff = differential ? local_actor(differential->getGlobalPose().p) : (a+b)*0.5f;
             const std::string name = axle == 0 ? "Front differential" : "Rear differential";
-            const float pinion = phases.pinions[selected];
-            const float twist = sim.get_driveshaft_twist()*p.pinion_ratio(selected);
-            link(name+" / torsion driveshaft",shaft_elbow,diff,0.035f,chrome,pinion);
+            // Both axles turn the same way about the forward axis, as the solved shafts do.
+            const float way = diff.z < coupling.z ? -1.0f : 1.0f;
+            const float pinion = way*phases.pinions[selected];
+            const float twist = way*sim.get_driveshaft_twist()*p.pinion_ratio(selected);
+            link(name+" / torsion driveshaft",coupling,diff,0.035f,chrome,pinion);
             // A narrow witness stripe makes the scalar shaft's torsional deflection visible.
-            const Vector3 axis = (diff-shaft_elbow).Normalized();
+            const Vector3 axis = (diff-coupling).Normalized();
             Vector3 radial = Vector3::Cross(axis,Vector3::Up);
             if (radial.LengthSquared() < 0.0001f) radial = Vector3::Right;
             radial.Normalize();
@@ -478,12 +487,12 @@ namespace spartan
                 const float t0 = static_cast<float>(segment)/12, t1 = static_cast<float>(segment+1)/12;
                 const Vector3 r0 = Quaternion::FromAxisAngle(axis,pinion+twist*(1-t0))*radial*0.036f;
                 const Vector3 r1 = Quaternion::FromAxisAngle(axis,pinion+twist*(1-t1))*radial*0.036f;
-                link(name+" / shaft witness "+std::to_string(segment),shaft_elbow+(diff-shaft_elbow)*t0+r0,shaft_elbow+(diff-shaft_elbow)*t1+r1,0.002f,copper);
+                link(name+" / shaft witness "+std::to_string(segment),coupling+(diff-coupling)*t0+r0,coupling+(diff-coupling)*t1+r1,0.002f,copper);
             }
             const float carrier = (sim.get_wheel_rotation(left)+sim.get_wheel_rotation(right))*0.5f;
             disc(name+" / open carrier","carrier",diff,Vector3::Right,0.18f,0.098f,carrier,steel);
             disc(name+" / crown wheel","gear",diff-Vector3(0.088f,0,0),Vector3::Right,0.028f,0.13f,carrier,alloy);
-            disc(name+" / pinion","gear",diff+Vector3(0,-0.06f,0.10f),Vector3::Forward,0.05f,0.05f,carrier*p.pinion_ratio(selected),steel);
+            disc(name+" / pinion","gear",diff+Vector3(0,-0.06f,-0.10f*way),Vector3::Forward,0.05f,0.05f,carrier*p.pinion_ratio(selected),steel);
             disc(name+" / left side gear","gear",diff-Vector3(0.05f,0,0),Vector3::Right,0.025f,0.065f,sim.get_wheel_rotation(left),chrome);
             disc(name+" / right side gear","gear",diff+Vector3(0.05f,0,0),Vector3::Right,0.025f,0.065f,sim.get_wheel_rotation(right),chrome);
             if (p.diff_type != 0)

@@ -1381,7 +1381,7 @@ namespace spartan
         const bool drives_rear  = drivetrain_type == 0 || drivetrain_type == 2;
         const float axle_y = (wheel_local[0].y + wheel_local[2].y) * 0.5f;
         const auto& mount = preset.packaging.gearbox.position;
-        const math::Vector3 gearbox = to_world(math::Vector3(mount[0], mount[1], mount[2]));
+        const math::Vector3 gearbox = to_world(math::Vector3(0.0f, axle_y, mount[2]));
         const float driveshaft_torque = simulation->get_driveshaft_torque();
         const float torque_load = std::clamp(fabsf(driveshaft_torque) / 6000.0f, 0.0f, 1.0f);
         const Color loaded_drivetrain_color = tint_skeleton_color(skeleton_color_drivetrain, torque_load, 0.45f);

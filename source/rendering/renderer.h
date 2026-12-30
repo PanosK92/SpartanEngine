@@ -349,6 +349,10 @@ namespace spartan
         bool HaveLightsChanged();
         bool HavePathTracingLightsChanged();
         uint64_t GetFrameNumber();
+        // A single display-referred copy for the editor's comparison slider.
+        void SetFrameReference(bool capture);
+        void SetCleanView(bool enabled);
+        RHI_Texture* GetFrameReference();
         bool Screenshot();
         bool Screenshot(const std::string& file_path);
         bool ScreenshotRestirRadiance(const std::string& file_path, bool specular);
