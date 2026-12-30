@@ -281,8 +281,8 @@ namespace spartan
 
         // Analytical rollover threshold so tall long-travel vehicles (UTVs/SUVs) never tip on lap 1
         const float half_track = max(spec.track_front, width * 0.75f) * 0.5f;
-        const float wheel_r    = max(spec.front_wheel_radius, 0.25f);
-        const float cg_height  = clamp(wheel_r + spec.suspension_height + spec.center_of_mass_y, 0.30f, 1.60f);
+        const auto ride        = simulation->design_ride_pose();
+        const float cg_height  = clamp(ride.ground_height(spec.center_of_mass_y, spec.center_of_mass_z), 0.30f, 1.60f);
         const float tall_soft  = spec.suspension_height > 0.65f ? 0.72f : 0.88f;
         roll_limit             = clamp(tall_soft * (half_track / cg_height) * gravity, 6.5f, 30.0f);
 

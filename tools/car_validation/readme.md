@@ -12,6 +12,17 @@ pwsh -File tools/car_validation/build.ps1 -OutputDirectory "$run/build"
 & "$run/build/car_validation.exe" models/cars "$run/results" 1000 20 rubra
 ```
 
+### Static ride and mass properties
+
+```powershell
+& "$run/build/car_validation.exe" models/cars "$run/ride" 1000 20 - --ride
+& "$run/build/car_validation.exe" models/cars "$run/detail" 1000 20 rubra --ride
+```
+
+`ride.csv` reports the assembled car on level ground. It checks total mass, inertia, spring preload and wheel rates. Pitch, yaw and roll inertia are the diagonal entries at design ride in kg·m². Wheel rates are left/right means at the design motion ratio, in N/m. The settled front fraction comes from the four tire loads. The settled CG height is the mass-weighted height of the chassis and all attached bodies above the road. Both settled values average the last 0.5 s of a 2 s test.
+
+For a published road height, set `center_of_mass_height` in metres on `<chassis>`. At load time this takes precedence over `center_of_mass_y`. The engine derives the local offset once from the nominal axle loads, pressures, tire compression and pitch. Later changes in pressure, loading or suspension move the CG with the body. An existing preset with only `center_of_mass_y` keeps its local offset. Use the intended tires, pressures and loading to compare with `settled_cg_height_m`. A single-car run also writes `static_ride.csv`, `inertia.csv` and `steering_geometry.csv` for the individual corners, inertia source and steering sweep.
+
 ### Pistons and engine mounts
 
 ```powershell

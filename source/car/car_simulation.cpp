@@ -995,11 +995,7 @@ namespace car
 
     float Simulation::get_weight_distribution_front()
     {
-            if (cfg.wheelbase < 0.01f)
-            {
-                return 0.5f;
-            }
-            return PxClamp(0.5f + spec.center_of_mass_z / cfg.wheelbase, 0.0f, 1.0f);
+            return front_mass_fraction(spec.center_of_mass_z, cfg.wheelbase);
     }
 
 
@@ -1894,12 +1890,7 @@ namespace car
 
     float Simulation::design_ride_height(int i, float pressure)
     {
-            // The shock is already preloaded at the design hardpoints. Only
-            // the tire compresses below its free radius at this pose.
-            const float radius = cfg.wheel_radius_for(i);
-            const float compression = tire_spring_deflection(design_corner_mass(i) * 9.81f,
-                loaded_tire_stiffness(spec, pressure), spec.tire_vertical_stiffness, radius, spec.tire_rim_radius);
-            return radius - compression - wheel_offsets[i].y;
+            return loaded_axle_height(spec, cfg.wheel_radius_for(i), wheel_offsets[i].y, design_corner_mass(i), pressure);
     }
 
 
@@ -1909,9 +1900,7 @@ namespace car
             {
                 return design_ride_height(i, hot_tire_pressure(spec, i, wheels[i].thermal.core, wheels[i].damage, ambient_pressure / 100000.0f));
             };
-            const float front = height(front_left);
-            const float rear = height(rear_left);
-            return {0.5f * (front + rear), atan2f(rear - front, PxMax(cfg.wheelbase, 0.5f))};
+            return ride_pose::from_axles(height(front_left), height(rear_left), cfg.wheelbase);
     }
 
 

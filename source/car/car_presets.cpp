@@ -7,6 +7,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #include "pch.h"
 #include "car_presets.h"
+#include "car_calibration.h"
 #include "../file_system/file_system.h"
 #include "../../third_party/pugixml/pugixml.hpp"
 #include <algorithm>
@@ -456,12 +457,10 @@ namespace car
             require(finite_range(preset.center_of_mass_y, -preset.height, preset.height), "center_of_mass_y");
             require(finite_range(preset.center_of_mass_z, -preset.length * 0.5f, preset.length * 0.5f), "center_of_mass_z");
 
-            // rollover margin, the chassis origin sits suspension_height plus a wheel radius above the road
-            // so a center_of_mass_y near zero puts the mass halfway up the body and the car tips before it slides
+            // Rollover margin at nominal axle loads and inflation.
             {
-                const float wheel_radius_avg = (preset.front_wheel_radius + preset.rear_wheel_radius) * 0.5f;
-                const float track_avg        = (preset.track_front + preset.track_rear) * 0.5f;
-                const float cg_height        = preset.suspension_height + wheel_radius_avg + preset.center_of_mass_y;
+                const float track_avg = (preset.track_front + preset.track_rear) * 0.5f;
+                const float cg_height = nominal_ride_pose(preset).ground_height(preset.center_of_mass_y, preset.center_of_mass_z);
                 const float stability_factor = track_avg / std::max(cg_height * 2.0f, 0.01f);
                 // measured against the declared skidpad rather than the pacejka peak, the margin covers
                 // kerbs and transients which push well past the steady state number
@@ -469,7 +468,7 @@ namespace car
                 if (cg_height > 0.05f && std::isfinite(cornering_limit) && stability_factor < cornering_limit * 1.3f)
                 {
                     SP_LOG_WARNING(
-                        "car preset %s tips before it slides, cg is %.2f m up for a %.2f m track which rolls at %.2f g against a %.2f g skidpad, lower center_of_mass_y",
+                        "car preset %s tips before it slides, cg is %.2f m up for a %.2f m track which rolls at %.2f g against a %.2f g skidpad, check the center of mass",
                         name.c_str(),
                         cg_height,
                         track_avg,
@@ -1303,6 +1302,20 @@ namespace car
         load_validation_targets(root.child("validation"), definition.performance.validation);
         load_vehicle_packaging(root, path, definition.performance);
         derive_engine_layout(definition.performance);
+
+        // Resolve a measured road height once, after reading both axles and tires.
+        // The local point then moves with the body through tuning and pressure changes.
+        if (const auto height = root.child("chassis").attribute("center_of_mass_height"))
+        {
+            auto& preset = definition.performance;
+            const float meters = height.as_float(-1.0f);
+            if (!(meters > 0.0f && meters <= preset.height))
+            {
+                SP_LOG_ERROR("invalid center_of_mass_height for %s", definition.name.c_str());
+                return nullptr;
+            }
+            preset.center_of_mass_y = nominal_ride_pose(preset).local_height(meters, preset.center_of_mass_z);
+        }
         if (!validate_preset(definition.performance, definition.name))
         {
             return nullptr;

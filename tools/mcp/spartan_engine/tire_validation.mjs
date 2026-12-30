@@ -116,15 +116,39 @@ function compare_sliding(rows, test, load, pressure, skid, speeds, peaks, forces
     simulated_change: samples.at(-1).simulated_ratio - samples[0].simulated_ratio };
 }
 
+// NHTSA DOT HS 811 154, Tables 8 and 24. Raw traction numbers are
+// 100 * mu. Keep the E501-normalized columns out of the force ratio.
+function compare_nhtsa_lockup(proxy) {
+  function measurement(tire, peak, locked, concrete_peak, concrete_locked) {
+    return { tire, peak_mu: peak / 100, locked_mu: locked / 100,
+      reference_ratio: locked / peak, concrete_ratio: concrete_locked / concrete_peak };
+  }
+  const samples = [
+    measurement("Bridgestone Potenza RE750 (summer)", 103.90, 56.33, 108.18, 71.95),
+    measurement("Bridgestone Potenza RE92 OWL (all-season)", 94.77, 60.73, 101.12, 74.43),
+    measurement("Bridgestone Blizzak REVO1 (winter)", 93.83, 77.65, 96.45, 86.63),
+  ];
+  return {
+    source: "https://downloads.regulations.gov/NHTSA-2008-0121-0035/attachment_1.pdf#page=68",
+    description: "Dry asphalt locked/peak at 40 mph for three 225/60 R16 tires. The same 195/55 R15 trailer simulation approximates all three. Concrete ratios are measured context only.",
+    speed_kmh: proxy.speed_kmh, simulated_ratio: proxy.simulated_ratio, constant_ratio: proxy.constant_ratio,
+    ratio_rmse: rms(samples.map(s => proxy.simulated_ratio - s.reference_ratio)),
+    constant_ratio_rmse: rms(samples.map(s => proxy.constant_ratio - s.reference_ratio)),
+    samples,
+  };
+}
+
 function compare_lockup(rows) {
   // PPR496 Figs. 6–9. Each speed uses its own measured peak and lock
   // coefficients, including the peak increase on hot rolled asphalt.
   const trailer = (peak, locked) => compare_sliding(rows, "trailer", 494 * 9.80665, 210, 100, [32, 64, 100], peak, locked);
+  const calibration = trailer([0.934, 0.979, 1.117], [0.764, 0.740, 0.754]);
   return {
     source: "https://www.trl.co.uk/uploads/trl/documents/PPR496.pdf#page=16",
     description: "Locked force divided by peak braking force. Approximate P6 averages at 494 kg per wheel, 210 kPa. Same tire across surfaces. The brush matches dimensions, load and pressure only.",
-    calibration: { surface: "Dry hot rolled asphalt", ...trailer([0.934, 0.979, 1.117], [0.764, 0.740, 0.754]) },
+    calibration: { surface: "Dry hot rolled asphalt", ...calibration },
     held_out_surface: { surface: "Dry stone mastic asphalt", ...trailer([1.130, 1.156, 1.097], [0.837, 0.762, 0.650]) },
+    nhtsa_asphalt: compare_nhtsa_lockup(calibration.samples.find(s => s.speed_kmh === 64)),
     // Use 90% slip where all three traces are still visible. Approximate
     // forces in kN. Compare the trend as well as the absolute ratios.
     near_lock: {

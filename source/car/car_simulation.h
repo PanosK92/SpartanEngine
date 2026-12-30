@@ -462,7 +462,7 @@ namespace car
         float design_corner_mass(int i);
         float supported_corner_mass(int i);
         float design_ride_height(int i, float pressure);
-        struct ride_pose { float height, pitch; };
+        using ride_pose = car::ride_pose;
         ride_pose design_ride_pose();
         float chassis_mass();
         bool has_authored_inertia() const;

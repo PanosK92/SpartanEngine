@@ -472,11 +472,11 @@ struct fixture
         }
     }
 
-    void static_ride(const car::car_preset& preset) const
+    void static_ride(const car::car_preset& preset, std::ostream* summary = nullptr, const std::string& id = {}) const
     {
         car::Simulation vehicle;
         initialize(vehicle, preset, false);
-        steering_sweep(vehicle);
+        if (!traces.empty()) steering_sweep(vehicle);
         // Check before the first step, while all component offsets are at design ride.
         const auto& cfg = vehicle.get_config();
         const auto tensor = vehicle.get_assembled_inertia();
@@ -488,19 +488,48 @@ struct fixture
         const PxVec3 products(tensor.column0.y, tensor.column0.z, tensor.column1.z);
         const PxVec3 expected_products = authored ? PxVec3(preset.inertia_xy, preset.inertia_xz, preset.inertia_yz) : PxVec3(0);
         const bool assembled = !authored || preset.inertia_is_assembled;
-        std::ofstream inertia(traces / "inertia.csv");
-        inertia << "source,mass_kg,length_m,width_m,height_m,target_pitch,target_yaw,target_roll,assembled_pitch,assembled_yaw,assembled_roll,xy,xz,yz\n"
-                << (authored ? (assembled ? "assembled" : "sprung") : "estimated")
-                << ',' << cfg.mass << ',' << cfg.length << ',' << cfg.width << ',' << cfg.height
-                << ',' << target_inertia.x << ',' << target_inertia.y << ',' << target_inertia.z
-                << ',' << actual.x << ',' << actual.y << ',' << actual.z
-                << ',' << products.x << ',' << products.y << ',' << products.z << '\n';
+        if (!traces.empty())
+        {
+            std::ofstream inertia(traces / "inertia.csv");
+            inertia << "source,mass_kg,length_m,width_m,height_m,target_pitch,target_yaw,target_roll,assembled_pitch,assembled_yaw,assembled_roll,xy,xz,yz\n"
+                    << (authored ? (assembled ? "assembled" : "sprung") : "estimated")
+                    << ',' << cfg.mass << ',' << cfg.length << ',' << cfg.width << ',' << cfg.height
+                    << ',' << target_inertia.x << ',' << target_inertia.y << ',' << target_inertia.z
+                    << ',' << actual.x << ',' << actual.y << ',' << actual.z
+                    << ',' << products.x << ',' << products.y << ',' << products.z << '\n';
+        }
         PxQuat axes;
         PxVec3 principal;
         if (!car::physical_inertia(tensor, principal, axes) ||
             (assembled && ((actual - target_inertia).magnitude() + (products - expected_products).magnitude() > 0.0001f * target_inertia.magnitude())))
             throw std::runtime_error("Invalid assembled inertia or mismatch at design ride");
 
+        // A published CG height is relative to the road, not the chassis origin.
+        // Sum the actual moving bodies on the flat test plane after tire deflection.
+        auto cg_height = [&]()
+        {
+            double mass = 0, moment = 0;
+            auto include = [&](const PxRigidBody* actor)
+            {
+                mass += actor->getMass();
+                moment += actor->getMass() * actor->getGlobalPose().transform(actor->getCMassLocalPose().p).y;
+            };
+            include(vehicle.get_body());
+            const auto& assembly = vehicle.get_multibody_state();
+            for (int i = 0; i < assembly.actor_count; ++i) include(assembly.actors[i]);
+            if (!(fabs(mass - cfg.mass) < 0.1 && std::isfinite(moment)))
+                throw std::runtime_error("Invalid assembled mass or centre of gravity");
+            return moment / mass;
+        };
+        const double design_cg = cg_height();
+        const auto nominal = car::nominal_ride_pose(preset);
+        const float road_y = nominal.ground_height(preset.center_of_mass_y, preset.center_of_mass_z);
+        const PxVec3 local(preset.center_of_mass_x, preset.center_of_mass_y, preset.center_of_mass_z);
+        const float expected_cg = vehicle.get_body()->getGlobalPose().transform(local).y;
+        if (!(fabs(design_cg - expected_cg) < 0.0001 &&
+              fabsf(nominal.local_height(road_y, local.z) - local.y) < 1e-6f))
+            throw std::runtime_error("Assembled center of mass or ride transform disagrees with the preset");
+        double settled_cg = 0;
         const float initial_y = vehicle.get_body()->getGlobalPose().p.y;
         float peak_speed = 0, peak_load[4] = {}, load[4] = {}, travel[4] = {};
         const int samples = int(2.0f / dt + 0.5f);
@@ -509,6 +538,7 @@ struct fixture
         {
             step(vehicle);
             peak_speed = PxMax(peak_speed, fabsf(vehicle.get_body()->getLinearVelocity().y));
+            if (summary && n >= samples - window) settled_cg += cg_height() / window;
             for (int i = 0; i < 4; ++i)
             {
                 const auto& corner = vehicle.get_multibody_state().corners[i];
@@ -521,8 +551,10 @@ struct fixture
                 }
             }
         }
-        std::ofstream csv(traces / "static_ride.csv");
-        csv << "corner,design_load_n,settled_load_n,peak_load_n,preload_n,wheel_rate_n_m,travel_mm,initial_y_m,settled_y_m,peak_vertical_m_s\n";
+        std::ofstream csv;
+        if (!traces.empty()) csv.open(traces / "static_ride.csv");
+        if (csv.is_open()) csv << "corner,design_load_n,settled_load_n,peak_load_n,preload_n,wheel_rate_n_m,travel_mm,initial_y_m,settled_y_m,peak_vertical_m_s\n";
+        float rates[4] = {};
         const char* names[] = {"fl", "fr", "rl", "rr"};
         for (int i = 0; i < 4; ++i)
         {
@@ -537,9 +569,21 @@ struct fixture
                   fabsf(preload - vehicle.supported_corner_mass(i) * 9.81f) < 0.001f * target &&
                   std::isfinite(load[i]) && std::isfinite(travel[i])))
                 throw std::runtime_error("Wheel rate, preload or settled suspension state invalid");
-            csv << names[i] << ',' << target << ',' << load[i] << ',' << peak_load[i] << ',' << preload
-                << ',' << rate << ',' << travel[i] * 1000
-                << ',' << initial_y << ',' << vehicle.get_body()->getGlobalPose().p.y << ',' << peak_speed << '\n';
+            rates[i] = rate;
+            if (csv.is_open())
+                csv << names[i] << ',' << target << ',' << load[i] << ',' << peak_load[i] << ',' << preload
+                    << ',' << rate << ',' << travel[i] * 1000
+                    << ',' << initial_y << ',' << vehicle.get_body()->getGlobalPose().p.y << ',' << peak_speed << '\n';
+        }
+        if (summary)
+        {
+            const float total = load[0] + load[1] + load[2] + load[3];
+            if (!(total > 0 && settled_cg > 0))
+                throw std::runtime_error("Invalid settled vehicle");
+            *summary << id << ',' << cfg.mass << ',' << preset.center_of_mass_y << ',' << design_cg << ',' << settled_cg
+                     << ',' << vehicle.get_weight_distribution_front() << ',' << (load[0] + load[1]) / total
+                     << ',' << actual.x << ',' << actual.y << ',' << actual.z
+                     << ',' << 0.5f * (rates[0] + rates[1]) << ',' << 0.5f * (rates[2] + rates[3]) << std::endl;
         }
     }
 
@@ -1825,6 +1869,24 @@ struct fixture
             !(car::rolling_coefficient(base, 50, 1) > car::rolling_coefficient(base, 32, 1)) ||
             car::rolling_coefficient(base, 60, 1) != car::rolling_coefficient(base, 100, 1))
             throw std::runtime_error("Invalid rolling resistance response to speed or inflation");
+
+        // Michelin's worked gauge-pressure example, then a separate
+        // 195/70 R14 at 5360 N (op het Veld, Table D.1, see road_load.md).
+        const float low = car::rolling_coefficient(base, 20, 1.1f / 2.1f);
+        if (!(fabsf(low / rolling - 1.295f) < 0.001f) || car::rolling_coefficient(base, 20, 0) != low ||
+            car::rolling_coefficient(base, 20, 2) != car::rolling_coefficient(base, 20, 1.5f))
+            throw std::runtime_error("Invalid rolling resistance pressure range");
+        constexpr float pressure_pairs[][3] = {{5.6f, 41, 35}, {9.7f, 43, 37}, {15.3f, 46, 39}, {30.6f, 59, 48}};
+        float squared_error = 0.0f;
+        for (const auto& [speed_mps, force_2_bar, force_3_bar] : pressure_pairs)
+        {
+            const float ratio = car::rolling_coefficient(base, speed_mps, 2.0f / 2.3f) /
+                                car::rolling_coefficient(base, speed_mps, 3.0f / 2.3f);
+            const float error = ratio - force_2_bar / force_3_bar;
+            squared_error += error * error;
+        }
+        if (!(sqrtf(squared_error / std::size(pressure_pairs)) < 0.03f))
+            throw std::runtime_error("Rolling resistance ratio outside the measured pressure band");
 
         // Approximate free-rolling radii in mm digitized from Fig. 6.1.
         // The shared coefficients include this tire in their fit.
@@ -3754,13 +3816,14 @@ try
     const bool obstacles = argc >= 6 && std::string(argv[argc - 1]) == "--obstacles";
     const bool landing = argc >= 6 && std::string(argv[argc - 1]) == "--landing";
     const bool sand = argc >= 6 && std::string(argv[argc - 1]) == "--sand";
+    const bool ride = argc >= 6 && std::string(argv[argc - 1]) == "--ride";
     const bool engine_test = argc >= 6 && std::string(argv[argc - 1]) == "--engine";
-    const bool subset = road_load_only || launch_grid || straight || slide || rotation || assists || obstacles || landing || sand || engine_test;
+    const bool subset = road_load_only || launch_grid || straight || slide || rotation || assists || obstacles || landing || sand || ride || engine_test;
     if (subset) --argc;
     const bool replay = !subset && argc == 8 && std::string(argv[6]) == "--replay" && std::string(argv[5]) != "-";
     const bool turn = !subset && argc == 10 && std::string(argv[6]) == "--turn" && std::string(argv[5]) != "-";
     if (!replay && !turn && argc != 5 && argc != 6 && argc != 12)
-        throw std::runtime_error("Expected catalogue, output directory, Hz, tire C, [car or - [air C, road C, Pa, wind X Y Z in m/s]] [--road-load | --launch-grid | --straight | --speed | --brakes | --dirt | --slide [TURN_RAD GAIN [PEDAL_SWING]] | --slide-grid | --rotation | --assists | --obstacles [--rigid] | --landing | --sand | --engine | --turn CSV KMH GEAR [--suspension FRONT_HZ REAR_HZ FRONT_ARB_N_M REAR_ARB_N_M]] [--setup FILE] [--hulls CSV]");
+        throw std::runtime_error("Expected catalogue, output directory, Hz, tire C, [car or - [air C, road C, Pa, wind X Y Z in m/s]] [--road-load | --launch-grid | --straight | --speed | --brakes | --dirt | --slide [TURN_RAD GAIN [PEDAL_SWING]] | --slide-grid | --rotation | --assists | --obstacles [--rigid] | --landing | --sand | --ride | --engine | --turn CSV KMH GEAR [--suspension FRONT_HZ REAR_HZ FRONT_ARB_N_M REAR_ARB_N_M]] [--setup FILE] [--hulls CSV]");
     if (suspension && !turn) throw std::runtime_error("Suspension overrides require a steering trace");
     if (replay && !setups.empty()) throw std::runtime_error("Replay requires the original vehicle setup");
     const bool single = argc > 5 && std::string(argv[5]) != "-";
@@ -3819,7 +3882,7 @@ try
             throw std::runtime_error("Invalid air or road temperature, pressure or wind");
     }
     std::ofstream output, coast, engine_map;
-    if (!turn && !replay && !launch_grid && !straight && !slide && !rotation && !assists && !obstacles && !landing && !sand && (road_load_only || single))
+    if (!turn && !replay && !launch_grid && !straight && !slide && !rotation && !assists && !obstacles && !landing && !sand && !ride && !engine_test && (road_load_only || single))
     {
         coast.exceptions(std::ios::badbit | std::ios::failbit);
         coast.open(fs::path(argv[2]) / "road_load.csv");
@@ -3855,6 +3918,12 @@ try
         output.exceptions(std::ios::badbit | std::ios::failbit);
         output.open(fs::path(argv[2]) / (rigid ? "obstacles_rigid.csv" : "obstacles.csv"));
         output << "car,obstacle,target_kmh,entry_kmh,lowest_kmh,after_half_s_kmh,exit_kmh,worst_step_loss_kmh,rise_m,climb_ms,pitch_deg,travel_m\n";
+    }
+    else if (ride)
+    {
+        output.exceptions(std::ios::badbit | std::ios::failbit);
+        output.open(fs::path(argv[2]) / "ride.csv");
+        output << "car,mass_kg,local_cg_y_m,design_cg_height_m,settled_cg_height_m,front_fraction,settled_front_fraction,assembled_pitch,assembled_yaw,assembled_roll,front_wheel_rate_n_m,rear_wheel_rate_n_m\n";
     }
     else if (engine_test)
     {
@@ -4006,6 +4075,8 @@ try
                 rig.assists(preset, id, output);
             else if (obstacles)
                 rig.obstacles(preset, id, output);
+            else if (ride)
+                rig.static_ride(preset, &output, id);
             else if (engine_test)
                 rig.engine_test(preset, id, output);
             else if (landing)

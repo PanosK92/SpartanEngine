@@ -8,6 +8,10 @@ node --input-type=module -e "import { compare_tire_bench } from './tools/mcp/spa
 
 The C++ rig uses a separate 205/55 R17 brush tire at 2.4 bar based on [Bühler’s KIT dry drum data](https://doi.org/10.35097/p0rr2jc5wmf0drf8). The sliding tests change its dimensions, pressure and load to approximate two trailer setups. These checks run independently of the selected car. Count them once per model version.
 
+## Radial stiffness and inflation
+
+The default pressure response `K/K_ref = 0.35 + 0.65 p/p_ref` can be checked against [op het Veld's 225/50 R17 flat-plank test, Table 4.1](https://pure.tue.nl/ws/files/46975582/674114-1.pdf#page=37). For each of 3, 5 and 7 kN, divide the measured tangent stiffnesses at 1.9, 2.5, 2.7 and 3.0 bar by the same load's value at 2.2 bar. Across the 12 ratios, RMS error is 1.46 percentage points with the default fraction and 15.52 points with constant stiffness. This supports retaining the existing pressure slope. Normalizing separately at each load removes the underlying rise in tangent stiffness with load. That rise and each tire's absolute spring rate still require separate data. The [rolling resistance test](road_load.md#inflation-and-rolling-resistance) uses a different tire and checks energy loss.
+
 ## Peak lateral friction
 
 `lateral_speed.csv` gives peak lateral force at each vertical load and speed. Divide by vertical load to obtain the peak friction coefficient. The [reference values](readme.md#component-checks) are approximate readings from the measurement panels of J. de Hoogh (2005).
@@ -30,6 +34,18 @@ The reported peak coefficient is the largest braking force magnitude in this sam
 * [de Hoogh, Fig. 4.16](https://pure.tue.nl/ws/files/72688199/598150.pdf#page=46) gives a conflicting trend. Read the forces at 90% slip, where all three traces are visible. The plotted 165/65 R15 tire uses 250 kPa according to Table 4.1. The caption and table disagree about the brand. The 6 kN load is inferred from the peak forces and Fig. 4.18. Treat these readings as approximate. As speed increases, this tire's measured near-lock fraction **rises**. Inspect `reference_change` and `simulated_change` alongside the ratio RMSE. A smaller error in level can still miss the direction.
 
 The dry-asphalt brush uses the magnitude of tread speed relative to the road along the wheel's forward axis. At full lock this equals forward speed. In a pure turn it is zero. This follows the use of physical sliding speed in [VDrift CarTire3](https://github.com/VDrift/vdrift/blob/b4338c00ae8449385709e928deb873384cfef75f/src/physics/cartire3.cpp#L123-L176) with a separate longitudinal response. The relative slope from the hot rolled surface is approximately `(1 − 0.675/0.818) / 68 = 0.0026` per km/h. As a conservative modeling choice, give that slope and a flat response equal weight given the conflicting trailer results. Multiply only the longitudinal radius of the sliding friction ellipse by `1 − 0.0013 × clamp(speed_kmh − 32, 0, 68)`. This keeps the sticking stiffness and the pure lateral law. The effect fades with the dry fraction of the water-film model. Wheelspin uses the same magnitude as braking, an assumption to test with more drive data.
+
+### Summer, all-season and winter tires at lock
+
+`lockup.nhtsa_asphalt` compares the same 64 km/h simulated trailer sweep with three Bridgestone tires tested by NHTSA. [DOT HS 811 154, §2.8 and Table 8](https://downloads.regulations.gov/NHTSA-2008-0121-0035/attachment_1.pdf#page=36) describes the 40 mph (64.37 km/h) skid trailer, conditioning and reduced repeats on dry surfaces. In [Table 24](https://downloads.regulations.gov/NHTSA-2008-0121-0035/attachment_1.pdf#page=68), divide the raw sliding traction number by the raw peak for the same tire and surface. The E501 ratios use separate reference measurements and would distort this comparison.
+
+| Bridgestone tire | Dry asphalt peak μ | Dry asphalt locked μ | Asphalt locked / peak | Concrete locked / peak |
+| --- | ---: | ---: | ---: | ---: |
+| B12 Potenza RE750, summer | 1.0390 | 0.5633 | 54.2% | 66.5% |
+| B11 Potenza RE92 OWL, all-season | 0.9477 | 0.6073 | 64.1% | 73.6% |
+| B10 Blizzak REVO1, winter | 0.9383 | 0.7765 | 82.8% | 89.8% |
+
+The generic brush produced **83.7%** on dry asphalt, versus **87.3%** with the speed correction disabled. RMS errors against the three asphalt ratios were 20.5 and 23.5 percentage points respectively. These numbers describe the shared bench only. The NHTSA tires share a nominal 225/60 R16 size. The simulated 195/55 R15 uses the TRL load and pressure. The NHTSA table lacks individual load and inflation values. The concrete comparison shows how much the ratio can change with the surface. Each category here has a single example, so the results cannot set a universal summer or winter sliding coefficient.
 
 ## Matched steady force laws
 

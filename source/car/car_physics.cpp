@@ -3191,7 +3191,10 @@ namespace spartan
 
             Vector3 pos = PhysicsWorld::ToPhysicsPosition(GetEntity()->GetPosition());
             PxTransform current_pose = body->getGlobalPose();
-            body->setGlobalPose(PxTransform(PxVec3(pos.x, current_pose.p.y, pos.z)));
+            // Preserve the loaded pitch established by Simulation::setup.
+            current_pose.p.x = pos.x;
+            current_pose.p.z = pos.z;
+            body->setGlobalPose(current_pose);
             if (params.create_mechanisms)
             {
                 if (!VehicleState().vehicle_simulation->rebuild_multibody(false))

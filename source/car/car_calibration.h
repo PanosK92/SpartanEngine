@@ -146,6 +146,52 @@ namespace car
         return tire_radial_stiffness(s.tire_vertical_stiffness, pressure,
             s.tire_pressure_optimal, s.tire_carcass_stiffness_fraction);
     }
+
+    inline float front_mass_fraction(float local_z, float wheelbase)
+    {
+        return wheelbase < 0.01f ? 0.5f : PxClamp(0.5f + local_z / wheelbase, 0.0f, 1.0f);
+    }
+
+    // At design ride the spring preload supports the chassis. The tire
+    // carries the entire corner, including the unsprung mass.
+    inline float loaded_axle_height(const car_preset& s, float radius, float hub_y, float corner_mass, float pressure)
+    {
+        const float compression = tire_spring_deflection(corner_mass * 9.81f,
+            loaded_tire_stiffness(s, pressure), s.tire_vertical_stiffness, radius, s.tire_rim_radius);
+        return radius - compression - hub_y;
+    }
+
+    struct ride_pose
+    {
+        float height, pitch;
+
+        static ride_pose from_axles(float front, float rear, float wheelbase)
+        {
+            return {0.5f * (front + rear), atan2f(rear - front, PxMax(wheelbase, 0.5f))};
+        }
+
+        // The chassis pitches about +X, with +Z pointing forward.
+        float ground_height(float local_y, float local_z) const
+        {
+            return height + cosf(pitch) * local_y - sinf(pitch) * local_z;
+        }
+
+        float local_height(float ground_y, float local_z) const
+        {
+            return (ground_y - height + sinf(pitch) * local_z) / cosf(pitch);
+        }
+    };
+
+    inline ride_pose nominal_ride_pose(const car_preset& s)
+    {
+        const float front = front_mass_fraction(s.center_of_mass_z, s.wheelbase);
+        return ride_pose::from_axles(
+            loaded_axle_height(s, s.front_wheel_radius, -s.suspension_height - s.ride_offset_front,
+                s.mass * 0.5f * front, reference_tire_pressure(s, front_left)),
+            loaded_axle_height(s, s.rear_wheel_radius, -s.suspension_height - s.ride_offset_rear,
+                s.mass * 0.5f * (1.0f - front), reference_tire_pressure(s, rear_left)), s.wheelbase);
+    }
+
     // metres of tread left, 8 mm new down to the 1.6 mm legal limit when fully worn
     inline float tread_depth(float wear)
     {
@@ -200,7 +246,11 @@ namespace car
         if (!(base > 0.0f)) return 0.0f;
         const float speed = physx::PxMin(fabsf(rolling_speed_mps) * 3.6f, 210.0f);
         const float coefficient = base + speed * (5e-7f + 2e-7f * speed);
-        return coefficient * physx::PxMax(1.0f + (1.0f - pressure_ratio) * 0.3f, 0.0f);
+        // Michelin passenger radial, constant load. Use gauge pressure as
+        // in their 1.1 / 2.1 bar example. Bound the multiplier at that
+        // example and at the 3 / 2 bar test pair (see road_load.md).
+        const float pressure = physx::PxClamp(pressure_ratio, 1.1f / 2.1f, 3.0f / 2.0f);
+        return coefficient * powf(pressure, -0.4f);
     }
 
     // TRL PPR496, Figs. 6-7, dry hot rolled asphalt. At lock, sliding
