@@ -849,8 +849,10 @@ namespace spartan
         struct VideoCapture
         {
             array<VideoReadback, renderer_draw_data_buffer_count> slots;
+            // The encoder reads these in place and shares ownership until it is done with a frame.
+            vector<shared_ptr<RHI_Buffer>> buffers;
             shared_ptr<RHI_Texture> ui;
-            shared_ptr<RHI_Texture> output;
+            shared_ptr<RHI_Texture> nv12;
             RHI_Texture* sdr_frame = nullptr;
             bool requested = false;
         } video;
@@ -862,24 +864,26 @@ namespace spartan
             VideoReadback& slot = video.slots[index];
             if (slot.pending)
             {
-                Video::SubmitFrame(static_cast<const uint8_t*>(slot.buffer->GetMappedData()), slot.request);
+                Video::SubmitFrame(shared_ptr<const uint8_t>(slot.buffer, static_cast<const uint8_t*>(slot.buffer->GetMappedData())), slot.request);
                 slot.pending = false;
             }
+            slot.buffer.reset();
             slot.request = {};
 
             video.sdr_frame = nullptr;
             video.requested = false;
             if (!Video::IsRecording())
             {
-                slot.buffer.reset();
+                // The last frames are still being encoded while saving. Release them here, never on the encoder thread.
+                if (!Video::IsSaving())
+                    video.buffers.clear();
                 video.ui.reset();
-                video.output.reset();
+                video.nv12.reset();
                 return;
             }
 
-            video.requested = render_world && !Xr::IsSessionRunning() &&
-                RHI_CommandList::PrepareColorBlit(RHI_Format::B8R8G8A8_Unorm) &&
-                Video::RequestFrame(slot.request);
+            RHI_Shader* shader = Renderer::GetShader(Renderer_Shader::video_nv12_c);
+            video.requested = render_world && !Xr::IsSessionRunning() && shader && shader->IsCompiled() && Video::RequestFrame(slot.request);
         }
         uint32_t screenshot_index = 0;
         atomic<uint32_t> screenshot_saves_in_flight = 0;
@@ -9177,19 +9181,42 @@ namespace spartan
         RHI_Texture* source = composited ? composited : (video.sdr_frame ? video.sdr_frame : Renderer::GetRenderTarget(Renderer_RenderTarget::frame_output));
         VideoReadback& slot = video.slots[index];
         const auto& request = slot.request;
-        if (!source || !source->GetRhiResource() ||
-            !ensure_ui_target(video.output, request.width, request.height, RHI_Format::B8R8G8A8_Unorm, "video_bgra"))
+        if (!source || !source->GetRhiResource())
             return;
 
-        const size_t bytes = static_cast<size_t>(request.width) * request.height * 4;
-        if (!slot.buffer || slot.buffer->GetObjectSize() < bytes)
-            slot.buffer = make_shared<RHI_Buffer>(RHI_Buffer_Type::Readback, bytes, 1, nullptr, true, "video_readback");
-        if (!slot.buffer->GetRhiResource() || !slot.buffer->GetMappedData())
+        const uint32_t rows = request.height * 3 / 2;
+        if (!video.nv12 || video.nv12->GetWidth() != request.stride || video.nv12->GetHeight() != rows)
+        {
+            video.nv12 = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, request.stride, rows, 1, 1, RHI_Format::R8_Unorm,
+                RHI_Texture_Srv | RHI_Texture_Uav | RHI_Texture_ClearBlit, "video_nv12");
+        }
+        if (!video.nv12->GetRhiResource())
             return;
 
-        // Scale and pack to the encoder's top-down BGRA layout on the graphics queue.
-        RHI_CommandList::Blit(source, video.output.get(), false);
-        RHI_CommandList::CopyTextureToBuffer(video.output.get(), slot.buffer.get());
+        // Enough for the frames in flight on the GPU and the encoder's queue. Skip a frame rather than wait for the encoder.
+        constexpr size_t buffers_max = renderer_draw_data_buffer_count + Video::queue_max + 2;
+        const uint32_t bytes = request.stride * rows;
+        erase_if(video.buffers, [&](const auto& buffer) { return buffer.use_count() == 1 && buffer->GetObjectSize() < bytes; });
+        const auto unused = find_if(video.buffers.begin(), video.buffers.end(), [](const auto& buffer) { return buffer.use_count() == 1; });
+        if (unused != video.buffers.end())
+            slot.buffer = *unused;
+        else if (video.buffers.size() < buffers_max)
+            slot.buffer = video.buffers.emplace_back(make_shared<RHI_Buffer>(RHI_Buffer_Type::Readback, bytes, 1, nullptr, true, "video_readback"));
+        if (!slot.buffer || !slot.buffer->GetRhiResource() || !slot.buffer->GetMappedData())
+            return;
+
+        // Convert on the GPU. At 4K the CPU cannot do it 60 times a second next to the game.
+        {
+            RenderPass pass("video_nv12", Renderer_Shader::video_nv12_c, false);
+            pass.Bind(Renderer_BindingsSrv::tex, source);
+            pass.Bind(Renderer_BindingsUav::tex, video.nv12.get());
+            pass.Set(pass_video_nv12::frame_size, Vector2(static_cast<float>(request.width), static_cast<float>(request.height)));
+            pass.Dispatch(video.nv12.get());
+            // The first dispatch only requests the pipeline. Skip frames until it has compiled.
+            if (!pass.Ready())
+                return;
+        }
+        RHI_CommandList::CopyTextureToBuffer(video.nv12.get(), slot.buffer.get());
         slot.pending = true;
     }
 
@@ -9197,12 +9224,12 @@ namespace spartan
     {
         if (video.requested)
         {
-            // The 3D view and the game's UI at their size on screen, never the editor's panels. Keep the plain scene
-            // if the view is not showing or the UI replay pipeline is still compiling.
-            RHI_Texture* composited    = nullptr;
-            const uint32_t view_width  = static_cast<uint32_t>(max(0.0f, round(frame_rect.width)));
-            const uint32_t view_height = static_cast<uint32_t>(max(0.0f, round(frame_rect.height)));
-            if (view_width != 0 && view_height != 0 && ensure_ui_target(video.ui, view_width, view_height, RHI_Format::R8G8B8A8_Unorm, "video_ui"))
+            // The 3D view and the game's UI at the resolution of the recording, never the editor's panels. Keep the plain
+            // scene if the view is not showing or the UI replay pipeline is still compiling.
+            RHI_Texture* composited = nullptr;
+            const auto& request     = video.slots[m_frame_resource_index].request;
+            if (frame_rect.width >= 1.0f && frame_rect.height >= 1.0f &&
+                ensure_ui_target(video.ui, request.source_width, request.source_height, RHI_Format::R8G8B8A8_Unorm, "video_ui"))
             {
                 RHI_CommandList::ClearTexture(video.ui.get(), Color::standard_black);
                 if (replay("imgui_video", video.ui.get(), true, UiReplayContent::Game))

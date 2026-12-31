@@ -881,6 +881,11 @@ namespace pass_xr_mirror
     static const SHARED_UINT encode_srgb  = 2; // bool, srgb for a png instead of the desktop swapchain encoding
 }
 
+namespace pass_video_nv12
+{
+    static const SHARED_UINT frame_size = 0; // float2, pixels of the recording, the texture can be wider
+}
+
 namespace pass_bloom
 {
     static const SHARED_UINT phase       = 0;

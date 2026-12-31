@@ -1832,6 +1832,7 @@ namespace spartan
             { Renderer_Shader::variable_rate_shading_c,               RHI_Shader_Type::Compute, "variable_rate_shading.hlsl"                                                 },
             { Renderer_Shader::blit_c,                                RHI_Shader_Type::Compute, "blit.hlsl"                                                                  },
             { Renderer_Shader::xr_mirror_c,                           RHI_Shader_Type::Compute, "blit.hlsl",                                  RHI_Vertex_Type::Max, "XR_MIRROR" },
+            { Renderer_Shader::video_nv12_c,                          RHI_Shader_Type::Compute, "blit.hlsl",                                  RHI_Vertex_Type::Max, "VIDEO_NV12" },
             // indirect draw
             { Renderer_Shader::instance_cull_c,                       RHI_Shader_Type::Compute, "instance_cull.hlsl"                                                         },
             { Renderer_Shader::indirect_cull_c,                       RHI_Shader_Type::Compute, "indirect_cull.hlsl"                                                         },

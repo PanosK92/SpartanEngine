@@ -486,6 +486,7 @@ namespace spartan
         downsample_one_c,
         blit_c,
         xr_mirror_c,
+        video_nv12_c,
         icon_v,
         icon_p,
         dithering_c,

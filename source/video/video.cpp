@@ -23,6 +23,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include <thread>
 
 SP_WARNINGS_OFF
+#include <strmif.h>
+#include <codecapi.h>
 #include <SDL3/SDL.h>
 SP_WARNINGS_ON
 
@@ -52,7 +54,8 @@ namespace spartan::Video
         // Media Foundation timestamps are in 100 ns units. Capture time, not the
         // time a GPU fence completes, is what must line up with the microphone.
         constexpr int64_t second = 10'000'000;
-        constexpr int64_t fps = 30;
+        constexpr int64_t fps = 60;
+        constexpr uint32_t encoder_quality = 95; // 0 to 100, bits go where the picture needs them
         constexpr int64_t rate = AudioCapture::sample_rate;
         constexpr int pcm_stride = AudioCapture::channels * sizeof(int16_t);
 
@@ -137,7 +140,7 @@ namespace spartan::Video
 
         // Draw on the encoder thread. Only the pixels under the cursor need to
         // visit GDI, which handles both alpha cursors and monochrome XOR masks.
-        void draw_cursor(const CursorSnapshot& cursor, uint8_t* pixels, int width, int height)
+        void draw_cursor(const CursorSnapshot& cursor, uint8_t* nv12, int width, int height)
         {
             ICONINFO info = {};
             if (!cursor.icon || !GetIconInfo(cursor.icon, &info))
@@ -155,8 +158,9 @@ namespace spartan::Video
             const int y = lround((cursor.position.y - info.yHotspot) * cursor.scale.y);
             const int w = lround(bitmap.bmWidth * cursor.scale.x);
             const int h = lround(bitmap.bmHeight * cursor.scale.y);
-            const int left = max(0, x), top = max(0, y);
-            const int cols = min(width, x + w) - left, rows = min(height, y + h) - top;
+            // Two by two pixels share their color, so the patch starts and ends on even ones.
+            const int left = max(0, x) & ~1, top = max(0, y) & ~1;
+            const int cols = min(width, (x + w + 1) & ~1) - left, rows = min(height, (y + h + 1) & ~1) - top;
             if (cols <= 0 || rows <= 0)
                 return;
 
@@ -174,15 +178,18 @@ namespace spartan::Video
             HDC dc = CreateCompatibleDC(nullptr);
             if (dc && SelectObject(dc, patch))
             {
-                auto frame_row = [&](int i) { return pixels + ((top + i) * width + left) * 4; };
-                auto patch_row = [&](int i) { return static_cast<uint8_t*>(bits) + i * cols * 4; };
-                for (int i = 0; i < rows; ++i)
-                    memcpy(patch_row(i), frame_row(i), cols * 4);
-                if (DrawIconEx(dc, x - left, y - top, cursor.icon, w, h, 0, nullptr, DI_NORMAL))
+                vector<uint8_t> yuv(cols * rows * 3 / 2);
+                auto frame_row = [&](int i) { return nv12 + (i < rows ? top + i : height + top / 2 + i - rows) * width + left; };
+                for (int i = 0; i < rows * 3 / 2; ++i)
+                    memcpy(yuv.data() + i * cols, frame_row(i), cols);
+                if (SDL_ConvertPixelsAndColorspace(cols, rows, SDL_PIXELFORMAT_NV12, SDL_COLORSPACE_BT709_LIMITED, 0, yuv.data(), cols,
+                        SDL_PIXELFORMAT_BGRA32, SDL_COLORSPACE_SRGB, 0, bits, cols * 4) &&
+                    DrawIconEx(dc, x - left, y - top, cursor.icon, w, h, 0, nullptr, DI_NORMAL) && GdiFlush() &&
+                    SDL_ConvertPixelsAndColorspace(cols, rows, SDL_PIXELFORMAT_BGRA32, SDL_COLORSPACE_SRGB, 0, bits, cols * 4,
+                        SDL_PIXELFORMAT_NV12, SDL_COLORSPACE_BT709_LIMITED, 0, yuv.data(), cols))
                 {
-                    GdiFlush();
-                    for (int i = 0; i < rows; ++i)
-                        memcpy(frame_row(i), patch_row(i), cols * 4);
+                    for (int i = 0; i < rows * 3 / 2; ++i)
+                        memcpy(frame_row(i), yuv.data() + i * cols, cols);
                 }
             }
             if (dc)
@@ -192,8 +199,8 @@ namespace spartan::Video
 
         struct Frame
         {
-            int64_t time = 0;
-            vector<uint8_t> pixels;
+            int64_t slot = 0; // position on the 60 Hz grid
+            shared_ptr<const uint8_t> nv12;
             shared_ptr<CursorSnapshot> cursor;
         };
 
@@ -204,7 +211,8 @@ namespace spartan::Video
             thread worker;
             mutex queue_mutex;
             deque<Frame> frames;
-            uint32_t width = 0, height = 0;
+            uint32_t width = 0, height = 0, stride = 0;
+            uint32_t source_width = 0, source_height = 0;
             int64_t start = 0, stop = 0, paused_at = 0, paused_time = 0;
             int64_t last_request = -1, last_received = -1;
             bool mic = false;
@@ -248,45 +256,77 @@ namespace spartan::Video
                     check(MFSetAttributeRatio(type.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1));
                     check(type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive));
                     check(type->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709));
+                    check(type->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709));
+                    check(type->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709));
                     check(type->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235));
                     return type;
                 };
                 auto h264 = video_type(MFVideoFormat_H264);
-                check(h264->SetUINT32(MF_MT_AVG_BITRATE, clamp(recorder.width * recorder.height * 5u, 1500000u, 10000000u)));
+                // Without a profile Windows picks Baseline, which looks far worse at the same size.
+                check(h264->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High));
+                check(h264->SetUINT32(MF_MT_AVG_BITRATE, media::video_bitrate(recorder.width, recorder.height, fps)));
                 check(writer->AddStream(h264.Get(), &video));
                 if (sound)
                     check(writer->AddStream(audio_type(true).Get(), &audio));
 
-                check(writer->SetInputMediaType(video, video_type(MFVideoFormat_NV12).Get(), nullptr));
+                // Constant quality instead of a fixed bitrate. YouTube and X encode the video again, and
+                // whatever a bitrate cap smears in fast or dark scenes gets smeared twice.
+                ComPtr<IMFAttributes> quality;
+                check(MFCreateAttributes(&quality, 3));
+                check(quality->SetUINT32(CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_Quality));
+                check(quality->SetUINT32(CODECAPI_AVEncCommonQuality, encoder_quality));
+                check(quality->SetUINT32(CODECAPI_AVEncMPVGOPSize, fps / 2));
+                const auto nv12 = video_type(MFVideoFormat_NV12);
+                if (FAILED(writer->SetInputMediaType(video, nv12.Get(), quality.Get())))
+                {
+                    SP_LOG_WARNING("The video encoder has no quality mode, using a fixed bitrate");
+                    check(writer->SetInputMediaType(video, nv12.Get(), nullptr));
+                }
                 if (sound)
                     check(writer->SetInputMediaType(audio, audio_type(false).Get(), nullptr));
                 check(writer->BeginWriting());
             }
 
-            void write(DWORD stream, const void* data, DWORD size, int64_t timestamp, int64_t duration)
+            // Pack a readback into memory the encoder can keep, so the GPU buffer is free again right away.
+            ComPtr<IMFMediaBuffer> image(const Frame& frame)
+            {
+                const uint32_t w = recorder.width, h = recorder.height, rows = h * 3 / 2;
+                ComPtr<IMFMediaBuffer> buffer;
+                check(MFCreateMemoryBuffer(w * rows, &buffer));
+                BYTE* destination = nullptr;
+                check(buffer->Lock(&destination, nullptr, nullptr));
+                for (uint32_t y = 0; y < rows; ++y)
+                    memcpy(destination + y * w, frame.nv12.get() + y * recorder.stride, w);
+                if (frame.cursor)
+                    draw_cursor(*frame.cursor, destination, w, h);
+                buffer->Unlock();
+                check(buffer->SetCurrentLength(w * rows));
+                return buffer;
+            }
+
+            void write_video(IMFMediaBuffer* buffer, int64_t slot)
+            {
+                const int64_t time = slot * second / fps;
+                write(video, buffer, time, (slot + 1) * second / fps - time);
+            }
+
+            void write_audio(const void* data, DWORD size, int64_t timestamp, int64_t duration)
             {
                 ComPtr<IMFMediaBuffer> buffer;
                 check(MFCreateMemoryBuffer(size, &buffer));
                 BYTE* destination = nullptr;
                 check(buffer->Lock(&destination, nullptr, nullptr));
-                if (stream == video)
-                {
-                    const int w = recorder.width, h = recorder.height;
-                    const bool converted = SDL_ConvertPixelsAndColorspace(w, h, SDL_PIXELFORMAT_BGRA32, SDL_COLORSPACE_SRGB, 0,
-                        data, w * 4, SDL_PIXELFORMAT_NV12, SDL_COLORSPACE_BT709_LIMITED, 0, destination, w);
-                    buffer->Unlock();
-                    if (!converted)
-                        throw runtime_error(SDL_GetError());
-                }
-                else
-                {
-                    memcpy(destination, data, size);
-                    buffer->Unlock();
-                }
+                memcpy(destination, data, size);
+                buffer->Unlock();
                 check(buffer->SetCurrentLength(size));
+                write(audio, buffer.Get(), timestamp, duration);
+            }
+
+            void write(DWORD stream, IMFMediaBuffer* buffer, int64_t timestamp, int64_t duration)
+            {
                 ComPtr<IMFSample> sample;
                 check(MFCreateSample(&sample));
-                check(sample->AddBuffer(buffer.Get()));
+                check(sample->AddBuffer(buffer));
                 check(sample->SetSampleTime(timestamp));
                 check(sample->SetSampleDuration(duration));
                 check(writer->WriteSample(stream, sample.Get()));
@@ -313,10 +353,10 @@ namespace spartan::Video
                         throw runtime_error("Could not pause microphone capture.");
                 }
             }
-            const DWORD video_size = recorder.width * recorder.height * 3 / 2;
             const int64_t delay = capture.Delay();
             int64_t samples = 0, elapsed = 0;
-            Frame pending;
+            ComPtr<IMFMediaBuffer> image;
+            int64_t slot = 0; // next one to write
             while (true)
             {
                 int64_t end;
@@ -345,7 +385,7 @@ namespace spartan::Video
                         samples += count;
                         if (skip < count)
                         {
-                            encoder.write(encoder.audio, pcm + skip * AudioCapture::channels, static_cast<DWORD>((count - skip) * pcm_stride), time, (samples - delay) * second / rate - time);
+                            encoder.write_audio(pcm + skip * AudioCapture::channels, static_cast<DWORD>((count - skip) * pcm_stride), time, (samples - delay) * second / rate - time);
                         }
                     }
                     if (end)
@@ -365,28 +405,33 @@ namespace spartan::Video
                         break;
                     }
                 }
-                if (next.pixels.empty())
+                // Every slot gets a frame, so players and sites see a constant 60 fps. The previous image
+                // fills in when the game runs slower, and during a stall so that the audio never waits for video.
+                if (!next.nv12)
                 {
-                    this_thread::sleep_for(chrono::milliseconds(3));
+                    if (image && elapsed * fps / second - slot > fps / 2)
+                        encoder.write_video(image.Get(), slot++);
+                    else
+                        this_thread::sleep_for(chrono::milliseconds(3));
                     continue;
                 }
+                if (image && next.slot < slot)
+                    continue;
 
-                if (next.cursor)
-                    draw_cursor(*next.cursor, next.pixels.data(), recorder.width, recorder.height);
-
-                // Hold the previous image for the real gap between frames. This
-                // avoids speeding up a walkthrough when the game dips below 30 Hz.
-                if (!pending.pixels.empty())
-                    encoder.write(encoder.video, pending.pixels.data(), video_size, pending.time, next.time - pending.time);
-                else
-                    next.time = 0;
-                pending = move(next);
+                auto latest = encoder.image(next);
+                next.nv12.reset();
+                for (; image && slot < next.slot; ++slot)
+                    encoder.write_video(image.Get(), slot);
+                // The first image also covers the moment before it arrived.
+                for (; slot <= next.slot; ++slot)
+                    encoder.write_video(latest.Get(), slot);
+                image = move(latest);
             }
-            if (pending.pixels.empty())
+            if (!image)
                 throw runtime_error("No frames were captured. Keep the game visible while recording.");
 
-            encoder.write(encoder.video, pending.pixels.data(), video_size, pending.time,
-                max<int64_t>(1, elapsed - pending.time));
+            for (const int64_t end = elapsed * fps / second; slot < end; ++slot)
+                encoder.write_video(image.Get(), slot);
             check(encoder.writer->Finalize());
         }
 
@@ -801,10 +846,14 @@ namespace spartan::Video
         }
 
         lock_guard lock(recorder.queue_mutex);
-        const auto scale = min({1.0f, 1920.0f / size.x, 1080.0f / size.y});
-        // 64 pixels = one D3D12 row-pitch alignment unit. NV12 needs even heights.
-        recorder.width  = max(64u, static_cast<uint32_t>(size.x * scale) / 64 * 64);
-        recorder.height = max(2u, static_cast<uint32_t>(round(size.y * recorder.width / size.x / 2)) * 2);
+        // Native pixels, up to 4K. A smaller view is enlarged, YouTube keeps its better codecs for 1440p and up.
+        const float scale = min({max(1.0f, 1440.0f / size.y), 3840.0f / size.x, 2160.0f / size.y});
+        recorder.source_width  = static_cast<uint32_t>(round(size.x * scale));
+        recorder.source_height = static_cast<uint32_t>(round(size.y * scale));
+        // The encoder works in blocks of 16 and NV12 needs even heights. Crop those last pixels, scaling would blur all of them.
+        recorder.width  = max(64u, recorder.source_width / 16 * 16);
+        recorder.height = max(64u, recorder.source_height / 2 * 2);
+        recorder.stride = (recorder.width + 255) / 256 * 256; // D3D12 row pitch
         recorder.last_request = recorder.last_received = -1;
         recorder.start = recorder.stop = recorder.paused_at = recorder.paused_time = 0;
         recorder.markers.clear();
@@ -836,7 +885,7 @@ namespace spartan::Video
 
         lock_guard lock(recorder.queue_mutex);
         const int64_t elapsed = recorder.elapsed();
-        if (!recorder.start || !IsRecording() || recorder.paused_at || recorder.frames.size() >= 3 ||
+        if (!recorder.start || !IsRecording() || recorder.paused_at || recorder.frames.size() >= queue_max ||
             elapsed * fps / second == recorder.last_request)
             return false;
 
@@ -845,11 +894,14 @@ namespace spartan::Video
         request.timestamp = static_cast<uint64_t>(recorder.start + elapsed);
         request.width = recorder.width;
         request.height = recorder.height;
+        request.source_width = recorder.source_width;
+        request.source_height = recorder.source_height;
+        request.stride = recorder.stride;
         request.cursor = snapshot_cursor(request.width, request.height);
         return true;
     }
 
-    void SubmitFrame(const uint8_t* bgra, const FrameRequest& request)
+    void SubmitFrame(shared_ptr<const uint8_t> nv12, const FrameRequest& request)
     {
         lock_guard lock(recorder.queue_mutex);
         const int64_t start = recorder.start;
@@ -859,8 +911,8 @@ namespace spartan::Video
             return;
 
         recorder.last_received = elapsed * fps / second;
-        if (recorder.frames.size() < 3)
-            recorder.frames.push_back({ elapsed, vector<uint8_t>(bgra, bgra + request.width * request.height * 4), request.cursor });
+        if (recorder.frames.size() < queue_max)
+            recorder.frames.push_back({ recorder.last_received, move(nv12), request.cursor });
     }
 
     bool ReadThumbnail(const string& path, double& duration, vector<uint8_t>& rgba, uint32_t& width, uint32_t& height)
@@ -1026,8 +1078,9 @@ namespace spartan::Video
 namespace spartan::Video
 {
     // Recording needs Media Foundation. Elsewhere it never starts, so the renderer is never asked for a frame.
-    bool IsRecording()                                   { return false; }
-    bool RequestFrame(FrameRequest&)                     { return false; }
-    void SubmitFrame(const uint8_t*, const FrameRequest&) {}
+    bool IsRecording()               { return false; }
+    bool IsSaving()                  { return false; }
+    bool RequestFrame(FrameRequest&) { return false; }
+    void SubmitFrame(std::shared_ptr<const uint8_t>, const FrameRequest&) {}
 }
 #endif

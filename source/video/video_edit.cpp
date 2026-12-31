@@ -9,6 +9,7 @@ Commercial use requires written permission and negotiated payment terms.
 
 #if defined(_WIN32)
 #include "video_edit.h"
+#include "video_media.h"
 
 SP_WARNINGS_OFF
 #include <Windows.h>
@@ -94,7 +95,13 @@ namespace spartan::Video
             const auto video = clip.GetVideoEncodingProperties();
             profile.Video().Width(video.Width());
             profile.Video().Height(video.Height());
-            profile.Video().Bitrate(clamp(video.Width() * video.Height() * 5u, 1500000u, 10000000u));
+            const auto rate = video.FrameRate();
+            const double fps = rate.Numerator() && rate.Denominator() ? static_cast<double>(rate.Numerator()) / rate.Denominator() : 60.0;
+            profile.Video().FrameRate().Numerator(rate.Numerator() ? rate.Numerator() : 60);
+            profile.Video().FrameRate().Denominator(rate.Denominator() ? rate.Denominator() : 1);
+            // The cut is encoded a second time. Give it room, or it loses quality the recording still has.
+            profile.Video().ProfileId(MediaProperties::H264ProfileIds::High());
+            profile.Video().Bitrate(max(video.Bitrate(), media::video_bitrate(video.Width(), video.Height(), fps)));
             if (clip.EmbeddedAudioTracks().Size() == 0)
                 profile.Audio(nullptr);
 

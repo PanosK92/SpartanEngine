@@ -80,6 +80,58 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     tex_uav[thread_id.xy]    = float4(ui_to_display(color_srgb, hdr_mode, white_nits), 1.0f);
 }
 
+#elif defined(VIDEO_NV12)
+
+// a frame for the video encoder, bt.709 limited range nv12 packed in one r8 texture, luma on top and interleaved chroma below
+float3 load_frame(int2 pixel, int2 size_frame, int2 size_in)
+{
+    pixel = clamp(pixel, int2(0, 0), size_frame - 1);
+
+    // a recording only drops the few edge pixels the encoder can't take, so every other pixel stays exact
+    const int2 border = size_in - size_frame;
+    if (all(border >= 0) && all(border < 16))
+        return saturate(tex.Load(int3(pixel + border / 2, 0)).rgb);
+
+    const float2 texel = 1.0f / (float2)size_frame;
+    const int2 taps    = clamp((int2)ceil((float2)size_in * texel), int2(1, 1), int2(4, 4));
+    return saturate(sample_footprint(tex, ((float2)pixel + 0.5f) * texel, texel, taps).rgb);
+}
+
+[numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]
+void main_cs(uint3 thread_id : SV_DispatchThreadID)
+{
+    const int2 size_frame = (int2)pass_float2(pass_video_nv12::frame_size);
+    const int2 position   = (int2)thread_id.xy;
+    if (position.x >= size_frame.x || position.y >= size_frame.y * 3 / 2)
+        return;
+
+    int2 size_in;
+    tex.GetDimensions(size_in.x, size_in.y);
+
+    const float3 luma_weights = float3(0.2126f, 0.7152f, 0.0722f);
+    if (position.y < size_frame.y)
+    {
+        const float luma  = dot(load_frame(position, size_frame, size_in), luma_weights);
+        tex_uav[position] = (16.0f + 219.0f * luma) / 255.0f;
+        return;
+    }
+
+    // h.264 places chroma on the left pixel of each pair, halfway between the two rows
+    const int2 origin = int2(position.x & ~1, (position.y - size_frame.y) * 2);
+    float3 color      = 0.0f;
+    [unroll] for (int y = 0; y < 2; y++)
+    {
+        [unroll] for (int x = -1; x <= 1; x++)
+        {
+            color += load_frame(origin + int2(x, y), size_frame, size_in) * (x == 0 ? 0.25f : 0.125f);
+        }
+    }
+
+    const float luma   = dot(color, luma_weights);
+    const float chroma = (position.x & 1) ? (color.r - luma) / 1.5748f : (color.b - luma) / 1.8556f;
+    tex_uav[position]  = (128.0f + 224.0f * chroma) / 255.0f;
+}
+
 #else
 
 [numthreads(THREAD_GROUP_COUNT_X, THREAD_GROUP_COUNT_Y, 1)]

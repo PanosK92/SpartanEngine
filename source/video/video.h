@@ -82,12 +82,16 @@ namespace spartan
         struct FrameRequest
         {
             uint32_t width = 0, height = 0;
+            uint32_t source_width = 0, source_height = 0; // size to draw the game at before it is converted
+            uint32_t stride = 0; // bytes per NV12 row, aligned for a direct GPU readback
             uint64_t timestamp = 0;
             std::shared_ptr<CursorSnapshot> cursor;
         };
 
+        // Frames that can wait for the encoder before new ones are skipped.
+        constexpr uint32_t queue_max = 8;
         bool RequestFrame(FrameRequest& request);
-        void SubmitFrame(const uint8_t* bgra, const FrameRequest& request);
+        void SubmitFrame(std::shared_ptr<const uint8_t> nv12, const FrameRequest& request);
 
         void Tick();
         void Shutdown();

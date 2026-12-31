@@ -8,6 +8,8 @@ Commercial use requires written permission and negotiated payment terms.
 #pragma once
 
 #if defined(_WIN32)
+#include <algorithm>
+#include <cstdint>
 #include <stdexcept>
 
 SP_WARNINGS_OFF
@@ -51,6 +53,12 @@ namespace spartan::Video::media
             CoUninitialize();
         }
     };
+
+    // For encoders without a quality mode. Twice what YouTube asks for, so its own encode starts from a clean picture.
+    inline uint32_t video_bitrate(uint32_t width, uint32_t height, double fps)
+    {
+        return static_cast<uint32_t>(std::clamp(width * height * fps * 0.25, 8.0e6, 150.0e6));
+    }
 
     inline Microsoft::WRL::ComPtr<IMFMediaType> media_type(const GUID& major, const GUID& subtype)
     {
