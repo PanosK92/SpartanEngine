@@ -233,7 +233,7 @@ namespace spartan::Video
 
         AudioCapture::Mix recording_mix()
         {
-            return { game_volume, desktop_volume, microphone_volume, duck_game_audio, max_reduction_db, level_microphone, remove_breaths };
+            return { game_volume, desktop_volume, microphone_volume, duck_game_audio, max_reduction_db, level_microphone, remove_breaths, remove_noise };
         }
 
         struct Encoder

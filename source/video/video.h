@@ -28,6 +28,7 @@ namespace spartan
         inline bool duck_game_audio = true;
         inline bool level_microphone = true;
         inline bool remove_breaths = true;
+        inline bool remove_noise = true;
         inline float max_reduction_db = 24.0f;
         inline float game_volume = 1.0f;
         inline float microphone_volume = 1.0f;

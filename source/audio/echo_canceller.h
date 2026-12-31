@@ -7,12 +7,13 @@ Commercial use requires written permission and negotiated payment terms.
 
 #pragma once
 
-//= INCLUDES ======
+//= INCLUDES ================
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-//=================
+#include "voice_spectrum.h"
+//===========================
 
 namespace spartan
 {
@@ -36,7 +37,7 @@ namespace spartan
                 {
                     played[c][size - packet_frames + i] = game[i * channels + c];
                 }
-                forward(played[c], history[c][newest]);
+                history[c][newest].forward(played[c]);
             }
 
             // what the game put into every frequency over the length of the room, and the louder recent part of it
@@ -78,19 +79,10 @@ namespace spartan
 
     private:
         static constexpr uint32_t size       = 2048;
-        static constexpr uint32_t bins       = size / 2 + 1;
+        static constexpr uint32_t bins       = VoiceSpectrum<size>::bins;
         static constexpr uint32_t partitions = 18; // 360 ms, the device latency and the room
 
-        struct Spectrum
-        {
-            float re[bins] = {};
-            float im[bins] = {};
-
-            float power(uint32_t k) const
-            {
-                return re[k] * re[k] + im[k] * im[k];
-            }
-        };
+        using Spectrum = VoiceSpectrum<size>;
 
         // from both game channels to one microphone channel. The learning filter is always free to follow, the one in use
         // only takes over what proved better, so a voice cannot spoil it and a wrong start cannot last
@@ -112,96 +104,18 @@ namespace spartan
             float overlap[packet_frames]  = {};
         };
 
-        struct Tables
+        struct Window
         {
-            float cosine[size / 2];
-            float sine[size / 2];
-            float window[packet_frames * 2];
-            uint32_t reversed[size];
+            float value[packet_frames * 2];
 
-            Tables()
+            Window()
             {
-                constexpr double pi = 3.14159265358979323846;
-                for (uint32_t i = 0; i < size / 2; i++)
-                {
-                    cosine[i] = static_cast<float>(std::cos(2.0 * pi * i / size));
-                    sine[i]   = static_cast<float>(-std::sin(2.0 * pi * i / size));
-                }
                 for (uint32_t i = 0; i < packet_frames * 2; i++)
                 {
-                    window[i] = static_cast<float>(std::sin(pi * (i + 0.5) / (packet_frames * 2)));
-                }
-                for (uint32_t i = 0, j = 0; i < size; i++)
-                {
-                    reversed[i] = j;
-                    uint32_t bit = size >> 1;
-                    for (; j & bit; bit >>= 1)
-                    {
-                        j ^= bit;
-                    }
-                    j |= bit;
+                    value[i] = static_cast<float>(std::sin(3.14159265358979323846 * (i + 0.5) / (packet_frames * 2)));
                 }
             }
         };
-
-        static const Tables& tables()
-        {
-            static const Tables instance;
-            return instance;
-        }
-
-        // in place, the input is already in bit reversed order
-        static void transform(float* re, float* im)
-        {
-            const Tables& t = tables();
-            for (uint32_t half = 1, stride = size / 2; half < size; half *= 2, stride /= 2)
-            {
-                for (uint32_t start = 0; start < size; start += half * 2)
-                {
-                    for (uint32_t i = 0; i < half; i++)
-                    {
-                        const float c  = t.cosine[i * stride], s = t.sine[i * stride];
-                        const uint32_t a = start + i, b = a + half;
-                        const float r  = re[b] * c - im[b] * s;
-                        const float q  = re[b] * s + im[b] * c;
-                        re[b] = re[a] - r;
-                        im[b] = im[a] - q;
-                        re[a] += r;
-                        im[a] += q;
-                    }
-                }
-            }
-        }
-
-        static void forward(const float* samples, Spectrum& out)
-        {
-            const Tables& t = tables();
-            float re[size], im[size] = {};
-            for (uint32_t i = 0; i < size; i++)
-            {
-                re[t.reversed[i]] = samples[i];
-            }
-            transform(re, im);
-            std::copy(re, re + bins, out.re);
-            std::copy(im, im + bins, out.im);
-        }
-
-        static void inverse(const Spectrum& in, float* samples)
-        {
-            const Tables& t = tables();
-            float re[size], im[size];
-            for (uint32_t k = 0; k < size; k++)
-            {
-                const bool mirrored = k >= bins;
-                re[t.reversed[k]] = mirrored ? in.re[size - k] : in.re[k];
-                im[t.reversed[k]] = mirrored ? in.im[size - k] : -in.im[k]; // conjugate in, so the forward transform inverts
-            }
-            transform(re, im);
-            for (uint32_t i = 0; i < size; i++)
-            {
-                samples[i] = re[i] / size;
-            }
-        }
 
         void estimate(const Spectrum (&filter)[channels][partitions], float* echo) const
         {
@@ -220,7 +134,7 @@ namespace spartan
                 }
             }
             float samples[size];
-            inverse(sum, samples);
+            sum.inverse(samples);
             std::copy(samples + size - packet_frames, samples + size, echo);
         }
 
@@ -245,7 +159,7 @@ namespace spartan
 
             // learn from what the learning filter still gets wrong, each frequency at its own pace
             Spectrum wrong;
-            forward(error, wrong);
+            wrong.forward(error);
             for (uint32_t c = 0; c < channels; c++)
             {
                 for (uint32_t p = 0; p < partitions; p++)
@@ -263,9 +177,9 @@ namespace spartan
                 // a partition covers one packet of delay, keep its tail from wrapping around. One per packet is enough
                 Spectrum& w = path.learning[c][path.constrained];
                 float response[size];
-                inverse(w, response);
+                w.inverse(response);
                 std::fill(response + packet_frames, response + size, 0.0f);
-                forward(response, w);
+                w.forward(response);
             }
             path.constrained = (path.constrained + 1) % partitions;
 
@@ -313,16 +227,16 @@ namespace spartan
         // line and it covers the trace of echo anyway
         void suppress(Path& path, const float* residual, float* out, bool explained)
         {
-            const Tables& t = tables();
+            static const Window window;
             float frame[size] = {};
             for (uint32_t i = 0; i < packet_frames; i++)
             {
-                frame[i]                 = path.previous[i] * t.window[i];
-                frame[i + packet_frames] = residual[i] * t.window[i + packet_frames];
+                frame[i]                 = path.previous[i] * window.value[i];
+                frame[i + packet_frames] = residual[i] * window.value[i + packet_frames];
                 path.previous[i]         = residual[i];
             }
             Spectrum s;
-            forward(frame, s);
+            s.forward(frame);
 
             const bool first = path.packets < 10;
             path.packets     = std::min(path.packets + 1, 10u);
@@ -363,11 +277,11 @@ namespace spartan
                 s.re[k] *= gain[k];
                 s.im[k] *= gain[k];
             }
-            inverse(s, frame);
+            s.inverse(frame);
             for (uint32_t i = 0; i < packet_frames; i++)
             {
-                out[i * channels] = path.overlap[i] + frame[i] * t.window[i];
-                path.overlap[i]   = frame[i + packet_frames] * t.window[i + packet_frames];
+                out[i * channels] = path.overlap[i] + frame[i] * window.value[i];
+                path.overlap[i]   = frame[i + packet_frames] * window.value[i + packet_frames];
             }
         }
 

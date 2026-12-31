@@ -27,18 +27,19 @@ namespace spartan
         static constexpr uint32_t channels   = 2;
         static constexpr uint32_t look_ahead = 7680; // 160 ms at 48 kHz
 
-        // interleaved stereo. The game and the echo level only pass through, to stay in step with the voice. Returns false
-        // when there is no voice in it
-        bool Process(float* game, float* voice, float& echo_rms, uint32_t frames, bool enabled)
+        // interleaved stereo. The game and the echo level only pass through, to stay in step with the voice. It listens to the
+        // voice before the noise was taken out, and goes further below that room when it was. Returns false when there is no
+        // voice in it
+        bool Process(float* game, float* voice, const float* original, float& echo_rms, uint32_t frames, bool enabled, bool noise_removed)
         {
             const float echo_in = echo_rms;
             bool heard          = !enabled;
             for (uint32_t i = 0; i < frames; i++)
             {
-                analyse(voice + i * channels);
+                analyse(original + i * channels);
 
                 // two steps in decibels, so a fade has no corner at either end
-                const float target = enabled ? target_db : 0.0f;
+                const float target = enabled ? target_db - (noise_removed && !open ? beyond : 0.0f) : 0.0f;
                 const float speed  = target > gain_db ? opening : closing;
                 fade_db           += (target - fade_db) * speed;
                 gain_db           += (fade_db - gain_db) * speed;
@@ -73,6 +74,7 @@ namespace spartan
         static constexpr uint32_t room_blocks = 16; // the quietest moment of the last 8 seconds is the room
 
         static constexpr float deepest = 32.0f;     // db
+        static constexpr float beyond  = 18.0f;     // db, with a clean voice the room is not heard next to it anyway
         static constexpr float opening = 0.00174f;  // 12 ms, twice
         static constexpr float closing = 0.00083f;  // 25 ms, twice
 

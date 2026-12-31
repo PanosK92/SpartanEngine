@@ -10,6 +10,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include "audio_capture.h"
 #include "breath_gate.h"
 #include "echo_canceller.h"
+#include "noise_remover.h"
+#include "voice_finish.h"
 #include "voice_tone.h"
 #include <future>
 #include <thread>
@@ -196,6 +198,8 @@ namespace spartan
         m_echo = microphone && (game_audio || desktop_audio) ? make_unique<EchoCanceller>() : nullptr;
         m_breath = microphone ? make_unique<BreathGate>() : nullptr;
         m_tone = microphone ? make_unique<VoiceTone>() : nullptr;
+        m_noise = microphone ? make_unique<NoiseRemover>() : nullptr;
+        m_finish = microphone ? make_unique<VoiceFinish>() : nullptr;
         error.clear();
         if (game_audio)
         {
@@ -309,9 +313,9 @@ namespace spartan
             const float speech = filtered - bass[c];
             if (mix.level_microphone)
             {
-                // Lift consonants by up to 2.5 dB without making the detector more sensitive to hiss.
+                // Lift consonants by up to 1.5 dB without making the detector more sensitive to hiss.
                 presence_low[c] += presence * (filtered - presence_low[c]);
-                voice[i] = filtered + 0.39f * (filtered - presence_low[c]);
+                voice[i] = filtered + 0.19f * (filtered - presence_low[c]);
             }
             raw[c] += v * v;
             clean[c] += voice[i] * voice[i];
@@ -428,11 +432,17 @@ namespace spartan
                 echo_rms = m_echo->Process(game, voice);
             }
 
+            float original[packet_frames * channels];
+            copy_n(voice, count * channels, original);
+            const bool remove_noise = m_noise && mix.remove_noise;
+            if (m_noise)
+                m_noise->Process(game, voice, original, count, mix.remove_noise);
+
             // Before the leveler, or it takes a breath for a quiet word and raises it.
             bool breath = false;
             if (m_breath)
             {
-                breath = !m_breath->Process(game, voice, echo_rms, count, mix.remove_breaths);
+                breath = !m_breath->Process(game, voice, original, echo_rms, count, mix.remove_breaths, remove_noise);
                 mic_frames = count;
             }
             if (m_tone)
@@ -452,25 +462,34 @@ namespace spartan
 
             // Bring the first word forward within 3 ms. Blend later adjustments over the full packet.
             const uint32_t ramp = starting ? min(count, sample_rate * 3 / 1000) : count;
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                const float mic_gain = lerp(mic_start, mic_end, min(1.0f, static_cast<float>(i + 1) / ramp));
+                for (uint32_t c = 0; c < channels; ++c)
+                    voice[i * channels + c] *= mic_gain;
+            }
+            // The compressor needs the voice at its final level, the fader comes after it.
+            if (m_finish)
+                m_finish->Process(voice, count, mix.level_microphone);
+
             float peak = 0.0f;
             for (uint32_t i = 0; i < count; ++i)
             {
                 const float t = min(1.0f, static_cast<float>(i + 1) / ramp);
-                const float mic_gain = mix.microphone_volume * lerp(mic_start, mic_end, t);
                 const float game_gain = lerp(game_start, game_end, t);
                 for (uint32_t c = 0; c < channels; ++c)
                 {
                     const uint32_t j = i * channels + c;
-                    const float mic = voice[j] * mic_gain;
+                    const float mic = voice[j] * mix.microphone_volume;
                     peak = max(peak, abs(mic));
                     game[j] = game[j] * game_gain + mic;
                 }
             }
             m_mic_peak = max(min(peak, 1.0f), m_mic_peak * expf(-static_cast<float>(count) / (sample_rate * 0.25f)));
 
-            // Look ahead inside the available packet. Leave 1 dB of headroom
+            // Look ahead inside the available packet. Leave 2 dB of headroom
             // before AAC encoding without delaying audio relative to video.
-            constexpr float headroom = 0.89f;
+            constexpr float headroom = 0.80f; // the peaks between samples and the encoding of a video site need room too
             float limit[packet_frames];
             float gain = 1.0f;
             for (uint32_t i = count; i-- > 0;)
@@ -497,7 +516,7 @@ namespace spartan
 
     uint32_t AudioCapture::Delay() const
     {
-        return m_breath ? BreathGate::look_ahead : 0;
+        return m_breath ? BreathGate::look_ahead + NoiseRemover::latency : 0;
     }
 
     void AudioCapture::Stop()

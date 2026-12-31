@@ -18,6 +18,8 @@ namespace spartan
 {
     class BreathGate;
     class EchoCanceller;
+    class NoiseRemover;
+    class VoiceFinish;
     class VoiceTone;
 
     class AudioCapture
@@ -36,6 +38,7 @@ namespace spartan
             float max_reduction_db;
             bool level_microphone = true;
             bool remove_breaths = true;
+            bool remove_noise = true;
         };
 
         struct Levels
@@ -97,5 +100,7 @@ namespace spartan
         std::unique_ptr<EchoCanceller> m_echo;
         std::unique_ptr<BreathGate> m_breath;
         std::unique_ptr<VoiceTone> m_tone;
+        std::unique_ptr<NoiseRemover> m_noise;
+        std::unique_ptr<VoiceFinish> m_finish;
     };
 }
