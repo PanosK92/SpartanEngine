@@ -1,6 +1,6 @@
 # Spartan Engine License 2.0
 
-Copyright(c) 2015-2026 Panos Karabelas
+Copyright(c) 2015-2027 Panos Karabelas
 
 ## 1. Scope and definitions
 

@@ -1,5 +1,5 @@
 /*
-Copyright(c) 2015-2026 Panos Karabelas
+Copyright(c) 2015-2027 Panos Karabelas
 Licensed under the Spartan Engine License. See license.md in the repository root.
 https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
@@ -136,7 +136,7 @@ namespace
 
         const char* license_text = R"(# Spartan Engine License 1.0
 
-Copyright(c) 2015-2026 Panos Karabelas
+Copyright(c) 2015-2027 Panos Karabelas
 
 ## 1. Scope
 

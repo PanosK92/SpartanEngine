@@ -1,4 +1,4 @@
-// Copyright(c) 2015-2026 Panos Karabelas
+// Copyright(c) 2015-2027 Panos Karabelas
 // Licensed under the Spartan Engine License. See license.md in the repository root.
 // Everything that pushes vegetation, gathered once per frame. Grass, shrubs, branches and the
 // breakable trees all read the same list, so a new kind of body only has to be added here.

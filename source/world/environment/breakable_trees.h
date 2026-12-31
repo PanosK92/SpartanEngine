@@ -1,4 +1,4 @@
-// Copyright(c) 2015-2026 Panos Karabelas
+// Copyright(c) 2015-2027 Panos Karabelas
 // Licensed under the Spartan Engine License. See license.md in the repository root.
 // Scattered trees that break when something hits them hard enough. Every tree has a real trunk
 // diameter, measured from its mesh, and green wood properties. A hit loads the trunk like a

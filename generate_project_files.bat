@@ -1,5 +1,5 @@
 @echo off
-rem Copyright(c) 2015-2026 Panos Karabelas
+rem Copyright(c) 2015-2027 Panos Karabelas
 rem Licensed under the Spartan Engine License. See license.md in the repository root.
 rem https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 rem Commercial use requires written permission and negotiated payment terms.
