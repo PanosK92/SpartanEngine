@@ -168,7 +168,7 @@ namespace
         {
             material->SetProperty(MaterialProperty::Gltf, 1.0f);
             material->SetTexture(MaterialTextureType::Height, height);
-            material->SetProperty(MaterialProperty::Height, scanned_shoots ? 0.006f : 0.008f);
+            material->SetProperty(MaterialProperty::Height, scanned_shoots ? recipe.shoot_parallax : 0.008f);
         }
         return material;
     }

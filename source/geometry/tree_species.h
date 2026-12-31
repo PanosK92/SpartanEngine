@@ -101,6 +101,7 @@ namespace spartan::trees
         float curve          = 0.0f;   // total bend over the length in degrees, positive bends up
         float curve_var      = 10.0f;
         float gravity        = 0.0f;   // droop that grows with length, willow hangs at 1
+        float wander         = 14.0f; // degrees, irregular bends along the branch
         float radius_ratio   = 0.65f;  // child base radius over the parent radius at the attachment
         uint32_t segments    = 5;
     };
@@ -157,6 +158,7 @@ namespace spartan::trees
         std::string summer_atlas; // project-relative stem of a four-spray material set
         std::string shoot_atlas;  // individual leaves or bent needle shoots
         std::vector<shoot_uv> shoot_uvs;
+        float shoot_parallax = 0.006f; // leaf veins need little, a baked twig holds the depth between its leaves
         uint32_t shoot_atlas_size = 0; // validated square PNG dimension, resolved once on species load
         math::Vector3 leaf_color      = math::Vector3(0.18f, 0.32f, 0.09f);
         math::Vector3 leaf_color_back = math::Vector3(0.30f, 0.40f, 0.16f);

@@ -1282,7 +1282,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     // move within a leaf, but must never sample the neighbouring cutout.
     float original_leaf_alpha = -1.0f;
     const bool thin_leaf = surface.is_foliage() && !is_impostor && !surface.is_grass_blade() && !surface.is_flower();
-    if (thin_leaf && distance < 8.0f && surface.has_texture_height() && surface.has_texture_albedo() && material.height > 0.0f)
+    if (thin_leaf && distance < 14.0f && surface.has_texture_height() && surface.has_texture_albedo() && material.height > 0.0f)
     {
 #ifdef VISIBILITY_RESOLVE
         float2 leaf_dx = vis_duv_dx;
@@ -1293,16 +1293,46 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 #endif
         float3 view_ts = mul(-camera_to_pixel / max(distance, 1e-4f), make_world_to_tangent_matrix(vertex.normal, vertex.tangent));
         view_ts.y *= uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, leaf_dx, leaf_dy);
-        float fade = (1.0f - smoothstep(2.0f, 8.0f, distance)) * smoothstep(0.12f, 0.4f, view_ts.z);
-        float2 ray = view_ts.xy / max(view_ts.z, 0.35f) * (min(0.00065f, material.height * POM_HEIGHT_SCALE) * fade);
+        // A baked twig carries the depth between its leaves. Everything else is a flat leaf with raised veins.
+        const float relief = min(material.height * POM_HEIGHT_SCALE, 0.014f);
+        const bool twig = relief > 0.002f;
+        float fade = (1.0f - (twig ? smoothstep(5.0f, 14.0f, distance) : smoothstep(2.0f, 8.0f, distance))) * smoothstep(0.12f, 0.4f, view_ts.z);
+        float2 ray = view_ts.xy / max(view_ts.z, twig ? 0.6f : 0.35f) * ((twig ? relief : min(0.00065f, relief)) * fade);
         uint packed_id = get_material_texture_index(pass_get_material_index(), material_texture_index_packed);
         float2 start_uv = vertex.uv_misc.xy;
-        float h0 = parallax_sample_height(packed_id, start_uv, leaf_dx, leaf_dy) - 0.5f;
-        float h1 = parallax_sample_height(packed_id, start_uv + ray * h0, leaf_dx, leaf_dy) - 0.5f;
-        float2 hit = start_uv + ray * (0.5f * (h0 + h1));
+        float2 hit = start_uv;
+        [branch]
+        if (twig)
+        {
+            // March down from the top so an upper leaf hides the ones behind it.
+            const uint steps = 10u;
+            float level = 0.5f;
+            float gap_above = 1.0f;
+            float gap = 0.0f;
+            [loop]
+            for (uint i = 0u; i <= steps && fade > 0.0f; i++)
+            {
+                level = 0.5f - (float)i / (float)steps;
+                gap = level + 0.5f - parallax_sample_height(packed_id, start_uv + ray * level, leaf_dx, leaf_dy);
+                if (gap <= 0.0f)
+                {
+                    break;
+                }
+                gap_above = gap;
+            }
+            const float back = gap <= 0.0f && level < 0.5f ? -gap / max(gap_above - gap, 1e-4f) : 0.0f;
+            hit = start_uv + ray * (level + back / (float)steps);
+        }
+        else
+        {
+            float h0 = parallax_sample_height(packed_id, start_uv, leaf_dx, leaf_dy) - 0.5f;
+            float h1 = parallax_sample_height(packed_id, start_uv + ray * h0, leaf_dx, leaf_dy) - 0.5f;
+            hit = start_uv + ray * (0.5f * (h0 + h1));
+        }
         original_leaf_alpha = GET_TEXTURE(material_texture_index_albedo).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap), start_uv, leaf_dx, leaf_dy).a;
         float hit_alpha = GET_TEXTURE(material_texture_index_albedo).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap), hit, leaf_dx, leaf_dy).a;
-        vertex.uv_misc.xy = lerp(start_uv, hit, smoothstep(0.5f, 0.95f, min(original_leaf_alpha, hit_alpha)));
+        // The gaps of a twig sheet are filled with the nearest leaf, so its hits stay valid past an outline.
+        vertex.uv_misc.xy = twig ? hit : lerp(start_uv, hit, smoothstep(0.5f, 0.95f, min(original_leaf_alpha, hit_alpha)));
     }
 #ifdef ALPHA_SPECIALIZED
     {

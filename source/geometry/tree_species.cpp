@@ -151,7 +151,8 @@ namespace spartan::trees
         {
             if (s.shoot_atlas.empty() || s.fronds || s.type == tree_class::palm)
                 return 0;
-            if ((s.leaf == leaf_shape::needle || s.leaf == leaf_shape::scale) != !s.shoot_uvs.empty())
+            // Broadleaf sheets hold single leaves, or whole twigs when the species lists their frames.
+            if ((s.leaf == leaf_shape::needle || s.leaf == leaf_shape::scale) && s.shoot_uvs.empty())
                 return 0;
 
             // Only read PNG headers on species load. A partial set must select the
@@ -409,6 +410,7 @@ namespace spartan::trees
                 level.curve          = read(node, "curve", level.curve);
                 level.curve_var      = read(node, "curve_var", level.curve_var);
                 level.gravity        = read(node, "gravity", level.gravity);
+                level.wander         = max(0.0f, read(node, "wander", level.wander));
                 level.radius_ratio   = read(node, "radius_ratio", level.radius_ratio);
                 level.segments       = max(2u, read_uint(node, "segments", level.segments));
                 s.levels.push_back(level);
@@ -430,6 +432,7 @@ namespace spartan::trees
             s.leaves_per_card = max(1u, read_uint(*leaves, "per_card", s.leaves_per_card));
             s.summer_atlas    = leaves->member_string("summer_atlas", s.summer_atlas);
             s.shoot_atlas     = leaves->member_string("shoot_atlas", s.shoot_atlas);
+            s.shoot_parallax  = max(0.0f, read(*leaves, "shoot_parallax", s.shoot_parallax));
             if (const auto* frames = leaves->find("shoot_uvs"))
             {
                 s.shoot_uvs.clear();
@@ -594,7 +597,7 @@ namespace spartan::trees
               << ", \"length_var\": " << l.length_var << ", \"down_angle\": " << l.down_angle << ", \"down_angle_tip\": " << l.down_angle_tip
               << ", \"down_angle_var\": " << l.down_angle_var << ", \"rotate\": " << l.rotate << ", \"whorl\": " << l.whorl
               << ", \"planar\": " << (l.planar ? "true" : "false") << ", \"curve\": " << l.curve << ", \"curve_var\": " << l.curve_var
-              << ", \"gravity\": " << l.gravity << ", \"radius_ratio\": " << l.radius_ratio << ", \"segments\": " << l.segments << " }"
+              << ", \"gravity\": " << l.gravity << ", \"wander\": " << l.wander << ", \"radius_ratio\": " << l.radius_ratio << ", \"segments\": " << l.segments << " }"
               << (i + 1 < s.levels.size() ? ",\n" : "\n");
         }
         o << "  ],\n";
@@ -608,7 +611,7 @@ namespace spartan::trees
         if (!s.summer_atlas.empty())
             o << ", \"summer_atlas\": \"" << json_escape(s.summer_atlas) << "\"";
         if (!s.shoot_atlas.empty())
-            o << ", \"shoot_atlas\": \"" << json_escape(s.shoot_atlas) << "\"";
+            o << ", \"shoot_atlas\": \"" << json_escape(s.shoot_atlas) << "\", \"shoot_parallax\": " << s.shoot_parallax;
         if (!s.shoot_uvs.empty())
         {
             const auto precision = o.precision(9);

@@ -113,6 +113,11 @@ namespace spartan::trees
             float tip_lift     = 0.0f;
             float gravity      = 0.0f;
             float gnarl        = 0.0f;
+            float wander       = 0.0f; // degrees, how far the wood strays from its heading
+            float crook        = 0.0f; // degrees, how hard the wood breaks away from its heading at an elbow
+            float start_blend  = 0.38f; // fraction of the length that start_dir still steers
+            bool fade_tip      = false; // a trunk dissolves into its top shoot instead of ending as a pole
+            float lump         = 0.0f; // uneven thickness, as a fraction of the radius
             bool flare         = false;
             bool split_base    = false;
             bool fork_collar   = false;
@@ -134,6 +139,21 @@ namespace spartan::trees
             const float var_step    = settings.curve_var * deg_to_rad / sqrt(static_cast<float>(segments));
             const bool has_start    = settings.start_dir.LengthSquared() > 1e-6f;
             const Vector3 start_dir = has_start ? settings.start_dir.Normalized() : direction;
+
+            // Wood never grows straight. Its heading strays and recovers over a length that
+            // follows the size of the branch, so neighbouring bends relate to each other.
+            const Vector3 wander_axis_a = any_perpendicular(direction);
+            const Vector3 wander_axis_b = Vector3::Cross(direction, wander_axis_a).Normalized();
+            const float wander_length   = clamp(settings.length * 0.20f, 0.08f, 1.1f);
+            const float wander_spread   = settings.wander * deg_to_rad * 1.732f;
+            float stray_a = 0.0f, stray_b = 0.0f, bend_a = 0.0f, bend_b = 0.0f;
+
+            // A leading bud dies or loses to a side bud every so often, and the wood carries on at an
+            // angle. Each elbow mostly swings back across the heading, so a limb zigzags but still arrives.
+            const float crook_length = clamp(settings.length * 0.17f, 0.07f, 0.85f);
+            float crook_azimuth      = settings.crook > 0.0f ? rng.unit() * tau : 0.0f;
+            float next_crook         = settings.crook > 0.0f ? crook_length * rng.range(0.4f, 1.3f) : 0.0f;
+            float crook_a = 0.0f, crook_b = 0.0f, elbow_a = 0.0f, elbow_b = 0.0f;
 
             // a random plane for the variation, the curve itself always bends toward the sky (or away from it)
             Vector3 position  = origin;
@@ -177,17 +197,51 @@ namespace spartan::trees
 
                 // smoothly steer forked stems out of the vertical crotch instead of snapping at a sharp V corner
                 Vector3 step_dir = direction;
-                if (has_start && linear < 0.38f)
+                if (settings.wander > 0.0f)
                 {
-                    const float blend = clamp(linear / 0.38f, 0.0f, 1.0f);
+                    const float keep = exp(-step / wander_length);
+                    const float push = wander_spread * sqrt(1.0f - keep * keep);
+                    stray_a = stray_a * keep + push * rng.signed_unit();
+                    stray_b = stray_b * keep + push * rng.signed_unit();
+                    bend_a += (stray_a - bend_a) * 0.72f;
+                    bend_b += (stray_b - bend_b) * 0.72f;
+                }
+                if (settings.crook > 0.0f)
+                {
+                    next_crook -= step;
+                    if (next_crook <= 0.0f)
+                    {
+                        crook_azimuth    += 0.5f * tau + rng.signed_unit() * 1.25f;
+                        const float angle = settings.crook * rng.range(0.35f, 1.45f) * deg_to_rad;
+                        crook_a           = cos(crook_azimuth) * angle;
+                        crook_b           = sin(crook_azimuth) * angle;
+                        next_crook        = crook_length * rng.range(0.45f, 1.75f);
+                    }
+                    // the elbow itself is short, new wood rounds it off a little
+                    const float round_off = 1.0f - exp(-step / (crook_length * 0.16f));
+                    elbow_a += (crook_a - elbow_a) * round_off;
+                    elbow_b += (crook_b - elbow_b) * round_off;
+                }
+                if (settings.wander > 0.0f || settings.crook > 0.0f)
+                {
+                    step_dir = rotate(rotate(direction, wander_axis_a, bend_a + elbow_a), wander_axis_b, bend_b + elbow_b).Normalized();
+                }
+                if (has_start && linear < settings.start_blend)
+                {
+                    const float blend = clamp(linear / settings.start_blend, 0.0f, 1.0f);
                     const float smooth_blend = blend * blend * (3.0f - 2.0f * blend);
-                    step_dir = Vector3::Lerp(start_dir, direction, smooth_blend).Normalized();
+                    step_dir = Vector3::Lerp(start_dir, step_dir, smooth_blend).Normalized();
                 }
 
                 position += step_dir * step;
                 result.points.push_back(position);
-                const float r = settings.radius_base + (settings.radius_tip - settings.radius_base) * pow(t, 0.85f);
-                result.radii.push_back(r);
+                float r = settings.radius_base + (settings.radius_tip - settings.radius_base) * pow(t, 0.85f);
+                if (settings.fade_tip && t > 0.55f)
+                {
+                    const float fade = (t - 0.55f) / 0.45f;
+                    r *= 1.0f - 0.85f * fade * fade * (3.0f - 2.0f * fade);
+                }
+                result.radii.push_back(r * (1.0f + settings.lump * rng.signed_unit()));
             }
             return result;
         }
@@ -215,6 +269,36 @@ namespace spartan::trees
             position = Vector3::Lerp(s.points[segment - 1], s.points[segment], local);
             tangent  = (s.points[segment] - s.points[segment - 1]).Normalized();
             radius   = s.radii[segment - 1] + (s.radii[segment] - s.radii[segment - 1]) * local;
+        }
+
+        // A shoot that carries on past a side branch leans away from it. Turn everything above the fork.
+        void kink(stem& s, const float t, const Vector3& away_from, const float angle)
+        {
+            Vector3 pivot, tangent;
+            float radius;
+            sample(s, t, pivot, tangent, radius);
+            const Vector3 axis = Vector3::Cross(away_from, tangent);
+            if (axis.LengthSquared() < 1e-6f)
+            {
+                return;
+            }
+
+            float total = 0.0f;
+            for (size_t i = 1; i < s.points.size(); i++)
+            {
+                total += (s.points[i] - s.points[i - 1]).Length();
+            }
+            float run = 0.0f;
+            Vector3 previous = s.points[0];
+            for (size_t i = 1; i < s.points.size(); i++)
+            {
+                run     += (s.points[i] - previous).Length();
+                previous = s.points[i];
+                if (run > t * total)
+                {
+                    s.points[i] = pivot + rotate(s.points[i] - pivot, axis.Normalized(), angle);
+                }
+            }
         }
 
         Vector3 child_direction(const Vector3& tangent, const float rotation, const float down, const bool planar, const float planar_sign)
@@ -249,6 +333,7 @@ namespace spartan::trees
             float twig_radius  = 0.016f;
             float min_radius   = 0.0f;
             float angle        = 5.0f * deg_to_rad; // rings are only kept where the stem turns at least this much
+            float twig_angle   = 9.0f * deg_to_rad; // the same for wood thinner than a finger
         };
 
         uint32_t sides_for(const float radius, const bark_detail& detail, const bool trunk)
@@ -275,6 +360,7 @@ namespace spartan::trees
 
             // keep the rings where the stem turns, thins, flares or spans a visible trunk section
             const bool twig = simple_twig(s, detail);
+            const float ring_angle = s.radii[0] < 0.012f ? detail.twig_angle : detail.angle;
             vector<size_t> kept = { 0 };
             Vector3 last_direction = (s.points[1] - s.points[0]).Normalized();
             float last_radius      = s.radii[0];
@@ -287,7 +373,7 @@ namespace spartan::trees
                 const float thinning    = abs(1.0f - s.radii[i] / max(last_radius, 1e-5f));
                 const bool flare_ring   = (s.flare && i <= 6) || (s.split_base && i + 3 >= count) || (s.fork_collar && i <= 3);
                 const bool trunk_step   = s.level == 0 && span_since_kept >= 0.45f;
-                if (turn >= detail.angle || thinning > 0.12f || flare_ring || trunk_step)
+                if (turn >= ring_angle || thinning > (s.radii[0] < 0.012f ? 0.45f : 0.12f) || flare_ring || trunk_step)
                 {
                     kept.push_back(i);
                     last_direction  = direction;
@@ -539,7 +625,7 @@ namespace spartan::trees
             }
         }
 
-        void mesh_needle_shoots(result& tree, const species& s, tree_random& rng, float coverage_scale)
+        void mesh_twig_shoots(result& tree, const species& s, tree_random& rng, float coverage_scale)
         {
             geometry& leaves = tree.foliage;
             leaves.vertices.reserve(tree.cards.size() * 9);
@@ -743,9 +829,14 @@ namespace spartan::trees
 
         grow_settings trunk;
         trunk.radius_base = base_r;
-        trunk.segments    = s.trunk_segments;
+        const uint32_t trunk_rings = max(s.trunk_segments, static_cast<uint32_t>(clamp(height * 3.5f, 14.0f, 48.0f)));
+        trunk.segments    = trunk_rings;
         trunk.curve_var   = 4.0f * wild;
         trunk.gnarl       = gnarl;
+        trunk.wander      = (2.5f + 13.0f * min(s.trunk_gnarl, 0.7f)) * clamp(wild, 0.6f, 1.6f);
+        trunk.crook       = (3.0f + 24.0f * min(s.trunk_gnarl, 0.7f)) * clamp(wild, 0.6f, 1.6f);
+        trunk.fade_tip    = s.fronds == 0;
+        trunk.lump        = 0.035f;
         trunk.flare       = true;
 
         const uint32_t stems = max(1u, s.stems);
@@ -775,7 +866,7 @@ namespace spartan::trees
                     stem_settings.length        = height * rng.range(0.7f, 1.06f) / max(0.65f, cos(angle));
                     stem_settings.radius_base   = base_r * rng.range(0.8f, 1.1f);
                     stem_settings.radius_tip    = stem_settings.radius_base * s.trunk_taper;
-                    stem_settings.segments      = max(7u, s.trunk_segments);
+                    stem_settings.segments      = trunk_rings;
                     stem_settings.flare         = true;
                     stem_settings.fork_collar   = true;
                     stem_settings.start_dir     = Vector3::Zero;
@@ -790,7 +881,6 @@ namespace spartan::trees
                 // Grow one continuous main leader trunk from ground to crown so there is never a tube break, cuff, notch, or hourglass at split_height.
                 trunk.length     = height;
                 trunk.radius_tip = base_r * s.trunk_taper;
-                trunk.segments   = max(10u, s.trunk_segments);
                 trunk.split_base = false;
                 trunk.curve      = s.split_angle * 0.25f;
                 tree.stems.push_back(grow(Vector3::Zero, trunk_dir, trunk, rng));
@@ -817,7 +907,10 @@ namespace spartan::trees
                     stem_settings.length        = remaining * rng.range(0.86f, 1.04f) / max(0.65f, cos(angle));
                     stem_settings.radius_base   = split_radius * 0.80f;
                     stem_settings.radius_tip    = stem_settings.radius_base * s.trunk_taper;
-                    stem_settings.segments      = max(7u, static_cast<uint32_t>(s.trunk_segments * (1.0f - t_attach)) + 3);
+                    stem_settings.segments      = max(12u, static_cast<uint32_t>(trunk_rings * (1.0f - t_attach)) + 3);
+                    stem_settings.wander        = trunk.wander * 1.5f;
+                    stem_settings.crook         = trunk.crook * 1.4f;
+                    stem_settings.start_blend   = 0.24f;
                     stem_settings.flare         = false;
                     stem_settings.fork_collar   = true;
                     stem_settings.start_dir     = split_dir;
@@ -855,7 +948,7 @@ namespace spartan::trees
                     continue;
                 }
 
-                const stem parent       = tree.stems[parent_index];
+                stem parent             = tree.stems[parent_index];
                 const float parent_frac = parent.length / max(level_max_length[level], 1e-3f);
                 float t_lo              = spec.start;
                 float t_hi              = spec.end;
@@ -891,9 +984,36 @@ namespace spartan::trees
                 const uint32_t whorl = max(1u, spec.whorl);
                 const uint32_t nodes = max(1u, (children + whorl - 1) / whorl);
                 float planar_sign    = rng.unit() < 0.5f ? 1.0f : -1.0f;
+
+                // Place the forks first and bend the parent at each of them. The stems of a
+                // split trunk already hang on its leader, so that one stays where it is.
+                vector<float> fork_t(nodes);
+                vector<float> fork_rotation(nodes);
                 for (uint32_t node = 0; node < nodes; node++)
                 {
-                    const float t = t_lo + (t_hi - t_lo) * (static_cast<float>(node) + 0.5f + rng.signed_unit() * 0.35f) / static_cast<float>(nodes);
+                    fork_t[node]        = t_lo + (t_hi - t_lo) * (static_cast<float>(node) + 0.5f + rng.signed_unit() * 0.35f) / static_cast<float>(nodes);
+                    fork_rotation[node] = rotation;
+                    rotation           += spec.rotate * deg_to_rad + rng.signed_unit() * 0.25f;
+                }
+                if (whorl == 1 && (level > 0 || trunk_count == 1 || parent_index > 0))
+                {
+                    const float strength = level == 0 ? 0.5f : 1.0f;
+                    for (uint32_t node = 0; node < nodes; node++)
+                    {
+                        Vector3 position, tangent;
+                        float radius;
+                        sample(parent, fork_t[node], position, tangent, radius);
+                        const float sign   = spec.planar && node % 2 != 0 ? -planar_sign : planar_sign;
+                        const Vector3 side = child_direction(tangent, fork_rotation[node], 1.5708f, spec.planar, sign);
+                        kink(parent, fork_t[node], side, strength * min(spec.wander, 28.0f) * 0.80f * rng.range(0.3f, 1.0f) * deg_to_rad);
+                    }
+                    tree.stems[parent_index].points = parent.points;
+                }
+
+                for (uint32_t node = 0; node < nodes; node++)
+                {
+                    const float t    = fork_t[node];
+                    const float turn = fork_rotation[node];
                     Vector3 position, tangent;
                     float parent_radius;
                     sample(parent, t, position, tangent, parent_radius);
@@ -903,7 +1023,7 @@ namespace spartan::trees
                     {
                         // Wind and asymmetric competition disturb the regular
                         // angular spacing of the main branch whorls.
-                        const float azimuth = rotation + tau * static_cast<float>(w) / static_cast<float>(whorl);
+                        const float azimuth = turn + tau * static_cast<float>(w) / static_cast<float>(whorl);
                         const float node_rotation = level == 0 ? azimuth + 0.26f * sin(azimuth * 3.0f + lean_azimuth + 9.0f * run) * min(wild, 1.5f) : azimuth;
                         const float down          = (spec.down_angle + (spec.down_angle_tip - spec.down_angle) * run + spec.down_angle_var * wild * rng.signed_unit()) * deg_to_rad;
                         const Vector3 direction   = child_direction(tangent, node_rotation, down, spec.planar, planar_sign);
@@ -947,13 +1067,18 @@ namespace spartan::trees
                         settings.length      = length;
                         settings.radius_base = radius;
                         settings.fork_collar = level == 0 && radius > 0.045f;
-                        settings.radius_tip  = last_level ? max(0.002f, radius * 0.18f) : radius * 0.32f;
-                        settings.segments    = spec.segments;
+                        settings.radius_tip  = last_level ? max(0.002f, radius * 0.18f) : radius * 0.20f;
+                        settings.segments    = max(spec.segments, static_cast<uint32_t>(clamp(6.0f + 8.0f * length, 8.0f, 40.0f)));
                         settings.curve       = spec.curve * clamp(wild, 0.6f, 1.6f);
                         settings.curve_var   = spec.curve_var * wild;
-                        settings.tip_lift    = level == 0 ? 52.0f * sin(down) * (1.0f - run) * min(1.0f, size) : 0.0f;
+                        settings.tip_lift    = level == 0 ? 52.0f * sin(down) * (1.0f - run) * min(1.0f, size) : 16.0f * sin(down) * min(1.0f, size);
                         settings.gravity     = spec.gravity;
                         settings.gnarl       = gnarl * 0.55f;
+                        settings.wander      = spec.wander * clamp(wild, 0.65f, 1.5f);
+                        settings.crook       = settings.wander * 1.35f;
+                        settings.start_blend = 0.20f;
+                        settings.lump        = 0.05f;
+                        settings.start_dir   = (tangent * 0.55f + direction).Normalized();
 
                         stem child   = grow(position - direction * parent_radius * 0.25f, direction, settings, rng);
                         child.level  = level + 1;
@@ -962,7 +1087,6 @@ namespace spartan::trees
                         level_max_length[level + 1]       = max(level_max_length[level + 1], length);
                         tree.stems.push_back(move(child));
                     }
-                    rotation += spec.rotate * deg_to_rad + rng.signed_unit() * 0.25f;
                 }
             }
 
@@ -1031,17 +1155,22 @@ namespace spartan::trees
 
         // Fit the woody skeleton first. Only prune shoots as a last resort, and
         // place their foliage on the surviving parent instead of leaving it in air.
-        const uint32_t bark_cap = static_cast<uint32_t>(tree.budget * (s.fronds > 0 ? 0.45f : 0.30f));
+        const uint32_t bark_cap = static_cast<uint32_t>(tree.budget * (s.fronds > 0 ? 0.45f : 0.40f));
         bark_detail detail;
         detail.sides_scale = c.detail == quality::hero ? 1.50f : (c.detail == quality::mobile ? 0.7f : 1.25f);
         detail.max_sides   = c.detail == quality::hero ? 20u : (c.detail == quality::mobile ? 8u : 16u);
-        detail.twig_radius = (c.detail == quality::hero ? 0.008f : 0.016f) * (bare ? 0.6f : 1.0f);
+        detail.twig_radius = c.detail == quality::mobile ? 0.012f : 0.0026f;
         tree.bark = mesh_bark(tree, s, detail);
         for (uint32_t attempt = 0; attempt < 14 && tree.bark.triangles() > bark_cap; attempt++)
         {
-            detail.twig_radius *= 1.16f;
+            // Give up roundness first. A thin branch that turns straight shows from much farther away.
             detail.sides_scale  = max(0.45f, detail.sides_scale * 0.82f);
-            detail.angle       *= 1.15f;
+            detail.angle        = min(detail.angle * 1.15f, 10.0f * deg_to_rad);
+            detail.twig_angle   = min(detail.twig_angle * 1.12f, 15.0f * deg_to_rad);
+            if (attempt >= 4)
+            {
+                detail.twig_radius = max(detail.twig_radius, min(detail.twig_radius * 1.25f, 0.004f));
+            }
             if (attempt >= 5)
             {
                 // Keep the primary branches even when a multi-stem trunk uses
@@ -1080,11 +1209,13 @@ namespace spartan::trees
         const float card_scale = clamp(tree.height / 18.0f, 0.84f, 1.06f);
         const float card_size  = s.card_size * card_scale;
         tree.scanned_shoots = s.fronds == 0 && uses_shoot_atlas(s, c.time);
-        const uint32_t triangles_per_shoot = tree.scanned_shoots ? (needles ? 8u : 3u + 4u * leaves_per_shoot) : 4u;
+        const bool twigs = tree.scanned_shoots && !s.shoot_uvs.empty();
+        const uint32_t triangles_per_shoot = tree.scanned_shoots ? (twigs ? 8u : 3u + 4u * leaves_per_shoot) : 4u;
         const uint32_t card_cap = (tree.budget - min(tree.budget, tree.bark.triangles())) / triangles_per_shoot;
         // A sapling has far less branch length than an adult. Stop stacking
         // cards on the same centimetre of wood just to fill its triangle budget.
-        const float spacing    = card_size * hypot(0.15f, 0.28f / max(s.card_density * leaf_mult, 0.05f));
+        // A whole twig already carries its own leaves, there the density counts twigs per metre of branch.
+        const float spacing    = twigs ? 1.0f / max(s.card_density * leaf_mult, 0.5f) : card_size * hypot(0.15f, 0.28f / max(s.card_density * leaf_mult, 0.05f));
         const uint32_t tile_count = atlas_tiles * atlas_tiles;
         if (s.fronds == 0)
         {
@@ -1329,8 +1460,8 @@ namespace spartan::trees
             // Compensate for fewer samples on lower qualities without scaling
             // a sapling's leaves up to the dimensions of its entire crown.
             const float coverage = clamp(sqrt(leaf_mult / quality_factor(c.detail)), 0.78f, 1.55f);
-            if (needles)
-                mesh_needle_shoots(tree, s, rng, coverage * 1.38f);
+            if (twigs)
+                mesh_twig_shoots(tree, s, rng, needles ? coverage * 1.38f : coverage);
             else
             {
                 // Account for the empty area around the scanned silhouette. A
