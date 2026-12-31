@@ -78,7 +78,23 @@ void test_cutout(uint material_index, float4 uv_misc, float4 position)
     // Select a single sampler before the implicit-derivative fetch. Selecting
     // between two sampled values can issue an anisotropic fetch for every leaf.
     uint filter_index = distant ? sampler_anisotropic_wrap : sampler_bilinear_wrap;
-    float a = GET_TEXTURE(material_texture_index_albedo).Sample(samplers[NonUniformResourceIndex(filter_index)], uv_misc.xy).a;
+    float2 uv_dx = ddx(uv_misc.xy);
+    float2 uv_dy = ddy(uv_misc.xy);
+    if (!distant)
+    {
+        // A plain bilinear fetch picks its mip from the longest axis. A tilted leaf card then
+        // reads a tiny mip and its separate leaves fuse into one solid lobe. Follow the shorter
+        // axis, up to 4:1, and match the upscaling bias of the anisotropic color sampler.
+        float axis_x = length(uv_dx);
+        float axis_y = length(uv_dy);
+        float major  = max(max(axis_x, axis_y), 1e-9f);
+        float sharpen = max(min(axis_x, axis_y) / major, 0.25f);
+        if (buffer_frame.resolution_output.x > buffer_frame.resolution_render.x)
+            sharpen *= 0.5f * buffer_frame.resolution_render.x / buffer_frame.resolution_output.x;
+        uv_dx *= sharpen;
+        uv_dy *= sharpen;
+    }
+    float a = GET_TEXTURE(material_texture_index_albedo).SampleGrad(samplers[NonUniformResourceIndex(filter_index)], uv_misc.xy, uv_dx, uv_dy).a;
 #endif
     if (a <= alpha_threshold)
         discard;

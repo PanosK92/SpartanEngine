@@ -159,7 +159,7 @@ namespace
         material->SetProperty(MaterialProperty::IsFoliage, 1.0f);
         // Match the cutout thresholds used by the island's scanned plants.
         const bool needles = recipe.leaf == trees::leaf_shape::needle || recipe.leaf == trees::leaf_shape::scale;
-        material->SetProperty(MaterialProperty::AlphaCutoff, scanned_shoots ? (needles ? 0.60f : 0.50f) : 0.47f);
+        material->SetProperty(MaterialProperty::AlphaCutoff, scanned_shoots ? (needles || !recipe.shoot_uvs.empty() ? 0.60f : 0.50f) : 0.47f);
         material->SetProperty(MaterialProperty::SubsurfaceScattering, clamp(recipe.translucency, 0.25f, 0.65f));
         material->SetProperty(MaterialProperty::CullMode, static_cast<float>(RHI_CullMode::None));
         material->SetProperty(MaterialProperty::WindAnimation, 1.0f);

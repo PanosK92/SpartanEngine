@@ -372,7 +372,7 @@ namespace spartan::trees
                 const float turn        = acos(clamp(Vector3::Dot(direction, last_direction), -1.0f, 1.0f));
                 const float thinning    = abs(1.0f - s.radii[i] / max(last_radius, 1e-5f));
                 const bool flare_ring   = (s.flare && i <= 6) || (s.split_base && i + 3 >= count) || (s.fork_collar && i <= 3);
-                const bool trunk_step   = s.level == 0 && span_since_kept >= 0.45f;
+                const bool trunk_step   = s.radii[0] > 0.05f && span_since_kept >= max(0.12f, s.radii[0] * 0.75f);
                 if (turn >= ring_angle || thinning > (s.radii[0] < 0.012f ? 0.45f : 0.12f) || flare_ring || trunk_step)
                 {
                     kept.push_back(i);
@@ -384,6 +384,7 @@ namespace spartan::trees
             kept.push_back(count - 1);
 
             const bool trunk       = s.level == 0;
+            const bool burl_mesh   = s.radii[0] > 0.02f;
             const uint32_t sides   = twig ? 3u : sides_for(s.radii[0], detail, trunk);
             const float girth      = tau * s.radii[0];
             const float u_repeat   = max(1.0f, round(girth / max(sp.bark_scale, 0.05f)));
@@ -433,12 +434,21 @@ namespace spartan::trees
                 const float foot = flare * exp(-distance * 0.90f);
                 const float collar = s.fork_collar ? 0.18f * exp(-distance * 0.45f) : 0.0f;
                 const float phase = s.points[1].x * 11.0f + s.points[1].z * 7.0f + base_r * 19.0f;
+                // Bark relief averages out within a few metres, the outline of the wood has to carry on from there.
+                const float burl = (0.7f + sp.trunk_gnarl) * clamp((base_r - 0.02f) / 0.05f, 0.0f, 1.0f);
                 for (uint32_t j = 0; j <= sides; j++)
                 {
                     const float fraction = static_cast<float>(j) / static_cast<float>(sides);
                     const float angle = j == sides ? 0.0f : tau * fraction;
                     const Vector3 radial = normal * cos(angle) + binormal * sin(angle);
                     float profile = 1.0f + collar;
+                    if (burl > 0.0f)
+                    {
+                        const float drift = 1.3f * sin(distance * 0.37f + phase);
+                        profile += burl * (0.070f * sin(2.0f * angle + distance * 0.83f + phase * 3.0f + drift)
+                                         + 0.050f * sin(3.0f * angle - distance * 1.45f + phase * 5.0f)
+                                         + 0.035f * sin(5.0f * angle + distance * 2.10f + phase * 2.0f + drift));
+                    }
                     if (trunk)
                     {
                         // Asymmetric buttresses flow into twisting ridges higher up the bole.
@@ -460,7 +470,7 @@ namespace spartan::trees
 
             // Differentiate across the UV seam so both copies share the same lighting frame.
             const uint32_t ring = sides + 1;
-            if (!twig && (trunk || s.fork_collar))
+            if (!twig && (trunk || s.fork_collar || burl_mesh))
             {
                 for (size_t k = 0; k < kept.size(); k++)
                 {
@@ -834,7 +844,7 @@ namespace spartan::trees
         trunk.curve_var   = 4.0f * wild;
         trunk.gnarl       = gnarl;
         trunk.wander      = (2.5f + 13.0f * min(s.trunk_gnarl, 0.7f)) * clamp(wild, 0.6f, 1.6f);
-        trunk.crook       = (3.0f + 24.0f * min(s.trunk_gnarl, 0.7f)) * clamp(wild, 0.6f, 1.6f);
+        trunk.crook       = (3.0f + 15.0f * min(s.trunk_gnarl, 0.7f)) * clamp(wild, 0.6f, 1.6f);
         trunk.fade_tip    = s.fronds == 0;
         trunk.lump        = 0.035f;
         trunk.flare       = true;
@@ -1139,6 +1149,30 @@ namespace spartan::trees
                     st.pruned = true;
                 }
             }
+        }
+
+        // Thick wood gets a curve through its points, with enough rings to carry the lumps of its outline.
+        for (stem& st : tree.stems)
+        {
+            if (st.pruned || st.radii[0] < 0.05f || st.points.size() < 3)
+            {
+                continue;
+            }
+            vector<Vector3> points = { st.points[0] };
+            vector<float> radii    = { st.radii[0] };
+            for (size_t i = 0; i + 1 < st.points.size(); i++)
+            {
+                const Vector3& b = st.points[i];
+                const Vector3& c = st.points[i + 1];
+                const Vector3 a  = i > 0 ? st.points[i - 1] : b * 2.0f - c;
+                const Vector3 d  = i + 2 < st.points.size() ? st.points[i + 2] : c * 2.0f - b;
+                points.push_back((b + c) * 0.5625f - (a + d) * 0.0625f);
+                radii.push_back((st.radii[i] + st.radii[i + 1]) * 0.5f);
+                points.push_back(c);
+                radii.push_back(st.radii[i + 1]);
+            }
+            st.points = move(points);
+            st.radii  = move(radii);
         }
 
         // A low ring lets buttresses splay near the soil without disturbing
