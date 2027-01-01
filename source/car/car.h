@@ -345,6 +345,11 @@ namespace spartan
         static constexpr float interior_look_yaw_max       = 2.4f;
         static constexpr float interior_look_pitch_up_max   = 0.8f;
         static constexpr float interior_look_pitch_down_max = 1.0f;
+        // the eyes sit in front of the neck and swing around it, metres and radians. this keeps the open collar behind the view
+        static constexpr float interior_neck_to_eye         = 0.11f;
+        static constexpr float interior_look_down_lean      = 0.05f;
+        static constexpr float interior_neck_yaw_max        = 1.7f; // further round is the headrest, only the eyes turn from here
+        static constexpr float interior_look_pitch_back_max = 0.55f;
 
         // instance state
         const ::car::car_definition* m_definition = nullptr; // loaded from the .car file

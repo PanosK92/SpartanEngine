@@ -243,7 +243,7 @@ namespace spartan
         pass.Bind(Renderer_BindingsUav::tex,  target(guides.diffuse_albedo,   RHI_Format::R8G8B8A8_Unorm,     "rr_diffuse_albedo"));
         pass.Bind(Renderer_BindingsUav::tex2, target(guides.specular_albedo,  RHI_Format::R8G8B8A8_Unorm,     "rr_specular_albedo"));
         pass.Bind(Renderer_BindingsUav::tex3, target(guides.normal_roughness, RHI_Format::R16G16B16A16_Float, "rr_normal_roughness"));
-        pass.Bind(Renderer_BindingsUav::tex4, target(guides.hit_distance,     RHI_Format::R16_Float,          "rr_hit_distance"));
+        pass.Bind(Renderer_BindingsUav::tex4, target(guides.reflection_velocity, RHI_Format::R16G16_Float,    "rr_reflection_velocity"));
         pass.Dispatch(guides.diffuse_albedo.get());
         return pass.Ready();
     }

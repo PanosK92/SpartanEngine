@@ -14,6 +14,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "light_cluster.hlsl"
 #include "common_particle_volume.hlsl"
 #include "common_rain.hlsl"
+#include "common_car_cabin.hlsl"
 
 static const uint particle_render_billboard   = 0u;
 static const uint particle_render_volumetric  = 1u;
@@ -753,12 +754,21 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     // Anchor the integration lattice to the camera, not to a varying column
     // bound. Always integrate the final partial step up to the actual surface.
     float t = max(floor(interval.x * 10.0f) * 0.1f, volume_cabin_exit(direction));
+    float2 cabin = car_cabin_interval(get_camera_position(), direction);
     const uint max_steps = 96u;
     [loop]
     for (uint i = 0u; i < max_steps && t < end && transmittance > 0.008f; ++i)
     {
+        // the voxels are wider than a door, so smoke next to the car would hang over the seats as well
+        if (t >= cabin.x && t < cabin.y)
+        {
+            t = cabin.y;
+            continue;
+        }
         float step = clamp(t * 0.0125f, 0.10f, 0.42f);
         step = min(end - t, max(step, (end - t) / float(max_steps - i)));
+        if (t < cabin.x && cabin.x < cabin.y)
+            step = min(step, max(cabin.x - t, 0.001f));
         float sample_t = t + jitter * step;
         t += step;
         float3 pos = get_camera_position() + direction * sample_t;

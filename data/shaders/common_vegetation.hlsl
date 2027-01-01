@@ -26,8 +26,21 @@ float3 vegetation_face_distances(VegetationBlocker box, float3 p)
     return float3(abs(p.x) - box.right.w, p.y - box.up.w, abs(p.z) - box.forward.w);
 }
 
+// A leaf that reaches into the watched car goes under its floor, a plant cannot grow through a door.
+void clear_car_cabin(inout float3 position_world)
+{
+    VegetationBlocker box = buffer_frame.car_cabin;
+    if (box.center.w <= 0.0f)
+        return;
+
+    float3 p = vegetation_box_position(box, position_world);
+    if (all(abs(p) < float3(box.right.w, box.up.w, box.forward.w)))
+        position_world -= box.up.xyz * (p.y + box.up.w + 0.02f);
+}
+
 void bend_around_buildings(inout float3 position_world)
 {
+    clear_car_cabin(position_world);
     if (!near_vegetation_blockers(position_world, 0.0f))
         return;
 

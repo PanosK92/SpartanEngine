@@ -3872,6 +3872,7 @@ namespace spartan
         frame.vegetation_blocker_min   = interaction.blocker_min;
         frame.vegetation_blocker_max   = interaction.blocker_max;
         copy_n(interaction.blockers.begin(), interaction.blocker_count, frame.vegetation_blockers);
+        frame.car_cabin = interaction.cabin;
 
         // the field belongs to the primary view, a preview keeps sampling the last one
         auto& state = m_pass_state.vegetation_interaction;

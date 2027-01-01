@@ -13,6 +13,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "terrain_deformation.hlsl"
 #if defined(GRASS_INSTANCED)
 #include "grass_body.hlsl"
+#include "common_car_cabin.hlsl"
 #endif
 
 // Depth, shadow and G-buffer passes share the transforms to keep depth and motion vectors consistent.
@@ -1184,6 +1185,16 @@ struct vertex_processing
             apply_tree_wind(surface.is_foliage() || surface.has_texture_alpha_mask(), transform, time_offset < 0.0f, time_offset,
                 position_world, vertex.normal, vertex.tangent);
         }
+
+#if defined(GRASS_INSTANCED)
+        // Bending keeps most blades off the body. One that still ends up inside, or is rooted there, folds back into
+        // its root under the floor. Flowers never bend around the car, so they rely on this alone.
+        if (near_car_cabin(position_world, 0.0f) && pass_float4(pass_grass_draw::body).x > 0.5f)
+        {
+            if (car_cabin_contains(position_world, 0.01f) || car_cabin_contains(instance_pos, 0.01f))
+                position_world = instance_pos - float3(0.0f, 0.05f, 0.0f);
+        }
+#endif
     }
 };
 

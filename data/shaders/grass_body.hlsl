@@ -1,5 +1,7 @@
 // Temporary chassis contact, independent of persistent wheel pressure.
 // Matches GrassInteraction::Body: planes are in the rendered chassis frame.
+#ifndef SPARTAN_GRASS_BODY
+#define SPARTAN_GRASS_BODY
 #define GRASS_BODY_HULLS 6
 #define GRASS_BODY_PLANES 48
 struct GrassBody
@@ -130,3 +132,4 @@ void bend_grass_around_body(GrassBody body, float3 root, float blade_reach, inou
     tangent = normalize(grass_body_rotate(tangent, from, to));
     position = root + grass_body_world(bent, body);
 }
+#endif

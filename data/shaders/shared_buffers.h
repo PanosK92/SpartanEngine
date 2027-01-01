@@ -335,6 +335,7 @@ struct FrameBufferData
     SHARED_FLOAT3 vegetation_blocker_max;
     SHARED_UINT   vegetation_blocker_pad;
     VegetationBlocker vegetation_blockers[VEGETATION_BLOCKER_COUNT];
+    VegetationBlocker car_cabin; // the seats and the air around them in the car being watched, center.w = 0 without one
 
 #ifdef __cplusplus
     void set_bit(const bool set, const uint32_t bit)

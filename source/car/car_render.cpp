@@ -238,6 +238,16 @@ namespace spartan
                     data.right = axis(physx::PxVec3(1, 0, 0), e.x);
                     data.up = axis(physx::PxVec3(0, 1, 0), e.y);
                     data.forward = axis(physx::PxVec3(0, 0, 1), e.z);
+
+                    // The cabin is the middle of the shell. The bonnet, the boot and the wheel arches stay out of it,
+                    // smoke has to be able to leave a tyre.
+                    const physx::PxVec3 middle = bounds.getCenter();
+                    const physx::PxVec3 half   = bounds.getExtents();
+                    const Vector3 cabin        = center + rotation * Vector3(middle.x, middle.y, middle.z);
+                    result.cabin.center        = Vector4(cabin.x, cabin.y, cabin.z, 1.0f);
+                    result.cabin.right         = axis(physx::PxVec3(1, 0, 0), half.x * 0.96f);
+                    result.cabin.up            = axis(physx::PxVec3(0, 1, 0), half.y);
+                    result.cabin.forward       = axis(physx::PxVec3(0, 0, 1), half.z * 0.56f);
                 }
             }
 

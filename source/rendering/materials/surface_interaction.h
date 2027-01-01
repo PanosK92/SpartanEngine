@@ -60,5 +60,6 @@ namespace spartan
         std::array<VegetationBlocker, VEGETATION_BLOCKER_COUNT> blockers{};
         uint32_t blocker_count = 0;
         math::Vector3 blocker_min, blocker_max;
+        VegetationBlocker cabin{}; // nothing from outside may show in here
     };
 }

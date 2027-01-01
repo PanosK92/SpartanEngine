@@ -59,52 +59,97 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float  luma_max     = 0.0f;
     float  luma_second  = 0.0f;
     float  luma_count   = 0.0f;
+    float  wide_sum     = 0.0f; // the same with a second ring three pixels out
+    float  wide_max     = 0.0f;
+    float  wide_second  = 0.0f;
+    float  near_sum     = 0.0f;
+    float  near_max     = 0.0f;
+    float  near_count   = 0.0f;
+    float  wide_count   = 0.0f;
     [loop]
-    for (int y = -1; y <= 1; y++)
+    for (int ring = 0; ring < 2; ring++)
     {
         [loop]
-        for (int x = -1; x <= 1; x++)
+        for (int y = -1; y <= 1; y++)
         {
-            int2 tap = pixel + int2(x, y);
-            if ((x == 0 && y == 0) || any(tap < 0) || any(tap >= active_resolution))
-                continue;
-
-            float2 tap_uv    = (float2(tap) + 0.5f) / float2(resolution);
-            float  tap_depth = tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), tap_uv, 0).r;
-            if (tap_depth <= 0.0f || abs(linearize_depth(tap_depth) - view_z) > view_z * 0.08f + 0.02f || dot(get_surface_normal(tap_uv), normal) < 0.88f)
-                continue;
-
-            float4 ray = tex[tap];
-            weight    += 1.0f;
-            if (ray.a < 0.0f)
+            [loop]
+            for (int x = -1; x <= 1; x++)
             {
-                emitter_hits += 1.0f;
-                emitter_sum  += max(ray.rgb, 0.0f);
-                continue;
-            }
+                int2 tap = pixel + int2(x, y) * (ring == 0 ? 1 : 3);
+                if ((x == 0 && y == 0) || any(tap < 0) || any(tap >= active_resolution))
+                    continue;
 
-            float luma  = luminance(max(ray.rgb, 0.0f));
-            luma_second = luma >= luma_max ? luma_max : max(luma_second, luma);
-            luma_max    = max(luma_max, luma);
-            luma_sum   += luma;
-            luma_count += 1.0f;
+                float2 tap_uv    = (float2(tap) + 0.5f) / float2(resolution);
+                float  tap_depth = tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), tap_uv, 0).r;
+                if (tap_depth <= 0.0f || abs(linearize_depth(tap_depth) - view_z) > view_z * 0.08f + 0.02f)
+                    continue;
+
+                // whatever faces another way still tells how bright it is around here
+                float4 ray = tex[tap];
+                if (ray.a >= 0.0f && ring == 0)
+                {
+                    float near_luma = luminance(max(ray.rgb, 0.0f));
+                    near_sum       += near_luma;
+                    near_max        = max(near_max, near_luma);
+                    near_count     += 1.0f;
+                }
+                if (dot(get_surface_normal(tap_uv), normal) < 0.88f)
+                    continue;
+
+                float luma = luminance(max(ray.rgb, 0.0f));
+                if (ray.a >= 0.0f)
+                {
+                    wide_second = luma >= wide_max ? wide_max : max(wide_second, luma);
+                    wide_max    = max(wide_max, luma);
+                    wide_sum   += luma;
+                    wide_count += 1.0f;
+                }
+                if (ring > 0)
+                    continue;
+
+                weight    += 1.0f;
+                if (ray.a < 0.0f)
+                {
+                    emitter_hits += 1.0f;
+                    emitter_sum  += max(ray.rgb, 0.0f);
+                    continue;
+                }
+
+                luma_second = luma >= luma_max ? luma_max : max(luma_second, luma);
+                luma_max    = max(luma_max, luma);
+                luma_sum   += luma;
+                luma_count += 1.0f;
+            }
         }
     }
 
     float limit = reflections_ray_limit(uv, get_position(depth, render_uv_to_screen_uv(uv)), roughness, coat, alpha) * 0.5f;
     float white = rcp(max(LUMINOUS_EFFICACY_MAX * get_effective_exposure(), 1e-4f));
+    // a hair or a grain of leather has no neighbour of its own kind, it is judged by everything next to it,
+    // a limit that does not follow the light around the pixel leaves white dots all over a dark cabin
+    if (luma_count < 2.0f && near_count >= 2.0f)
+    {
+        luma_sum    = near_sum;
+        luma_max    = near_max;
+        luma_second = 0.0f;
+        luma_count  = near_count;
+    }
     if (!emitter && luma_count >= 2.0f)
     {
         // a line one pixel wide has two bright neighbours, so the second brightest counts on glossy surfaces
-        float rough     = smoothstep(0.04f, 0.35f, roughness);
+        float rough     = smoothstep(0.03f, 0.2f, roughness);
         float mean      = (luma_sum - luma_max) / (luma_count - 1.0f);
+        // two stray rays often land next to each other, without the brightest two of a wider area neither vouches for the other
+        if (wide_count >= 6.0f)
+            mean = lerp(mean, min(mean, (wide_sum - wide_max - wide_second) / (wide_count - 2.0f)), rough);
         float reference = lerp(max(mean, luma_second), mean, rough);
         float knee      = reference * lerp(3.5f, 1.5f, rough) + white * lerp(0.12f, 0.0005f, sqrt(rough));
         radiance        = reflections_compress_luminance(radiance, knee, knee * 0.5f);
     }
     else if (!emitter)
     {
-        radiance = reflections_compress_luminance(radiance, limit * 0.05f, limit * 0.05f);
+        float knee = min(limit * 0.05f, white * 0.002f);
+        radiance   = reflections_compress_luminance(radiance, knee, knee);
     }
 
     if (emitter_hits > 0.0f)

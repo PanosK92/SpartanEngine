@@ -374,6 +374,7 @@ namespace spartan
                 std::shared_ptr<RHI_Texture> aux;
                 std::shared_ptr<RHI_Texture> idle; // one texel, bound in place of the grid until something smokes
                 std::shared_ptr<RHI_Buffer> scene;
+                std::shared_ptr<RHI_Buffer> cabin; // shell of the watched car, its own copy because the grass one is only kept while grass draws
                 math::Vector3 origin   = math::Vector3::Zero;
                 float cell_size        = 0.0f; // zero while the fluid is not running
                 uint32_t current       = 0;    // which velocity and scalar pair holds the latest step

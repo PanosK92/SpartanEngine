@@ -1922,6 +1922,14 @@ namespace spartan
         buf_wake->ResetOffset();
         buf_wake->Update(particle_wake::sources.data(), sizeof(Sb_ParticleWake) * particle_wake::capacity);
 
+        // nothing that flies about outside may end up on the seats, see common_car_cabin.hlsl
+        auto& cabin = m_pass_state.particle_fluid.cabin;
+        if (!cabin)
+        {
+            cabin = make_shared<RHI_Buffer>(RHI_Buffer_Type::Storage, static_cast<uint32_t>(sizeof(Vector4)), static_cast<uint32_t>(sizeof(SurfaceBody) / sizeof(Vector4)), nullptr, false, "particle_cabin");
+        }
+        RHI_CommandList::UpdateBuffer(cabin.get(), 0, sizeof(SurfaceBody), &GetSurfaceInteraction().body, false);
+
         uint32_t thread_group = 256;
 
         bool resolve_ran                  = false;
@@ -1985,6 +1993,7 @@ namespace spartan
                 pass.Bind(Renderer_BindingsUav::particle_emitter,  buf_emitter);
                 pass.Bind(Renderer_BindingsUav::particle_wake,     buf_wake);
                 pass.Bind("particle_fluid_scene", fluid.scene.get());
+                pass.Bind("grass_bodies", fluid.cabin.get());
                 pass.Set(pass_particles_fluid::body_count, particle_fluid::scene.box_count);
                 pass.Bind(Renderer_BindingsSrv::gbuffer_depth,     Renderer_RenderTarget::gbuffer_depth);
                 pass.Bind(Renderer_BindingsSrv::gbuffer_normal,    Renderer_RenderTarget::gbuffer_normal);
@@ -2236,6 +2245,7 @@ namespace spartan
                         pass.DepthTarget(Renderer_RenderTarget::gbuffer_depth_opaque_output);
                     }
 
+                    pass.Bind("grass_bodies",          m_pass_state.particle_fluid.cabin.get());
                     pass.Bind("tex_fog_extinction",    Renderer_RenderTarget::fog_extinction);
                     pass.Bind("tex_fog_air_source",    m_pass_state.fog_source);
                     pass.Bind("tex_fog_water_source",  m_pass_state.fog_water_source);
@@ -2295,6 +2305,7 @@ namespace spartan
                 pass.Bind("tex_volume_age",                            s_particle_frame.tex_volume_age_write);
                 pass.Bind("tex_volume_noise",                          Renderer_RenderTarget::cloud_noise);
                 pass.Bind("particle_fluid_scene",                      m_pass_state.particle_fluid.scene.get());
+                pass.Bind("grass_bodies",                              m_pass_state.particle_fluid.cabin.get());
                 pass.Set(pass_particles_fluid::body_count,              particle_fluid::scene.box_count);
                 pass.Bind(Renderer_BindingsSrv::tex2,                  Renderer_RenderTarget::shadow_atlas);
                 pass.Bind(Renderer_BindingsSrv::tex5,                  Renderer_RenderTarget::sky_sh);

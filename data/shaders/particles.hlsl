@@ -11,6 +11,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include "fog_volume.hlsl"
 #include "common_rain.hlsl"
 #include "common_particle_fluid.hlsl"
+#if defined(RENDER) || defined(SIMULATE)
+#include "common_car_cabin.hlsl"
+#endif
 #ifdef RENDER
 #include "brdf.hlsl"
 #include "common_particle_lighting.hlsl"
@@ -1728,6 +1731,22 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
     if (!ballistic && emitter.render_mode == 1u && dt > 0.0 && collision_ready)
         deflect_vehicle_smoke(p, new_pos, dt);
 
+    // The boxes above are coarse and only smoke meets them. Torn grass, dust, spray, dirt and leaves
+    // slide along the real shell instead of flying through a door.
+    float3 cabin_push;
+    if (emitter.rain_occluded == 0u && car_cabin_contains(new_pos, 0.0f, cabin_push))
+    {
+        float3 wall = 0.0f;
+        if (pass_uint(pass_particles_fluid::body_count) > 0u)
+        {
+            ParticleFluidRecord motion = particle_fluid_scene[fluid_body_offset + 1u];
+            wall = motion.a.xyz + cross(motion.b.xyz, new_pos - motion.c.xyz);
+        }
+        float3 outward = safe_normalize(cabin_push, float3(0, 1, 0));
+        new_pos       += cabin_push + outward * 0.02f;
+        p.velocity    -= outward * min(dot(p.velocity - wall, outward), 0.0f);
+    }
+
     // commit the new position
     p.position = new_pos;
     p.velocity -= wake_velocity;
@@ -2637,6 +2656,15 @@ particle_output main_ps(ps_input input)
     // textured particle only gets a thin edge feather to hide the circular cut
     bool  textured = input.use_tex > 0.5 && all(input.emissive_shape < 0.5);
     float falloff  = textured ? saturate((1.0 - dist) * 3.0) : (1.0 - dist * dist);
+
+    // a puff outside the door is wide enough to reach the seats, cut it at the shell
+    // the quad is flat to the view, so its pixels lie at the depth of its centre
+    float3 quad_ray = get_position(0.5f, (input.position.xy) / get_render_resolution_active()) - get_camera_position();
+    float3 view_dir = float3(buffer_frame.view[0][2], buffer_frame.view[1][2], buffer_frame.view[2][2]);
+    if (car_cabin_contains(get_camera_position() + quad_ray * (input.lin_depth / max(dot(quad_ray, view_dir), 1e-5f)), 0.0f))
+    {
+        discard;
+    }
 
     // soft depth test against the scene so billboards do not bleed through surfaces
     int2  pixel        = int2(input.position.xy);

@@ -936,7 +936,9 @@ namespace spartan::player_body
                 }
             }
 
+            const float shifted = blend;
             float fingers = 0.0f;
+            float let_go  = 0.0f;
             if (touch_blend > 0.001f)
             {
                 if (Entity* touched = car->GetDriverAnchor("reach"))
@@ -949,7 +951,10 @@ namespace spartan::player_body
                     position = math::Vector3::Lerp(position, palm, near_blend) + arc_up * (0.035f * std::sin(math::pi * near_blend));
                     rotation = math::Quaternion::Lerp(rotation, aimed, near_blend);
                     blend    = std::max(blend, near_blend);
-                    fingers  = smoothstep((touch_blend - 0.15f) / 0.55f);
+                    // the whole reach, a finger that curls in a fraction of it looks like it snaps
+                    fingers  = smoothstep(touch_blend / 0.92f);
+                    // let go of the rim early and only half way, a flat hand in between would flick the little finger out and back
+                    let_go   = 0.55f * std::sin(math::pi * std::sqrt(near_blend));
                 }
             }
             state.animator->SetHandPose(limb, state.touch_pose, fingers * weight);
@@ -958,8 +963,9 @@ namespace spartan::player_body
             math::Quaternion turned;
             limb_target(bind, position, rotation, palm_along, palm_depth, joint, turned);
 
-            const float release = std::max(opening, std::sin(math::pi * blend));
-            state.animator->SetHandGrip(limb, tube, 1.0f - release, column ? weight * (1.0f - blend) : 0.0f, bend_radius);
+            // the grip stays under the pointing hand, so the fingers go from one to the other and not through the seated clip
+            const float release = std::max({ opening, std::sin(math::pi * shifted), let_go });
+            state.animator->SetHandGrip(limb, tube, 1.0f - release, column ? weight * (1.0f - shifted) : 0.0f, bend_radius);
             state.animator->SetLimbIk(limb, joint, turned, weight);
             state.animator->SetArmRelax(limb, blend);
         }

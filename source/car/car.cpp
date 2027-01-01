@@ -3642,7 +3642,10 @@ namespace spartan
             }
 
             m_interior_look_yaw   = std::clamp(m_interior_look_yaw, -interior_look_yaw_max, interior_look_yaw_max);
-            m_interior_look_pitch = std::clamp(m_interior_look_pitch, -interior_look_pitch_up_max, interior_look_pitch_down_max);
+            // looking back over the shoulder he cannot look as far down, his own collar would be in view
+            const float back      = std::clamp((fabsf(m_interior_look_yaw) - interior_neck_yaw_max) / (interior_look_yaw_max - interior_neck_yaw_max), 0.0f, 1.0f);
+            const float down_max  = std::lerp(interior_look_pitch_down_max, interior_look_pitch_back_max, back * back * (3.0f - 2.0f * back));
+            m_interior_look_pitch = std::clamp(m_interior_look_pitch, -interior_look_pitch_up_max, down_max);
 
             // manual recenter, keyboard c or right stick click
             if (Input::GetKeyDown(KeyCode::C) || Input::GetKeyDown(KeyCode::Right_Stick))
@@ -4306,13 +4309,20 @@ namespace spartan
         // the body is yawed and scaled into the vehicle frame, undo both so the camera moves and turns about the car's own axes
         const math::Quaternion to_mount = mount == m_body_entity ? m_body_entity->GetRotationLocal().Inverse() : math::Quaternion::Identity;
         const math::Vector3 scale       = mount == m_body_entity ? m_body_entity->GetScaleLocal() : math::Vector3::One;
+        const math::Quaternion rest     = to_mount.Inverse() * m_camera_mount_rotation;
+        if (interior)
+        {
+            const float turn  = std::clamp(m_interior_look_yaw, -interior_neck_yaw_max, interior_neck_yaw_max);
+            const float down  = std::clamp(m_interior_look_pitch / interior_look_pitch_down_max, 0.0f, 1.0f);
+            const float reach = interior_neck_to_eye + interior_look_down_lean * down * down * (3.0f - 2.0f * down);
+            offset           += rest * math::Vector3(sinf(turn) * reach, 0.0f, cosf(turn) * reach - interior_neck_to_eye);
+        }
         const math::Vector3 local       = to_mount * offset;
         const auto unscale              = [](float value, float by) { return fabsf(by) > 1e-4f ? value / by : value; };
         camera->SetPositionLocal(m_camera_mount_position + math::Vector3(unscale(local.x, scale.x), unscale(local.y, scale.y), unscale(local.z, scale.z)));
 
         // shaking happens in the car's frame, the driver's own head turn comes after it
         const math::Quaternion shake = math::Quaternion::FromYawPitchRoll(angle.y, angle.x, angle.z);
-        const math::Quaternion rest  = to_mount.Inverse() * m_camera_mount_rotation;
         const math::Quaternion look  = interior
             ? math::Quaternion::FromAxisAngle(math::Vector3::Up, m_interior_look_yaw) * math::Quaternion::FromAxisAngle(math::Vector3::Right, m_interior_look_pitch)
             : math::Quaternion::Identity;

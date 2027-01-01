@@ -1605,18 +1605,13 @@ namespace spartan
         }
 
         const auto& guides = m_ray_reconstruction_guides;
-        RHI_Texture* inputs[] = { color, depth, velocity, guides.diffuse_albedo.get(), guides.specular_albedo.get(), guides.normal_roughness.get(), guides.hit_distance.get() };
+        RHI_Texture* inputs[] = { color, depth, velocity, guides.diffuse_albedo.get(), guides.specular_albedo.get(), guides.normal_roughness.get(), guides.reflection_velocity.get() };
         for (RHI_Texture* input : inputs)
         {
             cmd_list->EnsureComputeShaderResource(input);
         }
         cmd_list->PrepareForExternalWrite(output);
         cmd_list->FlushBarriers();
-
-        // ngx reads row major matrices, the engine stores columns, the projection goes in without its jitter
-        const Vector2& jitter_ndc = Renderer::view().jitter_offset;
-        Matrix world_to_view      = Matrix::Transpose(common::cb_frame->view);
-        Matrix view_to_clip       = Matrix::Transpose(common::cb_frame->projection * Matrix::CreateTranslation(Vector3(-jitter_ndc.x, -jitter_ndc.y, 0.0f)));
 
         const auto resource = [](RHI_Texture* texture)
         {
@@ -1631,9 +1626,9 @@ namespace spartan
         eval.pInSpecularAlbedo                 = resource(guides.specular_albedo.get());
         eval.pInNormals                        = resource(guides.normal_roughness.get());
         eval.pInRoughness                      = resource(guides.normal_roughness.get());
-        eval.pInSpecularHitDistance            = resource(guides.hit_distance.get());
-        eval.pInWorldToViewMatrix              = const_cast<float*>(world_to_view.Data());
-        eval.pInViewToClipMatrix               = const_cast<float*>(view_to_clip.Data());
+        // Given a hit distance and the camera it works this out itself, but as if every surface stood still in the world,
+        // so in a moving car the cabin lost its history every frame and stray rays showed as flickering dots.
+        eval.pInMotionVectorsReflections       = resource(guides.reflection_velocity.get());
         eval.InJitterOffsetX                   = dlss::jitter.x;
         eval.InJitterOffsetY                   = dlss::jitter.y;
         eval.InRenderSubrectDimensions.Width   = common::resolution_render_width;

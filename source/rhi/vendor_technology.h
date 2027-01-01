@@ -177,7 +177,7 @@ namespace spartan
             std::shared_ptr<RHI_Texture> diffuse_albedo;
             std::shared_ptr<RHI_Texture> specular_albedo;
             std::shared_ptr<RHI_Texture> normal_roughness;
-            std::shared_ptr<RHI_Texture> hit_distance;
+            std::shared_ptr<RHI_Texture> reflection_velocity;
         };
         static RayReconstructionGuides m_ray_reconstruction_guides;
 
