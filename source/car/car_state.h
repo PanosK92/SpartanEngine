@@ -206,6 +206,20 @@ namespace car
         float         rolling_scale = 1.0f;
     };
 
+    // The flat static ground a tread row last swept. Static collision only changes between physics batches, so
+    // within one the same plane answers a wheel that has barely moved, a standing car would sweep it every step.
+    struct tire_probe_cache
+    {
+        PxVec3              center          = PxVec3(0.0f);
+        PxVec3              direction       = PxVec3(0.0f);
+        float               height          = 0.0f;
+        tire_probe_row      row;
+        uint64_t            revision        = 0; // batch of the plane, 0 holds none
+        const PxRigidActor* surface_actor   = nullptr;
+        surface_type        surface         = surface_asphalt;
+        uint64_t            surface_revision = 0;
+    };
+
     struct wheel_force_debug
     {
         PxVec3 tire_point = PxVec3(0);

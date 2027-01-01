@@ -618,6 +618,7 @@ namespace spartan
         bool exit_requested  = false;
         uint32_t step_count  = 0;
         uint32_t queued_steps = 0;
+        uint64_t batch_revision = 0;
 
         double elapsed_ms(chrono::steady_clock::time_point start)
         {
@@ -629,6 +630,7 @@ namespace spartan
             constexpr float step = physics_step::seconds;
             const auto batch_start = chrono::steady_clock::now();
             double callbacks_ms    = 0.0;
+            ++batch_revision;
             for (uint32_t step_index = 0; step_index < count; ++step_index)
             {
                 lock_guard<recursive_mutex> lock(physx_mutex);
@@ -679,8 +681,9 @@ namespace spartan
                 // A worker finishing a contact task normally publishes another
                 // one in a few microseconds. Yielding the simulation thread at
                 // every gap can cost an entire scheduling slice under load.
+                // checkResults is a system call, so a gap asks for it rarely and watches the queue instead.
                 uint32_t idle = 0;
-                while ((cvar_physics_assist.GetValue() || dispatcher->getWorkerCount() == 0) && !scene->checkResults(false))
+                while ((cvar_physics_assist.GetValue() || dispatcher->getWorkerCount() == 0) && ((idle & 15u) != 0 || !scene->checkResults(false)))
                 {
                     if (dispatcher->Assist())
                     {
@@ -949,6 +952,11 @@ namespace spartan
         const auto wait_start = chrono::steady_clock::now();
         simulation_thread::batch_done.wait(lock, [] { return !simulation_thread::in_flight; });
         step_statistics.wait_ms = static_cast<float>(simulation_thread::elapsed_ms(wait_start));
+    }
+
+    uint64_t PhysicsWorld::GetBatchRevision()
+    {
+        return simulation_thread::batch_revision;
     }
 
     PhysicsWorld::StepStatistics PhysicsWorld::GetStepStatistics()

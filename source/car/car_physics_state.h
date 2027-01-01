@@ -65,6 +65,7 @@ namespace spartan
         CarWaterState water;
         bool vehicle_simulation_active = true;
         bool vehicle_distance_paused = false;
+        float vehicle_queued_time = 0.0f; // how long an ai driver has been standing still
         bool vehicle_entity_paused = false;
         bool vehicle_brake_reverse_enabled = true;
         bool vehicle_full_steering_lock = false;

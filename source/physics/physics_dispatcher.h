@@ -49,8 +49,9 @@ namespace spartan
                         }
                         Run(task);
                         // A solver task often publishes its continuation within a few
-                        // microseconds. Avoid parking the worker between dependent jobs.
-                        for (uint32_t spin = 0; spin < 128 && !has_tasks.load(std::memory_order_relaxed); ++spin)
+                        // microseconds. Avoid parking the worker between dependent jobs, waking
+                        // it again costs the publishing thread a system call for each task.
+                        for (uint32_t spin = 0; spin < 1024 && !has_tasks.load(std::memory_order_relaxed); ++spin)
                             _mm_pause();
                     }
                 });

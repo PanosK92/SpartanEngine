@@ -91,6 +91,7 @@ namespace spartan
         };
         // Counts from the last completed frame; scene counts are per-step peaks.
         static StepStatistics GetStepStatistics();
+        static uint64_t GetBatchRevision(); // one per batch of steps, static collision stays the same within one
 
         static void AddActor(physx::PxRigidActor* actor);
         static void RemoveActor(physx::PxRigidActor* actor);

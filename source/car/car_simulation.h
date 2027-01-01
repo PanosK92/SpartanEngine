@@ -259,6 +259,7 @@ namespace car
         float           vehicle_sleep_timer     = 0.0f;
         bool            vehicle_sleeping        = false;
         int             sleep_probe_step        = 0;
+        uint64_t        sleep_probe_revision    = 0;
         bool            sleep_support_static    = false;
         PxVec3          sleep_wind_velocity     = PxVec3(0);
         bool            parked                  = false;
@@ -375,6 +376,8 @@ namespace car
             bool valid    = false;
         };
         precomputed_wheel_probes precomputed_probes[wheel_count];
+        tire_probe_cache probe_cache[wheel_count][max_tire_probe_rows];
+        uint64_t static_collision_revision = 0; // changes whenever static collision may have, 0 sweeps every step
         void shift_origin(const PxVec3& shift); // call after PxScene::shiftOrigin, actors are already shifted
         PxVec3 get_scene_origin() const { return scene_origin; }
         double get_distance_m() const { return distance_m; }
@@ -507,7 +510,7 @@ namespace car
 
         // one tread row, its columns straddle the contact arc and every hit is projected back to the
         // perpendicular height, so the row rides an averaged plane and spans a pothole instead of dropping in
-        tire_probe_row probe_tread_row(PxScene* scene, const PxVec3& row_center, const PxVec3& plane_down, const PxVec3& wheel_axis, const PxVec3& local_up, float row_radius, float ray_length, float max_penetration, float approach, int column_count, float arc, const PxQueryFilterData& filter);
+        tire_probe_row probe_tread_row(PxScene* scene, const PxVec3& row_center, const PxVec3& plane_down, const PxVec3& wheel_axis, const PxVec3& local_up, float row_radius, float ray_length, float max_penetration, float approach, int column_count, float arc, const PxQueryFilterData& filter, tire_probe_cache& cache);
         void update_suspension(PxScene* scene, float dt, bool apply_forces = true);
         float angular_velocity_to_rpm(float angular_velocity);
         float get_driven_wheel_radius();
@@ -619,6 +622,7 @@ namespace car
         void tick(float dt);
         float get_speed_kmh();
         float get_throttle();
+        float get_throttle_target() const { return input_target.throttle; } // the pedal as commanded, also while the simulation is paused
         float get_brake();
         float get_steering();
         float get_column_twist() const { return multibody.rack_joint ? column_twist : 0.0f; }

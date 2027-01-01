@@ -3734,8 +3734,23 @@ namespace car
         return (surface >= 0 && surface < surface_count) ? scale[surface] : 1.0f;
     }
 
-    tire_probe_row Simulation::probe_tread_row(PxScene* scene, const PxVec3& row_center, const PxVec3& plane_down, const PxVec3& wheel_axis, const PxVec3& local_up, float row_radius, float ray_length, float max_penetration, float approach, int column_count, float arc, const PxQueryFilterData& filter)
+    tire_probe_row Simulation::probe_tread_row(PxScene* scene, const PxVec3& row_center, const PxVec3& plane_down, const PxVec3& wheel_axis, const PxVec3& local_up, float row_radius, float ray_length, float max_penetration, float approach, int column_count, float arc, const PxQueryFilterData& filter, tire_probe_cache& cache)
     {
+            constexpr float reuse_distance_sq = 0.001f * 0.001f; // 1 mm, and 1 mrad for the direction
+            if (static_collision_revision != 0 && cache.revision == static_collision_revision &&
+                (row_center - cache.center).magnitudeSquared() <= reuse_distance_sq && (plane_down - cache.direction).magnitudeSquared() <= reuse_distance_sq)
+            {
+                tire_probe_row held     = cache.row;
+                const float held_height = cache.height + (row_center - cache.center).dot(held.normal);
+                held.overlap            = planar_tread_contact(row_center, wheel_axis, held.normal, row_radius, held_height, held.point);
+                held.penetration        = PxClamp(held.overlap, 0.0f, max_penetration);
+                if (held.overlap > 0.0f && is_finite_vec(held.point))
+                {
+                    return held;
+                }
+            }
+            cache.revision = 0;
+
             tire_probe_row row;
             float height_sum = 0.0f;
             float weight_sum = 0.0f;
@@ -3817,7 +3832,13 @@ namespace car
                     row.actor = probe.block.actor;
                     if (surface_resolver)
                     {
-                        row.surface = surface_resolver(row.actor);
+                        if (static_collision_revision == 0 || cache.surface_revision != static_collision_revision || cache.surface_actor != row.actor)
+                        {
+                            cache.surface          = surface_resolver(row.actor);
+                            cache.surface_actor    = row.actor;
+                            cache.surface_revision = static_collision_revision;
+                        }
+                        row.surface = cache.surface;
                         row.friction_scale = get_surface_friction(row.surface);
                         row.rolling_scale = get_surface_rolling_resistance(row.surface);
                     }
@@ -3860,6 +3881,14 @@ namespace car
             row.overlap = compression;
             row.normal = normal;
             row.point = point;
+            if (planar && compression > 0.0f && static_collision_revision != 0 && row.actor->is<PxRigidStatic>())
+            {
+                cache.center    = row_center;
+                cache.direction = plane_down;
+                cache.height    = height;
+                cache.row       = row;
+                cache.revision  = static_collision_revision;
+            }
             return row;
     }
 
@@ -3935,7 +3964,7 @@ namespace car
                 float offset       = (static_cast<float>(r) + 0.5f) * rows_inverse - 0.5f;
                 float row_radius   = wheel_radius + crown * (1.0f / 3.0f - 4.0f * offset * offset);
                 out.row_centers[r] = wheel_center + wheel_axis * (offset * wheel_width);
-                out.rows[r]        = probe_tread_row(scene, out.row_centers[r], plane_down, wheel_axis, local_up, row_radius, ray_length, max_penetration, downward_speed * dt, column_count, arc, filter);
+                out.rows[r]        = probe_tread_row(scene, out.row_centers[r], plane_down, wheel_axis, local_up, row_radius, ray_length, max_penetration, downward_speed * dt, column_count, arc, filter, probe_cache[i][r]);
                 out.hit_count     += out.rows[r].hit ? 1 : 0;
             }
             out.valid = true;
@@ -4042,7 +4071,7 @@ namespace car
                         // camber still loads exactly as the single point model did before
                         float row_radius = wheel_radius + crown * (1.0f / 3.0f - 4.0f * offset * offset);
                         row_centers[r] = wheel_center + wheel_axis * (offset * wheel_width);
-                        rows[r] = probe_tread_row(scene, row_centers[r], plane_down, wheel_axis, local_up, row_radius, ray_length, max_penetration, downward_speed * dt, column_count, arc, filter);
+                        rows[r] = probe_tread_row(scene, row_centers[r], plane_down, wheel_axis, local_up, row_radius, ray_length, max_penetration, downward_speed * dt, column_count, arc, filter, probe_cache[i][r]);
                         hit_count += rows[r].hit ? 1 : 0;
                     }
                 }
@@ -7969,13 +7998,17 @@ namespace car
             {
                 // Tire actors use queries, not rigid collision contacts. PhysX
                 // cannot automatically wake them when a queried support moves.
-                // Static support cannot move, so it is re-probed every 4th step;
-                // between probes the contact actors may be stale and are not read.
-                const bool probe = !sleep_support_static || ++sleep_probe_step >= 4;
+                // Static support cannot move and is only removed between physics batches, so it
+                // is re-probed in a new batch once 16 steps have passed, or every 4th step without
+                // one. Between probes the contact actors may be stale and are not read.
+                const bool batch_changed = static_collision_revision == 0 || static_collision_revision != sleep_probe_revision;
+                const int probe_interval = static_collision_revision == 0 ? 4 : 16;
+                const bool probe = !sleep_support_static || (++sleep_probe_step >= probe_interval && batch_changed);
                 bool externally_awake = !body->isSleeping();
                 if (probe)
                 {
                     sleep_probe_step = 0;
+                    sleep_probe_revision = static_collision_revision;
                     update_suspension(scene, dt, false);
                     update_parking_hold();
                     sleep_support_static = true;

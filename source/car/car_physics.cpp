@@ -208,6 +208,17 @@ namespace spartan
 
     namespace
     {
+        // Writing a pose refits the broadphase and the query tree. The velocity already follows the lane, so
+        // the pose is only corrected once it is a millimetre or a sixth of a degree off.
+        void set_pose_if_moved(PxRigidDynamic* body, const PxTransform& pose)
+        {
+            const PxTransform current = body->getGlobalPose();
+            if ((current.p - pose.p).magnitudeSquared() > 1e-6f || fabsf(current.q.dot(pose.q)) < 1.0f - 1e-6f)
+            {
+                body->setGlobalPose(pose);
+            }
+        }
+
         // Resolve generated collision entities before the legacy name fallback.
         car::surface_type classify_ground_actor(const PxRigidActor* actor)
         {
@@ -395,8 +406,17 @@ namespace spartan
                     !VehicleState().car->IsSpectated() &&
                     !VehicleState().car->IsExternallyControlled() &&
                     !GetVehicleSimulation()->dyno.mounted;
+                // A driver that waits in traffic far away freezes the same way until it touches the throttle.
+                bool queued = false;
+                if (VehicleState().car && VehicleState().car->GetAiDriver() && VehicleState().car->IsExternallyControlled() &&
+                    !VehicleState().car->IsOccupied() && !VehicleState().car->IsSpectated() && !GetVehicleSimulation()->dyno.mounted)
+                {
+                    const bool still = GetVehicleSimulation()->get_throttle_target() < 0.02f && (VehicleState().vehicle_distance_paused || GetVehicleSimulation()->get_body()->getLinearVelocity().magnitudeSquared() < 0.1f * 0.1f);
+                    VehicleState().vehicle_queued_time = still ? VehicleState().vehicle_queued_time + static_cast<float>(Timer::GetDeltaTimeSec()) : 0.0f;
+                    queued = VehicleState().vehicle_queued_time > 1.0f;
+                }
                 Camera* camera = World::GetCamera();
-                if (idle_parked && camera)
+                if ((idle_parked || queued) && camera)
                 {
                     Vector3 delta = GetEntity()->GetPosition() - camera->GetEntity()->GetPosition();
                     delta.y = 0.0f;
@@ -546,6 +566,7 @@ namespace spartan
             sim->surface_resolver       = classify_ground_actor;
             sim->water_resolver         = resolve_water_depth;
             sim->soil_resolver          = resolve_soil;
+            sim->static_collision_revision = PhysicsWorld::GetBatchRevision();
             if (!scene)
             {
                 scene = sim->get_body()->getScene();
@@ -751,20 +772,21 @@ namespace spartan
             position.y = VehicleState().vehicle_road_position.y - (normal.x * offset.x + normal.z * offset.z) / std::max(normal.y, 0.1f) + ride_height;
             // The lane plane already follows both axles. Probing arbitrary static
             // geometry here made the body climb curbs, rails and adjacent decks.
-            body->setGlobalPose(to_px_transform(position, rotation));
+            set_pose_if_moved(body, to_px_transform(position, rotation));
         }
         else if (PhysicsWorld::RaycastStatic(ray_origin, Vector3::Down, 8.0f, hit_position))
         {
             position.y = hit_position.y + ride_height;
-            body->setGlobalPose(
-                to_px_transform(position, rotation)
-            );
+            set_pose_if_moved(body, to_px_transform(position, rotation));
         }
 
         if (VehicleState().vehicle_simulation->is_parked())
         {
-            body->setLinearVelocity(PxVec3(0.0f));
-            body->setAngularVelocity(PxVec3(0.0f));
+            if (!body->getLinearVelocity().isZero() || !body->getAngularVelocity().isZero())
+            {
+                body->setLinearVelocity(PxVec3(0.0f));
+                body->setAngularVelocity(PxVec3(0.0f));
+            }
             VehicleState().cheap_steer_angle = 0.0f;
             VehicleState().cheap_wheel_angular_speed = 0.0f;
             return;
@@ -853,9 +875,15 @@ namespace spartan
             velocity.y = -(normal.x * velocity.x + normal.z * velocity.z) / std::max(normal.y, 0.1f);
             yaw_rate = 0.0f; // orientation follows the same graded lane above
         }
-        body->setLinearVelocity(PxVec3(velocity.x, velocity.y, velocity.z));
-        body->setAngularVelocity(PxVec3(0.0f, yaw_rate, 0.0f));
-        body->wakeUp();
+        // A car that waits in a queue may sleep. Anything that hits it wakes it and gives it a velocity again.
+        const PxVec3 linear_velocity(velocity.x, velocity.y, velocity.z);
+        const PxVec3 angular_velocity(0.0f, yaw_rate, 0.0f);
+        if (!linear_velocity.isZero() || !angular_velocity.isZero() || !body->getLinearVelocity().isZero() || !body->getAngularVelocity().isZero())
+        {
+            body->setLinearVelocity(linear_velocity);
+            body->setAngularVelocity(angular_velocity);
+            body->wakeUp();
+        }
 
         const float roll_speed = (VehicleState().vehicle_road_surface ? std::max(signed_speed, 0.0f) : signed_speed) / std::max(wheel_radius, 0.05f);
         VehicleState().cheap_wheel_angular_speed = roll_speed;
