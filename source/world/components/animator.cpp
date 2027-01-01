@@ -1423,18 +1423,20 @@ namespace spartan
         constexpr float bends[2][4][3] =
         {
             { { 5.0f, 16.0f, 26.0f }, { 64.0f, 142.0f, 184.0f }, { 68.0f, 150.0f, 192.0f }, { 70.0f, 152.0f, 196.0f } },
-            { { 35.0f, 70.0f, 90.0f }, { 42.0f, 82.0f, 104.0f }, { 52.0f, 98.0f, 122.0f }, { 58.0f, 108.0f, 132.0f } }
+            { { 22.0f, 48.0f, 66.0f }, { 28.0f, 58.0f, 80.0f }, { 38.0f, 76.0f, 100.0f }, { 44.0f, 86.0f, 112.0f } }
         };
         const auto& bind         = skeleton->bind_global_matrices;
         const Vector3 origin     = bind[wrist].GetTranslation();
         const Quaternion palm    = bind[wrist].GetRotation();
         const float side         = left ? 1.0f : -1.0f;
-        // The knob is held with the knuckles above it. Its axis runs 50 degrees off the straight hand, down into the
-        // palm, so from the index the thumb is across that axis.
-        const Vector3 opposite(-side * 0.766f, -0.643f, 0.0f);
+        // The knob is held with the hand almost in line with the forearm. Its axis runs 25 degrees off the straight
+        // hand, down into the palm, so from the index the thumb is across that axis.
+        const Vector3 opposite(-side * 0.423f, -0.906f, 0.0f);
         const char* digits[]     = { "index", "middle", "ring", "pinky", "thumb" };
         Vector3 index_middle     = Vector3::Zero;
         Vector3 index_tip        = Vector3::Zero;
+        const int32_t index_root = FindJointIndex(*skeleton, "index_01" + suffix);
+        const int32_t pinky_root = FindJointIndex(*skeleton, "pinky_01" + suffix);
         for (int digit = 0; digit < 5; ++digit)
         {
             HandGrip::Joint* chain = gesture.joints + digit * 3;
@@ -1458,15 +1460,25 @@ namespace spartan
             if (digit < 4)
             {
                 const Vector3 straight(side, 0.0f, 0.0f);
+                // The fingers are spread in the bind pose. A finger that curls closes that gap and leans towards the
+                // thumb, otherwise it folds out past the side of the hand.
+                Quaternion gather = Quaternion::Identity;
+                if (digit > 0 && index_root >= 0 && pinky_root >= 0)
+                {
+                    const float inner       = bind[index_root].GetTranslation().z > bind[pinky_root].GetTranslation().z ? 1.0f : -1.0f;
+                    const Vector3 spread    = segments[0].Normalized();
+                    const Vector3 gathered  = Vector3(spread.x, spread.y, inner * 0.07f * digit).Normalized();
+                    gather                  = Quaternion::FromRotation(spread, gathered);
+                }
                 for (int i = 0; i < 3; ++i)
                 {
                     // two halves, a single shortest arc has no defined axis near half a turn
                     const float half        = bends[static_cast<int>(pose) - 1][digit][i] * 0.5f * deg_to_rad;
                     const Quaternion bend   = Quaternion::FromRotation(straight, Vector3(side * cosf(half), -sinf(half), 0.0f));
-                    const Quaternion turned = bend * bend * bind[chain[i].index].GetRotation();
+                    const Quaternion turned = bend * bend * gather * bind[chain[i].index].GetRotation();
                     chain[i].closed         = parent.Inverse() * turned;
                     parent                  = turned;
-                    p                      += bend * bend * segments[i];
+                    p                      += bend * bend * (gather * segments[i]);
                     if (digit == 0 && i == 0)
                     {
                         index_middle = p;
