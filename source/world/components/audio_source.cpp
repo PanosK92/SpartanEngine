@@ -628,10 +628,12 @@ namespace spartan
             const Vector3 rel_velocity = ((camera_position - m_camera_position_previous) - (sound_position - m_position_previous)) / dt;
             float approach_speed       = Vector3::Dot(camera_to_sound / distance, rel_velocity);
 
-            // nothing on the island moves this fast, it is a camera cut or a teleport
-            if (fabs(approach_speed) > 200.0f)
+            // nothing on the island moves this fast or gains this much speed in a frame, it is a camera cut or a teleport
+            const bool is_cut         = fabs(approach_speed) > 200.0f || fabs(approach_speed - m_approach_speed_previous) > 60.0f;
+            m_approach_speed_previous = approach_speed;
+            if (is_cut)
             {
-                approach_speed = 0.0f;
+                approach_speed = (m_doppler_ratio - 1.0f) * speed_of_sound;
             }
             m_doppler_ratio = lerp(m_doppler_ratio, 1.0f + approach_speed / speed_of_sound, 1.0f - expf(-dt / 0.075f));
             SetPitch(m_pitch);

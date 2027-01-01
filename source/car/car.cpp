@@ -1949,6 +1949,8 @@ namespace spartan
                 camera->SetParent(default_camera);
             }
             m_chase_camera = {};
+            // placed now, until the next tick it would hang where the player left his body, and whatever fades with distance, like the radio, would cut out
+            TickChaseCamera();
         }
         else if (m_current_view == CarView::Hood)
         {

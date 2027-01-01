@@ -148,6 +148,7 @@ namespace spartan
         bool m_auto_play_consumed                      = false; // gates play_on_start so it fires once per play session
         SDL_AudioStream* m_stream                      = nullptr; // synthesis
         float m_doppler_ratio                          = 1.0f;
+        float m_approach_speed_previous                = 0.0f;
         math::Vector3 m_position_previous              = math::Vector3::Zero;
         math::Vector3 m_camera_position_previous       = math::Vector3::Zero;
         bool m_has_previous                            = false; // the previous positions are from the last frame
