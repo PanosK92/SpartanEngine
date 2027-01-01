@@ -36,8 +36,9 @@ namespace spartan::math::simd
 
     inline void store3(float* p, const __m128 v)
     {
-        store2(p, v);
+        // z goes first. MSVC 14.52 can reuse the register of v for the two low lanes, which clears z before it is read.
         _mm_store_ss(p + 2, _mm_movehl_ps(v, v));
+        store2(p, v);
     }
 
     inline __m128 load4(const float* p)           { return _mm_loadu_ps(p); }

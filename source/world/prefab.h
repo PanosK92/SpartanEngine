@@ -44,6 +44,9 @@ namespace spartan
         // load a .prefab file, creating children/components under the given parent entity
         static bool LoadFromFile(const std::string& file_path, Entity* parent, const pugi::xml_node* instance = nullptr);
 
+        // on while a world builds its entities, the parsed files are dropped when it goes off
+        static void KeepParsedFiles(bool keep);
+
         // get all registered code prefab type names
         static std::vector<std::string> GetRegisteredTypes();
 

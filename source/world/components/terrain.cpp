@@ -1989,9 +1989,8 @@ namespace spartan
         return true;
     }
 
-    uint64_t Terrain::GetScatterCacheKey(uint32_t tile_index, const TerrainScatterLayer& layer, const BoundingBox* bounds) const
+    template<typename Hasher> void Terrain::AddScatterInputs(Hasher& hash, uint32_t tile_index, const TerrainScatterLayer& layer, const BoundingBox* bounds) const
     {
-        generated_cache::Hash hash;
         hash.Add(uint32_t(3)); // placement and habitat algorithms
         hash.Add(tile_index); hash.Add(m_tile_count); hash.Add(m_dense_width); hash.Add(m_dense_height);
         hash.Add(m_density); hash.Add(m_scale); hash.Add(GetSeaLevelLocal());
@@ -2096,7 +2095,106 @@ namespace spartan
                     hash.Bytes(pixels->data() + (size_t(z) * m_map_width + mx0) * channels, size_t(mx1 - mx0 + 1) * channels);
             }
         }
+    }
+
+    uint64_t Terrain::GetScatterCacheKey(uint32_t tile_index, const TerrainScatterLayer& layer, const BoundingBox* bounds) const
+    {
+        generated_cache::Hash hash;
+        AddScatterInputs(hash, tile_index, layer, bounds);
         return hash.value;
+    }
+
+    uint64_t Terrain::GetScatterPlacedKey(uint32_t tile_index, const TerrainScatterLayer& layer, const BoundingBox* bounds, uint64_t ground) const
+    {
+        generated_cache::BulkHash hash;
+        hash.Add(uint32_t(2)); // rules of PlatformGrid::KeepInstance and the layout of the saved lists
+        hash.Add(ground);
+        AddScatterInputs(hash, tile_index, layer, bounds);
+        return hash.Value();
+    }
+
+    uint64_t Terrain::GetScatterGroundKey(uint32_t tile_index, Entity* tile) const
+    {
+        generated_cache::BulkHash hash;
+        hash.Add(tile->GetMatrix());
+        hash.Add(tile->GetPositionLocal());
+        hash.Add(m_river_network ? m_river_network->GetHash() : uint64_t(0));
+
+        // a prop may hang over the border of its tile, and it looks at the ground around it
+        constexpr float margin = 64.0f;
+        const TerrainGridMapping mapping = GetGridMapping();
+        const uint32_t axis = max(m_tile_count, 1u);
+        const uint32_t x0 = (tile_index % axis) * (m_dense_width - 1) / axis, x1 = (tile_index % axis + 1) * (m_dense_width - 1) / axis;
+        const uint32_t z0 = (tile_index / axis) * (m_dense_height - 1) / axis, z1 = (tile_index / axis + 1) * (m_dense_height - 1) / axis;
+        const uint32_t halo_x = 2 + static_cast<uint32_t>(ceilf(margin / max(mapping.scale_x, 0.001f)));
+        const uint32_t halo_z = 2 + static_cast<uint32_t>(ceilf(margin / max(mapping.scale_z, 0.001f)));
+        const uint32_t gx0 = x0 > halo_x ? x0 - halo_x : 0, gx1 = min(x1 + halo_x, m_dense_width - 1);
+        const uint32_t gz0 = z0 > halo_z ? z0 - halo_z : 0, gz1 = min(z1 + halo_z, m_dense_height - 1);
+        const bool seeded = m_positions_seed.size() == m_positions.size(); // the ground before the roads, rivers are measured on it
+        hash.Add(seeded);
+        for (uint32_t z = gz0; z <= gz1; ++z)
+        {
+            const size_t first = size_t(z) * m_dense_width + gx0;
+            hash.Bytes(m_positions.data() + first, size_t(gx1 - gx0 + 1) * sizeof(Vector3));
+            if (seeded) hash.Bytes(m_positions_seed.data() + first, size_t(gx1 - gx0 + 1) * sizeof(Vector3));
+        }
+        {
+            shared_lock lock(m_detail_mutex);
+            for (uint32_t z = gz0; !m_detail_pages.empty() && z < gz1; ++z)
+            {
+                for (uint32_t x = gx0; x < gx1; ++x)
+                {
+                    const uint32_t cell = z * (m_dense_width - 1) + x;
+                    if (const auto page = m_detail_pages.find(cell); page != m_detail_pages.end())
+                    {
+                        hash.Add(cell);
+                        hash.Bytes(page->second.data(), page->second.size() * sizeof(float));
+                    }
+                }
+            }
+        }
+
+        const Matrix& world = m_entity_ptr->GetMatrix();
+        const Vector3 a = world * m_positions[size_t(gz0) * m_dense_width + gx0];
+        const Vector3 b = world * m_positions[size_t(gz1) * m_dense_width + gx1];
+        const float min_x = min(a.x, b.x), max_x = max(a.x, b.x);
+        const float min_z = min(a.z, b.z), max_z = max(a.z, b.z);
+        for (const TerrainPlatform& pad : m_platforms)
+        {
+            const float reach = pad.half_x + pad.half_z + max(pad.margin, 0.0f) + max({mapping.scale_x, mapping.scale_z, 1.0f});
+            if (pad.center_x + reach < min_x || pad.center_x - reach > max_x || pad.center_z + reach < min_z || pad.center_z - reach > max_z)
+            {
+                continue;
+            }
+            for (const float value : {pad.center_x, pad.center_z, pad.half_x, pad.half_z, pad.yaw, pad.height, pad.margin})
+            {
+                hash.Add(value);
+            }
+        }
+
+        // the paved triangles of every cell in reach, where a cell keeps them in the big list is of no interest
+        if (m_road_exclusions.size() > 2)
+        {
+            const Vector4& area = m_road_exclusions[0];
+            const int width  = static_cast<int>(m_road_exclusions[1].x);
+            const int height = static_cast<int>(m_road_exclusions[1].y);
+            hash.Add(area);
+            const int cx0 = clamp(static_cast<int>((min_x - area.x) * area.z * width), 0, width - 1),  cx1 = clamp(static_cast<int>((max_x - area.x) * area.z * width), 0, width - 1);
+            const int cz0 = clamp(static_cast<int>((min_z - area.y) * area.w * height), 0, height - 1), cz1 = clamp(static_cast<int>((max_z - area.y) * area.w * height), 0, height - 1);
+            for (int z = cz0; z <= cz1; ++z)
+            {
+                for (int x = cx0; x <= cx1; ++x)
+                {
+                    const Vector4& range = m_road_exclusions[2 + size_t(z) * width + x];
+                    if (range.y > 0.0f)
+                    {
+                        hash.Add(static_cast<uint32_t>(z * width + x));
+                        hash.Bytes(m_road_exclusions.data() + static_cast<uint32_t>(range.x), size_t(range.y) * 2 * sizeof(Vector4));
+                    }
+                }
+            }
+        }
+        return hash.Value();
     }
 
     void Terrain::FindTransforms(
@@ -3659,6 +3757,32 @@ namespace spartan
         m_road_carve_dirty_ids.clear();
         m_road_carve_dirty     = false;
         m_road_carve_dirty_all = false;
+    }
+
+    uint64_t Terrain::GetGroundSignature(bool base) const
+    {
+        generated_cache::Hash hash;
+        hash.Add(m_dense_width);
+        hash.Add(m_dense_height);
+        hash.Add(GetGridMapping());
+        if (const Entity* entity = GetEntity())
+        {
+            hash.Add(entity->GetMatrix());
+        }
+        hash.Add(m_river_network ? m_river_network->GetHash() : uint64_t(0));
+        const auto& positions = base && m_positions_seed.size() == m_positions.size() ? m_positions_seed : m_positions;
+        hash.Add(generated_cache::HashBytes(positions.data(), positions.size() * sizeof(Vector3)));
+        if (!base)
+        {
+            vector<float> pads;
+            pads.reserve(m_platforms.size() * 6);
+            for (const TerrainPlatform& pad : m_platforms)
+            {
+                pads.insert(pads.end(), {pad.center_x, pad.center_z, pad.half_x, pad.half_z, pad.yaw, pad.height});
+            }
+            hash.Add(generated_cache::HashBytes(pads.data(), pads.size() * sizeof(float)));
+        }
+        return hash.value;
     }
 
     bool Terrain::SampleHeightBase(float world_x, float world_z, float& height_out) const

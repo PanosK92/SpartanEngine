@@ -86,6 +86,8 @@ namespace spartan::street_lamps
     inline std::vector<PooledLamp> pool;
     inline uint64_t root_id                    = 0;
     inline std::array<uint64_t, 3> built_state = {};
+    inline uint64_t placed_key                 = 0; // everything the lamps were worked out from
+    inline uint32_t placements                 = 0; // since the world loaded
     inline float rebuild_wait                  = 0.0f;
     inline float follow_wait                   = 0.0f;
     inline Vector3 drawn_from;
@@ -105,6 +107,8 @@ namespace spartan::street_lamps
         pool.clear();
         root_id       = 0;
         built_state   = {};
+        placed_key    = 0;
+        placements    = 0;
         rebuild_wait  = 0.0f;
         follow_wait   = 0.0f;
         redraw        = true;
@@ -129,15 +133,17 @@ namespace spartan::street_lamps
             std::vector<Box> boxes;
             std::unordered_map<uint64_t, std::vector<uint32_t>> cells;
 
-            void Add(const Box& box)
+            void Index()
             {
-                const uint32_t index = static_cast<uint32_t>(boxes.size());
-                boxes.push_back(box);
-                for (float z = floorf(box.min_z / size) * size; z <= box.max_z; z += size)
+                for (uint32_t index = 0; index < boxes.size(); index++)
                 {
-                    for (float x = floorf(box.min_x / size) * size; x <= box.max_x; x += size)
+                    const Box& box = boxes[index];
+                    for (float z = floorf(box.min_z / size) * size; z <= box.max_z; z += size)
                     {
-                        cells[street_fit::cell_key(x + size * 0.5f, z + size * 0.5f, size)].push_back(index);
+                        for (float x = floorf(box.min_x / size) * size; x <= box.max_x; x += size)
+                        {
+                            cells[street_fit::cell_key(x + size * 0.5f, z + size * 0.5f, size)].push_back(index);
+                        }
                     }
                 }
             }
@@ -191,11 +197,11 @@ namespace spartan::street_lamps
                 // some houses are no lots of the street, they are known by their size
                 if (std::min(extents.x, extents.z) > 2.5f && wide < 40.0f && extents.y > 1.5f && extents.y < 20.0f && !entity->GetComponent<Terrain>() && !entity->GetComponent<Spline>())
                 {
-                    houses.Add({low.x - house_reach, high.x + house_reach, low.z - house_reach, high.z + house_reach, low.y, high.y});
+                    houses.boxes.push_back({low.x - house_reach, high.x + house_reach, low.z - house_reach, high.z + house_reach, low.y, high.y});
                 }
                 if (wide > 4.0f && wide < 400.0f && extents.y < 1.5f && !entity->GetComponent<Spline>())
                 {
-                    decks.Add({low.x, high.x, low.z, high.z, low.y, high.y});
+                    decks.boxes.push_back({low.x, high.x, low.z, high.z, low.y, high.y});
                 }
                 if (wide > 6.0f || extents.y < 0.2f)
                 {
@@ -204,7 +210,16 @@ namespace spartan::street_lamps
                 // a crown may reach over a lamp, its trunk may not touch it
                 const float x = std::min(extents.x, 1.6f) + 0.35f;
                 const float z = std::min(extents.z, 1.6f) + 0.35f;
-                props.Add({center.x - x, center.x + x, center.z - z, center.z + z, low.y, high.y});
+                props.boxes.push_back({center.x - x, center.x + x, center.z - z, center.z + z, low.y, high.y});
+            }
+        }
+
+        // the boxes say whether anything changed, the cells are only needed to place lamps
+        void Index()
+        {
+            for (Grid* grid : {&props, &houses, &decks})
+            {
+                grid->Index();
             }
         }
 
@@ -316,9 +331,10 @@ namespace spartan::street_lamps
             {
                 const auto& a = road.path.stations[i - 1];
                 const auto& b = road.path.stations[i];
-                lanes.AddLane(a.center, b.center, std::max(a.half_width, b.half_width));
+                lanes.lanes.push_back({a.center, b.center, std::max(a.half_width, b.half_width)});
             }
         }
+        lanes.IndexLanes();
         return lanes;
     }
 
@@ -505,16 +521,35 @@ namespace spartan::street_lamps
         }
     }
 
-    inline void Place()
+    // Everything the lamps are worked out from as one number, it names their file. Raise the version when the rules change.
+    inline uint64_t Fingerprint(const world_systems::StreetLamps& settings, const street_fit::Lots& lots, const Obstacles& obstacles, const Terrain* terrain)
     {
-        const Stopwatch timer;
-        const world_systems::StreetLamps& settings = world_systems::GetConfig().street_lamps;
+        auto add = [](generated_cache::Hash& hash, const auto& values)
+        {
+            hash.Add(values.size());
+            hash.Add(generated_cache::HashBytes(values.data(), values.size() * sizeof(values[0])));
+        };
+        generated_cache::Hash hash;
+        hash.Add(uint32_t(1)); // version
+        hash.Add(settings.spacing);
+        hash.Add(settings.both_sides_width);
+        hash.Add(settings.country_spacing);
+        hash.Add(settings.country_width);
+        hash.Add(street_fit::RoadSignature());
+        hash.Add(terrain ? terrain->GetGroundSignature() : uint64_t(0));
+        add(hash, lots.boxes);
+        add(hash, street_fit::fronts.lines);
+        add(hash, obstacles.props.boxes);
+        add(hash, obstacles.houses.boxes);
+        add(hash, obstacles.decks.boxes);
+        return hash.value;
+    }
+
+    inline void PlaceAll(const world_systems::StreetLamps& settings, const street_fit::Lots& lots, Obstacles& obstacles, const Terrain* terrain)
+    {
         std::vector<Road> roads         = CollectRoads();
         const street_fit::Streets lanes = CollectLanes(roads);
-        const street_fit::Lots lots     = street_fit::StreetLots();
-        const Terrain* terrain          = Terrain::FindActive();
-        Obstacles obstacles;
-        obstacles.Collect();
+        obstacles.Index();
         if (!roads.empty())
         {
             ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
@@ -529,7 +564,6 @@ namespace spartan::street_lamps
         // where two roads share a stretch the wider one keeps its lamps
         std::sort(roads.begin(), roads.end(), [](const Road& a, const Road& b) { return a.width != b.width ? a.width > b.width : a.id < b.id; });
         lamps.clear();
-        cells.clear();
         std::unordered_map<uint64_t, std::vector<uint32_t>> taken;
         for (const Road& road : roads)
         {
@@ -555,8 +589,40 @@ namespace spartan::street_lamps
                 const uint32_t index = static_cast<uint32_t>(lamps.size());
                 lamps.push_back(lamp);
                 taken[street_fit::cell_key(lamp.position.x, lamp.position.z, lamp_clearance)].push_back(index);
-                cells[street_fit::cell_key(lamp.position.x, lamp.position.z, cell_size)].push_back(index);
             }
+        }
+    }
+
+    inline void Place()
+    {
+        const Stopwatch timer;
+        const world_systems::StreetLamps& settings = world_systems::GetConfig().street_lamps;
+        const street_fit::Lots lots                = street_fit::StreetLots();
+        const Terrain* terrain                     = Terrain::FindActive();
+        Obstacles obstacles;
+        obstacles.Collect();
+        const uint64_t key = Fingerprint(settings, lots, obstacles, terrain);
+        if (key == placed_key)
+        {
+            return;
+        }
+        placed_key       = key;
+        const auto saved = generated_cache::Path(World::GetResourceDirectory(), "street_lamps", key);
+        const bool known = generated_cache::Load(saved, key, lamps);
+        if (!known)
+        {
+            PlaceAll(settings, lots, obstacles, terrain);
+            // the lamps of a world as it loads, once more after the buildings found their street, but not every step of an edit
+            if (placements < 2)
+            {
+                generated_cache::Save(saved, key, lamps);
+            }
+        }
+        placements++;
+        cells.clear();
+        for (uint32_t i = 0; i < lamps.size(); i++)
+        {
+            cells[street_fit::cell_key(lamps[i].position.x, lamps[i].position.z, cell_size)].push_back(i);
         }
         for (PooledLamp& pooled : pool)
         {
@@ -578,7 +644,7 @@ namespace spartan::street_lamps
         Renderer::SetDistantLamps(std::move(lanterns));
         redraw      = true;
         follow_wait = 0.0f;
-        SP_LOG_INFO("Street lamps: %zu along %zu roads, %.2f ms", lamps.size(), roads.size(), timer.GetElapsedTimeMs());
+        SP_LOG_INFO("Street lamps: %zu %s, %.2f ms", lamps.size(), known ? "from the cache" : "placed", timer.GetElapsedTimeMs());
     }
 
     template<typename Visit>

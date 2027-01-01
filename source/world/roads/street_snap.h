@@ -467,7 +467,6 @@ namespace spartan::street_snap
 
         const Stopwatch timer;
         SP_PROFILE_CPU();
-        const Streets& streets = CurrentStreets();
         Lots all;
         for (Entity* entity : BuildingCandidates())
         {
@@ -481,8 +480,31 @@ namespace spartan::street_snap
 
         const uint32_t lot_count = static_cast<uint32_t>(all.lots.size());
         std::vector<View> views(lot_count);
-        if (lot_count && (!ready || roads_changed))
+
+        // A world where every building already stood at its street is remembered under everything that decides it, until
+        // one of those changes nobody has to look again. Raise the version when the rules in here or in street_fit.h change.
+        bool settled = false;
+        generated_cache::Hash key;
+        std::filesystem::path saved;
+        if (!ready && lot_count)
         {
+            const Terrain* terrain = Terrain::FindActive();
+            float sea = 0.0f;
+            key.Add(uint32_t(1)); // version
+            key.Add(RoadSignature());
+            key.Add(LotSignature(all));
+            key.Add(terrain ? terrain->GetGroundSignature() : uint64_t(0));
+            key.Add(Renderer::GetOceanSeaLevel(sea));
+            key.Add(sea);
+            saved   = generated_cache::Path(World::GetResourceDirectory(), "street_snap", key.value);
+            settled = generated_cache::Load(saved, key.value, views) && views.size() == lot_count;
+            views.resize(lot_count);
+        }
+        const Streets* current = nullptr; // built only when somebody has to look
+        if (lot_count && !settled && (!ready || roads_changed))
+        {
+            current = &CurrentStreets();
+            const Streets& streets = *current;
             ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
             {
                 for (uint32_t i = begin; i < end; i++)
@@ -510,7 +532,7 @@ namespace spartan::street_snap
                 state.changed = first ? 0.0 : now;
                 state.placed  = !first;
                 state.copied  = !first;
-                state.pending = !first || !lot.entity->HasTag(lot_tag) || (views[i].hits && !AtStreet(lot, views[i]));
+                state.pending = !first || (!settled && (!lot.entity->HasTag(lot_tag) || (views[i].hits && !AtStreet(lot, views[i]))));
             }
             else if (!SamePose(state.last, lot.pose))
             {
@@ -542,10 +564,20 @@ namespace spartan::street_snap
             }
         }
         ready = true;
+        if (settled)
+        {
+            SP_LOG_INFO("Street snap: %u buildings known to stand at their street, %.2f ms", lot_count, timer.GetElapsedTimeMs());
+        }
         if (due.empty())
         {
+            if (first && !settled && lot_count)
+            {
+                generated_cache::Save(saved, key.value, views);
+            }
             return;
         }
+        const Streets& streets = current ? *current : CurrentStreets();
+        bool tagged            = false; // a building got its street tag, the saved key no longer fits
 
         // most of a world that just loaded stays as it is, only what fits better somewhere goes through in order
         SP_PROFILE_CPU_START("street_snap_trial");
@@ -599,6 +631,7 @@ namespace spartan::street_snap
                     Seat(lot, pose);
                     fitted++;
                 }
+                tagged = tagged || !lot.entity->HasTag(lot_tag);
                 lot.entity->AddTag(lot_tag);
                 changes[lot.entity->GetObjectId()] = result.verdict;
             }
@@ -626,6 +659,10 @@ namespace spartan::street_snap
         if (!grounded.empty())
         {
             Terrain::RequestConform(grounded);
+        }
+        if (first && !fitted && !tagged && moves.moves.empty())
+        {
+            generated_cache::Save(saved, key.value, views);
         }
         if (fitted || first)
         {

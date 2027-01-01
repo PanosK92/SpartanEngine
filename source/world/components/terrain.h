@@ -249,6 +249,9 @@ namespace spartan
         bool IsUnderPavement(float world_x, float world_z, float clearance = 0.0f) const;
         RHI_Buffer* GetRoadExclusionBuffer(const math::Vector3& eye, float radius);
         RHI_Texture* GetPropMask() const        { return m_prop_mask.get(); }
+        // Equal numbers mean equal ground, also in another session, so it can name a saved result. Base is the
+        // ground of SampleHeightBase, without pads and roads. Reads the whole grid, ask once and keep it.
+        uint64_t GetGroundSignature(bool base = false) const;
         // Includes in-place height and biome patches, which keep the same texture handles.
         uint64_t GetSurfaceRevision() const { return m_surface_revision; }
         const std::vector<uint8_t>& GetPropMaskPixels() const { return m_prop_mask_pixels; }
@@ -293,6 +296,10 @@ namespace spartan
         // ground area one instance of density 1 covers, used to turn instances per hectare into a count
         float GetTriangleArea() const;
         uint64_t GetScatterCacheKey(uint32_t tile_index, const TerrainScatterLayer& layer, const math::BoundingBox* bounds) const;
+        // The same for the props as they end up on a tile, after roads, rivers and pads had their say. Ground is what
+        // GetScatterGroundKey gives for the tile, it is equal for all layers.
+        uint64_t GetScatterPlacedKey(uint32_t tile_index, const TerrainScatterLayer& layer, const math::BoundingBox* bounds, uint64_t ground) const;
+        uint64_t GetScatterGroundKey(uint32_t tile_index, Entity* tile) const;
         // sea and snow in entity local y, triangle heights are local and the levels are world, the
         // sea comes from the water component when there is one, every cpu and gpu path reads these
         float GetSeaLevelLocal() const;
@@ -549,6 +556,7 @@ namespace spartan
         // record the instance seeds of every prop under root, the full snapshot walks the terrain,
         // a partial scatter walks its tiles
         void SnapshotPropSeedsUnder(Entity* root, bool inside_prop);
+        template<typename Hasher> void AddScatterInputs(Hasher& hash, uint32_t tile_index, const TerrainScatterLayer& layer, const math::BoundingBox* bounds) const;
         // pixel rect writers call this so the upload can stay a sub-region copy
         void MarkPropMaskDirty(int32_t x0, int32_t z0, int32_t x1, int32_t z1);
         // true when the texture object was replaced and the gpu scatter needs the new pointer

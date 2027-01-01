@@ -20,6 +20,7 @@
 #include "../../rhi/vertex.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <unordered_map>
 #include <unordered_set>
@@ -72,50 +73,111 @@ namespace spartan::street_fit
         float half = 0.0f;
     };
 
+    // Which pieces touch which cell. All of them go in at once, into two flat arrays, a list of its own
+    // for every cell takes ten times as long to build.
+    struct CellIndex
+    {
+        struct Item
+        {
+            int32_t x = 0;
+            int32_t z = 0;
+            uint32_t index = 0;
+        };
+        std::vector<uint32_t> starts;
+        std::vector<Item> items;
+
+        uint32_t Slot(int32_t x, int32_t z) const
+        {
+            const uint32_t hash = static_cast<uint32_t>(x) * 73856093u ^ static_cast<uint32_t>(z) * 19349663u;
+            return (hash ^ (hash >> 15)) & static_cast<uint32_t>(starts.size() - 2);
+        }
+
+        // range(i) gives the cells of a piece, first and last in x, then in z
+        template<typename Range>
+        void Build(uint32_t count, Range&& range)
+        {
+            auto visit = [&](auto&& use)
+            {
+                for (uint32_t i = 0; i < count; i++)
+                {
+                    const std::array<int32_t, 4> r = range(i);
+                    for (int32_t z = r[2]; z <= r[3]; z++)
+                    {
+                        for (int32_t x = r[0]; x <= r[1]; x++)
+                        {
+                            use(x, z, i);
+                        }
+                    }
+                }
+            };
+            size_t total = 0;
+            visit([&](int32_t, int32_t, uint32_t) { total++; });
+            starts.assign(std::bit_ceil(std::max<size_t>(total, 16)) + 1, 0);
+            items.resize(total);
+            visit([&](int32_t x, int32_t z, uint32_t) { starts[Slot(x, z) + 1]++; });
+            for (size_t i = 1; i < starts.size(); i++)
+            {
+                starts[i] += starts[i - 1];
+            }
+            std::vector<uint32_t> next(starts.begin(), starts.end() - 1);
+            visit([&](int32_t x, int32_t z, uint32_t i) { items[next[Slot(x, z)]++] = {x, z, i}; });
+        }
+
+        // in the order the pieces were added, stops when visit returns true
+        template<typename Visit>
+        bool Any(int32_t x, int32_t z, Visit&& visit) const
+        {
+            if (items.empty())
+            {
+                return false;
+            }
+            const uint32_t slot = Slot(x, z);
+            for (uint32_t i = starts[slot]; i < starts[slot + 1]; i++)
+            {
+                if (items[i].x == x && items[i].z == z && visit(items[i].index))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    };
+
     struct Streets
     {
         std::vector<Lane> lanes;
-        std::unordered_map<uint64_t, std::vector<uint32_t>> lane_cells;
+        CellIndex lane_cells;
         std::vector<Edge> edges;
-        std::unordered_map<uint64_t, std::vector<uint32_t>> cells;
+        CellIndex cells;
 
-        void Add(const Vector3& a, const Vector3& b, bool bare = false)
+        static int32_t Cell(float value) { return static_cast<int32_t>(floorf(value / street_cell)); }
+
+        // call once the edges and the lanes are complete
+        void IndexEdges()
         {
-            const uint32_t index = static_cast<uint32_t>(edges.size());
-            edges.push_back({a, b, bare});
-            const int32_t x0 = static_cast<int32_t>(floorf(std::min(a.x, b.x) / street_cell));
-            const int32_t x1 = static_cast<int32_t>(floorf(std::max(a.x, b.x) / street_cell));
-            const int32_t z0 = static_cast<int32_t>(floorf(std::min(a.z, b.z) / street_cell));
-            const int32_t z1 = static_cast<int32_t>(floorf(std::max(a.z, b.z) / street_cell));
-            for (int32_t z = z0; z <= z1; z++)
+            cells.Build(static_cast<uint32_t>(edges.size()), [this](uint32_t i) -> std::array<int32_t, 4>
             {
-                for (int32_t x = x0; x <= x1; x++)
-                {
-                    cells[cell_key((x + 0.5f) * street_cell, (z + 0.5f) * street_cell, street_cell)].push_back(index);
-                }
-            }
+                const Vector3& a = edges[i].a;
+                const Vector3& b = edges[i].b;
+                return {Cell(std::min(a.x, b.x)), Cell(std::max(a.x, b.x)), Cell(std::min(a.z, b.z)), Cell(std::max(a.z, b.z))};
+            });
         }
 
-        void AddLane(const Vector3& a, const Vector3& b, float half)
+        void IndexLanes()
         {
-            const uint32_t index = static_cast<uint32_t>(lanes.size());
-            lanes.push_back({a, b, half});
-            const int32_t x1 = static_cast<int32_t>(floorf((std::max(a.x, b.x) + half) / street_cell));
-            const int32_t z1 = static_cast<int32_t>(floorf((std::max(a.z, b.z) + half) / street_cell));
-            for (int32_t z = static_cast<int32_t>(floorf((std::min(a.z, b.z) - half) / street_cell)); z <= z1; z++)
+            lane_cells.Build(static_cast<uint32_t>(lanes.size()), [this](uint32_t i) -> std::array<int32_t, 4>
             {
-                for (int32_t x = static_cast<int32_t>(floorf((std::min(a.x, b.x) - half) / street_cell)); x <= x1; x++)
-                {
-                    lane_cells[cell_key((x + 0.5f) * street_cell, (z + 0.5f) * street_cell, street_cell)].push_back(index);
-                }
-            }
+                const Vector3& a = lanes[i].a;
+                const Vector3& b = lanes[i].b;
+                const float half = lanes[i].half;
+                return {Cell(std::min(a.x, b.x) - half), Cell(std::max(a.x, b.x) + half), Cell(std::min(a.z, b.z) - half), Cell(std::max(a.z, b.z) + half)};
+            });
         }
 
         // the terrain's own test counts paving as road, a plot would never be free again
         bool OnRoad(const Vector3& p) const
         {
-            const auto found = lane_cells.find(cell_key(p.x, p.z, street_cell));
-            return found != lane_cells.end() && std::any_of(found->second.begin(), found->second.end(), [&](uint32_t index)
+            return lane_cells.Any(Cell(p.x), Cell(p.z), [&](uint32_t index)
             {
                 const Lane& lane = lanes[index];
                 const float ex   = lane.b.x - lane.a.x;
@@ -130,19 +192,15 @@ namespace spartan::street_fit
         template<typename Visit>
         void Near(float min_x, float min_z, float max_x, float max_z, Visit&& visit) const
         {
-            for (float z = floorf(min_z / street_cell) * street_cell; z <= max_z; z += street_cell)
+            for (int32_t z = Cell(min_z); z <= Cell(max_z); z++)
             {
-                for (float x = floorf(min_x / street_cell) * street_cell; x <= max_x; x += street_cell)
+                for (int32_t x = Cell(min_x); x <= Cell(max_x); x++)
                 {
-                    const auto found = cells.find(cell_key(x + 0.5f, z + 0.5f, street_cell));
-                    if (found == cells.end())
-                    {
-                        continue;
-                    }
-                    for (uint32_t index : found->second)
+                    cells.Any(x, z, [&](uint32_t index)
                     {
                         visit(edges[index]);
-                    }
+                        return false;
+                    });
                 }
             }
         }
@@ -284,19 +342,14 @@ namespace spartan::street_fit
             {
                 if (kind == 0)
                 {
-                    for (const Lane& lane : road.lanes)
-                    {
-                        streets.AddLane(lane.a, lane.b, lane.half);
-                    }
+                    streets.lanes.insert(streets.lanes.end(), road.lanes.begin(), road.lanes.end());
                 }
                 else
                 {
-                    for (const Edge& edge : road.edges)
-                    {
-                        streets.Add(edge.a, edge.b, edge.bare);
-                    }
+                    streets.edges.insert(streets.edges.end(), road.edges.begin(), road.edges.end());
                 }
             }
+            kind == 0 ? streets.IndexLanes() : streets.IndexEdges();
         };
         // carriageways and sidewalks share nothing
         ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
@@ -307,6 +360,100 @@ namespace spartan::street_fit
             }
         }, 2);
         return streets;
+    }
+
+    inline uint64_t road_signature = 0;
+    inline std::array<uint64_t, 2> road_signature_state = {};
+
+    // Everything the street tools read from the roads as one number. Equal numbers mean equal roads, also in another
+    // session, so it can name a saved result.
+    inline uint64_t RoadSignature()
+    {
+        const std::array<uint64_t, 2> state = {Spline::GetRoadNetworkRevision(), World::GetAuthoredRevision()};
+        if (state == road_signature_state)
+        {
+            return road_signature;
+        }
+        struct Road
+        {
+            Entity* entity = nullptr;
+            Spline* spline = nullptr;
+            uint64_t hash  = 0;
+        };
+        std::vector<Road> roads;
+        for (Entity* entity : World::GetEntities())
+        {
+            Spline* spline = entity ? entity->GetComponent<Spline>() : nullptr;
+            if (!spline || !entity->GetActive() || !spline->GetMeshEnabled() || spline->IsAttached() || spline->GetProfile() != SplineProfile::Road)
+            {
+                continue;
+            }
+            entity->GetMatrix(); // settled before the workers read it
+            roads.push_back({entity, spline});
+        }
+        auto measure = [](Road& road)
+        {
+            const Spline* spline = road.spline;
+            const auto& frames   = road.spline->GetRoadFrames();
+            std::vector<float> sidewalks;
+            std::vector<uint8_t> junctions;
+            sidewalks.reserve(frames.size());
+            junctions.reserve(frames.size());
+            for (size_t i = 0; i < frames.size(); i++)
+            {
+                sidewalks.push_back(spline->GetSidewalkWidthAt(frames[i].t));
+                junctions.push_back(spline->IsJunctionSegment(i));
+            }
+            generated_cache::Hash hash;
+            hash.Add(frames.size());
+            hash.Add(generated_cache::HashBytes(frames.data(), frames.size() * sizeof(SplineFrame)));
+            hash.Add(generated_cache::HashBytes(sidewalks.data(), sidewalks.size() * sizeof(float)));
+            hash.Add(generated_cache::HashBytes(junctions.data(), junctions.size()));
+            hash.Add(road.entity->GetMatrix());
+            hash.Add(spline->GetRoadWidth());
+            hash.Add(spline->GetRoadWidthEnd());
+            hash.Add(spline->GetSidewalkEnabled());
+            hash.Add(spline->GetSidewalkWidth());
+            hash.Add(spline->GetCurbHeight());
+            for (const auto& patch : spline->GetJunctionPatches())
+            {
+                hash.Add(generated_cache::HashBytes(patch.sidewalk_quads.data(), patch.sidewalk_quads.size() * sizeof(Vector3)));
+            }
+            for (Entity* point : road.entity->GetChildren())
+            {
+                if (!point->GetObjectName().starts_with("spline_point_"))
+                {
+                    continue;
+                }
+                hash.Add(uint8_t(1));
+                for (const std::string& tag : point->GetTags())
+                {
+                    if (tag.starts_with("road_node_"))
+                    {
+                        hash.Add(tag);
+                    }
+                }
+            }
+            road.hash = hash.value;
+        };
+        if (!roads.empty())
+        {
+            ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
+            {
+                for (uint32_t i = begin; i < end; i++)
+                {
+                    measure(roads[i]);
+                }
+            }, static_cast<uint32_t>(roads.size()));
+        }
+        generated_cache::Hash hash;
+        for (const Road& road : roads)
+        {
+            hash.Add(road.hash);
+        }
+        road_signature       = hash.value;
+        road_signature_state = state;
+        return road_signature;
     }
 
     // where the building meets the ground, in mesh space
@@ -1519,6 +1666,22 @@ namespace spartan::street_fit
         return true;
     }
 
+    // every number of the lots that the street tools read, equal in another session when nothing moved
+    inline uint64_t LotSignature(const Lots& all)
+    {
+        static_assert(sizeof(Footprint) == (11 + facade_bins) * sizeof(float) && sizeof(Pose) == 7 * sizeof(float)); // no gaps with random bytes
+        generated_cache::BulkHash hash;
+        for (const Lot& lot : all.lots)
+        {
+            hash.Add(lot.print);
+            hash.Add(lot.scale);
+            hash.Add(lot.apron);
+            hash.Add(lot.pose);
+            hash.Add(static_cast<uint32_t>(lot.entity->HasTag(lot_tag)));
+        }
+        return hash.Value();
+    }
+
     inline Lots StreetLots()
     {
         Lots all;
@@ -1558,6 +1721,8 @@ namespace spartan::street_fit
         footprint_keys.clear();
         building_ids.clear();
         building_revision = 0;
+        road_signature       = 0;
+        road_signature_state = {};
     }
 
     inline const Streets& CurrentStreets()
@@ -1631,10 +1796,6 @@ namespace spartan::street_fit
         }
 
         const uint64_t roads = Spline::GetRoadNetworkRevision();
-        SP_PROFILE_CPU_START("paving_streets");
-        CurrentStreets();
-        SP_PROFILE_CPU_END();
-
         std::unordered_map<uint64_t, std::vector<uint32_t>> blocks;
         std::unordered_map<uint64_t, uint64_t> signatures;
         for (uint32_t i = 0; i < all.lots.size(); i++)
@@ -1700,15 +1861,79 @@ namespace spartan::street_fit
         }
 
         const Stopwatch timer;
+        // The paving of the whole world is kept on disk under everything it depends on. Raise the version when the rules
+        // above change. A single block that changes while editing is worked out on the spot.
+        const bool whole = World::IsPreparing() && jobs.size() == signatures.size();
+        generated_cache::Hash key;
+        key.Add(uint32_t(2)); // version
+        key.Add(whole ? RoadSignature() : uint64_t(0));
+        key.Add(LotSignature(all));
+        const auto saved = generated_cache::Path(World::GetResourceDirectory(), "street_paving", key.value);
+        struct SavedBlock
+        {
+            uint64_t key      = 0;
+            uint32_t vertices = 0;
+            uint32_t indices  = 0;
+        };
+        std::vector<SavedBlock> saved_blocks;
+        std::vector<RHI_Vertex_PosTexNorTan> saved_vertices;
+        std::vector<uint32_t> saved_indices;
+        std::unordered_map<uint64_t, std::array<size_t, 3>> places; // of a block in the three lists
+        bool known = whole && generated_cache::Load(saved, key.value, saved_blocks, saved_vertices, saved_indices) && saved_blocks.size() == jobs.size();
+        if (known)
+        {
+            size_t vertex = 0, index = 0;
+            for (size_t i = 0; i < saved_blocks.size(); i++)
+            {
+                places[saved_blocks[i].key] = {i, vertex, index};
+                vertex += saved_blocks[i].vertices;
+                index  += saved_blocks[i].indices;
+            }
+            known = vertex == saved_vertices.size() && index == saved_indices.size() && std::all_of(jobs.begin(), jobs.end(), [&](const Job& job) { return places.contains(job.key); });
+        }
+
         SP_PROFILE_CPU_START("paving_surfaces");
+        const Streets* streets = known ? nullptr : &CurrentStreets();
         ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
         {
             for (uint32_t i = begin; i < end; i++)
             {
-                for (uint32_t index : blocks.at(jobs[i].key))
+                Job& job = jobs[i];
+                if (known)
                 {
-                    PaveLot(paving_streets, all, index, jobs[i].origin, jobs[i].surface);
+                    const auto& [block, vertex, index] = places.at(job.key);
+                    const auto vertices = saved_vertices.begin() + vertex;
+                    const auto indices  = saved_indices.begin() + index;
+                    job.surface.vertices.assign(vertices, vertices + saved_blocks[block].vertices);
+                    job.surface.indices.assign(indices, indices + saved_blocks[block].indices);
                 }
+                else
+                {
+                    for (uint32_t lot : blocks.at(job.key))
+                    {
+                        PaveLot(*streets, all, lot, job.origin, job.surface);
+                    }
+                }
+            }
+        }, static_cast<uint32_t>(jobs.size()));
+        // before the mesh is made, that reorders the lists
+        if (whole && !known)
+        {
+            saved_blocks.clear();
+            saved_vertices.clear();
+            saved_indices.clear();
+            for (const Job& job : jobs)
+            {
+                saved_blocks.push_back({job.key, static_cast<uint32_t>(job.surface.vertices.size()), static_cast<uint32_t>(job.surface.indices.size())});
+                saved_vertices.insert(saved_vertices.end(), job.surface.vertices.begin(), job.surface.vertices.end());
+                saved_indices.insert(saved_indices.end(), job.surface.indices.begin(), job.surface.indices.end());
+            }
+            generated_cache::Save(saved, key.value, saved_blocks, saved_vertices, saved_indices);
+        }
+        ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
+        {
+            for (uint32_t i = begin; i < end; i++)
+            {
                 jobs[i].mesh = MeshPaving(jobs[i].surface);
             }
         }, static_cast<uint32_t>(jobs.size()));
@@ -1728,7 +1953,7 @@ namespace spartan::street_fit
         {
             terrain->MarkSplinePropCarvesDirty();
         }
-        SP_LOG_INFO("Street paving: %zu blocks, %zu buildings, %zu triangles, %.2f ms", jobs.size(), all.lots.size(), triangles, timer.GetElapsedTimeMs());
+        SP_LOG_INFO("Street paving: %zu blocks %s, %zu buildings, %zu triangles, %.2f ms", jobs.size(), known ? "from the cache" : "built", all.lots.size(), triangles, timer.GetElapsedTimeMs());
     }
 
     inline void Tick(float dt)

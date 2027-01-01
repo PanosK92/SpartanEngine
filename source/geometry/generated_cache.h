@@ -98,6 +98,31 @@ namespace spartan::generated_cache
         }
     };
 
+    // Takes the same things as Hash and reads them at bulk speed. For new keys, the values differ from those of Hash.
+    struct BulkHash
+    {
+        std::vector<uint8_t> bytes;
+        void Bytes(const void* data, size_t size)
+        {
+            uint64_t digest = 0;
+            if (size > 256)
+            {
+                digest = HashBytes(data, size);
+                data   = &digest;
+                size   = sizeof(digest);
+            }
+            const auto* source = static_cast<const uint8_t*>(data);
+            bytes.insert(bytes.end(), source, source + size);
+        }
+        template<typename T> void Add(const T& v)
+        {
+            static_assert(std::is_trivially_copyable_v<T>);
+            Bytes(&v, sizeof(v));
+        }
+        void Add(const std::string& v) { Add(static_cast<uint64_t>(v.size())); Bytes(v.data(), v.size()); }
+        uint64_t Value() const { return HashBytes(bytes.data(), bytes.size()); }
+    };
+
     inline std::filesystem::path Root(const std::string& resources)
     {
         std::filesystem::path folder(resources);
@@ -162,6 +187,35 @@ namespace spartan::generated_cache
             return false;
         }
         measurement.hit = Decode(bytes, output...);
+        return measurement.hit;
+    }
+    catch (const std::exception&) { return false; }
+
+    // Like Load, but the lists stay where they were unpacked. For large results that are copied to their own place anyway.
+    // The spans point into bytes, a list must not need a coarser alignment than the ones before it leave.
+    template<typename... T> bool LoadView(const std::filesystem::path& path, uint64_t key, std::vector<uint8_t>& bytes, std::span<const T>&... output) try
+    {
+        if (path.empty()) return false;
+        ReadMeasurement measurement{path.parent_path().filename().string()};
+        if (!ReadPayload(path, key, bytes))
+        {
+            std::error_code error;
+            measurement.missing = !std::filesystem::exists(path, error);
+            return false;
+        }
+        size_t cursor = 0;
+        auto read = [&]<typename Value>(std::span<const Value>& values)
+        {
+            static_assert(std::is_trivially_copyable_v<Value>);
+            if (bytes.size() - cursor < sizeof(uint64_t)) return false;
+            uint64_t count;
+            memcpy(&count, bytes.data() + cursor, sizeof(count)); cursor += sizeof(count);
+            if (count > (bytes.size() - cursor) / sizeof(Value) || cursor % alignof(Value)) return false;
+            values = {reinterpret_cast<const Value*>(bytes.data() + cursor), static_cast<size_t>(count)};
+            cursor += values.size_bytes();
+            return true;
+        };
+        measurement.hit = (read(output) && ...) && cursor == bytes.size();
         return measurement.hit;
     }
     catch (const std::exception&) { return false; }

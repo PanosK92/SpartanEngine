@@ -4133,6 +4133,7 @@ namespace spartan
                     vector<Entity*> loaded_entities(entity_count, nullptr);
                     if (entity_count > 0)
                     {
+                        Prefab::KeepParsedFiles(true);
                         for (uint32_t i = 0; i < entity_count; i++)
                         {
                             Entity* entity = World::CreateEntity();
@@ -4151,6 +4152,7 @@ namespace spartan
                             loaded_entities[i] = entity;
                             world_progress.SetFraction(static_cast<float>(i + 1) / static_cast<float>(entity_count));
                         }
+                        Prefab::KeepParsedFiles(false);
                     }
 
                     // leave entities in entities_pending, only the main thread may publish into the live vector

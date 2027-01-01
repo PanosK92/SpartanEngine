@@ -700,6 +700,61 @@ namespace spartan
             bool unchanged = true;
         };
 
+        // The parts of one layer on one tile as they go to disk, all variants one after the other.
+        void save_scatter_parts(const filesystem::path& path, uint64_t key, const ScatterPart* parts, uint32_t variant_count, float coverage)
+        {
+            vector<Instance> packed, filtered;
+            vector<double> scales;
+            vector<uint32_t> counts; // packed, filtered and unchanged of every variant
+            for (uint32_t i = 0; i < variant_count; ++i)
+            {
+                const ScatterPart& part = parts[i];
+                packed.insert(packed.end(), part.packed.begin(), part.packed.end());
+                filtered.insert(filtered.end(), part.filtered.begin(), part.filtered.end());
+                scales.push_back(part.scale_sum);
+                counts.insert(counts.end(), {static_cast<uint32_t>(part.packed.size()), static_cast<uint32_t>(part.filtered.size()), part.unchanged ? 1u : 0u});
+            }
+            generated_cache::Save(path, key, packed, filtered, scales, counts, vector<float>{coverage});
+        }
+
+        bool load_scatter_parts(const filesystem::path& path, uint64_t key, vector<ScatterPart>& parts, uint32_t variant_count, float& coverage, size_t& placed)
+        {
+            vector<uint8_t> bytes;
+            span<const Instance> packed, filtered;
+            span<const double> scales;
+            span<const uint32_t> counts;
+            span<const float> coverages;
+            if (!generated_cache::LoadView(path, key, bytes, packed, filtered, scales, counts, coverages) ||
+                scales.size() != variant_count || counts.size() != size_t(variant_count) * 3 || coverages.size() != 1 || !std::isfinite(coverages[0]))
+            {
+                return false;
+            }
+            size_t packed_total = 0, filtered_total = 0;
+            for (uint32_t i = 0; i < variant_count; ++i)
+            {
+                packed_total   += counts[i * 3];
+                filtered_total += counts[i * 3 + 1];
+            }
+            if (packed_total != packed.size() || filtered_total != filtered.size())
+            {
+                return false;
+            }
+            placed   = packed.size();
+            coverage = coverages[0];
+            parts.resize(variant_count);
+            for (uint32_t i = 0; i < variant_count; ++i)
+            {
+                ScatterPart& part = parts[i];
+                part.packed.assign(packed.begin(), packed.begin() + counts[i * 3]);
+                part.filtered.assign(filtered.begin(), filtered.begin() + counts[i * 3 + 1]);
+                part.scale_sum = scales[i];
+                part.unchanged = counts[i * 3 + 2] != 0;
+                packed   = packed.subspan(counts[i * 3]);
+                filtered = filtered.subspan(counts[i * 3 + 1]);
+            }
+            return true;
+        }
+
         // Preserve the original index for variant selection. Packing during the split
         // avoids a second copy of every 64-byte placement matrix on the island.
         void prepare_scatter_tile(const vector<Matrix>& transforms, const TerrainScatterLayer& layer,
@@ -1348,10 +1403,7 @@ namespace spartan
         {
             return (static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(floorf(x / road_cell)))) << 32) | static_cast<uint32_t>(static_cast<int32_t>(floorf(z / road_cell)));
         };
-        for (const Vector3& disc : terrain->CollectRoadsAlongRivers())
-        {
-            roads[road_key(disc.x, disc.y)].push_back(disc);
-        }
+        const vector<Vector3> road_discs = terrain->CollectRoadsAlongRivers();
         auto on_road = [&](float x, float z, float margin)
         {
             for (int32_t j = -1; j <= 1; ++j)
@@ -1377,20 +1429,84 @@ namespace spartan
             }
             return false;
         };
-        mt19937 generator(9173);
-        uniform_real_distribution<float> unit(0.0f, 1.0f);
-        for (const RiverNetwork::Scatter& scatter : network->GetScatter())
+
+        // The places are worked out once and kept on disk under everything they depend on. Raise the version when the rules below change.
+        struct Models
         {
             vector<Mesh*> palette;
             vector<BoundingBox> sizes;
+        };
+        vector<Models> models(network->GetScatter().size());
+        generated_cache::Hash key;
+        key.Add(uint32_t(1)); // version
+        key.Add(terrain->GetGroundSignature(true));
+        key.Add(axis);
+        key.Add(mapping);
+        key.Add(origin);
+        key.Add(generated_cache::HashBytes(road_discs.data(), road_discs.size() * sizeof(Vector3)));
+        for (const Entity* tile : tiles)
+        {
+            key.Add(tile != nullptr);
+            key.Add(tile ? tile->GetPositionLocal() : Vector3::Zero);
+        }
+        for (size_t i = 0; i < models.size(); ++i)
+        {
+            const RiverNetwork::Scatter& scatter = network->GetScatter()[i];
             visit_scatter_models("", scatter.model, [&](const string& path)
             {
                 if (Mesh* mesh = resolve_scatter_mesh(path))
                 {
-                    palette.push_back(mesh);
-                    sizes.push_back(scatter_mesh_bounds(mesh));
+                    models[i].palette.push_back(mesh);
+                    models[i].sizes.push_back(scatter_mesh_bounds(mesh));
                 }
             });
+            key.Add(scatter.zone);
+            for (const float value : { scatter.density, scatter.scale_min, scatter.scale_max, scatter.cluster, scatter.sink, scatter.tilt })
+            {
+                key.Add(value);
+            }
+            key.Add(scatter.foliage);
+            key.Add(models[i].sizes.size());
+            for (const BoundingBox& bounds : models[i].sizes)
+            {
+                key.Add(bounds.GetMin());
+                key.Add(bounds.GetMax());
+            }
+        }
+        const auto saved = generated_cache::Path(World::GetResourceDirectory(), "river_props", key.value);
+        vector<Instance> saved_instances; // all parts of all layers, one after the other
+        vector<uint32_t> saved_counts;    // instances in every part
+        vector<double> saved_scales;      // and the sum of their scales
+        bool known = generated_cache::Load(saved, key.value, saved_instances, saved_counts, saved_scales) && saved_counts.size() == saved_scales.size();
+        if (known)
+        {
+            size_t part_count = 0;
+            for (const Models& model : models)
+            {
+                part_count += tiles.size() * model.palette.size();
+            }
+            known = saved_counts.size() == part_count && accumulate(saved_counts.begin(), saved_counts.end(), size_t(0)) == saved_instances.size();
+        }
+        if (!known)
+        {
+            saved_instances.clear();
+            saved_counts.clear();
+            saved_scales.clear();
+            for (const Vector3& disc : road_discs)
+            {
+                roads[road_key(disc.x, disc.y)].push_back(disc);
+            }
+        }
+        size_t next_part     = 0;
+        size_t next_instance = 0;
+
+        mt19937 generator(9173);
+        uniform_real_distribution<float> unit(0.0f, 1.0f);
+        for (size_t layer_index = 0; layer_index < models.size(); ++layer_index)
+        {
+            const RiverNetwork::Scatter& scatter = network->GetScatter()[layer_index];
+            const vector<Mesh*>& palette         = models[layer_index].palette;
+            const vector<BoundingBox>& sizes     = models[layer_index].sizes;
             if (palette.empty())
             {
                 SP_LOG_WARNING("river scatter '%s' has no model", scatter.name.c_str());
@@ -1399,6 +1515,16 @@ namespace spartan
 
             const uint32_t variants = static_cast<uint32_t>(palette.size());
             vector<ScatterPart> parts(tiles.size() * variants);
+            if (known)
+            {
+                for (ScatterPart& part : parts)
+                {
+                    const auto first = saved_instances.begin() + next_instance;
+                    part.packed.assign(first, first + saved_counts[next_part]);
+                    part.scale_sum = saved_scales[next_part];
+                    next_instance += saved_counts[next_part++];
+                }
+            }
             const bool in_bed  = scatter.zone == "bed";
             const bool on_bank = scatter.zone == "bank";
 
@@ -1419,6 +1545,10 @@ namespace spartan
             vector<Candidate> candidates;
             for (const RiverNetwork::River& river : network->GetRivers())
             {
+                if (known)
+                {
+                    break;
+                }
                 const float length   = river.points.back().distance;
                 const uint32_t count = static_cast<uint32_t>(length * scatter.density * 0.01f);
                 candidates.reserve(candidates.size() + count);
@@ -1529,7 +1659,16 @@ namespace spartan
                     ScatterPart& part = parts[placed.part];
                     part.packed.push_back(placed.instance);
                     part.scale_sum += placed.scale;
-                    ++total;
+                }
+            }
+            for (const ScatterPart& part : parts)
+            {
+                total += static_cast<uint32_t>(part.packed.size());
+                if (!known)
+                {
+                    saved_instances.insert(saved_instances.end(), part.packed.begin(), part.packed.end());
+                    saved_counts.push_back(static_cast<uint32_t>(part.packed.size()));
+                    saved_scales.push_back(part.scale_sum);
                 }
             }
             SP_PROFILE_CPU_END();
@@ -1580,7 +1719,12 @@ namespace spartan
                 }
             }
         }
-        SP_LOG_INFO("Placed %u stones and plants along the rivers, %.2f ms", total, timer.GetElapsedTimeMs());
+        // a world as it loads, not every step of an edit
+        if (!known && World::IsPreparing())
+        {
+            generated_cache::Save(saved, key.value, saved_instances, saved_counts, saved_scales);
+        }
+        SP_LOG_INFO("%s %u stones and plants along the rivers, %.2f ms", known ? "Loaded" : "Placed", total, timer.GetElapsedTimeMs());
     }
 
     void WorldHelpers::PopulateTerrainBiomeProps(Terrain* terrain)
@@ -1680,6 +1824,7 @@ namespace spartan
             size_t placed               = 0;
             size_t placed_batch         = 0;
             float coverage_sum          = 0.0f;
+            uint32_t finished           = 0; // tiles that came from disk as they stand
         };
         vector<scatter_job> jobs;
         jobs.reserve(terrain_scatter_max);
@@ -1689,9 +1834,14 @@ namespace spartan
         struct scatter_read
         {
             uint64_t key = 0;
+            uint64_t placed_key = 0; // of the finished parts, a load asks for those first
+            uint32_t variants = 1;
             vector<Matrix> transforms;
+            vector<ScatterPart> parts;
             float coverage = 0.0f;
+            size_t placed = 0;
             bool hit = false;
+            bool finished = false;
         };
         struct scatter_batch
         {
@@ -1706,10 +1856,10 @@ namespace spartan
             prefilter_pads = terrain->GetPlatformFootprints();
         }
 
-        return [terrain, tiles = std::move(tiles), tile_ids = std::move(tile_ids), tile_order, tile_count,
+        auto step = [terrain, tiles = std::move(tiles), tile_ids = std::move(tile_ids), tile_order, tile_count,
                 jobs = std::move(jobs), gpu_slot_pushed = std::array<bool, renderer_max_gpu_scatter_slots>{},
                 detail_slot_next = 1u, next_layer = 0u, order_done = 0u, scatter_ms = 0.0, attach_ms = 0.0,
-                pack_ms = 0.0, bounds_ms = 0.0,
+                pack_ms = 0.0, bounds_ms = 0.0, ground_keys = vector<uint64_t>{}, ground_key_all = uint64_t(0),
                 pending = shared_ptr<scatter_batch>{}, ready = shared_future<void>{},
                 prefilter_active, prefilter_pads = std::move(prefilter_pads)]() mutable -> bool
         {
@@ -1820,14 +1970,37 @@ namespace spartan
                     pending = make_shared<scatter_batch>();
                     const uint32_t count = static_cast<uint32_t>(jobs.size()) * size;
                     pending->reads.resize(count);
+                    if (prefilter_active && ground_keys.empty())
+                    {
+                        ground_keys.resize(tile_count);
+                        for (Entity* tile : tiles)
+                        {
+                            if (tile) tile->GetMatrix(); // settled before the workers read it
+                        }
+                        ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
+                        {
+                            for (uint32_t tile = begin; tile < end; ++tile)
+                            {
+                                if (tiles[tile]) ground_keys[tile] = terrain->GetScatterGroundKey(tile, tiles[tile]);
+                            }
+                        }, tile_count);
+                        // rock formations reach into other tiles
+                        ground_key_all = generated_cache::HashBytes(ground_keys.data(), ground_keys.size() * sizeof(uint64_t));
+                    }
                     ThreadPool::ParallelLoop([&](uint32_t begin, uint32_t end)
                     {
                         for (uint32_t work = begin; work < end; ++work)
                         {
                             const auto& job = jobs[work / size];
                             const uint32_t tile = tile_order[first + work % size];
-                            if (tile_ids[tile])
-                                pending->reads[work].key = terrain->GetScatterCacheKey(tile, *job.layer, &job.bounds);
+                            auto& read = pending->reads[work];
+                            read.variants = static_cast<uint32_t>(job.palette.size());
+                            if (!tile_ids[tile]) continue;
+                            if (prefilter_active)
+                                read.placed_key = terrain->GetScatterPlacedKey(tile, *job.layer, &job.bounds, (job.layer->mountain_rocks ? ground_key_all : ground_keys[tile]) + read.variants);
+                            // the key of the raw transforms takes longer to work out, so only when they are needed
+                            if (!prefilter_active || !generated_cache::Contains(generated_cache::Path(resources, "scatter_placed", read.placed_key), read.placed_key))
+                                read.key = terrain->GetScatterCacheKey(tile, *job.layer, &job.bounds);
                         }
                     }, count);
                     auto load = [data = pending, resources, count]()
@@ -1838,6 +2011,12 @@ namespace spartan
                             for (uint32_t work = begin; work < end; ++work)
                             {
                                 auto& read = data->reads[work];
+                                if (!read.key && read.placed_key)
+                                {
+                                    read.finished = load_scatter_parts(generated_cache::Path(resources, "scatter_placed", read.placed_key), read.placed_key,
+                                        read.parts, read.variants, read.coverage, read.placed);
+                                    continue;
+                                }
                                 if (!read.key) continue;
                                 coverage.clear();
                                 read.hit = generated_cache::Load(generated_cache::Path(resources, "scatter", read.key), read.key,
@@ -1854,7 +2033,7 @@ namespace spartan
                 if (!pending) read_batch(order_done);
                 if (ready.valid())
                 {
-                    if (ready.wait_for(chrono::seconds(0)) != future_status::ready)
+                    if (ready.wait_for(chrono::milliseconds(prefilter_active ? 20 : 0)) != future_status::ready)
                         return false;
                     ready.get();
                     ready = {};
@@ -1864,8 +2043,15 @@ namespace spartan
                     auto& job = jobs[work / batch_size];
                     const uint32_t tile = batch_tiles[work % batch_size];
                     auto& read = pending->reads[work];
+                    // the file was there and could not be read, place these again
+                    if (!read.finished && !read.key && tiles[tile]) read.key = terrain->GetScatterCacheKey(tile, *job.layer, &job.bounds);
                     job.cache_keys[tile] = read.key;
-                    job.cache_hits[tile] = read.hit;
+                    job.cache_hits[tile] = read.hit || read.finished;
+                    if (read.finished)
+                    {
+                        job.coverage[tile] = read.coverage;
+                        ++job.finished;
+                    }
                     if (read.hit)
                     {
                         job.transforms[tile] = std::move(read.transforms);
@@ -1914,7 +2100,8 @@ namespace spartan
                     for (uint32_t order_index = order_done; order_index < order_end; order_index++)
                     {
                         const uint32_t tile_index = tile_order[order_index];
-                        job.placed_batch         += job.transforms[tile_index].size();
+                        const auto& read          = pending->reads[size_t(&job - jobs.data()) * batch_size + order_index - order_done];
+                        job.placed_batch         += read.finished ? read.placed : job.transforms[tile_index].size();
                         job.coverage_sum         += job.coverage[tile_index];
                     }
                     job.placed += job.placed_batch;
@@ -1940,13 +2127,14 @@ namespace spartan
                 // Join bounds work once for the entire tile batch. Per-variant
                 // joins repeatedly leave most workers idle on small plant sets.
                 scatter_ms += pending->timer.GetElapsedTimeMs();
+                const auto reads = std::move(pending);
                 pending.reset();
                 const Stopwatch pack_timer;
                 vector<ScatterTile> filters(prefilter_active ? batch_size : 0);
                 if (prefilter_active)
                 {
                     for (uint32_t k = 0; k < batch_size; ++k)
-                        if (Entity* tile = tiles[batch_tiles[k]])
+                        if (Entity* tile = any_of(jobs.begin(), jobs.end(), [&](const scatter_job& job) { return !reads->reads[size_t(&job - jobs.data()) * batch_size + k].finished; }) ? tiles[batch_tiles[k]] : nullptr)
                             filters[k].Build(tile, prefilter_pads);
                 }
                 for (auto& job : jobs) job.parts.resize(batch_size * job.palette.size());
@@ -1961,9 +2149,20 @@ namespace spartan
                         const uint32_t tile = batch_tiles[k];
                         if (!tiles[tile]) continue;
                         const uint32_t variants = static_cast<uint32_t>(job.palette.size());
-                        prepare_scatter_tile(job.transforms[tile], *job.layer, tile, variants, job.parts.data() + k * variants,
+                        ScatterPart* parts = job.parts.data() + k * variants;
+                        auto& read = reads->reads[work];
+                        if (read.finished)
+                        {
+                            move(read.parts.begin(), read.parts.end(), parts);
+                            continue;
+                        }
+                        prepare_scatter_tile(job.transforms[tile], *job.layer, tile, variants, parts,
                             prefilter_active ? terrain : nullptr, prefilter_active ? &filters[k] : nullptr);
                         vector<Matrix>().swap(job.transforms[tile]);
+                        if (read.placed_key)
+                        {
+                            save_scatter_parts(generated_cache::Path(resources, "scatter_placed", read.placed_key), read.placed_key, parts, variants, job.coverage[tile]);
+                        }
                     }
                 }, static_cast<uint32_t>(jobs.size()) * batch_size);
                 pack_ms += pack_timer.GetElapsedTimeMs();
@@ -2016,8 +2215,8 @@ namespace spartan
             {
                 job.layer->instance_count = static_cast<uint32_t>(job.placed);
                 job.layer->coverage       = job.coverage_sum / static_cast<float>(tile_count);
-                SP_LOG_INFO("Scatter bake '%s': %u hits, %u misses (missing/stale/invalid)",
-                    job.layer->name.c_str(), job.hits, job.misses);
+                SP_LOG_INFO("Scatter bake '%s': %u hits (%u finished), %u misses (missing/stale/invalid)",
+                    job.layer->name.c_str(), job.hits, job.finished, job.misses);
 
                 if (job.placed == 0)
                 {
@@ -2051,6 +2250,20 @@ namespace spartan
             SP_LOG_INFO("Vegetation preparation: scatter %.2f ms, pack/filter %.2f ms, entities %.2f ms, bounds %.2f ms, finalization %.2f ms",
                 scatter_ms, pack_ms, attach_ms, bounds_ms, finalization.GetElapsedTimeMs());
             return true;
+        };
+
+        // The editor gets a frame after every batch. A load has nothing to show in between and only keeps its screen
+        // alive, a whole frame per batch took longer than the batches themselves.
+        return [step = std::move(step), prefilter_active]() mutable -> bool
+        {
+            constexpr double slice_ms = 120.0;
+            const Stopwatch slice;
+            do
+            {
+                if (step()) return true;
+            }
+            while (prefilter_active && World::IsPreparing() && slice.GetElapsedTimeMs() < slice_ms);
+            return false;
         };
     }
 

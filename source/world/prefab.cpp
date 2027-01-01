@@ -59,6 +59,31 @@ namespace spartan
                 remap_entity_references(child, ids);
         }
 
+        // A world places the same few hundred files thousands of times. While it builds them, every parsed file is kept
+        // and handed to one user at a time, who gives its ids new values again before it builds anything.
+        atomic<bool> parsed_kept = false;
+        mutex parsed_mutex;
+        unordered_map<string, unique_ptr<pugi::xml_document>> parsed;
+
+        unique_ptr<pugi::xml_document> take_parsed(const string& file_path)
+        {
+            lock_guard lock(parsed_mutex);
+            auto it = parsed.find(file_path);
+            return it == parsed.end() ? nullptr : std::move(it->second);
+        }
+
+        void keep_parsed(const string& file_path, unique_ptr<pugi::xml_document>&& doc)
+        {
+            lock_guard lock(parsed_mutex);
+            parsed[file_path] = std::move(doc);
+        }
+    }
+
+    void Prefab::KeepParsedFiles(bool keep)
+    {
+        parsed_kept = keep;
+        lock_guard lock(parsed_mutex);
+        parsed.clear();
     }
 
     unordered_map<string, PrefabCreateFn>& Prefab::GetRegistry()
@@ -186,21 +211,27 @@ namespace spartan
             return false;
         }
 
-        if (!FileSystem::Exists(file_path))
+        const bool keep                    = parsed_kept;
+        unique_ptr<pugi::xml_document> doc = keep ? take_parsed(file_path) : nullptr;
+        const bool first_use               = !doc;
+        if (first_use)
         {
-            SP_LOG_WARNING("Prefab file not found: %s", file_path.c_str());
-            return false;
+            if (!FileSystem::Exists(file_path))
+            {
+                SP_LOG_WARNING("Prefab file not found: %s", file_path.c_str());
+                return false;
+            }
+
+            doc = make_unique<pugi::xml_document>();
+            pugi::xml_parse_result result = doc->load_file(file_path.c_str());
+            if (!result)
+            {
+                SP_LOG_ERROR("Failed to parse prefab file: %s (%s)", file_path.c_str(), result.description());
+                return false;
+            }
         }
 
-        pugi::xml_document doc;
-        pugi::xml_parse_result result = doc.load_file(file_path.c_str());
-        if (!result)
-        {
-            SP_LOG_ERROR("Failed to parse prefab file: %s (%s)", file_path.c_str(), result.description());
-            return false;
-        }
-
-        pugi::xml_node prefab_node = doc.child("Prefab");
+        pugi::xml_node prefab_node = doc->child("Prefab");
         if (!prefab_node)
         {
             SP_LOG_ERROR("Prefab file missing <Prefab> root node: %s", file_path.c_str());
@@ -213,6 +244,7 @@ namespace spartan
         remap_entity_references(prefab_node, ids);
 
         // load components defined on the prefab node directly onto the parent entity
+        bool reusable = keep;
         for (pugi::xml_node component_node = prefab_node.first_child(); component_node; component_node = component_node.next_sibling())
         {
             string type_name = component_node.name();
@@ -225,6 +257,7 @@ namespace spartan
             // customize behavior without duplicating its model and material setup.
             if (type_name == "prefab" && IsRegistered(component_node.attribute("type").as_string()))
             {
+                reusable = false; // the node takes the attributes of this one instance
                 if (instance)
                 {
                     for (pugi::xml_attribute attribute : instance->attributes())
@@ -266,7 +299,14 @@ namespace spartan
             parent->ApplyPrefabOverride(override_node);
         }
 
-        SP_LOG_INFO("Loaded prefab from: %s", file_path.c_str());
+        if (reusable)
+        {
+            keep_parsed(file_path, std::move(doc));
+        }
+        if (first_use)
+        {
+            SP_LOG_INFO("Loaded prefab from: %s", file_path.c_str());
+        }
         return true;
     }
 
