@@ -113,6 +113,7 @@ namespace spartan
         bool HasTopLevelInstances() const             { return m_tlas_instance_count != 0; }
         RHI_AccelerationStructureType GetType() const { return m_type; }
         bool CanRefit() const                         { return m_allow_update && m_rhi_resource; }
+        uint64_t GetSize() const                      { return m_size; }
 
         // Keep a bounded arena between small streaming batches. The build
         // barrier already orders scratch reuse across waves. Teardown

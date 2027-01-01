@@ -7423,6 +7423,13 @@ namespace spartan
         return true;
     }
 
+    // A kept blas has the same address after its mesh went out of range and came back, its vertices do not.
+    static bool has_blas_range(const Sb_GeometryInfo& geometry, Render* render)
+    {
+        const GeometryRange range = render->GetMesh()->GetBlasRange(render->GetSubMeshIndex());
+        return geometry.vertex_offset == range.vertex_offset && geometry.index_offset == range.index_offset;
+    }
+
     static void build_tlas_instance(
         Render* render,
         Material* material,
@@ -7548,6 +7555,8 @@ namespace spartan
         Vector3 cull_center;
         float cull_radius       = 0.0f;
         uint64_t blas_address   = 0;
+        uint32_t vertex_offset  = 0; // the blas outlives the vertices it was built from, they can load again elsewhere
+        uint32_t index_offset   = 0;
         uint32_t material_index = 0;
         // the instance flags and the uv fields come out of the material, a cache only goes stale when its own material is edited,
         // dropping every cache on any upload rebuilt the whole forest each frame a car's brake lamp eased
@@ -7672,9 +7681,12 @@ namespace spartan
         radius = max(0.0f, min(distance, radius_max));
 
         Entity* entity = render->GetEntity();
+        const GeometryRange range = render->GetMesh()->GetBlasRange(render->GetSubMeshIndex());
         const bool structural_stale =
             cache.render_id != render->GetObjectId() ||
             cache.blas_address != blas_address ||
+            cache.vertex_offset != range.vertex_offset ||
+            cache.index_offset != range.index_offset ||
             cache.material_index != material->GetIndex() ||
             cache.material_revision != material->GetRevision() ||
             cache.material_id != material->GetObjectId() ||
@@ -7717,6 +7729,9 @@ namespace spartan
         cache.instance_revision  = render->GetInstanceRevision();
         cache.cull_radius    = radius;
         cache.blas_address   = render->GetAccelerationStructureDeviceAddress();
+        const GeometryRange range = render->GetMesh()->GetBlasRange(render->GetSubMeshIndex());
+        cache.vertex_offset  = range.vertex_offset;
+        cache.index_offset   = range.index_offset;
         cache.material_index = material->GetIndex();
         cache.material_revision = material->GetRevision();
         cache.material_id    = material->GetObjectId();
@@ -7865,9 +7880,10 @@ namespace spartan
             const bool large_backlog                = (m_tlas == nullptr) || World::IsWarmingUp();
             // Bound both scratch memory and time spent queuing work before the editor can
             // process input again. Compaction can retire a full batch on the next pass.
-            const uint32_t blas_builds_per_frame    = large_backlog ? 2048u : 4u;
-            const uint64_t blas_triangles_per_frame = large_backlog ? 5000000ull : 60000ull;
-            const double blas_cpu_budget_ms         = large_backlog ? 18.0 : 0.4;
+            // Every frame with a build also rebuilds the whole TLAS, so a few larger batches cost less than many small ones.
+            const uint32_t blas_builds_per_frame    = large_backlog ? 2048u : 16u;
+            const uint64_t blas_triangles_per_frame = large_backlog ? 5000000ull : 150000ull;
+            const double blas_cpu_budget_ms         = large_backlog ? 18.0 : 1.0;
             const auto blas_start                 = chrono::steady_clock::now();
             uint64_t blas_triangles               = 0;
 
@@ -8532,6 +8548,7 @@ namespace spartan
                         cache.instance.mask == tlas_instance_mask(render, material) &&
                         cache.instance.flags == tlas_instance_flags(material) &&
                         cache.instance.device_address == device_address &&
+                        has_blas_range(cache.geometry, render) &&
                         cache.instance.instance_custom_index == material->GetIndex() &&
                         !render->GetMesh()->IsSkinned() &&
                         render->GetDecals().empty() &&

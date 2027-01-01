@@ -459,7 +459,9 @@ namespace spartan::mcp_diagnostics
             placed_json += "]},";
             const Mesh::StreamingStatistics streaming = Mesh::GetStreamingStatistics();
             return placed_json + "\"streaming\":{\"meshes_streamed_out\":" + std::to_string(streaming.streamed_out) + ",\"loading\":" + std::to_string(streaming.loading) +
-                ",\"waiting\":" + std::to_string(streaming.waiting) + ",\"loads\":" + std::to_string(streaming.loads) + ",\"unloads\":" + std::to_string(streaming.unloads) + "},"
+                ",\"waiting\":" + std::to_string(streaming.waiting) + ",\"loads\":" + std::to_string(streaming.loads) + ",\"unloads\":" + std::to_string(streaming.unloads) +
+                ",\"blas_first\":" + std::to_string(streaming.blas_first) + ",\"blas_again\":" + std::to_string(streaming.blas_again) +
+                ",\"blas_reused\":" + std::to_string(streaming.blas_reused) + ",\"blas_kept_mb\":" + to_mb(streaming.blas_kept_bytes) + "},"
                 "\"streaming_estimate\":{\"root_needed_mb\":" + to_mb(needed) + ",\"coarse_is_enough_mb\":" + to_mb(coarse) + ",\"beyond_draw_distance_mb\":" + to_mb(out_of_range) +
                 ",\"unused_mb\":" + to_mb(unused) + ",\"needed_only_because_no_coarse_level_mb\":{\"50m\":" + to_mb(no_parent[0]) + ",\"150m\":" + to_mb(no_parent[1]) +
                 ",\"400m\":" + to_mb(no_parent[2]) + ",\"1000m\":" + to_mb(no_parent[3]) + ",\"farther\":" + to_mb(no_parent[4]) + "}},";

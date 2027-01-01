@@ -137,6 +137,7 @@ namespace spartan
         std::vector<GeometryCluster> clusters;
         bool has_refinements = false; // computed at upload for the per-frame BLAS check
         float max_refinement_error = 0.0f; // upper bound on the root error of refinable clusters
+        uint8_t blas_built = 0; // bit 0 the resident surface, bit 1 full detail, tells a first build from a repeated one
         mutable uint32_t ray_detail_frame = 0; // last frame a camera was close enough to need full detail rays, set from any thread
         bool HasResidentRootOnly() const
         {
@@ -235,6 +236,8 @@ namespace spartan
         {
             uint32_t streamed_out = 0, loading = 0, waiting = 0;
             uint64_t loads = 0, unloads = 0;
+            uint64_t blas_first = 0, blas_again = 0, blas_reused = 0; // built for the first time, built again, kept instead of built again
+            uint64_t blas_kept_bytes = 0;                             // held for meshes that are out of range
         };
         static StreamingStatistics GetStreamingStatistics();
         // the global geometry buffer was emptied, upload again so the offsets point into the new one
@@ -343,9 +346,9 @@ namespace spartan
                 (sub_mesh_index < m_reference_geometry.size() && (m_reference_geometry[sub_mesh_index].built || m_reference_geometry[sub_mesh_index].failed)));
         }
         void InvalidateBlas(uint32_t sub_mesh_index);
-        // full detail geometry held only for rays, releasing it also drops the blas built from it
+        // full detail geometry held only for rays, releasing it goes back to the blas of the resident surface
         bool HasReferenceGeometry(uint32_t sub_mesh_index) const { return sub_mesh_index < m_reference_geometry.size() && m_reference_geometry[sub_mesh_index].range.index_count != 0; }
-        void ReleaseReferenceGeometry(uint32_t sub_mesh_index) { InvalidateBlas(sub_mesh_index); }
+        void ReleaseReferenceGeometry(uint32_t sub_mesh_index);
         void InvalidateAllBlas();
         void RefitBlas(uint32_t sub_mesh_index);
         bool CanRefitBlas(uint32_t sub_mesh_index) const;
@@ -357,6 +360,7 @@ namespace spartan
         void BuildParentPages();
         bool CanStream() const;
         void ReleaseGpuGeometry();
+        void KeepBlasOutOfRange();
         bool CookFromHighestDetail(Mesh& source, bool tree = false);
         void AdoptGeometry(Mesh& source);
 
@@ -433,6 +437,8 @@ namespace spartan
         void CaptureBlasPose(uint32_t index);
         std::vector<RigidBlasPose> m_rigid_blas_poses;
         std::vector<std::unique_ptr<RHI_AccelerationStructure>> m_blas; // one blas per sub-mesh
+        std::vector<std::unique_ptr<RHI_AccelerationStructure>> m_blas_resident; // the one of the resident surface, set aside while rays use full detail
+        std::shared_ptr<uint64_t> m_blas_kept_bytes; // counted towards the budget while out of range, zero once it no longer is
 
         // set once createGpuBuffers has run and the global buffer offsets are finalized,
         // gates blas building so the renderer never observes a mesh whose sub-meshes are still being filled in by a loader thread

@@ -364,6 +364,7 @@ namespace spartan
 
     void Mesh::Clear()
     {
+        InvalidateAllBlas();
         m_object_size = 0;
         m_ready_for_blas = false;
         m_cpu_geometry_released = false;
@@ -504,6 +505,8 @@ namespace spartan
         thread_local bool stream_uploads              = false; // this thread uploads on behalf of the streamer
 
         TConsoleVar<float> cvar_geometry_streaming("r.geometry_streaming", 1.0f, "Keep only meshes within their draw distance in VRAM, the rest loads in the background on approach.");
+        TConsoleVar<float> cvar_rt_blas_keep_mb("r.rt_blas_keep_mb", 256.0f, "VRAM for ray tracing structures of meshes that went out of range, so they are not built again on the way back. 0 builds them again every time.");
+        atomic<uint64_t> blas_first{0}, blas_again{0}, blas_reused{0};
     }
 
     void Mesh::SetDeferGpuBuffersOnCurrentThread(bool defer)
@@ -3376,7 +3379,7 @@ namespace spartan
     void Mesh::ReleaseGpuGeometry()
     {
         m_ready_for_blas.store(false, memory_order_release);
-        InvalidateAllBlas();
+        KeepBlasOutOfRange();
         for (SubMesh& sub : m_sub_meshes) sub.parent_page.reset();
         for (auto* slice : { &m_vertex_slice, &m_index_slice, &m_meshlet_slice, &m_remap_slice, &m_micro_slice }) slice->reset();
         m_global_vertex_capacity = m_global_index_capacity = m_global_meshlet_capacity = 0;
@@ -3407,7 +3410,14 @@ namespace spartan
                 weak_ptr<IResource> mesh;
             };
             vector<Request> waiting;
+            struct Kept
+            {
+                weak_ptr<IResource> mesh;
+                shared_ptr<uint64_t> bytes;
+            };
             deque<Release> releases;
+            deque<Kept> kept; // meshes out of range that still hold their blas, the oldest first
+            uint64_t kept_bytes = 0;
             size_t cursor = 0;
             uint32_t pass = 0;
             Vector3 last_viewer;
@@ -3439,6 +3449,31 @@ namespace spartan
         }
     }
 
+    void Mesh::KeepBlasOutOfRange()
+    {
+        if (cvar_rt_blas_keep_mb.GetValue() <= 0.0f)
+        {
+            InvalidateAllBlas();
+            return;
+        }
+
+        // A finished blas holds its own copy of the triangles. Hits look the vertices up by triangle number, so only a blas of
+        // the resident surface still fits when the mesh loads again, the full detail geometry is gone by then.
+        uint64_t bytes = 0;
+        for (uint32_t i = 0; i < static_cast<uint32_t>(m_blas.size()); ++i)
+        {
+            ReleaseReferenceGeometry(i);
+            if (m_blas[i] && m_blas[i]->CanRefit()) m_blas[i].reset();
+            if (m_blas[i]) bytes += m_blas[i]->GetSize();
+        }
+        m_reference_geometry.clear();
+        if (bytes == 0) return;
+
+        m_blas_kept_bytes = make_shared<uint64_t>(bytes);
+        streaming.kept_bytes += bytes;
+        streaming.kept.push_back({ weak_from_this(), m_blas_kept_bytes });
+    }
+
     Mesh::StreamingStatistics Mesh::GetStreamingStatistics()
     {
         StreamingStatistics result;
@@ -3447,6 +3482,10 @@ namespace spartan
         result.waiting = static_cast<uint32_t>(streaming.waiting.size());
         result.loads   = streaming_loads.load(memory_order_relaxed);
         result.unloads = streaming_unloads.load(memory_order_relaxed);
+        result.blas_first      = blas_first.load(memory_order_relaxed);
+        result.blas_again      = blas_again.load(memory_order_relaxed);
+        result.blas_reused     = blas_reused.load(memory_order_relaxed);
+        result.blas_kept_bytes = streaming.kept_bytes;
         return result;
     }
 
@@ -3602,6 +3641,34 @@ namespace spartan
             ++released;
         }
 
+        // Forget what came back into range or no longer exists, then drop the oldest until the rest fits.
+        // Nothing is kept while the driver is already short of memory.
+        {
+            const uint64_t limit_mb = static_cast<uint64_t>(max(cvar_rt_blas_keep_mb.GetValue(), 0.0f));
+            static bool short_of_memory = false;
+            if (frame % 32 == 0)
+            {
+                const uint64_t available_mb = RHI_Device::MemoryGetAvailableMb();
+                short_of_memory = available_mb != 0 && RHI_Device::MemoryGetAllocatedMb() > available_mb;
+            }
+            const uint64_t limit = short_of_memory ? 0 : limit_mb * 1024 * 1024;
+            uint32_t dropped = 0;
+            while (!streaming.kept.empty() && dropped < 64)
+            {
+                auto mesh       = static_pointer_cast<Mesh>(streaming.kept.front().mesh.lock());
+                uint64_t& bytes = *streaming.kept.front().bytes;
+                if (mesh && bytes != 0 && mesh->IsStreamedOut() && !mesh->m_stream_loading.load(memory_order_acquire))
+                {
+                    if (streaming.kept_bytes <= limit) break;
+                    mesh->InvalidateAllBlas();
+                    dropped++;
+                }
+                streaming.kept_bytes -= bytes;
+                bytes                 = 0;
+                streaming.kept.pop_front();
+            }
+        }
+
         if (streaming.waiting.empty()) return;
         // what is deepest inside its range is needed first
         sort(streaming.waiting.begin(), streaming.waiting.end(), [](const auto& a, const auto& b) { return a.distance > b.distance; });
@@ -3614,6 +3681,14 @@ namespace spartan
             streaming.waiting.pop_back();
             if (!mesh) continue;
             bytes += static_cast<uint64_t>(mesh->GetVertexCount()) * sizeof(RHI_Vertex_PosTexNorTan) + static_cast<uint64_t>(mesh->GetIndexCount()) * sizeof(uint32_t);
+            if (mesh->m_blas_kept_bytes)
+            {
+                // it counts as a mesh in range again
+                streaming.kept_bytes    -= *mesh->m_blas_kept_bytes;
+                *mesh->m_blas_kept_bytes = 0;
+                mesh->m_blas_kept_bytes.reset();
+            }
+            for (const auto& blas : mesh->m_blas) blas_reused.fetch_add(blas != nullptr, memory_order_relaxed);
             streaming_loads_running.fetch_add(1, memory_order_relaxed);
             ThreadPool::AddTask([mesh]()
             {
@@ -3965,6 +4040,14 @@ namespace spartan
             return false;
         }
 
+        // going back to the resident surface later needs no build
+        if (use_detail && m_blas[sub_mesh_index] && !m_blas[sub_mesh_index]->CanRefit() && cvar_rt_blas_keep_mb.GetValue() > 0.0f &&
+            (sub_mesh_index >= m_reference_geometry.size() || !m_reference_geometry[sub_mesh_index].built))
+        {
+            m_blas_resident.resize(m_sub_meshes.size());
+            m_blas_resident[sub_mesh_index] = move(m_blas[sub_mesh_index]);
+        }
+
         string blas_name = m_object_name + "_blas_" + to_string(sub_mesh_index);
         m_blas[sub_mesh_index] = make_unique<RHI_AccelerationStructure>(RHI_AccelerationStructureType::Bottom, blas_name.c_str());
 
@@ -3999,8 +4082,14 @@ namespace spartan
         if (!m_blas[sub_mesh_index]->GetRhiResource())
         {
             m_blas[sub_mesh_index].reset();
+            if (sub_mesh_index < m_blas_resident.size()) m_blas[sub_mesh_index] = move(m_blas_resident[sub_mesh_index]);
             return;
         }
+
+        uint8_t& built      = m_sub_meshes[sub_mesh_index].blas_built;
+        const uint8_t level = used_detail ? 2 : 1;
+        ((built & level) ? blas_again : blas_first).fetch_add(1, memory_order_relaxed);
+        built |= level;
 
         CaptureBlasPose(sub_mesh_index);
         if (used_detail && sub_mesh_index < m_reference_geometry.size())
@@ -4026,6 +4115,22 @@ namespace spartan
         {
             m_blas[sub_mesh_index].reset();
         }
+        if (sub_mesh_index < m_blas_resident.size()) m_blas_resident[sub_mesh_index].reset();
+    }
+
+    void Mesh::ReleaseReferenceGeometry(uint32_t sub_mesh_index)
+    {
+        if (sub_mesh_index >= m_reference_geometry.size()) return;
+        // not built yet, the blas in use is the one of the resident surface
+        const bool built = m_reference_geometry[sub_mesh_index].built;
+        m_reference_geometry[sub_mesh_index] = {};
+        if (!built || sub_mesh_index >= m_blas.size()) return;
+        m_blas[sub_mesh_index].reset();
+        if (sub_mesh_index < m_blas_resident.size() && m_blas_resident[sub_mesh_index])
+        {
+            m_blas[sub_mesh_index] = move(m_blas_resident[sub_mesh_index]);
+            blas_reused.fetch_add(1, memory_order_relaxed);
+        }
     }
 
     void Mesh::InvalidateAllBlas()
@@ -4038,6 +4143,7 @@ namespace spartan
         {
             blas.reset();
         }
+        m_blas_resident.clear();
     }
 
     void Mesh::RefitBlas(uint32_t sub_mesh_index)
