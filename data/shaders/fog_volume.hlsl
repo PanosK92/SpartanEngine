@@ -172,8 +172,13 @@ FogTransport sample_fog_volume(float2 uv, float distance_camera)
 // is applied once, after reflections, IBL, water and surface foam are composed.
 float3 fog_transmit_segment(float3 radiance, float2 uv, float start_distance, float end_distance)
 {
-    FogTransport front = sample_fog_volume(uv, start_distance);
-    FogTransport back = sample_fog_volume(uv, max(start_distance, end_distance));
+    FogTransport front = (FogTransport)0;
+    FogTransport back = (FogTransport)0;
+    [loop] for (uint end = 0u; end < 2u; end++)
+    {
+        front = back;
+        back = sample_fog_volume(uv, end == 0u ? start_distance : max(start_distance, end_distance));
+    }
     return (radiance * min(back.transmittance, front.transmittance)
         + max(back.scattering - front.scattering, 0.0f)) / max(front.transmittance, 1e-5f);
 }

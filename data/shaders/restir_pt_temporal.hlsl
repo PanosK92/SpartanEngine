@@ -459,16 +459,19 @@ void main_cs(uint3 dispatch_id : SV_DispatchThreadID)
     // scalar weights keep driving resampling while the rgb sum averages out the chroma noise
     // that a luminance only target cannot importance sample, both integrands are already evaluated
     ShiftResult canonical = self_shift_evaluate(current.sample, pos_ws, normal_ws, view_dir, albedo, roughness, metallic);
-    float3 cur_contrib = m_cur * canonical.f_dst * max(current.W, 0.0f);
-    float3 gi = cur_contrib;
-    float3 specular = cur_contrib * restir_sample_specular_fraction(current.sample, pos_ws, normal_ws,
-        geometric_normal_ws, view_dir, albedo, roughness, metallic);
-
-    if (have_temporal)
+    float3 gi = 0.0f;
+    float3 specular = 0.0f;
+    [loop] for (uint i = 0; i < (have_temporal ? 2u : 1u); ++i)
     {
-        float3 contribution = m_temp * f_temp * max(temporal.W, 0.0f) * jacobian_temp;
+        PathSample contributor = current.sample;
+        float3 contribution = m_cur * canonical.f_dst * max(current.W, 0.0f);
+        if (i == 1)
+        {
+            contributor = temporal_shifted_sample;
+            contribution = m_temp * f_temp * max(temporal.W, 0.0f) * jacobian_temp;
+        }
         gi += contribution;
-        specular += contribution * restir_sample_specular_fraction(temporal_shifted_sample, pos_ws, normal_ws,
+        specular += contribution * restir_sample_specular_fraction(contributor, pos_ws, normal_ws,
             geometric_normal_ws, view_dir, albedo, roughness, metallic);
     }
 

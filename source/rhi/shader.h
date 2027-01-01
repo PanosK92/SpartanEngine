@@ -42,7 +42,6 @@ namespace spartan
         void CompileFromSpirv(const RHI_Shader_Type type, const void* spirv_bytecode, uint64_t spirv_size, const std::string& name);
         RHI_ShaderCompilationState GetCompilationState() const { return m_compilation_state; }
         bool IsCompiled() const                                { return m_compilation_state == RHI_ShaderCompilationState::Succeeded; }
-        bool IsFastPass() const                                { return m_is_fast_pass; }
         void WaitForCompilation() const
         {
             if (m_compilation_state == RHI_ShaderCompilationState::Compiling && m_compile_task.valid())
@@ -83,8 +82,7 @@ namespace spartan
         void* GetRhiResource()                                   const { return m_rhi_resource; }
 
     private:
-        void CompileSync(const RHI_Shader_Type type, const std::string& file_path, const RHI_Vertex_Type vertex_type, bool allow_fast_pass);
-        void QueueOptimizationPass();
+        void CompileSync(const RHI_Shader_Type type, const std::string& file_path, const RHI_Vertex_Type vertex_type);
         void SetBytecodeHash(const void* bytecode, size_t size);
         void PreprocessIncludeDirectives(const std::string& file_path, std::set<std::string>& processed_files);
         void* RHI_Compile();
@@ -114,9 +112,6 @@ namespace spartan
         void OwnResource();
         std::shared_ptr<void> m_resource_owner;
         std::future<void> m_compile_task;
-        std::future<void> m_optimize_task;
-        bool m_allow_fast_pass = false;
-        bool m_is_fast_pass    = false;
         void* m_rhi_resource = nullptr;
     };
 }

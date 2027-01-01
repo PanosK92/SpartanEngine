@@ -100,8 +100,7 @@ float ocean_spume(float3 position, float footprint)
     float level = clamp(log2(max(footprint * 2.0f, 0.005f) / 0.005f), 0.0f, 7.0f);
     float spacing = 0.005f * exp2(floor(level));
     float blend = smoothstep(0.0f, 1.0f, frac(level));
-    float2 warp = float2(ocean_foam_band(p, 0.12f, footprint, 113),
-                         ocean_foam_band(p, 0.12f, footprint, 127));
+    float2 warp = ocean_foam_warp(p, 0.12f, footprint, 113, 127);
     r += warp * 0.055f;
     float grain = ocean_shore_noise(r / (0.5f * spacing), 137) - 0.5f;
     float fine = ocean_shore_noise(r / spacing, 137) - 0.5f;

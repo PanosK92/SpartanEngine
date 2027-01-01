@@ -641,21 +641,20 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
                     refraction = sum / glass_frost_taps;
                 }
 
+                float2 screen_uv   = render_uv_to_screen_uv(traced_hidden ? uv : refracted_uv);
+                float end_distance = min(surface.camera_to_pixel_length + traced_distance, fog_far);
                 if (traced_hidden)
                 {
-                    refraction = fog_transmit_segment(traced_radiance, render_uv_to_screen_uv(uv), surface.camera_to_pixel_length,
-                        min(surface.camera_to_pixel_length + traced_distance, fog_far));
+                    refraction = traced_radiance;
                 }
                 else
                 {
-                    refraction = lerp(background, refraction, screen_fade(render_uv_to_screen_uv(refracted_uv)));
-                    float2 screen_uv = render_uv_to_screen_uv(refracted_uv);
+                    refraction = lerp(background, refraction, screen_fade(screen_uv));
                     float background_depth = tex4.SampleLevel(samplers[sampler_point_clamp], screen_uv, 0.0f).r;
                     float background_distance = length(get_position(background_depth, screen_uv) - get_camera_position());
-                    refraction = fog_transmit_segment(refraction, screen_uv, surface.camera_to_pixel_length,
-                        background_depth == 0.0f ? fog_far : background_distance);
+                    end_distance = background_depth == 0.0f ? fog_far : background_distance;
                 }
-                refraction *= traced_throughput;
+                refraction = fog_transmit_segment(refraction, screen_uv, surface.camera_to_pixel_length, end_distance) * traced_throughput;
             }
         }
     }

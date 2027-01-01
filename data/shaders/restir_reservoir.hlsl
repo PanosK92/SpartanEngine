@@ -1708,14 +1708,17 @@ ShiftResult try_reconnection_shift(
             dst_roughness, dst_metallic, destination_camera, dst_geometric_normal);
     }
 
+    // Complete replay paths also own their visibility checks. Do not let an
+    // unchanged primary reuse cached lighting without tracing the current scene.
+    // BSDF-sampled glossy environment paths must follow the reflected
+    // direction under motion instead of reconnecting to a fixed sky texel.
+    // NEE sun samples retain their light-sampling parameterization.
+    if (!has_reconnection(src) && !(is_sky_sample(src) && is_nee_sample(src)))
+        return try_random_replay_shift(src, src_primary_pos, dst_pos, dst_normal, dst_view_dir,
+            dst_albedo, dst_roughness, dst_metallic, src_view_dir, destination_camera, dst_geometric_normal);
+
     if (is_sky_sample(src))
     {
-        // BSDF-sampled glossy environment paths must follow the reflected
-        // direction under motion instead of reconnecting to a fixed sky texel.
-        // NEE sun samples retain their light-sampling parameterization.
-        if (!is_nee_sample(src) && !has_reconnection(src))
-            return try_random_replay_shift(src, src_primary_pos, dst_pos, dst_normal,
-                dst_view_dir, dst_albedo, dst_roughness, dst_metallic, src_view_dir, destination_camera, dst_geometric_normal);
         restir_refresh_environment_endpoint(src);
         result.sample = src;
         float3 dir = src.rc_pos;
@@ -1738,12 +1741,6 @@ ShiftResult try_reconnection_shift(
         result.sample.F = result.f_dst;
         return result;
     }
-
-    // Complete replay paths also own their visibility checks. Do not let an
-    // unchanged primary reuse cached lighting without tracing the current scene.
-    if (!has_reconnection(src))
-        return try_random_replay_shift(src, src_primary_pos, dst_pos, dst_normal, dst_view_dir,
-            dst_albedo, dst_roughness, dst_metallic, src_view_dir, destination_camera, dst_geometric_normal);
 
     float3 connection_origin = restir_reconnection_ray_origin(src, dst_pos, dst_geometric_normal);
     if (is_triangle_reconnection(src) || is_area_light_sample(src))

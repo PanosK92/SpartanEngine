@@ -484,8 +484,6 @@ namespace spartan
                     return submitted_this_frame < max_per_frame && RHI_Compiler::Pipelines().GetPendingCount() < max_queued_pipelines;
                 };
 
-                // Prewarm final modules only. An active pass can still request its
-                // preview on demand while optimized shaders compile.
                 const auto& shaders     = Renderer::GetShaders();
                 const auto& rts         = Renderer::GetRenderTargets();
 
@@ -512,10 +510,6 @@ namespace spartan
 
                     RHI_Shader* shader = shaders[i].get();
                     if (!shader || shader->GetShaderStage() != RHI_Shader_Type::Compute || !shader->IsCompiled() || !shader->GetRhiResource())
-                    {
-                        continue;
-                    }
-                    if (shader->IsFastPass())
                     {
                         continue;
                     }
@@ -558,10 +552,6 @@ namespace spartan
                             continue;
                         }
                         if (!raygen->GetRhiResource() || !miss->GetRhiResource() || !hit->GetRhiResource())
-                        {
-                            continue;
-                        }
-                        if (raygen->IsFastPass() || miss->IsFastPass() || hit->IsFastPass())
                         {
                             continue;
                         }
@@ -612,11 +602,6 @@ namespace spartan
                         }
                         RHI_Shader* shader = shaders[r.shaders[s]].get();
                         if (!shader || !shader->IsCompiled() || !shader->GetRhiResource() || static_cast<size_t>(shader->GetShaderStage()) != s)
-                        {
-                            ready = false;
-                            break;
-                        }
-                        if (shader->IsFastPass())
                         {
                             ready = false;
                             break;
@@ -2003,6 +1988,7 @@ namespace spartan
             Window::ProcessFullScreenToggle();
         }
 
+        TickShaderGroups();
         sanitize_vendor_upscaler_resolution();
         tick_dynamic_resolution_scale();
         // Jitter generation and vendor dispatch must use this frame's active render size.
@@ -3990,7 +3976,7 @@ namespace spartan
         Cb_Frame& frame           = view().frame;
         const uint32_t previous   = frame.options & frame_option::rt_shadows;
         const bool tlas_available = !secondary_render_root_active && RHI_Device::Caps().ray_tracing && GetTopLevelAccelerationStructure();
-        const bool restir         = tlas_available && cvar_restir_pt.GetValueAs<bool>() && !IsStereoView() && !IsPathTracingActive();
+        const bool restir         = tlas_available && cvar_restir_pt.GetValueAs<bool>() && IsShaderGroupReady(ShaderGroup::Restir) && !IsStereoView() && !IsPathTracingActive();
         const bool deferred       = tlas_available && !restir && !IsPathTracingActive();
         if (!secondary_render_root_active && restir != IsRestirActive())
         {
@@ -10297,7 +10283,7 @@ namespace spartan
 
     bool Renderer::IsPathTracingActive()
     {
-        return cvar_path_tracing.GetValueAs<bool>() && RHI_Device::Caps().ray_tracing &&
+        return cvar_path_tracing.GetValueAs<bool>() && IsShaderGroupReady(ShaderGroup::PathTracing) && RHI_Device::Caps().ray_tracing &&
             !secondary_render_root_active && !IsStereoView();
     }
 

@@ -27,7 +27,7 @@ float road_noise(float2 p)
     f = f * f * (3.0f - 2.0f * f);
     i -= floor(i / 289.0f) * 289.0f;
     float2 j = i + 1.0f;
-    j -= floor(j / 289.0f) * 289.0f;
+    j -= select(j >= 289.0f, 289.0f, 0.0f);
     return lerp(lerp(road_hash(i), road_hash(float2(j.x, i.y)), f.x),
                 lerp(road_hash(float2(i.x, j.y)), road_hash(j), f.x), f.y);
 }

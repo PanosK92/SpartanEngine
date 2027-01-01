@@ -16,6 +16,13 @@ uint hash_mix(uint x)
     return x ^ (x >> 16u);
 }
 
+uint4 hash_mix(uint4 x)
+{
+    x = (x ^ (x >> 16u)) * 0x7feb352du;
+    x = (x ^ (x >> 15u)) * 0x846ca68bu;
+    return x ^ (x >> 16u);
+}
+
 float hash_unit(uint bits)
 {
     return float(bits) * (1.0f / 4294967296.0f);

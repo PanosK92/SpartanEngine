@@ -215,6 +215,9 @@ RestirSurfaceSample restir_surface_sample(PathSurface surface, float3 view, floa
             return result;
         }
 
+        // both proposals below are weighed by the same lobes, evaluated once after them
+        float3 f     = 0.0f;
+        bool layered = true;
         float p_spec, coat_share, coat_alpha;
         if (restir_layered_clearcoat_params(surface, n_dot_v, specular_blend, p_spec, coat_share, coat_alpha))
         {
@@ -263,7 +266,6 @@ RestirSurfaceSample restir_surface_sample(PathSurface surface, float3 view, floa
             {
                 return result;
             }
-            result.weight = restir_layered_brdf(surface, view, result.direction, result.component) / result.joint_pdf;
         }
         else
         {
@@ -276,9 +278,13 @@ RestirSurfaceSample restir_surface_sample(PathSurface surface, float3 view, floa
             result.joint_pdf = restir_component_pdf(surface.albedo, surface.roughness, surface.metallic,
                 surface.hit_normal, view, result.direction, result.component, specular_blend);
             if (!restir_pdf_valid(result.joint_pdf)) return result;
-            result.weight = restir_surface_evaluate(surface, view, result.direction, unused_pdf,
-                specular_blend, false, 1.0f, 1.0f, result.component) / result.joint_pdf;
+            f = evaluate_reflection_brdf(surface.albedo, surface.roughness, surface.metallic, surface.hit_normal,
+                surface.geometric_normal, view, result.direction, unused_pdf, specular_blend, result.component);
+            layered = surface.layered && unused_pdf > 0.0f;
         }
+        if (layered)
+            f = restir_layered_brdf(surface, view, result.direction, result.component);
+        result.weight = f / result.joint_pdf;
     }
     else
     {

@@ -17,12 +17,13 @@ Commercial use requires written permission and negotiated payment terms.
 #include <mutex>
 #include <thread>
 #include <vector>
+#include "../core/thread_pool.h"
 
 namespace spartan
 {
     // Dedicated queues keep driver/DXC work out of the frame's general-purpose task pool.
-    // Priority tasks (pass 1 fast shaders, live on-demand PSOs) always drain before
-    // background tasks (pass 2 optimized shaders, startup PSO prewarming).
+    // Priority tasks (shaders, live on-demand PSOs) always drain before background tasks (PSO prewarming).
+    // The workers run below the normal priority, so the frame gets its cores first while they use what is left.
     class RHI_Compiler
     {
     public:
@@ -159,6 +160,7 @@ namespace spartan
             {
                 m_workers.emplace_back([this]()
                 {
+                    ThreadPool::LowerThreadPriority();
                     for (;;)
                     {
                         std::packaged_task<void()> task;

@@ -567,6 +567,7 @@ namespace spartan
         void CreateFrameResources(uint32_t index);
         void EnsureCullingBufferCapacity(uint32_t draws, uint64_t instances, uint64_t meshlets, uint64_t impostors);
         void CreateShaders();
+        void TickShaderGroups();
         void CreateSamplers();
         void CreateRenderTargets(const bool create_render, const bool create_output, const bool create_dynamic);
         // sized to the car's atlas, surface is one float per texel and micro two, null leaves them empty

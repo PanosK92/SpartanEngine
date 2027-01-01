@@ -8,6 +8,7 @@ Commercial use requires written permission and negotiated payment terms.
 //= INCLUDES ============================
 #include "pch.h"
 #include "directx_shader_compiler.h"
+#include "shader_fingerprint.h"
 #include "../file_system/file_system.h"
 #include "../geometry/generated_cache.h"
 #include <algorithm>
@@ -72,15 +73,120 @@ namespace spartan
 
             return result == S_OK;
         }
-    }
 
-    IDxcBlob* DirectXShaderCompiler::Compile(const string& source, vector<string>& arguments, const string& name, bool allow_fast_pass, bool* out_used_fast_pass)
-    {
-        if (out_used_fast_pass)
+        bool has_argument(const vector<string>& arguments, const char* argument)
         {
-            *out_used_fast_pass = false;
+            return find(arguments.begin(), arguments.end(), argument) != arguments.end();
         }
 
+        string get_argument_value(const vector<string>& arguments, const char* argument)
+        {
+            const auto it = find(arguments.begin(), arguments.end(), argument);
+            return it != arguments.end() && it + 1 != arguments.end() ? *(it + 1) : string();
+        }
+
+        generated_cache::Hash create_hash(const char* kind)
+        {
+            generated_cache::Hash hash;
+            hash.Add(string(kind));
+#ifdef _WIN32
+            hash.Add(string("windows"));
+#else
+            hash.Add(string("linux"));
+#endif
+            hash.Add(compiler_version);
+            return hash;
+        }
+
+        filesystem::path get_cache_path(const char* folder, const uint64_t key)
+        {
+            return filesystem::path(FileSystem::GetExecutableDirectory()) / "cache/shaders" / folder / (to_string(key) + ".bin");
+        }
+
+        // spir-v calls have to hold dxc_mutex
+        IDxcResult* run_dxc(const string& source, const vector<string>& arguments)
+        {
+            // dxc takes wide strings, the arguments are built as utf8 everywhere else
+            vector<wstring> arguments_wide(arguments.size());
+            vector<LPCWSTR> arguments_pointers(arguments.size());
+            for (size_t i = 0; i < arguments.size(); i++)
+            {
+                arguments_wide[i]     = FileSystem::StringToWstring(arguments[i]);
+                arguments_pointers[i] = arguments_wide[i].c_str();
+            }
+
+            DxcBuffer buffer = {};
+            buffer.Ptr       = source.data();
+            buffer.Size      = source.size();
+            buffer.Encoding  = DXC_CP_UTF8;
+
+            IDxcResult* result = nullptr;
+            if (FAILED(compiler->Compile(&buffer, arguments_pointers.data(), static_cast<uint32_t>(arguments_pointers.size()), nullptr, IID_PPV_ARGS(&result))) && result)
+            {
+                result->Release();
+                result = nullptr;
+            }
+            return result;
+        }
+
+        // Names the code that the entry point reaches, so an edit elsewhere in the shared headers finds the bytecode it had before.
+        // Zero when the preprocessor fails, the compile that follows then reports the error.
+        uint64_t create_program_key(const string& source, const vector<string>& arguments)
+        {
+            vector<string> preprocess_arguments = arguments;
+            preprocess_arguments.emplace_back("-P");
+
+            uint64_t key       = 0;
+            IDxcResult* result = run_dxc(source, preprocess_arguments);
+            IDxcBlobUtf8* text = nullptr;
+            HRESULT status     = E_FAIL;
+            if (result && SUCCEEDED(result->GetStatus(&status)) && SUCCEEDED(status) && SUCCEEDED(result->GetOutput(DXC_OUT_HLSL, IID_PPV_ARGS(&text), nullptr)) && text && text->GetStringLength() > 0)
+            {
+                // a library exports every function, and spir-v reflection lists the resources that are not used too
+                const bool is_library    = get_argument_value(arguments, "-T").starts_with("lib_");
+                const string entry_point = is_library ? string() : get_argument_value(arguments, "-E");
+
+                generated_cache::Hash hash = create_hash("shader_program_v1");
+                hash.Add(shader_fingerprint::reachable_source(string_view(text->GetStringPointer(), text->GetStringLength()), entry_point, has_argument(arguments, "-spirv")));
+                for (size_t i = 0; i < arguments.size(); i++)
+                {
+                    // the preprocessor already expanded the defines
+                    if (arguments[i] == "-D")
+                    {
+                        i++;
+                        continue;
+                    }
+                    hash.Add(arguments[i]);
+                }
+                key = hash.value;
+            }
+
+            if (text)
+            {
+                text->Release();
+            }
+            if (result)
+            {
+                result->Release();
+            }
+            return key;
+        }
+
+        IDxcBlob* load_bytecode(const uint64_t key)
+        {
+            // dxc_utils is thread_local, so cached bytecode blobs can be wrapped in parallel without taking dxc_mutex
+            vector<uint8_t> bytecode;
+            IDxcBlobEncoding* blob = nullptr;
+            if (generated_cache::Load(get_cache_path("dxc", key), key, bytecode) && !bytecode.empty())
+            {
+                dxc_utils->CreateBlob(bytecode.data(), static_cast<uint32_t>(bytecode.size()), DXC_CP_ACP, &blob);
+            }
+            return blob;
+        }
+    }
+
+    IDxcBlob* DirectXShaderCompiler::Compile(const string& source, vector<string>& arguments, const string& name)
+    {
         if (!compiler || !dxc_utils)
         {
             lock_guard<mutex> lock(dxc_mutex);
@@ -124,66 +230,62 @@ namespace spartan
             });
         }
 
-        // Source already contains every include. Arguments include backend, stage,
-        // entry point, defines and optimization flags, so edits cannot reuse stale code.
-        // Always check the optimized cache first so clean shaders never incur a two-pass compile.
-        generated_cache::Hash hash;
-        hash.Add(string("shader_bytecode_v1"));
-#ifdef _WIN32
-        hash.Add(string("windows"));
-#else
-        hash.Add(string("linux"));
-#endif
-        hash.Add(compiler_version);
-        hash.Add(source);
-        for (const string& argument : arguments) hash.Add(argument);
-        const auto cache_path = compiler_version.empty() ? filesystem::path{} :
-            filesystem::path(FileSystem::GetExecutableDirectory()) / "cache/shaders/dxc" / (to_string(hash.value) + ".bin");
-        vector<uint8_t> bytecode;
-        if (generated_cache::Load(cache_path, hash.value, bytecode) && !bytecode.empty())
+        const bool is_spirv  = has_argument(arguments, "-spirv");
+        const bool use_cache = !compiler_version.empty();
+
+        // The raw source finds the program without running the preprocessor, the program finds the bytecode. Source already
+        // contains every include, and debug information has to follow every edit, so those builds are keyed on the raw source.
+        uint64_t source_key  = 0;
+        uint64_t program_key = 0;
+        if (use_cache)
         {
-            // dxc_utils is thread_local, so cached bytecode blobs can be wrapped in parallel without taking dxc_mutex
-            IDxcBlobEncoding* cached = nullptr;
-            if (SUCCEEDED(dxc_utils->CreateBlob(bytecode.data(), static_cast<uint32_t>(bytecode.size()), DXC_CP_ACP, &cached)))
+            generated_cache::Hash hash = create_hash("shader_source_v1");
+            hash.Add(source);
+            for (const string& argument : arguments)
             {
-                return cached;
+                hash.Add(argument);
+            }
+            source_key = hash.value;
+
+            vector<uint64_t> cached_key;
+            if (has_argument(arguments, "-Zi"))
+            {
+                program_key = source_key;
+            }
+            else if (generated_cache::Load(get_cache_path("source", source_key), source_key, cached_key) && cached_key.size() == 1)
+            {
+                program_key = cached_key[0];
+            }
+            else
+            {
+                unique_lock<mutex> lock(dxc_mutex, defer_lock);
+                if (is_spirv)
+                {
+                    lock.lock();
+                }
+                program_key = create_program_key(source, arguments);
+                if (program_key != 0)
+                {
+                    cached_key = { program_key };
+                    generated_cache::Save(get_cache_path("source", source_key), source_key, cached_key);
+                }
+            }
+
+            if (program_key != 0)
+            {
+                if (IDxcBlob* cached = load_bytecode(program_key))
+                {
+                    return cached;
+                }
             }
         }
 
-        // on a cache miss, optionally run a fast unoptimized pass (-Od) so the user can render
-        // immediately while the fully optimized bytecode is compiled and cached in pass 2
-        const bool already_unoptimized = any_of(arguments.begin(), arguments.end(), [](const string& arg)
-        {
-            return arg == "-Od" || arg == "-O0";
-        });
-        const bool use_fast_pass = allow_fast_pass && !already_unoptimized;
-
-        vector<string> compile_arguments = arguments;
-        if (use_fast_pass)
-        {
-            compile_arguments.emplace_back("-Od");
-        }
-
-        const bool is_spirv = any_of(compile_arguments.begin(), compile_arguments.end(), [](const string& arg)
-        {
-            return arg == "-spirv";
-        });
-
-        // dxc takes wide strings, the arguments are built as utf8 everywhere else
-        vector<wstring> arguments_wide(compile_arguments.size());
-        vector<LPCWSTR> arguments_pointers(compile_arguments.size());
-        for (size_t i = 0; i < compile_arguments.size(); i++)
-        {
-            arguments_wide[i]     = FileSystem::StringToWstring(compile_arguments[i]);
-            arguments_pointers[i] = arguments_wide[i].c_str();
-        }
-
         string variant;
-        for (size_t i = 0; i + 1 < compile_arguments.size(); ++i)
+        for (size_t i = 0; i + 1 < arguments.size(); ++i)
         {
-            if (compile_arguments[i] == "-T" || compile_arguments[i] == "-E" || compile_arguments[i] == "-D")
+            if (arguments[i] == "-T" || arguments[i] == "-E" || arguments[i] == "-D")
             {
-                variant += (variant.empty() ? "" : ", ") + compile_arguments[i + 1];
+                variant += (variant.empty() ? "" : ", ") + arguments[i + 1];
             }
         }
 
@@ -196,44 +298,20 @@ namespace spartan
                 lock.lock();
             }
 
-            IDxcBlobEncoding* blob_encoding = nullptr;
-            if (FAILED(dxc_utils->CreateBlobFromPinned(source.c_str(), static_cast<uint32_t>(source.size()), CP_UTF8, &blob_encoding)))
-            {
-                SP_LOG_ERROR("Failed to create shader blob from source.");
-                return nullptr;
-            }
-
-            DxcBuffer dxc_buffer = {};
-            dxc_buffer.Ptr       = blob_encoding->GetBufferPointer();
-            dxc_buffer.Size      = blob_encoding->GetBufferSize();
-            dxc_buffer.Encoding  = DXC_CP_UTF8;
-
             const Stopwatch compile_timer;
-            IDxcResult* dxc_result = nullptr;
-            HRESULT hr             = compiler->Compile(
-                &dxc_buffer,
-                arguments_pointers.data(),
-                static_cast<uint32_t>(arguments_pointers.size()),
-                nullptr, // optionally pass a real include handler
-                IID_PPV_ARGS(&dxc_result)
-            );
-            compile_time_ms = compile_timer.GetElapsedTimeMs();
-
-            blob_encoding->Release();
-
-            if (FAILED(hr) || !dxc_result || !log_diagnostics(dxc_result))
+            IDxcResult* dxc_result = run_dxc(source, arguments);
+            compile_time_ms        = compile_timer.GetElapsedTimeMs();
+            if (!dxc_result || !log_diagnostics(dxc_result))
             {
                 SP_LOG_ERROR("Shader '%s' (%s) compilation failed after %.2f ms", name.c_str(), variant.c_str(), compile_time_ms);
-                if (dxc_result)
-                {
-                    dxc_result->Release();
-                    dxc_result = nullptr;
-                }
+            }
+            else
+            {
+                dxc_result->GetResult(&shader);
             }
 
             if (dxc_result)
             {
-                dxc_result->GetResult(&shader);
                 dxc_result->Release();
             }
         }
@@ -243,23 +321,17 @@ namespace spartan
             return nullptr;
         }
 
-        if (out_used_fast_pass)
-        {
-            *out_used_fast_pass = use_fast_pass;
-        }
-
         // progress is on screen, only the outliers worth optimizing are logged
         if (compile_time_ms >= 1000.0f)
         {
-            SP_LOG_INFO("Compiled shader '%s' (%s%s) in %.2f ms", name.c_str(), variant.c_str(), use_fast_pass ? ", fast pass" : "", compile_time_ms);
+            SP_LOG_INFO("Compiled shader '%s' (%s) in %.2f ms", name.c_str(), variant.c_str(), compile_time_ms);
         }
 
-        // only persist fully optimized bytecode to disk so the cache always holds the fast runtime version
-        if (!use_fast_pass && !cache_path.empty())
+        if (program_key != 0)
         {
             const auto* bytes = static_cast<const uint8_t*>(shader->GetBufferPointer());
-            bytecode.assign(bytes, bytes + shader->GetBufferSize());
-            generated_cache::Save(cache_path, hash.value, bytecode);
+            const vector<uint8_t> bytecode(bytes, bytes + shader->GetBufferSize());
+            generated_cache::Save(get_cache_path("dxc", program_key), program_key, bytecode);
         }
         return shader;
     }

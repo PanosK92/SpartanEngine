@@ -1593,28 +1593,6 @@ TerrainSurface terrain_evaluate(
     return output;
 }
 
-TerrainSurface terrain_shade(
-    MaterialParameters surface,
-    float3             position_world,
-    float3             geometric_normal,
-    float2             uv,
-    float2             duvdx,
-    float2             duvdy,
-    float3             dpdx,
-    float3             dpdy,
-    float              distance_to_camera,
-    float              analysis_lod
-)
-{
-    TerrainAnalysis analysis = terrain_sample_analysis(surface, position_world, analysis_lod);
-    float slope_radians      = acos(saturate(dot(geometric_normal, float3(0.0f, 1.0f, 0.0f))));
-    TerrainLayerPick pick    = terrain_pick_layers(surface, analysis, position_world, geometric_normal, slope_radians);
-
-    return terrain_evaluate(
-        surface, pick, analysis, position_world, geometric_normal, uv, duvdx, duvdy, dpdx, dpdy, distance_to_camera
-    );
-}
-
 // ray tracing variant, the same weights so gi and reflections agree with the raster image, but a
 // single layer, no hex tiling and an explicit mip from the ray cone
 TerrainSurface terrain_shade_lod(
@@ -1916,19 +1894,28 @@ void terrain_blend_weights(
     weight_normal = max(fillet, weight_material) * terrain_blend_fillet_arc;
 }
 
-// dpdx and dpdy come from the caller because the evaluation sits behind a branch and a screen space
-// derivative taken there is undefined
-TerrainBlend terrain_blend_evaluate(
+// the ground a prop is covered with, the contact blend and the coating only choose it, the caller evaluates both
+// through one terrain_evaluate because every call pastes in the whole evaluator
+struct TerrainCover
+{
+    bool             valid;
+    TerrainLayerPick pick;
+    TerrainAnalysis  analysis;
+    float3           position;
+    float3           normal;
+    float2           uv;
+};
+
+TerrainBlend terrain_blend_setup(
     float3 position_world,
     float3 normal_world,
-    float3 dpdx,
-    float3 dpdy,
-    float  distance_to_camera,
     float  band,
     float  sharpness,
-    float  surface_cover = -1.0f
+    float  surface_cover,
+    out TerrainCover cover
 )
 {
+    cover = (TerrainCover)0;
     TerrainBlend output = terrain_blend_none();
 
     if (band <= 0.0f)
@@ -1990,47 +1977,26 @@ TerrainBlend terrain_blend_evaluate(
     // with height above the contact so the texture advances up a wall at roughly the right rate, and it
     // falls to nothing at the contact itself where this has to line up with the real ground exactly
     float  climb = max(position_world.y - ground_y, 0.0f);
-    float2 uv    = (position_world.xz + normal_world.xz * climb) * tiling;
-
     // the slide term is left out of the derivatives on purpose, it only picks the mip and carrying a
     // per facet normal into a screen space derivative would put the seams straight back in
-    float2 duvdx = dpdx.xz * tiling;
-    float2 duvdy = dpdy.xz * tiling;
-
-    TerrainSurface ground_surface = terrain_shade(
-        ground,
-        ground_position,
-        ground_normal,
-        uv,
-        duvdx,
-        duvdy,
-        dpdx,
-        dpdy,
-        distance_to_camera,
-        0.0f
-    );
-
-    output.weight    = weight_material;
-    output.albedo    = ground_surface.albedo;
-    output.roughness = ground_surface.roughness;
-    output.metalness = ground_surface.metalness;
-    output.occlusion = ground_surface.occlusion;
-
-    // layer normal detail belongs to the pixels where the ground actually shows, ramping it in on the
-    // material weight keeps the fillet clear of a step where the layer resolve starts running
-    output.normal = terrain_blend_normal_arc(
-        ground_normal, ground_surface.normal, smoothstep(0.0f, 0.2f, weight_material)
-    );
-
+    cover.uv       = (position_world.xz + normal_world.xz * climb) * tiling;
+    cover.position = ground_position;
+    cover.normal   = ground_normal;
+    cover.analysis = terrain_sample_analysis(ground, ground_position, 0.0f);
+    cover.pick     = terrain_pick_layers(ground, cover.analysis, ground_position, ground_normal,
+        acos(saturate(dot(ground_normal, float3(0.0f, 1.0f, 0.0f)))));
+    cover.valid    = true;
+    output.weight  = weight_material;
     return output;
 }
 
 // Cover is selected from the local biome, then deposited on the prop's own upward-facing ledges.
 // This is independent of the contact band and never bends a rock top toward the hillside normal.
-TerrainBlend terrain_coating_evaluate(
+TerrainBlend terrain_coating_setup(
     float3 position_world, float3 geometric_normal, float3 detail_normal,
-    float3 dpdx, float3 dpdy, float distance_to_camera, float amount, float patch_size)
+    float amount, float patch_size, out TerrainCover cover)
 {
+    cover = (TerrainCover)0;
     TerrainBlend output = terrain_blend_none();
     float up = smoothstep(0.35f, 0.9f, geometric_normal.y);
     if (amount <= 0.0f || up <= 0.0f || buffer_frame.terrain_height_enabled < 0.5f)
@@ -2103,16 +2069,14 @@ TerrainBlend terrain_coating_evaluate(
     // Keep the patch pattern at distance; reduce texture work through terrain_evaluate's existing LODs.
     if (mask < 0.004f)
         return output;
-    float2 tiling = buffer_frame.terrain_blend_tiling;
-    TerrainSurface cover = terrain_evaluate(ground, pick, analysis, position_world, geometric_normal,
-        position_world.xz * tiling, dpdx.xz * tiling, dpdy.xz * tiling, dpdx, dpdy, distance_to_camera);
+    cover.pick = pick;
+    cover.analysis = analysis;
+    cover.position = position_world;
+    cover.normal = geometric_normal;
+    cover.uv = position_world.xz * float2(buffer_frame.terrain_blend_tiling, buffer_frame.terrain_blend_tiling);
+    cover.valid = true;
     output.weight = mask;
     output.weight_normal = mask;
-    output.albedo = cover.albedo;
-    output.normal = cover.normal;
-    output.roughness = cover.roughness;
-    output.metalness = cover.metalness;
-    output.occlusion = cover.occlusion;
     return output;
 }
 

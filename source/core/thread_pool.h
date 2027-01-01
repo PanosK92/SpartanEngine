@@ -56,5 +56,6 @@ namespace spartan
 
         // name shown by debuggers and profilers, where the platform supports it
         static void SetCurrentThreadName(const char* name);
+        static void LowerThreadPriority(); // for background work that must not take time from the frame
     };
 }

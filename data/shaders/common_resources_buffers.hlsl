@@ -76,7 +76,10 @@ uint pass_get_eye_index()  { return buffer_pass.eye_index; }
 // when multiview is off the right-eye members are not populated and these collapse to the
 // primary matrices.
 bool is_multiview_active()            { return buffer_frame.is_multiview != 0; }
-bool pass_is_right_eye()              { return is_multiview_active() && buffer_pass.eye_index == 1; }
+// resolved once at the entry point, these are asked for dozens of times in the ray tracing shaders
+static const bool   right_eye_active       = is_multiview_active() && buffer_pass.eye_index == 1;
+static const float3 camera_position_active = right_eye_active ? buffer_frame.camera_position_right : buffer_frame.camera_position;
+bool pass_is_right_eye()              { return right_eye_active; }
 
 matrix get_view()                     { return pass_is_right_eye() ? buffer_frame.view_right                     : buffer_frame.view; }
 matrix get_view_inverted()            { return pass_is_right_eye() ? buffer_frame.view_inverted_right            : buffer_frame.view_inverted; }
@@ -86,7 +89,7 @@ matrix get_view_projection()          { return pass_is_right_eye() ? buffer_fram
 matrix get_view_projection_inverted() { return pass_is_right_eye() ? buffer_frame.view_projection_inverted_right : buffer_frame.view_projection_inverted; }
 matrix get_view_projection_previous() { return pass_is_right_eye() ? buffer_frame.view_projection_previous_right : buffer_frame.view_projection_previous; }
 matrix get_view_projection_previous_unjittered() { return pass_is_right_eye() ? buffer_frame.view_projection_previous_unjittered_right : buffer_frame.view_projection_previous_unjittered; }
-float3 get_camera_position()          { return pass_is_right_eye() ? buffer_frame.camera_position_right          : buffer_frame.camera_position; }
+float3 get_camera_position()          { return camera_position_active; }
 
 // explicit-view variants: used by raster pixel shaders in multiview passes where a single draw
 // covers both eyes, so buffer_pass.eye_index is static and the per-fragment eye must be

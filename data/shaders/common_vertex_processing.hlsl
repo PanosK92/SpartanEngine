@@ -878,7 +878,7 @@ float tree_wind_flex(float height, float pivot, float tree_height)
 
 // The raster and visibility paths must reconstruct the same tree silhouette, including
 // contact with the interaction field when the wind is still.
-void apply_tree_wind(bool foliage, float4x4 transform, bool previous, float time_offset,
+void sway_tree(bool foliage, float4x4 transform, bool previous, float time_offset,
     inout float3 position_world, inout float3 normal_world, inout float3 tangent_world)
 {
     float3 instance_up   = normalize(transform[1].xyz);
@@ -891,7 +891,6 @@ void apply_tree_wind(bool foliage, float4x4 transform, bool previous, float time
     float  flex          = tree_wind_flex(height, pivot, tree_height);
     if (!foliage && height <= pivot && pivot > 0.0f)
     {
-        bend_around_buildings(position_world);
         return;
     }
     float  response      = tree_wind_response();
@@ -929,7 +928,6 @@ void apply_tree_wind(bool foliage, float4x4 transform, bool previous, float time
             tangent_world = normalize(mul(bend, tangent_world));
 #endif
             apply_vegetation_interaction(position_rest.xz, instance_pos, instance_up, h * flex, time_offset, position_world);
-            bend_around_buildings(position_world);
             return;
         }
         // Two bends about the pivot: a slow sway that grows with height and a
@@ -981,6 +979,12 @@ void apply_tree_wind(bool foliage, float4x4 transform, bool previous, float time
 
     apply_vegetation_interaction(position_rest.xz, instance_pos, instance_up,
         vegetation_flex(position_rest - instance_pos, instance_up), time_offset, position_world);
+}
+
+void apply_tree_wind(bool foliage, float4x4 transform, bool previous, float time_offset,
+    inout float3 position_world, inout float3 normal_world, inout float3 tangent_world)
+{
+    sway_tree(foliage, transform, previous, time_offset, position_world, normal_world, tangent_world);
     bend_around_buildings(position_world);
 }
 

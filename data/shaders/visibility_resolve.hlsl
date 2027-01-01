@@ -367,9 +367,18 @@ void main_cs(uint3 group_id : SV_GroupID, uint3 thread_id : SV_GroupThreadID)
     const uint vid1         = meshlet_vertex_load(first_vertex + meshlet_micro_index_load(corner + 1u)) + draw.geometry_vertex_offset;
     const uint vid2         = meshlet_vertex_load(first_vertex + meshlet_micro_index_load(corner + 2u)) + draw.geometry_vertex_offset;
 
-    VisTriVertex v0 = transform_vis_vertex(vid0, draw, material, surface, xform, xform_prev, xform_rel, xform_rel_prev, cofactor, orientation, has_wind);
-    VisTriVertex v1 = transform_vis_vertex(vid1, draw, material, surface, xform, xform_prev, xform_rel, xform_rel_prev, cofactor, orientation, has_wind);
-    VisTriVertex v2 = transform_vis_vertex(vid2, draw, material, surface, xform, xform_prev, xform_rel, xform_rel_prev, cofactor, orientation, has_wind);
+    // the corners move down one slot per turn, an index into an array would leave the registers
+    VisTriVertex v0 = (VisTriVertex)0;
+    VisTriVertex v1 = (VisTriVertex)0;
+    VisTriVertex v2 = (VisTriVertex)0;
+    [loop]
+    for (uint corner = 0; corner < 3; ++corner)
+    {
+        uint vid = corner == 0 ? vid0 : (corner == 1 ? vid1 : vid2);
+        v0       = v1;
+        v1       = v2;
+        v2       = transform_vis_vertex(vid, draw, material, surface, xform, xform_prev, xform_rel, xform_rel_prev, cofactor, orientation, has_wind);
+    }
 
     float4 clip0 = mul(float4(v0.rel, 1.0f), buffer_frame.view_projection_relative);
     float4 clip1 = mul(float4(v1.rel, 1.0f), buffer_frame.view_projection_relative);

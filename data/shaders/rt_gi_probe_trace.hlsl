@@ -97,23 +97,18 @@ float4 rt_gi_trace_single_ray(
         bool feedback_probe = (feedback_slot & 7u) == 0u && !emitter_hit && has_diffuse;
         bool refresh_probe  = feedback_probe && feedback_slot == 0u;
 
-        if (!has_diffuse)
-        {
-            radiance = hit.emission;
-            // A conductor can still reflect sunlight into the receiving probe.
-            if (any(radiance_cache_sun_diffuse(hit.normal) > 0.0f))
-            {
-                float3 sunlight = ray_direct_light_diffuse(hit.position, hit.normal, ray_seed_px, 1u);
-                float3 reflected_sun = rt_gi_reflected_sun(hit, hit_diffuse, -dir, sunlight);
-                radiance += reflected_sun;
-                sun_luma = luminance(reflected_sun);
-            }
-        }
-        else
+        float3 sun_diffuse = radiance_cache_sun_diffuse(hit.normal);
+        float  cache_conf = 0.0f, cache_open = 0.0f, direct_conf = 0.0f, reuse = 0.0f;
+        float3 cache_direct = 0.0f, cache_bounced = 0.0f, sun_bound = 0.0f;
+        bool   feed_cache = false;
+        // A conductor can still reflect sunlight into the receiving probe.
+        bool trace_direct = any(sun_diffuse > 0.0f);
+        uint direct_lights = 1u;
+        if (has_diffuse)
         {
             // Only the destination cell decides whether it needs a new sample.
             // Neighbours can shade this hit but must not starve a cold cell.
-            bool feed_cache = refresh_probe;
+            feed_cache = refresh_probe;
             if (feedback_probe && !refresh_probe)
             {
                 float cell_conf, cell_open;
@@ -122,28 +117,42 @@ float4 rt_gi_trace_single_ray(
                 feed_cache = cell_conf < 0.25f;
             }
 
-            float cache_conf, cache_open, direct_conf;
-            float3 cache_direct;
-            float3 cache_bounced = radiance_cache_lookup_filtered(hit.position, hit.normal, 0.0f,
+            cache_bounced = radiance_cache_lookup_filtered(hit.position, hit.normal, 0.0f,
                 cache_conf, cache_open, cache_direct, direct_conf);
             // A recent shadow is valid black. Fade to the filtered estimate only
             // when its direct samples are fresh. Never write it back as new light.
-            float reuse = (feed_cache || light_count == 0u) ? 0.0f :
+            reuse = (feed_cache || light_count == 0u) ? 0.0f :
                 smoothstep(8.0f, 12.0f, hit_dist) * smoothstep(0.5f, 0.85f, direct_conf);
-            float3 direct_at_hit = cache_direct;
             // The cache stores the sum of all lights. If a fully reused cell
             // might contain sunlight and lamps, check only the sun's visibility.
-            float3 sun_bound = min(cache_direct, radiance_cache_sun_diffuse(hit.normal));
-            float3 sunlight = sun_bound;
-            [branch]
-            if (reuse < 1.0f || (light_count > 1u && any(sun_bound > 0.0f)))
+            sun_bound = min(cache_direct, sun_diffuse);
+            trace_direct = reuse < 1.0f || (light_count > 1u && any(sun_bound > 0.0f));
+            direct_lights = reuse < 1.0f ? light_count : 1u;
+        }
+
+        float3 direct_at_hit = cache_direct;
+        float3 sunlight = sun_bound;
+        [branch]
+        if (trace_direct)
+        {
+            float3 fresh_sun;
+            float3 fresh = ray_direct_light_diffuse(hit.position, hit.normal, ray_seed_px, direct_lights, fresh_sun);
+            direct_at_hit = lerp(fresh, cache_direct, reuse);
+            sunlight = has_diffuse ? lerp(fresh_sun, min(fresh_sun, cache_direct), reuse) : fresh_sun;
+        }
+
+        if (!has_diffuse)
+        {
+            radiance = hit.emission;
+            if (trace_direct)
             {
-                float3 fresh_sun;
-                uint count = reuse < 1.0f ? light_count : 1u;
-                float3 fresh = ray_direct_light_diffuse(hit.position, hit.normal, ray_seed_px, count, fresh_sun);
-                direct_at_hit = lerp(fresh, cache_direct, reuse);
-                sunlight = lerp(fresh_sun, min(fresh_sun, cache_direct), reuse);
+                float3 reflected_sun = rt_gi_reflected_sun(hit, hit_diffuse, -dir, sunlight);
+                radiance += reflected_sun;
+                sun_luma = luminance(reflected_sun);
             }
+        }
+        else
+        {
             float  cache_weight  = saturate(cache_conf * 4.0f);
             float3 indirect      = cache_bounced;
             if (cache_weight < 1.0f)

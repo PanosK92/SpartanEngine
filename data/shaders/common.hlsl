@@ -415,7 +415,7 @@ float4 sample_ocean_wake(float2 world_xz, bool previous = false)
 }
 
 // summed cascade displacement in the undisplaced grid the fft writes into, plus the shore surf
-float3 get_ocean_displacement(float2 grid_xz, float depth)
+float3 get_ocean_displacement(float2 grid_xz, float depth, out float floor_y)
 {
     float3 displacement = 0.0f;
     uint cascades       = buffer_frame.ocean_cascade_count;
@@ -434,12 +434,9 @@ float3 get_ocean_displacement(float2 grid_xz, float depth)
             0.0f
         ).xyz * scale;
     }
-    return displacement + ocean_shore_evaluate(grid_xz, ocean_shore_time(0.0f)).displacement;
-}
-
-float3 get_ocean_displacement(float2 grid_xz)
-{
-    return get_ocean_displacement(grid_xz, get_ocean_water_depth(grid_xz));
+    OceanShore shore = ocean_shore_evaluate(grid_xz, ocean_shore_time(0.0f));
+    floor_y          = shore.floor_y;
+    return displacement + shore.displacement;
 }
 
 // recover the fft grid xz from a displaced world point, g = p - displacement(g)
@@ -447,16 +444,29 @@ float3 get_ocean_displacement(float2 grid_xz)
 float2 get_ocean_grid_xz(float2 world_xz)
 {
     float depth    = get_ocean_water_depth(world_xz);
-    float2 grid_xz = world_xz - get_ocean_displacement(world_xz, depth).xz;
-    grid_xz        = world_xz - get_ocean_displacement(grid_xz, depth).xz;
+    float2 grid_xz = world_xz;
+    float floor_y;
+    [loop] for (uint i = 0; i < 2; ++i)
+    {
+        grid_xz = world_xz - get_ocean_displacement(grid_xz, depth, floor_y).xz;
+    }
     return grid_xz;
 }
 
 float get_ocean_height(float2 world_xz)
 {
-    float2 grid_xz = get_ocean_grid_xz(world_xz);
-    float floor_y  = ocean_shore_evaluate(grid_xz, ocean_shore_time(0.0f)).floor_y;
-    return max(buffer_frame.ocean_sea_level + get_ocean_displacement(grid_xz).y, floor_y);
+    // the same iterations as get_ocean_grid_xz, the last one reads the height where they landed
+    float depth    = get_ocean_water_depth(world_xz);
+    float2 grid_xz = world_xz;
+    float3 displacement;
+    float floor_y;
+    [loop] for (uint i = 0; i < 3; ++i)
+    {
+        grid_xz      = i == 0 ? world_xz : world_xz - displacement.xz;
+        depth        = i == 2 ? get_ocean_water_depth(grid_xz) : depth;
+        displacement = get_ocean_displacement(grid_xz, depth, floor_y);
+    }
+    return max(buffer_frame.ocean_sea_level + displacement.y, floor_y);
 }
 
 // One sunlight path for surface caustics and the participating water medium.
@@ -643,10 +653,8 @@ float ocean_wake_foam(float4 wake, float2 grid_xz, float footprint)
     // Warp metre-scale eddies in the moving wave grid. Resolve their broken
     // rims separately from the finer bubbles so gaps survive at boat scale.
     float2 p = grid_xz;
-    p += 0.75f * float2(ocean_foam_band(p, 0.76f, footprint, 151),
-                        ocean_foam_band(p, 0.76f, footprint, 157));
-    p += 0.19f * float2(ocean_foam_band(p, 0.21f, footprint, 163),
-                        ocean_foam_band(p, 0.21f, footprint, 167));
+    p += 0.75f * ocean_foam_warp(p, 0.76f, footprint, 151, 157);
+    p += 0.19f * ocean_foam_warp(p, 0.21f, footprint, 163, 167);
     float field = ocean_foam_band(p, 0.60f, footprint, 173)
                 + 0.60f * ocean_foam_band(p, 0.22f, footprint, 179)
                 + 0.48f * ocean_foam_band(p, 0.077f, footprint, 181);
@@ -745,10 +753,14 @@ void sample_ocean_surface(float2 grid_xz, float3 water_position, float view_dist
     if (shore.height > 0.0f || shore.floor_y > -1000.0f)
     {
         float eps  = clamp(footprint, 0.1f, 2.0f);
-        float3 p0  = ocean_shore_surface(grid_xz, time, footprint);
-        float3 px  = ocean_shore_surface(grid_xz + float2(eps, 0.0f), time, footprint);
-        float3 pz  = ocean_shore_surface(grid_xz + float2(0.0f, eps), time, footprint);
-        float3 n   = cross(pz - p0, px - p0);
+        float3 p0  = ocean_shore_surface(shore, grid_xz);
+        float3 edges[2];
+        [loop] for (uint axis = 0; axis < 2; ++axis)
+        {
+            float2 tap  = grid_xz + (axis == 0 ? float2(eps, 0.0f) : float2(0.0f, eps));
+            edges[axis] = ocean_shore_surface(ocean_shore_evaluate(tap, time, footprint), tap) - p0;
+        }
+        float3 n   = cross(edges[1], edges[0]);
         slope     += -n.xz / max(n.y, 1e-4f);
     }
 
@@ -1778,8 +1790,14 @@ void paint_iridescence(float weight, float thickness_nm, float clearcoat, float 
         return;
 
     float outside_ior = lerp(1.0f, paint_coat_ior, saturate(clearcoat));
-    F0                = lerp(F0, thin_film_reflectance(outside_ior, n_dot_v, thickness_nm, F0), weight);
-    flake_color       = lerp(flake_color, thin_film_reflectance(outside_ior, n_dot_v, thickness_nm, flake_color), weight);
+    [loop]
+    for (uint base = 0; base < 2; ++base)
+    {
+        // the two colours trade places every turn and end up back where they started
+        float3 filmed = lerp(F0, thin_film_reflectance(outside_ior, n_dot_v, thickness_nm, F0), weight);
+        F0            = flake_color;
+        flake_color   = filmed;
+    }
 }
 
 // screen pixel of a packed checkerboard column, the pixel where (x ^ y ^ frame) is even, nrd's black cell

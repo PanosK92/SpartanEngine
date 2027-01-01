@@ -241,7 +241,7 @@ namespace spartan
             }
         }
 
-        IDxcBlob* dxil = DirectXShaderCompiler::Compile(m_preprocessed_source, arguments, m_object_name, m_allow_fast_pass, &m_is_fast_pass);
+        IDxcBlob* dxil = DirectXShaderCompiler::Compile(m_preprocessed_source, arguments, m_object_name);
         if (!dxil)
             return nullptr;
 

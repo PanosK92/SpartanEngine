@@ -656,11 +656,9 @@ float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, ui
 
     if (light_count > first_local)
     {
-#ifndef RT_FEW_SHADOW_LIGHTS
         float3 top_c[6] = { float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f) };
         float  top_w[6] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
         uint   top_i[6] = { 0u,   0u,   0u,   0u,   0u,   0u   };
-#endif
 
         for (uint i = first_local; i < light_count; i++)
         {
@@ -684,9 +682,6 @@ float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, ui
                 continue;
             }
 
-#ifdef RT_FEW_SHADOW_LIGHTS
-            direct += incoming * ray_trace_shadow_deterministic(light_p, position, normal);
-#else
             // insert into sorted top-6 deterministic slots (no random reservoir boiling)
             float3 cand_c = incoming;
             float  cand_w = weight;
@@ -707,19 +702,22 @@ float3 ray_direct_light_diffuse(float3 position, float3 normal, float2 pixel, ui
                     cand_i   = prev_i;
                 }
             }
-#endif
         }
 
-#ifndef RT_FEW_SHADOW_LIGHTS
-        [unroll]
-        for (uint k = 0u; k < 6u; k++)
+        // the slots are sorted, take the strongest and move the rest up, a fixed slot keeps the arrays in registers
+        [loop]
+        for (uint k = 0u; k < 6u && top_w[0] > 0.0f; k++)
         {
-            if (top_w[k] > 0.0f)
+            direct += top_c[0] * ray_trace_shadow_deterministic(light_parameters[top_i[0]], position, normal);
+            [unroll]
+            for (uint slot = 0u; slot < 5u; slot++)
             {
-                direct += top_c[k] * ray_trace_shadow_deterministic(light_parameters[top_i[k]], position, normal);
+                top_c[slot] = top_c[slot + 1u];
+                top_w[slot] = top_w[slot + 1u];
+                top_i[slot] = top_i[slot + 1u];
             }
+            top_w[5] = 0.0f;
         }
-#endif
     }
 
     return direct * INV_PI;

@@ -288,11 +288,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
     float3 out_direct = 0.0f;
     if (light_count > 0u && cached_direct_share < 1.0f)
     {
-#ifndef RT_FEW_SHADOW_LIGHTS
         float3 top_c[6] = { float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f) };
         float  top_w[6] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
         uint   top_i[6] = { 0u,   0u,   0u,   0u,   0u,   0u   };
-#endif
         Surface hit_surface  = (Surface)0;
         hit_surface.position = position;
         hit_surface.normal   = normal;
@@ -396,12 +394,6 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
             {
                 out_direct += cand_c;
             }
-#ifdef RT_FEW_SHADOW_LIGHTS
-            else
-            {
-                out_direct += cand_c * ray_trace_shadow_deterministic(light_p, position, normal);
-            }
-#else
             else if (is_directional)
             {
                 out_direct += cand_c * ray_trace_shadow_deterministic(light_p, position, normal);
@@ -426,18 +418,21 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
                     }
                 }
             }
-#endif
         }
-#ifndef RT_FEW_SHADOW_LIGHTS
-        [unroll]
-        for (uint k = 0u; k < 6u; k++)
+        // the slots are sorted, take the strongest and move the rest up, a fixed slot keeps the arrays in registers
+        [loop]
+        for (uint k = 0u; k < 6u && top_w[0] > 0.0f; k++)
         {
-            if (top_w[k] > 0.0f)
+            out_direct += top_c[0] * ray_trace_shadow_deterministic(light_parameters[top_i[0]], position, normal);
+            [unroll]
+            for (uint slot = 0u; slot < 5u; slot++)
             {
-                out_direct += top_c[k] * ray_trace_shadow_deterministic(light_parameters[top_i[k]], position, normal);
+                top_c[slot] = top_c[slot + 1u];
+                top_w[slot] = top_w[slot + 1u];
+                top_i[slot] = top_i[slot + 1u];
             }
+            top_w[5] = 0.0f;
         }
-#endif
     }
 
     // diffuse bounce from the radiance cache, the dim sky fallback gated by one visibility ray covers

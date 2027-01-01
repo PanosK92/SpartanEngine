@@ -254,15 +254,22 @@ void main_cs(uint3 dispatch_id : SV_DispatchThreadID)
     // that a luminance only target cannot importance sample
     ShiftResult center_self = self_shift_evaluate(center.sample, pos_ws, normal_ws, view_dir, albedo, roughness, metallic);
     float3 center_contrib = canonical_share * center_self.f_dst * max(center.W, 0.0f);
-    float3 gi = center_contrib;
-    float3 specular = center_contrib * restir_sample_specular_fraction(center.sample, pos_ws, normal_ws,
-        geometric_normal_ws, view_dir, albedo, roughness, metallic);
+    float3 gi = 0.0f;
+    float3 specular = 0.0f;
 
-    for (uint v = 0; v < valid_neighbors; v++)
+    // the centre first, then the neighbours
+    [loop] for (uint i = 0; i <= valid_neighbors; i++)
     {
-        float3 contribution = stream_share[v] * stream_f[v] * max(stream_W[v], 0.0f) * stream_jacobian[v];
+        PathSample contributor = center.sample;
+        float3 contribution = center_contrib;
+        if (i > 0)
+        {
+            uint v = i - 1;
+            contributor = stream_samples[v];
+            contribution = stream_share[v] * stream_f[v] * max(stream_W[v], 0.0f) * stream_jacobian[v];
+        }
         gi += contribution;
-        specular += contribution * restir_sample_specular_fraction(stream_samples[v], pos_ws, normal_ws,
+        specular += contribution * restir_sample_specular_fraction(contributor, pos_ws, normal_ws,
             geometric_normal_ws, view_dir, albedo, roughness, metallic);
     }
 

@@ -60,6 +60,22 @@ namespace spartan
         RHI_Buffer* ResizeGeometryInfoBuffer(uint32_t capacity);
         void RequestDistantShadowShaders();
 
+        // Modes that most sessions never turn on. Their shaders compile on first use.
+        enum class ShaderGroup : uint8_t
+        {
+            Core, // everything else
+            Restir,
+            PathTracing,
+            SplitRc,
+            VirtualShadows,
+            LegacyRaster,     // the depth prepass and g-buffer draws that the visibility buffer replaces
+            MeshletVisualize,
+            Count
+        };
+        void RequestShaders(ShaderGroup group);
+        // True once the group can render. It only changes between frames, until then the previous mode stays on.
+        bool IsShaderGroupReady(ShaderGroup group);
+
         // Static shadow casters share a hit record per instanced render. The camera
         // and sun direction affect only the rays, never membership of this TLAS.
         struct DistantShadowState

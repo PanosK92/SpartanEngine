@@ -57,18 +57,6 @@ namespace spartan
     // ID3D12PipelineLibrary allows concurrent loads; unique_lock serializes stores across parallel pipeline workers
     static std::shared_mutex g_pipeline_library_mutex;
 
-    static bool is_fast_pass_pso(const RHI_PipelineState& state)
-    {
-        for (const RHI_Shader* shader : state.shaders)
-        {
-            if (shader && shader->IsFastPass())
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
     // pso stream subobject wrapper, replaces the CD3DX12 helpers which are not vendored
     template<typename T, D3D12_PIPELINE_STATE_SUBOBJECT_TYPE SubobjectType>
     struct alignas(void*) pso_subobject
@@ -165,8 +153,7 @@ namespace spartan
         pso_hash_to_name(state.GetHash(), pso_name);
 
         void* resource = nullptr;
-        const bool allow_library   = !is_fast_pass_pso(state);
-        ID3D12PipelineLibrary* lib = allow_library ? static_cast<ID3D12PipelineLibrary*>(RHI_Device::GetPipelineCache()) : nullptr;
+        ID3D12PipelineLibrary* lib = static_cast<ID3D12PipelineLibrary*>(RHI_Device::GetPipelineCache());
         if (lib && d3d12_pipeline_library::can_load(state.GetHash()))
         {
             std::shared_lock<std::shared_mutex> lock(g_pipeline_library_mutex);
@@ -383,8 +370,7 @@ namespace spartan
         pso_hash_to_name(state.GetHash(), pso_name);
 
         void* resource = nullptr;
-        const bool allow_library   = !is_fast_pass_pso(state);
-        ID3D12PipelineLibrary* lib = allow_library ? static_cast<ID3D12PipelineLibrary*>(RHI_Device::GetPipelineCache()) : nullptr;
+        ID3D12PipelineLibrary* lib = static_cast<ID3D12PipelineLibrary*>(RHI_Device::GetPipelineCache());
 
         // mesh shader pipelines require a dedicated stream with an ms subobject
         if (state.HasMeshShaders())

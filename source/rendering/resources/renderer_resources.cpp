@@ -1664,6 +1664,41 @@ namespace spartan
             { Renderer_Shader::shadows_ray_generation_distant_r,  RHI_Shader_Type::RayGeneration, "ray_traced_shadows.hlsl" },
             { Renderer_Shader::ray_traced_shadows_fill_distant_c, RHI_Shader_Type::Compute,       "ray_traced_shadows_fill.hlsl" },
         };
+
+        array<bool, static_cast<size_t>(Renderer::ShaderGroup::Count)> shader_groups_requested = {};
+        array<bool, static_cast<size_t>(Renderer::ShaderGroup::Count)> shader_groups_ready     = {};
+
+        Renderer::ShaderGroup get_shader_group(const Renderer_Shader id)
+        {
+            const auto is_between = [id](const Renderer_Shader first, const Renderer_Shader last) { return id >= first && id <= last; };
+
+            if (is_between(Renderer_Shader::restir_pt_ray_generation_r, Renderer_Shader::restir_pt_repair_c))
+                return Renderer::ShaderGroup::Restir;
+            if (is_between(Renderer_Shader::path_tracing_c, Renderer_Shader::path_tracing_nrd_resolve_c))
+                return Renderer::ShaderGroup::PathTracing;
+            if (is_between(Renderer_Shader::split_rc_reset_c, Renderer_Shader::split_rc_diagnostic_c))
+                return Renderer::ShaderGroup::SplitRc;
+            if (is_between(Renderer_Shader::virtual_shadow_reset_c, Renderer_Shader::virtual_shadow_light_standard_c))
+                return Renderer::ShaderGroup::VirtualShadows;
+            if (is_between(Renderer_Shader::meshlet_visualize_m, Renderer_Shader::meshlet_visualize_p))
+                return Renderer::ShaderGroup::MeshletVisualize;
+
+            switch (id)
+            {
+                case Renderer_Shader::gbuffer_indirect_v:
+                case Renderer_Shader::gbuffer_indirect_p:
+                case Renderer_Shader::gbuffer_impostor_p:
+                case Renderer_Shader::gbuffer_alpha_p:
+                case Renderer_Shader::depth_prepass_indirect_v:
+                case Renderer_Shader::depth_prepass_indirect_alpha_test_p:
+                case Renderer_Shader::depth_prepass_mesh_alpha_p:
+                case Renderer_Shader::impostor_mesh_m:
+                case Renderer_Shader::impostor_mesh_depth_m:
+                    return Renderer::ShaderGroup::LegacyRaster;
+                default:
+                    return Renderer::ShaderGroup::Core;
+            }
+        }
     }
 
     // Request the extra ray query only for scenes that use a second shadow TLAS.
@@ -1680,6 +1715,59 @@ namespace spartan
 
     void Renderer::CreateShaders()
     {
+        RequestShaders(ShaderGroup::Core);
+
+        // these have to cover every shader, whatever the settings are
+        if (Engine::HasArgument("--bake-shaders") || Engine::IsStartupSmokeTest())
+        {
+            for (size_t i = 0; i < shader_groups_requested.size(); i++)
+            {
+                RequestShaders(static_cast<ShaderGroup>(i));
+            }
+            if (RHI_Device::Caps().inline_ray_tracing && Engine::HasArgument("--bake-shaders"))
+                RequestDistantShadowShaders();
+        }
+    }
+
+    void Renderer::TickShaderGroups()
+    {
+        if (cvar_restir_pt.GetValueAs<bool>())
+            RequestShaders(ShaderGroup::Restir);
+        if (cvar_path_tracing.GetValueAs<bool>())
+            RequestShaders(ShaderGroup::PathTracing);
+        if (WantsSplitRc())
+            RequestShaders(ShaderGroup::SplitRc);
+        if (cvar_meshlet_visualize.GetValueAs<uint32_t>() != 0)
+            RequestShaders(ShaderGroup::MeshletVisualize);
+        // The visibility buffer needs mesh shaders and one view, a headset can connect at any time.
+        if (!cvar_visibility_buffer.GetValue() || !cvar_mesh_shaders.GetValueAs<bool>() || !RHI_Device::Caps().mesh_shaders || Xr::IsAvailable())
+            RequestShaders(ShaderGroup::LegacyRaster);
+
+        for (size_t group = 0; group < shader_groups_ready.size(); group++)
+        {
+            if (shader_groups_ready[group] || !shader_groups_requested[group])
+                continue;
+
+            bool ready = true;
+            for (size_t i = 0; i < shaders.size() && ready; i++)
+            {
+                const bool is_in_group = get_shader_group(static_cast<Renderer_Shader>(i)) == static_cast<ShaderGroup>(group);
+                ready                  = !is_in_group || !shaders[i] || shaders[i]->IsCompiled(); // empty when the device lacks a feature
+            }
+            shader_groups_ready[group] = ready;
+        }
+    }
+
+    bool Renderer::IsShaderGroupReady(const ShaderGroup group)
+    {
+        return shader_groups_ready[static_cast<size_t>(group)];
+    }
+
+    void Renderer::RequestShaders(const ShaderGroup group)
+    {
+        if (exchange(shader_groups_requested[static_cast<size_t>(group)], true))
+            return;
+
         const string sd = ResourceCache::GetResourceDirectory(ResourceDirectory::Shaders) + "/";
 
         // shader compile table, set rt_only / ms_only for shaders that need optional device features
@@ -1860,8 +1948,6 @@ namespace spartan
             { Renderer_Shader::visibility_classify_c,                 RHI_Shader_Type::Compute,       "visibility_classify.hlsl",                   RHI_Vertex_Type::Max, nullptr, true, false, nullptr, true },
             { Renderer_Shader::visibility_resolve_opaque_c,           RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, nullptr, true, false, nullptr, true },
             { Renderer_Shader::visibility_resolve_opaque_standard_c,  RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_BIN_STANDARD", true, false, nullptr, true },
-            { Renderer_Shader::visibility_resolve_opaque_dry_c,       RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_DRY", true, false, nullptr, true },
-            { Renderer_Shader::visibility_resolve_opaque_standard_dry_c, RHI_Shader_Type::Compute,    "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_BIN_STANDARD", true, false, "MATERIAL_DRY", true },
             { Renderer_Shader::visibility_resolve_opaque_terrain_c,   RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_BIN_TERRAIN", true, false, nullptr, true },
             { Renderer_Shader::visibility_resolve_opaque_road_c,      RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "MATERIAL_BIN_ROAD", true, false, nullptr, true },
             { Renderer_Shader::visibility_resolve_alpha_c,            RHI_Shader_Type::Compute,       "visibility_resolve.hlsl",                    RHI_Vertex_Type::Max, "ALPHA_SPECIALIZED", true, false, nullptr, true },
@@ -1886,7 +1972,6 @@ namespace spartan
             { Renderer_Shader::ray_miss_r,                            RHI_Shader_Type::RayMiss,       "ray_hit.hlsl",                         RHI_Vertex_Type::Max, nullptr, true, true },
             { Renderer_Shader::ray_hit_r,                             RHI_Shader_Type::RayHit,        "ray_hit.hlsl",                         RHI_Vertex_Type::Max, nullptr, true, true },
             { Renderer_Shader::reflections_shade_c,                   RHI_Shader_Type::Compute,       "reflections_shade.hlsl",               RHI_Vertex_Type::Max, nullptr,                       true,  true },
-            { Renderer_Shader::reflections_shade_few_lights_c,        RHI_Shader_Type::Compute,       "reflections_shade.hlsl",               RHI_Vertex_Type::Max, "RT_FEW_SHADOW_LIGHTS",        true,  true },
             { Renderer_Shader::shadows_ray_generation_r,              RHI_Shader_Type::RayGeneration, "ray_traced_shadows.hlsl",              RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::ray_traced_shadows_fill_c,             RHI_Shader_Type::Compute,       "ray_traced_shadows_fill.hlsl",         RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::nrd_pack_shadows_c,                    RHI_Shader_Type::Compute,       "nrd_pack_shadows.hlsl",                RHI_Vertex_Type::Max, nullptr,                       true,  true },
@@ -1897,7 +1982,6 @@ namespace spartan
             { Renderer_Shader::path_tracing_nrd_resolve_c,              RHI_Shader_Type::Compute,       "path_tracing_nrd_resolve.hlsl",        RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::rt_gi_probe_place_c,                   RHI_Shader_Type::Compute,       "rt_gi_probe_place.hlsl",               RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::rt_gi_probe_trace_c,                   RHI_Shader_Type::Compute,       "rt_gi_probe_trace.hlsl",               RHI_Vertex_Type::Max, nullptr,                       true,  true },
-            { Renderer_Shader::rt_gi_probe_trace_few_lights_c,        RHI_Shader_Type::Compute,       "rt_gi_probe_trace.hlsl",               RHI_Vertex_Type::Max, "RT_FEW_SHADOW_LIGHTS",        true,  true },
             { Renderer_Shader::rt_gi_probe_filter_c,                  RHI_Shader_Type::Compute,       "rt_gi_probe_filter.hlsl",              RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::rt_gi_integrate_c,                     RHI_Shader_Type::Compute,       "rt_gi_integrate.hlsl",                 RHI_Vertex_Type::Max, nullptr,                       true,  true },
             { Renderer_Shader::rt_gi_temporal_c,                      RHI_Shader_Type::Compute,       "rt_gi_temporal.hlsl",                  RHI_Vertex_Type::Max, nullptr,                       true,  true },
@@ -1992,13 +2076,16 @@ namespace spartan
         static_assert(size(table) + size(distant_shadow_shaders) + reflection_shaders.size() == static_cast<size_t>(Renderer_Shader::max));
         for (const auto& shader : reflection_shaders)
         {
-            if (shader.file)
+            if (shader.file && group == ShaderGroup::Core)
                 compile_shader(shader.slot, RHI_Shader_Type::Compute, sd + shader.file, true, RHI_Vertex_Type::Max, shader.define, rt);
         }
 
-
         for (const ShaderEntry& e : table)
         {
+            if (get_shader_group(e.id) != group)
+            {
+                continue;
+            }
             if (e.id >= Renderer_Shader::virtual_shadow_reset_c && e.id <= Renderer_Shader::virtual_shadow_light_standard_c &&
                 !RHI_Device::Caps().shader_clip_distance)
             {
@@ -2050,8 +2137,6 @@ namespace spartan
                 e.id == Renderer_Shader::transparent_p;
             compile_shader(e.id, e.stage, sd + e.file, e.async, e.vtype, e.define, rt && needs_ray_tracing_define, e.define2);
         }
-        if (RHI_Device::Caps().inline_ray_tracing && Engine::HasArgument("--bake-shaders"))
-            RequestDistantShadowShaders();
     }
 
     void Renderer::CreateFonts()

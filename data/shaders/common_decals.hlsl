@@ -79,13 +79,19 @@ float apply_decals(uint2 range, float3 position, float3 geometric_normal, float3
         // Evaluate footprint explicitly: derivatives inside divergent decal bounds are undefined.
         float footprint = max(length(float2(dot(dpdx, gx), dot(dpdx, gy))),
                               length(float2(dot(dpdy, gx), dot(dpdy, gy))));
-        float h = decal_height(q.xy, d.surface.z, d.surface.w, d.kind);
+        // four taps around the point for the slope, the height itself last
+        const float e = 0.006f;
+        float h = 0.0f;
+        float2 slope = 0.0f;
+        [loop] for (uint tap = 0; tap < 5; ++tap)
+        {
+            float side = tap == 4 ? 0.0f : ((tap & 1u) != 0u ? -e : e);
+            h = decal_height(q.xy + (tap < 2 ? float2(side, 0) : float2(0, side)), d.surface.z, d.surface.w, d.kind);
+            slope += tap == 4 ? float2(0, 0) : (tap < 2 ? float2(sign(side) * h, 0) : float2(0, sign(side) * h));
+        }
+        slope /= 2.0f * e;
         float coverage = smoothstep(0.0f, max(0.08f, footprint * 5.0f), h);
         float alpha = saturate(d.color.a * coverage * facing * (1.0f - smoothstep(0.65f, 1.0f, abs(q.z))));
-        const float e = 0.006f;
-        float2 slope = float2(
-            decal_height(q.xy + float2(e,0), d.surface.z, d.surface.w, d.kind) - decal_height(q.xy - float2(e,0), d.surface.z, d.surface.w, d.kind),
-            decal_height(q.xy + float2(0,e), d.surface.z, d.surface.w, d.kind) - decal_height(q.xy - float2(0,e), d.surface.z, d.surface.w, d.kind)) / (2.0f * e);
         float3 gradient = (slope.x * gx + slope.y * gy) * d.surface.y;
         gradient -= geometric_normal * dot(gradient, geometric_normal);
         float3 deposit_color = d.color.rgb;

@@ -43,10 +43,6 @@ namespace spartan
         {
             m_compile_task.wait();
         }
-        if (m_optimize_task.valid())
-        {
-            m_optimize_task.wait();
-        }
     }
 
     void RHI_Shader::OwnResource()
@@ -71,7 +67,6 @@ namespace spartan
         snapshot->m_defines = m_defines;
         snapshot->m_descriptors = m_descriptors;
         snapshot->m_hash = m_hash;
-        snapshot->m_is_fast_pass = m_is_fast_pass;
         snapshot->m_compilation_state = RHI_ShaderCompilationState::Succeeded;
         return snapshot;
     }
@@ -84,7 +79,7 @@ namespace spartan
         m_hash = rhi_hash_combine(m_hash, static_cast<uint64_t>(m_vertex_type));
     }
 
-    void RHI_Shader::CompileSync(const RHI_Shader_Type shader_type, const string& file_path, const RHI_Vertex_Type vertex_type, bool allow_fast_pass)
+    void RHI_Shader::CompileSync(const RHI_Shader_Type shader_type, const string& file_path, const RHI_Vertex_Type vertex_type)
     {
         m_input_layout = nullptr;
         m_descriptors.clear();
@@ -105,8 +100,6 @@ namespace spartan
         // compile
         m_hash              = 0;
         m_compilation_state = RHI_ShaderCompilationState::Compiling;
-        m_allow_fast_pass   = allow_fast_pass;
-        m_is_fast_pass      = false;
         void* resource      = RHI_Compile();
         m_rhi_resource      = resource;
         OwnResource();
@@ -137,28 +130,6 @@ namespace spartan
         }
     }
 
-    void RHI_Shader::QueueOptimizationPass()
-    {
-        if (m_reloading.exchange(true))
-        {
-            return;
-        }
-
-        shared_ptr<RHI_Shader> staged = make_shared<RHI_Shader>();
-        staged->m_defines             = m_defines;
-        const RHI_Shader_Type type    = m_shader_type;
-        const string path             = m_file_path;
-        const RHI_Vertex_Type vtype   = m_vertex_type;
-
-        m_optimize_task = RHI_Compiler::Shaders().SubmitBackground([this, staged, type, path, vtype]()
-        {
-            // pass 2 compiles with full optimization and writes the result to the disk cache
-            staged->CompileSync(type, path, vtype, false);
-            m_reload       = staged;
-            m_reload_ready = true;
-        });
-    }
-
     void RHI_Shader::Compile(const RHI_Shader_Type shader_type, const string& file_path, bool async, const RHI_Vertex_Type vertex_type)
     {
         if (m_compilation_state == RHI_ShaderCompilationState::Compiling)
@@ -169,10 +140,6 @@ namespace spartan
             SP_LOG_ERROR("\"%s\" doesn't exist.", file_path.c_str());
             return;
         }
-
-        // A preview RT library would trigger another expensive state object build.
-        const bool ray_library = shader_type == RHI_Shader_Type::RayGeneration || shader_type == RHI_Shader_Type::RayMiss || shader_type == RHI_Shader_Type::RayHit;
-        const bool allow_fast_pass = async && !ray_library && !Engine::HasArgument("--bake-shaders") && !Engine::IsStartupSmokeTest();
 
         // a live shader must never be seen half compiled: clearing its reflection or changing its hash
         // mid frame caches pipelines built from the old module under the new hash, which then never rebuild
@@ -188,7 +155,7 @@ namespace spartan
             auto reload = [this, staged, shader_type, file_path, vertex_type]()
             {
                 // The current pipeline remains usable. Publish only the final module.
-                staged->CompileSync(shader_type, file_path, vertex_type, false);
+                staged->CompileSync(shader_type, file_path, vertex_type);
                 m_reload       = staged;
                 m_reload_ready = true;
             };
@@ -213,14 +180,9 @@ namespace spartan
             m_file_path         = file_path;
 
             // resolving the includes is part of the job, done serially it dominated startup
-            auto compile = [this, shader_type, file_path, vertex_type, allow_fast_pass]()
+            auto compile = [this, shader_type, file_path, vertex_type]()
             {
-                CompileSync(shader_type, file_path, vertex_type, allow_fast_pass);
-
-                if (m_compilation_state == RHI_ShaderCompilationState::Succeeded && m_is_fast_pass)
-                {
-                    QueueOptimizationPass();
-                }
+                CompileSync(shader_type, file_path, vertex_type);
             };
 
             if (async)
@@ -265,7 +227,6 @@ namespace spartan
             m_input_layout          = move(staged->m_input_layout);
             m_preprocessed_source   = move(staged->m_preprocessed_source);
             m_hash                  = staged->m_hash;
-            m_is_fast_pass          = staged->m_is_fast_pass;
         }
 
         m_reloading = false;

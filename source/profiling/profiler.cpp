@@ -3064,23 +3064,19 @@ namespace spartan
             RHI_Compiler::Progress progress;
             Color bar_color;
         };
-        array<Row, 4> rows;
+        array<Row, 3> rows;
         uint32_t row_count = 0;
         if (!RHI_Compiler::Shaders().IsPriorityIdle())
         {
-            rows[row_count++] = { "PASS 1 - FAST SHADERS", RHI_Compiler::Shaders().GetProgress(), col::warn };
-        }
-        if (!RHI_Compiler::Shaders().IsBackgroundIdle())
-        {
-            rows[row_count++] = { "PASS 2 - OPTIMIZING SHADERS", RHI_Compiler::Shaders().GetBackgroundProgress(), col::accent };
+            rows[row_count++] = { "COMPILING SHADERS", RHI_Compiler::Shaders().GetProgress(), col::accent };
         }
         if (!RHI_Compiler::Pipelines().IsPriorityIdle())
         {
-            rows[row_count++] = { "PASS 1 - FAST PIPELINES", RHI_Compiler::Pipelines().GetProgress(), col::warn };
+            rows[row_count++] = { "BUILDING PIPELINES", RHI_Compiler::Pipelines().GetProgress(), col::accent };
         }
         if (!RHI_Compiler::Pipelines().IsBackgroundIdle())
         {
-            rows[row_count++] = { "PASS 2 - OPTIMIZING PIPELINES", RHI_Compiler::Pipelines().GetBackgroundProgress(), col::accent };
+            rows[row_count++] = { "PREPARING PIPELINES", RHI_Compiler::Pipelines().GetBackgroundProgress(), col::accent };
         }
 
         // cache hits and single shader reloads finish within a few frames, only sustained work earns a panel

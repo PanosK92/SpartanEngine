@@ -45,23 +45,36 @@ float ocean_shore_hash(int n)
     return (hash_mix(uint(n)) & 0x00ffffffu) / 16777216.0f;
 }
 
-float ocean_shore_hash(int2 cell, int salt)
+// where a point sits in the noise lattice, fields that differ only by their salt share it
+struct OceanNoiseCell
 {
-    uint key = uint(cell.x) * 0x9e3779b1u ^ uint(cell.y) * 0x85ebca77u ^ uint(salt) * 0xc2b2ae3du;
-    return (hash_mix(key) & 0x00ffffffu) / 16777216.0f;
+    uint4  corners;
+    float2 weight;
+};
+
+OceanNoiseCell ocean_shore_noise_cell(float2 p)
+{
+    float2 i = floor(p);
+    float2 f = p - i;
+    uint2 k  = uint2(int2(i)) * uint2(0x9e3779b1u, 0x85ebca77u);
+
+    OceanNoiseCell cell;
+    cell.corners = (k.xxxx + uint4(0u, 0x9e3779b1u, 0u, 0x9e3779b1u)) ^ (k.yyyy + uint4(0u, 0u, 0x85ebca77u, 0x85ebca77u));
+    cell.weight  = f * f * (3.0f - 2.0f * f);
+    return cell;
+}
+
+float ocean_shore_noise(OceanNoiseCell cell, int salt)
+{
+    // 24 bit integers are exact as floats, one scale at the end replaces one per corner
+    float4 h = float4(hash_mix(cell.corners ^ (uint(salt) * 0xc2b2ae3du)) & 0x00ffffffu);
+    float2 x = lerp(h.xz, h.yw, cell.weight.x);
+    return lerp(x.x, x.y, cell.weight.y) * (1.0f / 16777216.0f);
 }
 
 float ocean_shore_noise(float2 p, int salt)
 {
-    float2 i = floor(p);
-    float2 f = p - i;
-    f        = f * f * (3.0f - 2.0f * f);
-    int2 c   = int2(i);
-    float a  = ocean_shore_hash(c, salt);
-    float b  = ocean_shore_hash(c + int2(1, 0), salt);
-    float d  = ocean_shore_hash(c + int2(0, 1), salt);
-    float e  = ocean_shore_hash(c + int2(1, 1), salt);
-    return lerp(lerp(a, b, f.x), lerp(d, e, f.x), f.y);
+    return ocean_shore_noise(ocean_shore_noise_cell(p), salt);
 }
 
 // sets of bigger waves roll in every seven or so, with a random wave on top
@@ -206,7 +219,8 @@ OceanShore ocean_shore_evaluate(float2 grid_xz, float time, float spacing = 0.0f
     float u          = shifted - n - half_front;                       // crest at 0, shoreward face negative
     float un         = u < 0.0f ? u / (1.0f - asym) : u / (1.0f + asym); // back to a symmetric -0.5..0.5
 
-    float h_raw  = offshore * lerp(0.6f, 1.4f, ocean_shore_noise(grid_xz / 60.0f, int(n))) * ocean_shore_group(n) * shoal;
+    OceanNoiseCell wave_cell = ocean_shore_noise_cell(grid_xz / 60.0f);
+    float h_raw  = offshore * lerp(0.6f, 1.4f, ocean_shore_noise(wave_cell, int(n))) * ocean_shore_group(n) * shoal;
     float height = ocean_shore_limit(h_raw, wet_d);
     float ratio  = h_raw / max(ocean_shore_breaker * wet_d, 1e-3f);
     float breaking = smoothstep(0.75f, 1.25f, ratio);
@@ -233,7 +247,7 @@ OceanShore ocean_shore_evaluate(float2 grid_xz, float time, float spacing = 0.0f
     float shore_cycles = time / period + psi;
     float ns           = floor(shore_cycles);
     float x            = shore_cycles - ns;
-    float swell_shore  = wave.x * exposure * lerp(0.6f, 1.4f, ocean_shore_noise(grid_xz / 60.0f, int(ns))) * ocean_shore_group(ns);
+    float swell_shore  = wave.x * exposure * lerp(0.6f, 1.4f, ocean_shore_noise(wave_cell, int(ns))) * ocean_shore_group(ns);
     // every swash runs up in lobes and tongues a few metres wide, a front that only traced the height of the
     // sand would cut straight lines along the terrain triangles
     float lobes        = 1.0f + (ocean_shore_noise(grid_xz / 4.0f, int(ns) * 3 + 11) - 0.5f) * 0.35f + (ocean_shore_noise(grid_xz / 1.6f, int(ns) * 3 + 12) - 0.5f) * 0.2f;
@@ -271,24 +285,43 @@ OceanShore ocean_shore_evaluate(float2 grid_xz, float time, float spacing = 0.0f
     // a coast does not break all at once, sections trip early or late with the alongshore swell, so the
     // white water peels along the beach while the sections between stay glassy and green
     float water   = saturate(depth / 0.1f);
-    float spill   = ocean_shore_noise(grid_xz / 9.0f, int(n) + 17);
-    float section = ocean_shore_noise(grid_xz / 38.0f, int(n) + 41) * 0.7f + ocean_shore_noise(grid_xz / 13.0f, int(n) + 43) * 0.3f;
-    float tripped = smoothstep(0.75f, 1.25f, ratio * lerp(0.7f, 1.3f, section));
-    float roller  = water * tripped * lerp(0.45f, 1.0f, spill) * (u < 0.0f ? smoothstep(-half_front * lerp(0.15f, 0.8f, spill), 0.0f, u) : 1.0f - smoothstep(0.0f, 0.05f, u));
-    // Age from the passing crest in seconds. A breaker leaves a patchy apron
-    // which drains into streamers. Carry the previous wave across the phase wrap.
-    float age     = frac(u) * period;
-    float previous_ratio = offshore * lerp(0.6f, 1.4f, ocean_shore_noise(grid_xz / 60.0f, int(n) - 1))
-                         * ocean_shore_group(n - 1.0f) * shoal / max(ocean_shore_breaker * wet_d, 1e-3f);
-    float previous_section = ocean_shore_noise(grid_xz / 38.0f, int(n) + 40) * 0.7f + ocean_shore_noise(grid_xz / 13.0f, int(n) + 42) * 0.3f;
-    float last_break = u >= 0.0f ? tripped : smoothstep(0.75f, 1.25f, previous_ratio * lerp(0.7f, 1.3f, previous_section));
-    float drainage = lerp(1.5f, 4.0f, ocean_shore_noise(grid_xz / 5.0f, 87));
-    float trail   = water * last_break * lerp(0.65f, 1.0f, spill) * exp(-age / drainage);
-    float surf    = water * smoothstep(0.8f, 1.6f, ratio_loc) * 0.26f;
+    float roller  = 0.0f;
+    float trail   = 0.0f;
+    float surf    = 0.0f;
+    [branch]
+    if (water > 0.0f)
+    {
+        OceanNoiseCell section_cell = ocean_shore_noise_cell(grid_xz / 38.0f);
+        OceanNoiseCell detail_cell  = ocean_shore_noise_cell(grid_xz / 13.0f);
+        float spill   = ocean_shore_noise(grid_xz / 9.0f, int(n) + 17);
+        float section = ocean_shore_noise(section_cell, int(n) + 41) * 0.7f + ocean_shore_noise(detail_cell, int(n) + 43) * 0.3f;
+        float tripped = smoothstep(0.75f, 1.25f, ratio * lerp(0.7f, 1.3f, section));
+        roller        = water * tripped * lerp(0.45f, 1.0f, spill) * (u < 0.0f ? smoothstep(-half_front * lerp(0.15f, 0.8f, spill), 0.0f, u) : 1.0f - smoothstep(0.0f, 0.05f, u));
+        // Age from the passing crest in seconds. A breaker leaves a patchy apron
+        // which drains into streamers. Carry the previous wave across the phase wrap.
+        float age        = frac(u) * period;
+        float last_break = tripped;
+        [branch]
+        if (u < 0.0f)
+        {
+            float previous_ratio   = offshore * lerp(0.6f, 1.4f, ocean_shore_noise(wave_cell, int(n) - 1))
+                                   * ocean_shore_group(n - 1.0f) * shoal / max(ocean_shore_breaker * wet_d, 1e-3f);
+            float previous_section = ocean_shore_noise(section_cell, int(n) + 40) * 0.7f + ocean_shore_noise(detail_cell, int(n) + 42) * 0.3f;
+            last_break             = smoothstep(0.75f, 1.25f, previous_ratio * lerp(0.7f, 1.3f, previous_section));
+        }
+        float drainage = lerp(1.5f, 4.0f, ocean_shore_noise(grid_xz / 5.0f, 87));
+        trail          = water * last_break * lerp(0.65f, 1.0f, spill) * exp(-age / drainage);
+        surf           = water * smoothstep(0.8f, 1.6f, ratio_loc) * 0.26f;
+    }
     // the bore front is a ragged rim of foam, thick where it carries a broken roller and thin between
-    float rim     = lerp(0.25f, 1.0f, smoothstep(0.2f, 0.8f, ocean_shore_noise(grid_xz / 6.0f, int(ns) + 29)));
-    float lip     = o.sheet * (1.0f - smoothstep(0.0f, 0.05f + 0.09f * rim, excess)) * lerp(0.55f, 1.0f, rim) * lerp(0.7f, 1.0f, ocean_shore_noise(grid_xz / 2.5f, int(ns) + 23));
-    float swash   = o.sheet * lerp(0.44f, 0.16f, y);
+    float lip   = 0.0f;
+    float swash = o.sheet * lerp(0.44f, 0.16f, y);
+    [branch]
+    if (o.sheet > 0.0f)
+    {
+        float rim = lerp(0.25f, 1.0f, smoothstep(0.2f, 0.8f, ocean_shore_noise(grid_xz / 6.0f, int(ns) + 29)));
+        lip       = o.sheet * (1.0f - smoothstep(0.0f, 0.05f + 0.09f * rim, excess)) * lerp(0.55f, 1.0f, rim) * lerp(0.7f, 1.0f, ocean_shore_noise(grid_xz / 2.5f, int(ns) + 23));
+    }
     o.foam        = saturate(max(max(roller, trail), max(surf, max(lip, swash))));
     o.foam       *= saturate(offshore * 4.0f + o.sheet);
 
@@ -298,7 +331,8 @@ OceanShore ocean_shore_evaluate(float2 grid_xz, float time, float spacing = 0.0f
     if (heap > 0.01f)
     {
         // value noise is flat along its lattice lines, turned and warped octaves keep that grid out of the lighting
-        float2 warp       = float2(ocean_shore_noise(heap_xz / 1.9f, 205), ocean_shore_noise(heap_xz / 1.9f, 207)) * 1.3f;
+        OceanNoiseCell warp_cell = ocean_shore_noise_cell(heap_xz / 1.9f);
+        float2 warp       = float2(ocean_shore_noise(warp_cell, 205), ocean_shore_noise(warp_cell, 207)) * 1.3f;
         float2 a          = float2(heap_xz.x * 0.8f - heap_xz.y * 0.6f, heap_xz.x * 0.6f + heap_xz.y * 0.8f) + warp;
         float2 b          = float2(heap_xz.x * 0.39f + heap_xz.y * 0.92f, heap_xz.y * 0.39f - heap_xz.x * 0.92f) + warp.yx;
         float lumps       = ocean_shore_noise(a / 1.3f, 201) * 0.5f + ocean_shore_noise(b / 0.71f, 203) * 0.32f + ocean_shore_noise(a / 0.37f, 209) * 0.18f;
@@ -323,10 +357,9 @@ OceanShore ocean_shore_evaluate(float2 grid_xz, float time, float spacing = 0.0f
 }
 
 // the shore surface only, fft excluded, for normals from finite differences in the fft grid
-float3 ocean_shore_surface(float2 grid_xz, float time, float spacing = 0.0f)
+float3 ocean_shore_surface(OceanShore o, float2 grid_xz)
 {
-    OceanShore o = ocean_shore_evaluate(grid_xz, time, spacing);
-    float y      = max(buffer_frame.ocean_sea_level + o.displacement.y, o.floor_y);
+    float y = max(buffer_frame.ocean_sea_level + o.displacement.y, o.floor_y);
     return float3(grid_xz.x + o.displacement.x, y, grid_xz.y + o.displacement.z);
 }
 
@@ -364,6 +397,17 @@ float ocean_foam_band(float2 p, float spacing, float footprint, int salt)
     return detail > 0.0f ? (ocean_shore_noise(p / spacing, salt) - 0.5f) * detail : 0.0f;
 }
 
+// two independent bands over the same lattice, for warping
+float2 ocean_foam_warp(float2 p, float spacing, float footprint, int salt_x, int salt_y)
+{
+    float detail = 1.0f - smoothstep(0.12f, 0.65f, footprint / spacing);
+    if (detail <= 0.0f)
+        return 0.0f;
+
+    OceanNoiseCell cell = ocean_shore_noise_cell(p / spacing);
+    return (float2(ocean_shore_noise(cell, salt_x), ocean_shore_noise(cell, salt_y)) - 0.5f) * detail;
+}
+
 // Foam history describes the likelihood of breaking across a whole FFT texel.
 // Resolve it into wind-stretched filaments, turbulent clumps and bubble films.
 // Filter each layer independently so a distant cap retains its larger gaps.
@@ -378,8 +422,8 @@ float ocean_foam_raft(float foam, float2 p, float2 along, float footprint)
         return mean;
 
     float2 q = float2(dot(p, float2(-along.y, along.x)), dot(p, along));
-    q += 0.63f * float2(ocean_foam_band(q, 0.81f, footprint, 29), ocean_foam_band(q, 0.81f, footprint, 31));
-    q += 0.14f * float2(ocean_foam_band(q, 0.16f, footprint, 37), ocean_foam_band(q, 0.16f, footprint, 39));
+    q += 0.63f * ocean_foam_warp(q, 0.81f, footprint, 29, 31);
+    q += 0.14f * ocean_foam_warp(q, 0.16f, footprint, 37, 39);
     float2 streak = q * float2(1.0f, 0.42f);
     float2 r = float2(q.x * 0.8f - q.y * 0.6f, q.x * 0.6f + q.y * 0.8f);
     float eddy = ocean_foam_band(streak, 1.35f, footprint, 41)
@@ -415,9 +459,9 @@ float ocean_surf_lace(float density, float2 p, float2 along, float footprint)
 
     // eddies fold the foam, two rounds of warping at different scales leave no trace of the noise lattice
     float2 q  = float2(dot(p, float2(-along.y, along.x)), dot(p, along) * 0.75f);
-    q        += 1.5f  * float2(ocean_foam_band(q, 2.9f, footprint, 211), ocean_foam_band(q, 2.9f, footprint, 213));
-    q        += 0.5f  * float2(ocean_foam_band(q, 0.8f, footprint, 217), ocean_foam_band(q, 0.8f, footprint, 219));
-    q        += 0.12f * float2(ocean_foam_band(q, 0.2f, footprint, 221), ocean_foam_band(q, 0.2f, footprint, 222));
+    q        += 1.5f  * ocean_foam_warp(q, 2.9f, footprint, 211, 213);
+    q        += 0.5f  * ocean_foam_warp(q, 0.8f, footprint, 217, 219);
+    q        += 0.12f * ocean_foam_warp(q, 0.2f, footprint, 221, 222);
     float2 r  = float2(q.x * 0.8f - q.y * 0.6f, q.x * 0.6f + q.y * 0.8f);
     float2 s  = float2(q.x * 0.28f + q.y * 0.96f, q.y * 0.28f - q.x * 0.96f);
 

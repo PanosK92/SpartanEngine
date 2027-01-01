@@ -122,6 +122,30 @@ void rain_skin_beads(float2 uv, float3x3 frame, float handedness, bool face, flo
     albedo *= 1.0f - 0.14f * coverage * smoothstep(0.48f, 0.95f, r2);
 }
 
+// Screen derivatives. The compute resolve has no quads, its caller supplies analytic ones.
+#ifdef VISIBILITY_RESOLVE
+float2 uv_ddx(float2 uv)                            { return vis_duv_dx; }
+float2 uv_ddy(float2 uv)                            { return vis_duv_dy; }
+float3 normal_ddx(float3 normal, float3 analytic)   { return analytic; }
+float3 normal_ddy(float3 normal, float3 analytic)   { return analytic; }
+#else
+float2 uv_ddx(float2 uv)                            { return ddx(uv); }
+float2 uv_ddy(float2 uv)                            { return ddy(uv); }
+float3 normal_ddx(float3 normal, float3 analytic)   { return ddx(normal); }
+float3 normal_ddy(float3 normal, float3 analytic)   { return ddy(normal); }
+#endif
+
+float4x4 get_object_transform()
+{
+#if defined(INDIRECT_DRAW)
+    return _draw.transform;
+#elif !defined(GRASS_SPECIALIZED)
+    return draw_data[buffer_pass.draw_index].transform;
+#else
+    return float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
+#endif
+}
+
 static float4 sample_texture(gbuffer_vertex vertex, uint texture_index)
 {
 #ifdef VISIBILITY_RESOLVE
@@ -894,13 +918,8 @@ void shade_meadow_scan(gbuffer_vertex vertex, MaterialParameters material, bool 
     float2 origin = float2(variant * size.x, part == 0.0f ? 0.0f : 0.25f * (part + 1.0f));
     float2 inset = blade ? float2(0.125f, 0.03125f) : 0.0625f;
     float2 scale = size * (1.0f - 2.0f * inset);
-#ifdef VISIBILITY_RESOLVE
-    float2 dx = vis_duv_dx * scale;
-    float2 dy = vis_duv_dy * scale;
-#else
-    float2 dx = ddx(native_uv) * scale;
-    float2 dy = ddy(native_uv) * scale;
-#endif
+    float2 dx = uv_ddx(native_uv) * scale;
+    float2 dy = uv_ddy(native_uv) * scale;
     float weight = 1.0f - smoothstep(5.0f, 15.0f, distance);
     if (weight <= 0.0f)
         return;
@@ -1031,20 +1050,22 @@ float4 river_flow(float2 position, float2 along, float speed, float amplitude)
     return float4(dot(slope, along), dot(slope, float2(-along.y, along.x)), froth);
 }
 
+#ifdef API_WEBGPU
+#define EARLY_DEPTH_STENCIL
+#else
+#define EARLY_DEPTH_STENCIL [earlydepthstencil]
+#endif
+
 #ifdef VISIBILITY_RESOLVE
 gbuffer evaluate_gbuffer(gbuffer_vertex vertex, bool is_front_face, float3 dpdx_world, float3 dpdy_world, float3 face_normal_in, float3 dndx_normal, float3 dndy_normal)
 {
 #elif defined(GRASS_SPECIALIZED)
-#if !defined(API_WEBGPU)
-[earlydepthstencil]
-#endif
+EARLY_DEPTH_STENCIL
 gbuffer main_ps(gbuffer_scatter_vertex packed, bool is_front_face : SV_IsFrontFace)
 {
     gbuffer_vertex vertex = unpack_gbuffer_scatter(packed);
 #elif defined(INDIRECT_DRAW)
-#if !defined(API_WEBGPU)
-[earlydepthstencil]
-#endif
+EARLY_DEPTH_STENCIL
 gbuffer main_ps(gbuffer_indirect_vertex packed, bool is_front_face : SV_IsFrontFace)
 {
     gbuffer_vertex vertex = unpack_gbuffer_indirect(packed);
@@ -1211,8 +1232,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 
 #ifndef VISIBILITY_RESOLVE
     // geometric normal derivatives for curvature-aware POM (taken at top level outside dynamic branches)
-    float3 dndx_normal_geom = ddx(vertex.normal);
-    float3 dndy_normal_geom = ddy(vertex.normal);
+    float3 dndx_normal = ddx(vertex.normal);
+    float3 dndy_normal = ddy(vertex.normal);
 #endif
 
     // impostor texels carry pre-baked srgb rgb + volumetric cavity ao + micro-normal + depth_z
@@ -1284,13 +1305,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     const bool thin_leaf = surface.is_foliage() && !is_impostor && !surface.is_grass_blade() && !surface.is_flower();
     if (thin_leaf && distance < 14.0f && surface.has_texture_height() && surface.has_texture_albedo() && material.height > 0.0f)
     {
-#ifdef VISIBILITY_RESOLVE
-        float2 leaf_dx = vis_duv_dx;
-        float2 leaf_dy = vis_duv_dy;
-#else
-        float2 leaf_dx = ddx(vertex.uv_misc.xy);
-        float2 leaf_dy = ddy(vertex.uv_misc.xy);
-#endif
+        float2 leaf_dx = uv_ddx(vertex.uv_misc.xy);
+        float2 leaf_dy = uv_ddy(vertex.uv_misc.xy);
         float3 view_ts = mul(-camera_to_pixel / max(distance, 1e-4f), make_world_to_tangent_matrix(vertex.normal, vertex.tangent));
         view_ts.y *= uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, leaf_dx, leaf_dy);
         // A baked twig carries the depth between its leaves. Everything else is a flat leaf with raised veins.
@@ -1361,11 +1377,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             float3 tangent_normal = unpack(normal_sample);
             if (material.is_normal_green_up())
             {
-#ifdef VISIBILITY_RESOLVE
-                tangent_normal.y *= -uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, vis_duv_dx, vis_duv_dy);
-#else
-                tangent_normal.y *= -uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, ddx(vertex.uv_misc.xy), ddy(vertex.uv_misc.xy));
-#endif
+                tangent_normal.y *= -uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, uv_ddx(vertex.uv_misc.xy), uv_ddy(vertex.uv_misc.xy));
             }
             tangent_normal.z          = fast_sqrt(max(0.0f, 1.0f - dot(tangent_normal.xy, tangent_normal.xy)));
             tangent_normal.xy        *= saturate(max(0.01f, material.normal));
@@ -1406,13 +1418,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 
         // geometric specular antialiasing (yamada 2018), folds both normal-map and curved-mesh normal variance into roughness
         {
-#ifdef VISIBILITY_RESOLVE
-            float3 dndu    = dndx_normal;
-            float3 dndv    = dndy_normal;
-#else
-            float3 dndu    = ddx(normal);
-            float3 dndv    = ddy(normal);
-#endif
+            float3 dndu    = normal_ddx(normal, dndx_normal);
+            float3 dndv    = normal_ddy(normal, dndy_normal);
             float variance = 0.25f * (dot(dndu, dndu) + dot(dndv, dndv));
             roughness      = fast_sqrt(saturate(roughness * roughness + min(2.0f * variance, 0.18f)));
         }
@@ -1772,13 +1779,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     float pom_relief_shadow = 0.0f;
     if (surface.has_texture_height() && material.height != 0.0f && !is_impostor && !thin_leaf && !surface.is_terrain() && !surface.is_grass_blade() && !surface.is_flower() && !surface.is_water() && !is_road_material)
     {
-#ifdef VISIBILITY_RESOLVE
-        float2 dx = vis_duv_dx;
-        float2 dy = vis_duv_dy;
-#else
-        float2 dx = ddx(vertex.uv_misc.xy);
-        float2 dy = ddy(vertex.uv_misc.xy);
-#endif
+        float2 dx = uv_ddx(vertex.uv_misc.xy);
+        float2 dy = uv_ddy(vertex.uv_misc.xy);
         float3 view_dir           = -camera_to_pixel / max(distance, 1e-4f);
         float3x3 world_to_tangent = make_world_to_tangent_matrix(vertex.normal, vertex.tangent);
         float3 v_tangent          = normalize(mul(view_dir, world_to_tangent));
@@ -1800,11 +1802,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 
             float max_disp       = material.height * POM_HEIGHT_SCALE * fade;
             float distance_lod   = saturate(distance / POM_FADE_END);
-#ifdef VISIBILITY_RESOLVE
             float curvature_bend = parallax_curvature_bend(vertex.normal, dndx_normal, dndy_normal, dpdx_world, dpdy_world, dx, dy, view_dir, n_dot_v, max_disp);
-#else
-            float curvature_bend = parallax_curvature_bend(vertex.normal, dndx_normal_geom, dndy_normal_geom, dpdx_world, dpdy_world, dx, dy, view_dir, n_dot_v, max_disp);
-#endif
 
             vertex.uv_misc.xy = parallax_occlusion_uv(
                 get_material_texture_index(pass_get_material_index(), material_texture_index_packed),
@@ -1854,13 +1852,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             float3 n = normalize(vertex.normal);
             float3 ray = refract(camera_to_pixel / max(distance, 1e-4f), n, 1.0f / 1.336f);
             float3 local_ray = mul(make_tangent_to_world_matrix(n, vertex.tangent), ray);
-#ifdef VISIBILITY_RESOLVE
-            float2 eye_dx = vis_duv_dx;
-            float2 eye_dy = vis_duv_dy;
-#else
-            float2 eye_dx = ddx(vertex.uv_misc.xy);
-            float2 eye_dy = ddy(vertex.uv_misc.xy);
-#endif
+            float2 eye_dx = uv_ddx(vertex.uv_misc.xy);
+            float2 eye_dy = uv_ddy(vertex.uv_misc.xy);
             float handedness = uv_handedness(n, vertex.tangent, dpdx_world, dpdy_world, eye_dx, eye_dy);
             local_ray.y *= handedness;
 
@@ -1999,11 +1992,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 
         if (material.is_normal_green_up())
         {
-#ifdef VISIBILITY_RESOLVE
-            tangent_normal.y *= -uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, vis_duv_dx, vis_duv_dy);
-#else
-            tangent_normal.y *= -uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, ddx(vertex.uv_misc.xy), ddy(vertex.uv_misc.xy));
-#endif
+            tangent_normal.y *= -uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, uv_ddx(vertex.uv_misc.xy), uv_ddy(vertex.uv_misc.xy));
         }
     
         // Optional DirectX micro normals. Keep three-channel facial masks
@@ -2013,13 +2002,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         if (skin_layers && get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 1) != 0u &&
             (face_regions || get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 3) != 0u))
         {
-#ifdef VISIBILITY_RESOLVE
-            float2 pore_dx = vis_duv_dx;
-            float2 pore_dy = vis_duv_dy;
-#else
-            float2 pore_dx = ddx(vertex.uv_misc.xy);
-            float2 pore_dy = ddy(vertex.uv_misc.xy);
-#endif
+            float2 pore_dx = uv_ddx(vertex.uv_misc.xy);
+            float2 pore_dy = uv_ddy(vertex.uv_misc.xy);
             float2 skin_uv = vertex.uv_misc.xy;
             // A groom can supply an optional base pigment layer beneath its
             // roots. Keep the original surface detail and animated skin normals.
@@ -2090,13 +2074,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         {
             // The second tangent-space map is a repeating DirectX weave.
             // Keep the original folds and sample at the yarn footprint.
-#ifdef VISIBILITY_RESOLVE
-            float2 fabric_dx = vis_duv_dx;
-            float2 fabric_dy = vis_duv_dy;
-#else
-            float2 fabric_dx = ddx(vertex.uv_misc.xy);
-            float2 fabric_dy = ddy(vertex.uv_misc.xy);
-#endif
+            float2 fabric_dx = uv_ddx(vertex.uv_misc.xy);
+            float2 fabric_dy = uv_ddy(vertex.uv_misc.xy);
             float2 weave = GET_TEXTURE(material_texture_index_normal + 1).SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap),
                 vertex.uv_misc.xy * 64.0f, fabric_dx * 64.0f, fabric_dy * 64.0f).xy * 2.0f - 1.0f;
             weave.y *= uv_handedness(vertex.normal, vertex.tangent, dpdx_world, dpdy_world, fabric_dx, fabric_dy);
@@ -2108,13 +2087,8 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
             surface.has_texture_height() && get_material_texture_index(pass_get_material_index(), material_texture_index_normal + 2) != 0u &&
             get_material_texture_index(pass_get_material_index(), material_texture_index_albedo + 2) != 0u)
         {
-#ifdef VISIBILITY_RESOLVE
-            float2 grain_dx = vis_duv_dx * 7.0f;
-            float2 grain_dy = vis_duv_dy * 7.0f;
-#else
-            float2 grain_dx = ddx(vertex.uv_misc.xy) * 7.0f;
-            float2 grain_dy = ddy(vertex.uv_misc.xy) * 7.0f;
-#endif
+            float2 grain_dx = uv_ddx(vertex.uv_misc.xy) * 7.0f;
+            float2 grain_dy = uv_ddy(vertex.uv_misc.xy) * 7.0f;
             float2 grain_uv = vertex.uv_misc.xy * 7.0f;
             float fade = 1.0f - smoothstep(3.0f, 8.0f, distance);
             // Remove the second scan's local tint and large features so each
@@ -2237,11 +2211,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     if (!woven_detail && !terrain_shaded && !is_impostor && !surface.is_hair() && !surface.is_foliage() && !surface.is_grass_blade() && !surface.is_flower() && !is_road_material && material.sheen > 0.15f)
     {
         float2 knit_uv = vertex.uv_misc.xy * float2(640.0f, 840.0f);
-#ifdef VISIBILITY_RESOLVE
-        float knit_fw = max(length(vis_duv_dx * float2(640.0f, 840.0f)), length(vis_duv_dy * float2(640.0f, 840.0f)));
-#else
-        float knit_fw = max(length(ddx(knit_uv)), length(ddy(knit_uv)));
-#endif
+        float knit_fw = max(length(uv_ddx(vertex.uv_misc.xy) * float2(640.0f, 840.0f)), length(uv_ddy(vertex.uv_misc.xy) * float2(640.0f, 840.0f)));
         float knit_fade = (1.0f - smoothstep(0.16f, 0.68f, knit_fw)) * saturate((material.sheen - 0.12f) * 3.5f);
         if (knit_fade > 0.005f)
         {
@@ -2447,11 +2417,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     {
         float  flake_scale = max(material.flake_scale, 1.0f);
         float2 flake_uv    = vertex.uv_misc.xy * flake_scale;
-#ifdef VISIBILITY_RESOLVE
-        float  footprint   = max(length(vis_duv_dx * flake_scale), length(vis_duv_dy * flake_scale));
-#else
-        float  footprint   = max(length(ddx(flake_uv)), length(ddy(flake_uv)));
-#endif
+        float  footprint   = max(length(uv_ddx(vertex.uv_misc.xy) * flake_scale), length(uv_ddy(vertex.uv_misc.xy) * flake_scale));
 
         // every level doubles the cell so a pixel covers about one, a dithered pick between neighbouring
         // levels lets taa blend them, past the last level only the aggregate lobe is left
@@ -2518,46 +2484,66 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
 
     if (terrain_blendable)
     {
-        TerrainBlend coating = terrain_coating_evaluate(position_world, normalize(vertex.normal), normal,
-            dpdx_world, dpdy_world, distance, material.terrain_coating, material.terrain_coating_scale);
-        if (coating.weight > 0.0f)
+        // the coating first, the contact blend over it, one evaluator serves both turns
+        [loop]
+        for (uint turn = 0; turn < 2; ++turn)
         {
-            albedo.rgb = lerp(albedo.rgb, coating.albedo, coating.weight);
-            roughness = lerp(roughness, coating.roughness, coating.weight);
-            metalness = lerp(metalness, coating.metalness, coating.weight);
-            occlusion = lerp(occlusion, coating.occlusion, coating.weight);
-            normal = terrain_blend_normal_arc(normal, coating.normal, coating.weight_normal);
-            emission = lerp(emission, 0.0f, coating.weight);
-        }
-        float band = buffer_frame.terrain_blend_height * material.terrain_blend;
-        float surface_cover = -1.0f;
-        if ((material.flags & (1u << 29)) != 0)
-        {
-            float bank = abs(vertex.uv_misc.x) * 2.25f;
-            float wear = road_noise_soft(position_world.xz * 0.71f) - 0.5f;
-            float grit = road_noise(position_world.xz * 8.0f) - 0.5f;
-            float edge = bank + 0.76f * wear + 0.26f * grit;
-            surface_cover = smoothstep(0.61f, 1.44f, edge) * smoothstep(0.25f, 0.7f, bank);
-            albedo.rgb *= 1.0f + (0.40f * wear + 0.32f * grit) * saturate(bank * 3.0f);
-        }
-        TerrainBlend blend = terrain_blend_evaluate(
-            position_world, normal, dpdx_world, dpdy_world, distance, band, material.terrain_blend_sharpness, surface_cover
-        );
+            const bool coating = turn == 0;
+            TerrainCover cover;
+            TerrainBlend blend;
+            if (coating)
+            {
+                blend = terrain_coating_setup(position_world, normalize(vertex.normal), normal, material.terrain_coating, material.terrain_coating_scale, cover);
+            }
+            else
+            {
+                float band = buffer_frame.terrain_blend_height * material.terrain_blend;
+                float surface_cover = -1.0f;
+                if ((material.flags & (1u << 29)) != 0)
+                {
+                    float bank = abs(vertex.uv_misc.x) * 2.25f;
+                    float wear = road_noise_soft(position_world.xz * 0.71f) - 0.5f;
+                    float grit = road_noise(position_world.xz * 8.0f) - 0.5f;
+                    float edge = bank + 0.76f * wear + 0.26f * grit;
+                    surface_cover = smoothstep(0.61f, 1.44f, edge) * smoothstep(0.25f, 0.7f, bank);
+                    albedo.rgb *= 1.0f + (0.40f * wear + 0.32f * grit) * saturate(bank * 3.0f);
+                }
+                blend = terrain_blend_setup(position_world, normal, band, material.terrain_blend_sharpness, surface_cover, cover);
+            }
 
-        // the normal rides its own wider weight, that bend is what turns the contact into a rounded
-        // fillet instead of two surfaces meeting at a corner
-        if (blend.weight_normal > 0.0f)
-        {
-            normal = terrain_blend_normal_arc(normal, blend.normal, blend.weight_normal);
-        }
+            [branch]
+            if (cover.valid)
+            {
+                float2 tiling = float2(buffer_frame.terrain_blend_tiling, buffer_frame.terrain_blend_tiling);
+                TerrainSurface ground = terrain_evaluate(
+                    material_parameters[NonUniformResourceIndex(buffer_frame.terrain_blend_material)], cover.pick, cover.analysis, cover.position, cover.normal,
+                    cover.uv, dpdx_world.xz * tiling, dpdy_world.xz * tiling, dpdx_world, dpdy_world, distance
+                );
+                blend.albedo    = ground.albedo;
+                blend.roughness = ground.roughness;
+                blend.metalness = ground.metalness;
+                blend.occlusion = ground.occlusion;
 
-        if (blend.weight > 0.0f)
-        {
-            albedo.rgb = lerp(albedo.rgb, blend.albedo, blend.weight);
-            roughness  = lerp(roughness, blend.roughness, blend.weight);
-            metalness  = lerp(metalness, blend.metalness, blend.weight);
-            occlusion  = lerp(occlusion, blend.occlusion, blend.weight);
-            emission   = lerp(emission, 0.0f, blend.weight);
+                // layer normal detail belongs to the pixels where the ground actually shows, ramping it in on the
+                // material weight keeps the fillet clear of a step where the layer resolve starts running
+                blend.normal    = coating ? ground.normal : terrain_blend_normal_arc(blend.normal, ground.normal, smoothstep(0.0f, 0.2f, blend.weight));
+            }
+
+            // the normal rides its own wider weight, that bend is what turns the contact into a rounded
+            // fillet instead of two surfaces meeting at a corner
+            if (blend.weight_normal > 0.0f)
+            {
+                normal = terrain_blend_normal_arc(normal, blend.normal, blend.weight_normal);
+            }
+
+            if (blend.weight > 0.0f)
+            {
+                albedo.rgb = lerp(albedo.rgb, blend.albedo, blend.weight);
+                roughness  = lerp(roughness, blend.roughness, blend.weight);
+                metalness  = lerp(metalness, blend.metalness, blend.weight);
+                occlusion  = lerp(occlusion, blend.occlusion, blend.weight);
+                emission   = lerp(emission, 0.0f, blend.weight);
+            }
         }
     }
 
@@ -2632,7 +2618,6 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     float decal_coverage = apply_decals(vertex.decal_range, position_world, normalize(vertex.normal), camera_to_pixel / max(distance, 1e-4f), dpdx_world, dpdy_world,
         albedo.rgb, normal, roughness, metalness, occlusion, emission);
 
-#ifndef MATERIAL_DRY
     // The body carries the exterior rain atlas. A part can independently
     // carry wheel impacts, including draws outside the body (rolling gear).
     bool rain_vehicle = (vertex.draw_flags & (1u << 7)) != 0u;
@@ -2647,12 +2632,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         [branch]
         if (part_id != 0u)
         {
-#if defined(INDIRECT_DRAW)
-            float4x4 transform = _draw.transform;
-#else
-            float4x4 transform = draw_data[buffer_pass.draw_index].transform;
-#endif
-            dirt = car_part_dirt(vertex.draw_flags, transform, position_world, normalize(vertex.normal), dir, width,
+            dirt = car_part_dirt(vertex.draw_flags, get_object_transform(), position_world, normalize(vertex.normal), dir, width,
                 albedo.rgb, normal, roughness, metalness, occlusion, emission);
         }
 #endif
@@ -2664,11 +2644,9 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         }
         decal_coverage = lerp(decal_coverage, 1.0f, dirt);
     }
-#endif
 
     albedo.a = lerp(albedo.a, 1.0f, decal_coverage);
 
-#ifndef MATERIAL_DRY
     // standing water, ground surfaces only so interiors and props stay dry
     bool is_road            = (material.flags & (1u << 22)) != 0;
     bool is_paint           = (material.flags & (1u << 23)) != 0;
@@ -2696,13 +2674,7 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
     // rain, the soak, beads and rivulets on everything the sky reaches
     if ((rain_exposed > 0.0f || puddle_water > 0.0f || (rain_vehicle && (buffer_frame.rain_vehicle.x > 0.0f || rain_car_active()))) && !surface.is_water())
     {
-#if defined(INDIRECT_DRAW)
-        float4x4 object_transform = _draw.transform;
-#elif !defined(GRASS_SPECIALIZED)
-        float4x4 object_transform = draw_data[buffer_pass.draw_index].transform;
-#else
-        float4x4 object_transform = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
-#endif
+        float4x4 object_transform = get_object_transform();
         RainSurface rain_surface;
         rain_surface.vehicle          = rain_vehicle;
         rain_surface.position         = position_world;
@@ -2738,20 +2710,14 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
                 footprint, albedo.rgb, normal, roughness);
         }
     }
-#endif
     // geometric specular antialiasing, yamada 2018, the screen space normal variance is folded
     // into the ggx width so sub pixel detail (normal maps AND tightly curved smooth metals) rolls off into roughness instead of shimmering
     {
         const float SPECULAR_AA_SIGMA2 = 0.25f;
         const float SPECULAR_AA_KAPPA  = 0.18f;
 
-#ifdef VISIBILITY_RESOLVE
-        float3 dndu = dndx_normal;
-        float3 dndv = dndy_normal;
-#else
-        float3 dndu = ddx(normal);
-        float3 dndv = ddy(normal);
-#endif
+        float3 dndu = normal_ddx(normal, dndx_normal);
+        float3 dndv = normal_ddy(normal, dndy_normal);
 
         // Ribbon normals span a cylinder across less than a pixel. The hair BRDF
         // already integrates that cross-section. Only changes along the fiber

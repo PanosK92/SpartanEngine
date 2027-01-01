@@ -157,17 +157,15 @@ void ProgressDialog::OnTick()
         m_tracker_visible_since = 0.0;
     }
 
-    // 2. Poll two-pass shader & pipeline compiler and aggregate into one monotonic session progress
-    const bool shaders_p1   = !RHI_Compiler::Shaders().IsPriorityIdle();
-    const bool shaders_p2   = !RHI_Compiler::Shaders().IsBackgroundIdle();
-    const bool pipelines_p1 = !RHI_Compiler::Pipelines().IsPriorityIdle();
-    const bool pipelines_p2 = !RHI_Compiler::Pipelines().IsBackgroundIdle();
-    const bool compile_busy = shaders_p1 || shaders_p2 || pipelines_p1 || pipelines_p2;
+    // 2. Poll the shader and pipeline compilers and aggregate into one monotonic session progress
+    const bool shaders_busy   = !RHI_Compiler::Shaders().IsPriorityIdle();
+    const bool pipelines_busy = !RHI_Compiler::Pipelines().IsPriorityIdle();
+    const bool prewarm_busy   = !RHI_Compiler::Pipelines().IsBackgroundIdle();
+    const bool compile_busy   = shaders_busy || pipelines_busy || prewarm_busy;
 
-    const auto sp1 = RHI_Compiler::Shaders().GetProgress();
-    const auto sp2 = RHI_Compiler::Shaders().GetBackgroundProgress();
-    const auto pp1 = RHI_Compiler::Pipelines().GetProgress();
-    const auto pp2 = RHI_Compiler::Pipelines().GetBackgroundProgress();
+    const auto shaders   = RHI_Compiler::Shaders().GetProgress();
+    const auto pipelines = RHI_Compiler::Pipelines().GetProgress();
+    const auto prewarm   = RHI_Compiler::Pipelines().GetBackgroundProgress();
 
     auto update_bucket = [](CompileBucket& b, bool active, const RHI_Compiler::Progress& cur)
     {
@@ -192,21 +190,12 @@ void ProgressDialog::OnTick()
 
     if (compile_busy)
     {
-        update_bucket(m_compile_buckets[0], shaders_p1,   sp1);
-        update_bucket(m_compile_buckets[1], pipelines_p1, pp1);
-        update_bucket(m_compile_buckets[2], shaders_p2,   sp2);
-        update_bucket(m_compile_buckets[3], pipelines_p2, pp2);
+        update_bucket(m_compile_buckets[0], shaders_busy,   shaders);
+        update_bucket(m_compile_buckets[1], pipelines_busy, pipelines);
+        update_bucket(m_compile_buckets[2], prewarm_busy,   prewarm);
 
         m_compile_busy_sec     += dt;
         m_compile_done_hold_sec = 0.0;
-        if (shaders_p2 || pipelines_p2)
-        {
-            m_compile_last_was_pass2 = true;
-        }
-        else if (shaders_p1 || pipelines_p1)
-        {
-            m_compile_last_was_pass2 = false;
-        }
     }
     else
     {
@@ -228,7 +217,7 @@ void ProgressDialog::OnTick()
         }
     }
 
-    const uint32_t total_submitted = (shaders_p1 ? sp1.submitted : 0) + (shaders_p2 ? sp2.submitted : 0) + (pipelines_p1 ? pp1.submitted : 0) + (pipelines_p2 ? pp2.submitted : 0);
+    const uint32_t total_submitted = (shaders_busy ? shaders.submitted : 0) + (pipelines_busy ? pipelines.submitted : 0) + (prewarm_busy ? prewarm.submitted : 0);
     const bool show_compile_active = compile_busy && (m_compile_busy_sec >= 0.15 || total_submitted >= 4);
     const bool show_compile_done   = !compile_busy && m_compile_was_shown && m_compile_done_hold_sec < 0.85 && !show_tracker;
     const bool show_compile        = show_compile_active || show_compile_done;
@@ -237,11 +226,11 @@ void ProgressDialog::OnTick()
         m_compile_was_shown = true;
     }
 
-    // weighted overall session progress so the bar climbs smoothly across Pass 1 -> Pass 2 without resetting
-    constexpr float k_bucket_weights[4] = { 1.0f, 0.55f, 2.4f, 0.55f };
+    // weighted overall session progress so the bar climbs smoothly from shaders to pipelines without resetting
+    constexpr float k_bucket_weights[3] = { 2.4f, 0.55f, 0.55f };
     float weighted_completed = 0.0f;
     float weighted_submitted = 0.0f;
-    for (int b = 0; b < 4; ++b)
+    for (int b = 0; b < 3; ++b)
     {
         const uint32_t b_sub  = m_compile_buckets[b].archived + m_compile_buckets[b].last_submitted;
         const uint32_t b_done = m_compile_buckets[b].archived + m_compile_buckets[b].last_completed;
@@ -338,45 +327,33 @@ void ProgressDialog::OnTick()
             uint32_t stage_completed = 0;
             uint32_t stage_submitted = 0;
 
-            if (shaders_p1)
+            if (shaders_busy)
             {
                 e.title         = "Compiling shaders";
-                e.step          = "Fast preview pass (-Od)";
-                e.badge         = "PASS 1/2";
-                e.signal        = ImGui::Style::color_warning;
-                stage_completed = sp1.completed;
-                stage_submitted = sp1.submitted;
+                e.step          = "New and changed ones only";
+                e.signal        = ImGui::Style::color_accent_1;
+                stage_completed = shaders.completed;
+                stage_submitted = shaders.submitted;
             }
-            else if (pipelines_p1)
+            else if (pipelines_busy)
             {
                 e.title         = "Building pipelines";
-                e.step          = "Fast preview PSOs";
-                e.badge         = "PASS 1/2";
-                e.signal        = ImGui::Style::color_warning;
-                stage_completed = pp1.completed;
-                stage_submitted = pp1.submitted;
-            }
-            else if (shaders_p2)
-            {
-                e.title         = "Optimizing shaders";
-                e.step          = "Full optimization pass (-O3)";
-                e.badge         = "PASS 2/2";
+                e.step          = "Needed by the current view";
                 e.signal        = ImGui::Style::color_accent_1;
-                stage_completed = sp2.completed;
-                stage_submitted = sp2.submitted;
+                stage_completed = pipelines.completed;
+                stage_submitted = pipelines.submitted;
             }
-            else if (pipelines_p2)
+            else if (prewarm_busy)
             {
-                e.title         = "Optimizing pipelines";
-                e.step          = "Rebuilding optimized PSOs";
-                e.badge         = "PASS 2/2";
+                e.title         = "Preparing pipelines";
+                e.step          = "Ahead of their first use";
                 e.signal        = ImGui::Style::color_accent_1;
-                stage_completed = pp2.completed;
-                stage_submitted = pp2.submitted;
+                stage_completed = prewarm.completed;
+                stage_submitted = prewarm.submitted;
             }
             else
             {
-                e.title    = m_compile_last_was_pass2 ? "Shaders optimized" : "Shaders ready";
+                e.title    = "Shaders ready";
                 e.step     = "All shaders and pipelines are up to date";
                 e.badge    = "READY";
                 e.signal   = ImGui::Style::color_ok;
@@ -712,7 +689,7 @@ void ProgressDialog::OnTickVisible()
             right_cursor = p_min.x - gap;
         }
 
-        // optional status badge ("PASS 1/2", "PASS 2/2", "READY")
+        // optional status badge ("RT BLAS", "READY")
         if (!e.badge.empty())
         {
             const float badge_tw = ImGui::CalcTextSize(e.badge.c_str()).x;

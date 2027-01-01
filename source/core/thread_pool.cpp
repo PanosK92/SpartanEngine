@@ -448,4 +448,11 @@ namespace spartan
         SetThreadDescription(GetCurrentThread(), wstring(name, name + strlen(name)).c_str());
         #endif
     }
+
+    void ThreadPool::LowerThreadPriority()
+    {
+        #ifdef _WIN32
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        #endif
+    }
 }

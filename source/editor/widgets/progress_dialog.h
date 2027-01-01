@@ -62,12 +62,11 @@ private:
     uint32_t m_overflow_count = 0;
     std::array<BarState, 3> m_bars;
 
-    std::array<CompileBucket, 4> m_compile_buckets;
+    std::array<CompileBucket, 3> m_compile_buckets;
     double m_tracker_visible_since = 0.0;
     double m_compile_busy_sec = 0.0;
     double m_compile_done_hold_sec = 0.0;
     bool m_compile_was_shown = false;
-    bool m_compile_last_was_pass2 = false;
     double m_blas_busy_sec = 0.0;
     double m_blas_done_hold_sec = 0.0;
     bool m_blas_was_shown = false;

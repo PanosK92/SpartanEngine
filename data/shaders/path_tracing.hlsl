@@ -333,37 +333,14 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     float3 throughput = 1.0f;
     uint max_bounces = pass_uint(pass_path_tracing::bounces);
     RestirMediumState medium = (RestirMediumState)0;
-#ifdef PATH_TRACING_GUIDES
     // A spatial filter needs a repeatable surface even at silhouettes and through alpha blending.
-    if (pass_bool(pass_path_tracing::write_guides))
-    {
-        RayDesc guide_ray = pt_camera_ray((float2(pixel) + 0.5f) / float2(size));
-        RaySurface guide  = pt_trace(guide_ray, cone, 0x8F);
-        bool valid_guide  = false;
-        float3 guide_diff_factor = 0.0f;
-        float3 guide_spec_factor = 0.01f;
-        float guide_roughness    = 1.0f;
-        float3 guide_normal      = float3(0.0f, 0.0f, 1.0f);
-        float denoising_range    = max(buffer_frame.camera_far * 0.99f, 1.0f);
-        float guide_depth        = denoising_range * 2.0f;
-
-        if (guide.hit)
-        {
-            MaterialParameters guide_mat = material_parameters[guide.material_index];
-            if (!restir_is_dielectric(guide_mat))
-            {
-                valid_guide  = true;
-                guide_normal = guide.normal;
-                guide_depth  = max(abs(mul(float4(guide.position, 1.0f), buffer_frame.view).z), 1e-3f);
-                pt_nrd_material_factors(guide, guide_mat, -guide_ray.Direction, guide_diff_factor, guide_spec_factor, guide_roughness);
-            }
-        }
-
-        tex_uav2[pixel]           = NRD_FrontEnd_PackNormalAndRoughness(guide_normal, guide_roughness, 0.0f);
-        tex_uav3[pixel]           = float4(guide_depth, 0.0f, 0.0f, 0.0f);
-        pt_diffuse_factor[pixel]  = float4(guide_diff_factor, valid_guide ? 1.0f : 0.0f);
-        pt_specular_factor[pixel] = float4(guide_spec_factor, 1.0f);
-    }
+    // Its ray takes the first turn of the loop below, a trace of its own would paste in the whole hit evaluation again.
+#ifdef PATH_TRACING_GUIDES
+    bool guide_turn   = pass_bool(pass_path_tracing::write_guides);
+    RayDesc guide_ray = pt_camera_ray((float2(pixel) + 0.5f) / float2(size));
+#else
+    const bool guide_turn = false;
+    RayDesc guide_ray     = ray;
 #endif
     float3 primary_diffuse     = 0.0f;
     float3 primary_specular    = 0.0f;
@@ -384,7 +361,42 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
     uint transparent_hits = 0;
     while (bounce <= max_bounces)
     {
-        RaySurface surface = pt_trace(ray, cone, bounce == 0 ? 0x8Fu : 0xFFu);
+        RayDesc turn_ray = ray;
+        if (guide_turn)
+            turn_ray = guide_ray;
+        RaySurface surface = pt_trace(turn_ray, cone, bounce == 0 ? 0x8Fu : 0xFFu);
+#ifdef PATH_TRACING_GUIDES
+        if (guide_turn)
+        {
+            bool valid_guide  = false;
+            float3 guide_diff_factor = 0.0f;
+            float3 guide_spec_factor = 0.01f;
+            float guide_roughness    = 1.0f;
+            float3 guide_normal      = float3(0.0f, 0.0f, 1.0f);
+            float denoising_range    = max(buffer_frame.camera_far * 0.99f, 1.0f);
+            float guide_depth        = denoising_range * 2.0f;
+
+            if (surface.hit)
+            {
+                MaterialParameters guide_mat = material_parameters[surface.material_index];
+                if (!restir_is_dielectric(guide_mat))
+                {
+                    valid_guide  = true;
+                    guide_normal = surface.normal;
+                    guide_depth  = max(abs(mul(float4(surface.position, 1.0f), buffer_frame.view).z), 1e-3f);
+                    pt_nrd_material_factors(surface, guide_mat, -guide_ray.Direction, guide_diff_factor, guide_spec_factor, guide_roughness);
+                }
+            }
+
+            tex_uav2[pixel]           = NRD_FrontEnd_PackNormalAndRoughness(guide_normal, guide_roughness, 0.0f);
+            tex_uav3[pixel]           = float4(guide_depth, 0.0f, 0.0f, 0.0f);
+            pt_diffuse_factor[pixel]  = float4(guide_diff_factor, valid_guide ? 1.0f : 0.0f);
+            pt_specular_factor[pixel] = float4(guide_spec_factor, 1.0f);
+
+            guide_turn = false;
+            continue;
+        }
+#endif
         if (bounce == 1)
         {
             bounce1_dist = surface.hit ? surface.hit_distance : 100.0f;
@@ -429,15 +441,16 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
         float3 direction;
         float3 diffuse_light;
         float  direct_dist;
-        float3 exit_offset = 0.0f;
+        float3 exit_offset  = 0.0f;
+        float eta           = is_dielectric ? restir_surface_eta(bsdf, medium) : 1.0f;
+        float3 direct_total = pt_direct(surface, bsdf, -ray.Direction, seed, is_dielectric, eta, medium, !is_dielectric && bounce == 0, diffuse_light, direct_dist);
+        radiance           += throughput * direct_total;
         if (is_dielectric)
         {
             if (bounce == 0)
             {
                 primary_is_dielectric = true;
             }
-            float eta = restir_surface_eta(bsdf, medium);
-            radiance += throughput * pt_direct(surface, bsdf, -ray.Direction, seed, true, eta, medium, false, diffuse_light, direct_dist);
             if (bounce == max_bounces) break;
             RestirSurfaceSample scatter = restir_surface_sample(bsdf, -ray.Direction, random_float3(seed), 1.0f, true, eta, restir_surface_transmission_tint(bsdf));
             if (!scatter.valid) break;
@@ -452,8 +465,6 @@ void main_cs(uint3 tid : SV_DispatchThreadID)
         }
         else
         {
-            float3 direct_total = pt_direct(surface, bsdf, -ray.Direction, seed, false, 1.0f, medium, bounce == 0, diffuse_light, direct_dist);
-            radiance += throughput * direct_total;
 #ifdef PATH_TRACING_GUIDES
             if (bounce == 0)
             {

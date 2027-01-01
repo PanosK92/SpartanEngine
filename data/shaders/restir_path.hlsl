@@ -663,8 +663,13 @@ float3 restir_sample_specular_fraction(PathSample s, float3 pos, float3 normal,
         }
 
         float unused_pdf;
-        float3 f_diff = restir_surface_evaluate(primary, view, dir, unused_pdf, 1.0f, false, 1.0f, 1.0f, 1u);
-        float3 f_spec = restir_surface_evaluate(primary, view, dir, unused_pdf, 1.0f, false, 1.0f, 1.0f, 2u);
+        float3 f_diff = 0.0f;
+        float3 f_spec = 0.0f;
+        [loop] for (uint component = 1u; component <= 2u; ++component)
+        {
+            f_diff = f_spec;
+            f_spec = restir_surface_evaluate(primary, view, dir, unused_pdf, 1.0f, false, 1.0f, 1.0f, component);
+        }
         float3 total = f_diff + f_spec;
         return float3(
             total.x > 0.0f ? saturate(f_spec.x / total.x) : 0.0f,

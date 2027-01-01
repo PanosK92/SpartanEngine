@@ -328,11 +328,9 @@ namespace spartan
                    depth_alpha_shader && depth_alpha_shader->IsCompiled();
         }
 
-        bool use_visibility_buffer()
+        bool is_visibility_buffer_available()
         {
-            if (!cvar_visibility_buffer.GetValue() || !use_mesh_shaders() || Renderer::IsViewWireframe() ||
-                Renderer::GetSecondaryViewMode() == Renderer_SecondaryViewMode::Vertices ||
-                !Renderer::GetRenderTarget(Renderer_RenderTarget::visibility_buffer))
+            if (!use_mesh_shaders() || !Renderer::GetRenderTarget(Renderer_RenderTarget::visibility_buffer))
             {
                 return false;
             }
@@ -360,6 +358,21 @@ namespace spartan
                 }
             }
             return true;
+        }
+
+        bool use_visibility_buffer()
+        {
+            const bool is_wanted = cvar_visibility_buffer.GetValue() && !Renderer::IsViewWireframe() &&
+                                   Renderer::GetSecondaryViewMode() != Renderer_SecondaryViewMode::Vertices;
+            const bool is_available = is_visibility_buffer_available();
+            if (is_wanted && is_available)
+            {
+                return true;
+            }
+
+            // keep drawing the normal view until the legacy shaders have compiled
+            Renderer::RequestShaders(Renderer::ShaderGroup::LegacyRaster);
+            return is_available && !Renderer::IsShaderGroupReady(Renderer::ShaderGroup::LegacyRaster);
         }
 
         void log_mesh_path_diagnostics()
@@ -1367,6 +1380,10 @@ namespace spartan
         // Slot zero is the sun. Use the same effective shadow flag and transforms as the uploaded frame.
         const bool sun = cvar_virtual_shadows.GetValue() && !IsSecondaryViewActive() && !IsStereoView() &&
             RHI_Device::Caps().shader_clip_distance && m_bindless_lights[0].intensity > 0.0f && (m_bindless_lights[0].flags & (1u << 3));
+        if (sun)
+        {
+            RequestShaders(ShaderGroup::VirtualShadows);
+        }
 
         // Virtual pages also work on backends that require a separate argument offset per draw.
         bool gpu_atlas = cvar_shadows_gpu_driven.GetValue() && RHI_Device::Caps().shader_base_instance;
@@ -2401,23 +2418,13 @@ namespace spartan
         }
 
         // 2) Specialized per-category material resolve dispatches over only the tiles that contain that category.
-        // Use the uploaded frame values. Ground wetness, authored puddles and the car's
-        // water/dirt atlas can all remain visible long after rain stops.
-        const auto& frame = view().frame;
-        const bool dry = frame.weather.x == 0.0f && frame.weather.y == 0.0f && frame.weather.z == 0.0f && frame.weather.w == 0.0f &&
-                         frame.rain_vehicle.x == 0.0f && frame.rain_car_atlas.w == 0.0f;
-        auto opaque_shader = [dry](Renderer_Shader regular, Renderer_Shader dry_variant)
-        {
-            RHI_Shader* shader = dry ? GetShader(dry_variant) : nullptr;
-            return shader && shader->IsCompiled() ? dry_variant : regular;
-        };
         RHI_Shader* road = GetShader(Renderer_Shader::visibility_resolve_opaque_road_c);
         const Renderer_Shader resolve_shaders[VIS_CATEGORY_COUNT] =
         {
-            opaque_shader(Renderer_Shader::visibility_resolve_opaque_c, Renderer_Shader::visibility_resolve_opaque_dry_c),
+            Renderer_Shader::visibility_resolve_opaque_c,
             Renderer_Shader::visibility_resolve_alpha_c,
             Renderer_Shader::visibility_resolve_impostor_c,
-            opaque_shader(Renderer_Shader::visibility_resolve_opaque_standard_c, Renderer_Shader::visibility_resolve_opaque_standard_dry_c),
+            Renderer_Shader::visibility_resolve_opaque_standard_c,
             Renderer_Shader::visibility_resolve_opaque_terrain_c,
             road && road->IsCompiled() ? Renderer_Shader::visibility_resolve_opaque_road_c : Renderer_Shader::visibility_resolve_opaque_c
         };
@@ -4279,7 +4286,7 @@ namespace spartan
         }
 
         const bool mesh_path = use_mesh_shaders();
-        if (mesh_path && !GetShader(Renderer_Shader::meshlet_visualize_m)->IsCompiled())
+        if (!IsShaderGroupReady(ShaderGroup::MeshletVisualize))
         {
             return;
         }

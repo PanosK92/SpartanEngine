@@ -70,24 +70,6 @@ namespace spartan
             return RHI_Device::Caps().ray_tracing && Renderer::m_pass_state.skip_rt_trace;
         }
 
-        // Secondary hits keep the six brightest shadow casters after the sun.
-        // If the entire list fits, trace them directly without sorting per hit.
-        RHI_Shader* secondary_lighting_shader(Renderer_Shader full, Renderer_Shader few)
-        {
-            RHI_Shader* shader = Renderer::GetShader(few);
-            if (shader && shader->IsCompiled())
-            {
-                uint32_t count = 0;
-                for (uint32_t i = 1; i < Renderer::m_count_shading_lights; ++i)
-                {
-                    if ((Renderer::m_bindless_lights[i].flags & (1u << 3)) && ++count > 6)
-                        return Renderer::GetShader(full);
-                }
-                return shader;
-            }
-            return Renderer::GetShader(full);
-        }
-
         bool all_shadows_have_masks()
         {
             for (uint32_t i = 1; i < Renderer::m_count_shading_lights; ++i)
@@ -370,7 +352,7 @@ namespace spartan
             return;
         }
 
-        RenderPass pass("reflections_shade", secondary_lighting_shader(Renderer_Shader::reflections_shade_c, Renderer_Shader::reflections_shade_few_lights_c));
+        RenderPass pass("reflections_shade", Renderer_Shader::reflections_shade_c);
         pass.CommonTextures(eye_layer, false);
 
         pass.Bind(Renderer_BindingsSrv::tex, tex_reflections_position);
@@ -881,7 +863,7 @@ namespace spartan
         const bool          probe_hist_valid  = m_pass_state.rt_gi_history.valid && !m_pass_state.sky.state_changed_this_frame;
 
         RHI_Shader* shader_place     = GetShader(Renderer_Shader::rt_gi_probe_place_c);
-        RHI_Shader* shader_trace     = secondary_lighting_shader(Renderer_Shader::rt_gi_probe_trace_c, Renderer_Shader::rt_gi_probe_trace_few_lights_c);
+        RHI_Shader* shader_trace     = GetShader(Renderer_Shader::rt_gi_probe_trace_c);
         RHI_Shader* shader_filter    = GetShader(Renderer_Shader::rt_gi_probe_filter_c);
         RHI_Shader* shader_integrate = GetShader(Renderer_Shader::rt_gi_integrate_c);
         RHI_Shader* shader_temporal  = GetShader(Renderer_Shader::rt_gi_temporal_c);
@@ -1336,7 +1318,7 @@ namespace spartan
             return;
         }
 
-        if (!cvar_restir_pt.GetValueAs<bool>() || !RHI_Device::Caps().ray_tracing || !reservoir0)
+        if (!cvar_restir_pt.GetValueAs<bool>() || !IsShaderGroupReady(ShaderGroup::Restir) || !RHI_Device::Caps().ray_tracing || !reservoir0)
         {
             if (!m_pass_state.restir.cleared_restir)
             {
