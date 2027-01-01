@@ -57,6 +57,27 @@ float ray_cone_mip(float lod, uint texture_index)
     return clamp(lod + 0.5f * log2(float(width) * float(height)), 0.0f, float(levels) - 1.0f);
 }
 
+// a cone this narrow is a mirror or a polished pane, its hit is seen as sharply as a surface in front of the camera
+static const float k_sharp_cone_spread = 0.003f;
+
+// how far the texture coordinate moves along an offset on the triangle
+float2 ray_triangle_uv_offset(float3 offset, float3 edge1, float3 edge2, float3 face, float2 duv1, float2 duv2)
+{
+    float inv_area = 1.0f / max(dot(face, face), 1e-20f);
+    return duv1 * (dot(cross(offset, edge2), face) * inv_area) + duv2 * (dot(cross(edge1, offset), face) * inv_area);
+}
+
+// a sharp cone filters along the ellipse it cuts out of the surface, like the g-buffer, one mip for the whole ellipse
+// would smear a floor seen at a grazing angle, a wide lobe has no use for that and takes the single mip
+float4 ray_cone_sample(uint texture_index, float2 uv, float lod, bool sharp, float2 uv_dx, float2 uv_dy)
+{
+    [branch]
+    if (sharp)
+        return material_textures[NonUniformResourceIndex(texture_index)].SampleGrad(GET_SAMPLER(sampler_anisotropic_wrap), uv, uv_dx, uv_dy);
+
+    return material_textures[NonUniformResourceIndex(texture_index)].SampleLevel(GET_SAMPLER(sampler_bilinear_wrap), uv, ray_cone_mip(lod, texture_index));
+}
+
 // cone is the width in metres and the spread in radians at the ray origin
 RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primitive_index, float3 bary, RayDesc ray, float2 cone, bool camera_ray = false)
 {
@@ -110,6 +131,24 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
 #endif
     float2 uv_scale = abs(geo.uv_tiling);
     float  density; // texture area per world area
+
+    // footprint of the cone at the hit, widened as the surface turns away from the ray
+    float footprint = max(ray_cone_propagate(cone, ray_t).x, 1e-4f);
+    float cosine    = max(abs(dot(geometric, ray.Direction)), 0.1f);
+
+    // the axes of the ellipse the cone cuts out of the surface
+#if defined(RC_TRACE) || defined(RC_TRACE_SECONDARY)
+    bool sharp = false;
+#else
+    bool sharp = cone.y < k_sharp_cone_spread;
+#endif
+    float3 slant  = ray.Direction - geometric * dot(geometric, ray.Direction);
+    slant         = dot(slant, slant) > 1e-8f ? normalize(slant) : normalize(edge1_world);
+    float3 axis_x = cross(geometric, slant) * footprint;
+    float3 axis_y = slant * (footprint / max(abs(dot(geometric, ray.Direction)), 0.02f));
+    float2 uv_dx  = 0.0f;
+    float2 uv_dy  = 0.0f;
+
     if (mat.is_terrain())
     {
         // terrain maps planar world xz with tiling as repeats per meter, matches the raster path
@@ -119,6 +158,8 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
     else if (geo.uv_world_space > 0.0f)
     {
         float2 uv_world = compute_world_space_uv(hit_pos, normal_world);
+        uv_dx           = (compute_world_space_uv(hit_pos + axis_x, normal_world) - uv_world) * geo.uv_tiling;
+        uv_dy           = (compute_world_space_uv(hit_pos + axis_y, normal_world) - uv_world) * geo.uv_tiling;
         uv_world        = uv_world * geo.uv_tiling + geo.uv_offset;
 
         // branchless inversion
@@ -133,15 +174,19 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
         float2 duv2    = uv2 - uv0;
         float uv_area  = abs(duv1.x * duv2.y - duv1.y * duv2.x) * uv_scale.x * uv_scale.y;
         density        = uv_area / max(face_length, 1e-12f);
+        uv_dx          = ray_triangle_uv_offset(axis_x, edge1_world, edge2_world, face, duv1, duv2) * geo.uv_tiling;
+        uv_dy          = ray_triangle_uv_offset(axis_y, edge1_world, edge2_world, face, duv1, duv2) * geo.uv_tiling;
     }
 
     if (geo.uv_rotation != 0.0f)
-        texcoord = rotate_uv_90(texcoord, geo.uv_rotation);
+    {
+        float2 rotated = rotate_uv_90(texcoord, geo.uv_rotation);
+        uv_dx          = rotate_uv_90(texcoord + uv_dx, geo.uv_rotation) - rotated;
+        uv_dy          = rotate_uv_90(texcoord + uv_dy, geo.uv_rotation) - rotated;
+        texcoord       = rotated;
+    }
 
-    // footprint of the cone at the hit, widened as the surface turns away from the ray
-    float footprint = max(ray_cone_propagate(cone, ray_t).x, 1e-4f);
-    float cosine    = max(abs(dot(geometric, ray.Direction)), 0.1f);
-    float cone_lod  = 0.5f * log2(max(density, 1e-12f)) + log2(footprint / cosine);
+    float cone_lod = 0.5f * log2(max(density, 1e-12f)) + log2(footprint / cosine);
 
 #if defined(RC_TRACE) || defined(RC_TRACE_SECONDARY)
     cone_lod = cone.y == 0.0f ? -64.0f : 0.5f * log2(max(density, 1e-12f)) +
@@ -160,8 +205,7 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
     if (!terrain_shaded && mat.has_texture_normal())
     {
         uint  normal_texture_index = get_material_texture_index(material_index, material_texture_index_normal);
-        float normal_mip           = ray_cone_mip(cone_lod, normal_texture_index);
-        float3 normal_sample       = material_textures[NonUniformResourceIndex(normal_texture_index)].SampleLevel(GET_SAMPLER(sampler_bilinear_wrap), texcoord, normal_mip).xyz;
+        float3 normal_sample = ray_cone_sample(normal_texture_index, texcoord, cone_lod, sharp, uv_dx, uv_dy).xyz;
         // the texture's missing blue channel is zero, not a negative tangent space z, using it flips
         // the normal behind the wall and the visibility rays from the hit start outside the room
         normal_sample     = normalize(normal_sample * 2.0f - 1.0f);
@@ -184,9 +228,8 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
         normal_world = terrain.normal;
     }
 
-    float albedo_mip = 0.0f;
-    float3 albedo    = mat.color.rgb;
-    float alpha      = mat.color.a;
+    float3 albedo = mat.color.rgb;
+    float alpha   = mat.color.a;
     if (terrain_shaded)
     {
         albedo = terrain.albedo;
@@ -194,8 +237,7 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
     else if (mat.has_texture_albedo())
     {
         uint albedo_texture_index = get_material_texture_index(material_index, material_texture_index_albedo);
-        albedo_mip                = ray_cone_mip(cone_lod, albedo_texture_index);
-        float4 sampled_albedo     = material_textures[NonUniformResourceIndex(albedo_texture_index)].SampleLevel(GET_SAMPLER(sampler_bilinear_wrap), texcoord, albedo_mip);
+        float4 sampled_albedo = ray_cone_sample(albedo_texture_index, texcoord, cone_lod, sharp, uv_dx, uv_dy);
         if (mat.is_albedo_srgb())
         {
             sampled_albedo.rgb = srgb_to_linear(sampled_albedo.rgb);
@@ -220,8 +262,7 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
         uint packed_texture_index = get_material_texture_index(material_index, material_texture_index_packed);
         if (packed_texture_index > 0u)
         {
-            float4 packed = material_textures[NonUniformResourceIndex(packed_texture_index)].SampleLevel(
-                GET_SAMPLER(sampler_bilinear_wrap), texcoord, ray_cone_mip(cone_lod, packed_texture_index));
+            float4 packed = ray_cone_sample(packed_texture_index, texcoord, cone_lod, sharp, uv_dx, uv_dy);
             roughness *= lerp(1.0f, packed.g, (float)mat.has_texture_roughness());
             metallic  *= lerp(1.0f, packed.b, (float)mat.has_texture_metalness());
         }
@@ -236,8 +277,7 @@ RaySurface ray_surface_reconstruct(float ray_t, uint instance_index, uint primit
     else if (mat.has_texture_emissive())
     {
         uint emission_texture_index = get_material_texture_index(material_index, material_texture_index_emission);
-        float3 sampled_emission     = material_textures[NonUniformResourceIndex(emission_texture_index)].SampleLevel(
-            GET_SAMPLER(sampler_bilinear_wrap), texcoord, ray_cone_mip(cone_lod, emission_texture_index)).rgb;
+        float3 sampled_emission     = ray_cone_sample(emission_texture_index, texcoord, cone_lod, sharp, uv_dx, uv_dy).rgb;
         if (mat.is_emissive_srgb())
         {
             sampled_emission = srgb_to_linear(sampled_emission);

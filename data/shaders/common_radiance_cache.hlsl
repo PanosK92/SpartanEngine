@@ -281,6 +281,52 @@ float3 radiance_cache_lookup_bounced_smooth(float3 position, float3 normal, out 
     return 0.0f;
 }
 
+// Bounced light averaged over the same surface up to 2.5 cells around the position. A cell gathers one bounce ray at a
+// time, so neighbours settle on different tints, a pattern on every wall when no denoiser follows. Bounced light barely
+// changes over that distance. The weight reaches zero at the rim, so no cell pops in or out as the position moves.
+float3 radiance_cache_lookup_bounced_wide(float3 position, float3 normal, float3 fallback)
+{
+    uint  level = radiance_cache_level(length(position - get_camera_position()));
+    float size  = radiance_cache_cell_near * exp2((float)level);
+
+    float3 a    = abs(normal);
+    uint   axis = a.x > a.y && a.x > a.z ? 0u : (a.y > a.z ? 1u : 2u);
+    uint   tag  = level | ((axis * 2u + (normal[axis] < 0.0f ? 1u : 0u)) << 4u) | radiance_cache_space;
+
+    float3 biased = (position - radiance_cache_origin) / size + normal * 0.12f + float3(0.137f, 0.293f, 0.419f);
+    int3   center = int3(floor(biased));
+    float3 f      = biased - float3(center) - 0.5f;
+    float2 f_uv   = axis == 0u ? f.yz : (axis == 1u ? f.xz : f.xy);
+    int3   step_u = axis == 0u ? int3(0, 1, 0) : int3(1, 0, 0);
+    int3   step_v = axis == 2u ? int3(0, 1, 0) : int3(0, 0, 1);
+
+    float3 bounced_sum = 0.0f;
+    float  w_sum       = 0.0f;
+    [loop]
+    for (int dv = -2; dv <= 2; dv++)
+    {
+        [loop]
+        for (int du = -2; du <= 2; du++)
+        {
+            float2 offset = float2(du, dv) - f_uv;
+            float  w      = saturate(1.0f - dot(offset, offset) / 6.25f);
+            w            *= w;
+            if (w < 1e-3f)
+                continue;
+
+            float3 b_tap;
+            float  c_tap;
+            if (radiance_cache_read_bounced(radiance_cache_cell_key(center + du * step_u + dv * step_v, tag), b_tap, c_tap) && c_tap > 0.0f)
+            {
+                w           *= max(c_tap, 0.1f);
+                bounced_sum += b_tap * w;
+                w_sum       += w;
+            }
+        }
+    }
+    return w_sum > 1e-4f ? bounced_sum / w_sum : fallback;
+}
+
 float3 radiance_cache_compress(float3 color, float knee, float shoulder)
 {
     float luma = luminance(color);

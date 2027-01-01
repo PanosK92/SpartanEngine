@@ -30,7 +30,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../core/thread_pool.h"
 #include "../../geometry/mesh.h"
 #include "../../physics/physics_world.h"
+#include "../../rendering/renderer.h"
 #include "../../rendering/resources/geometry_buffer.h"
+#include "../../rhi/device.h"
 //=======================================
 
 //= NAMESPACES ===============
@@ -2551,10 +2553,13 @@ namespace spartan
         };
 
         m_active_sections.assign(sections.size(), 0u);
-        // sections only used by ExcludeFromPrimaryCamera renders (e.g. first-person head and hair)
-        // only contribute to shadows/reflections, so once published they skin at 1/4 rate and only when the pose moved
+        // Sections only used by ExcludeFromPrimaryCamera renders (e.g. first-person head and hair) still show in traced
+        // reflections, next to clothes that move every frame. An older pose there shakes the head and pushes skin through
+        // the shirt. Without traced reflections they only cast shadows, 1/4 rate is enough once the pose moved.
         const uint32_t phase = static_cast<uint32_t>(GetEntity()->GetObjectId() % 16);
-        const bool update_excluded_sections = !m_skin_published ||
+        const bool seen_in_reflections = RHI_Device::Caps().ray_tracing &&
+            (cvar_ray_traced_reflections.GetValue() != 0.0f || cvar_restir_pt.GetValueAs<bool>());
+        const bool update_excluded_sections = !m_skin_published || seen_in_reflections ||
             (((skinning_frame + phase) % 4 == 0) && pose_changed_enough(m_global_matrices, m_last_excluded_global_matrices, 0.003f));
         m_excluded_sections_due = update_excluded_sections;
         for (Render* render : renders)

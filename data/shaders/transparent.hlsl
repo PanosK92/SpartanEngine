@@ -37,6 +37,7 @@ static const uint  glass_refraction_max_steps  = 8u;
 static const float glass_refraction_max_dist   = 2.0f;
 static const float glass_refraction_thickness  = 0.1f;
 static const float glass_refraction_step_len   = glass_refraction_max_dist / (float)glass_refraction_max_steps;
+static const float k_polished_glass_alpha      = 0.0025f; // the lobe of roughness 0.05, smoother glass is a flat mirror
 
 static float4 sample_material_texture(gbuffer_vertex vertex, uint texture_index)
 {
@@ -601,7 +602,9 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
         float base_offset   = 0.002f + distance * 0.0002f;
         float grazing       = 1.0f - n_dot_v;
         float pixel_angle   = 2.0f * tan(buffer_frame.camera_fov * 0.5f) / max(render_res.x, 1.0f);
-        float2 cone         = float2(distance * pixel_angle, pixel_angle + surface.roughness_alpha);
+        // float glass is flat, up to the roughness of a polished pane the ray stays as narrow as its pixel
+        float lobe          = max(surface.roughness_alpha - k_polished_glass_alpha, 0.0f);
+        float2 cone         = float2(distance * pixel_angle, pixel_angle + lobe);
         // the blas holds the full detail mesh while this pane may be drawn at a lod, step out past the lod error
         float normal_offset = max(base_offset, rt_lod_offset(distance));
 
@@ -656,7 +659,15 @@ transparent_output main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFron
                 }
             }
             else
+            {
                 cached = radiance_cache_lookup_filtered(hit.position, hit.normal, 0.0f, confidence, cell_openness, cell_direct, direct_confidence);
+
+                // One bounce ray at a time fills a cell, next to neon each settles on its own tint. A window shows
+                // whole walls of them without a denoiser, so it takes the bounce from the surface around the hit.
+                [branch]
+                if (!rain_vehicle && confidence > 0.0f)
+                    cached = radiance_cache_lookup_bounced_wide(hit.position, hit.normal, cached);
+            }
 
             if (any(diffuse > 0.0f))
             {
