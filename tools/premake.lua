@@ -559,7 +559,7 @@ if generation_actions[_ACTION] then
             local p = relpath:gsub("\\", "/")
             if p:find("/pch%.cpp$") then return 0 end
             if p:find("/scripting/scripting") then return 1 end
-            if p:find("%.unity%.cpp$") or p:find("/rendering/renderer%.cpp$") or p:find("/mcp/mcp_commands") or p:find("/editor/mcp/mcp_assistant") or p:find("/editor/widgets/properties") then return 2 end
+            if p:find("%.unity%.cpp$") or p:find("/rendering/renderer%.cpp$") or p:find("/mcp/mcp_commands") or p:find("/editor/widgets/properties") then return 2 end
             if p:find("/world/") or p:find("/car/") or p:find("/editor/imgui/source/imgui") then return 3 end
             if p:find("/physics/") or p:find("/rendering/") or p:find("/rhi/") or p:find("/editor/") then return 4 end
             return 5

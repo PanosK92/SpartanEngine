@@ -8,12 +8,9 @@
   },
   "scripts": {
     "start": "node ./server.mjs",
-    "http": "node ./server.mjs --http --no-stdio --http-port=8765",
-    "assistant": "node ./assistant.mjs"
+    "http": "node ./server.mjs --http --no-stdio --http-port=8765"
   },
   "dependencies": {
-    "@connectrpc/connect-node": "2.2.0",
-    "@cursor/sdk": "1.7.0",
     "@modelcontextprotocol/sdk": "1.32.0",
     "zod": "4.6.7"
   }

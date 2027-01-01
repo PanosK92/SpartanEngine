@@ -266,7 +266,7 @@ register_local_tool("engine_command", {
 
 register_local_tool("debug_log_read", {
   title: "Debug Log Read",
-  description: "Read recent Spartan MCP debug trace entries, including assistant prompts and engine command results.",
+  description: "Read recent Spartan MCP debug trace entries, including engine command inputs and results.",
   inputSchema: {
     limit: z.number().int().min(1).max(500).optional(),
   },

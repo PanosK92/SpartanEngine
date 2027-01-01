@@ -557,8 +557,8 @@ jobs:
             const previous_tag = lastRelease ? lastRelease.tag_name : null;
 
             const downloads = [
-              { os: 'windows', os_name: 'Windows', api: 'vulkan', api_name: 'Vulkan', name: 'spartan_windows_vulkan', ext: 'zip', notes: '**Recommended**' },
-              { os: 'windows', os_name: 'Windows', api: 'directx', api_name: 'DirectX&nbsp;12', name: 'spartan_windows_d3d12', ext: 'zip', notes: '' },
+              { os: 'windows', os_name: 'Windows', api: 'vulkan', api_name: 'Vulkan', name: 'spartan_windows_vulkan', ext: 'zip', notes: '' },
+              { os: 'windows', os_name: 'Windows', api: 'directx', api_name: 'DirectX&nbsp;12', name: 'spartan_windows_d3d12', ext: 'zip', notes: '**Recommended**' },
               { os: 'linux', os_name: 'Linux', api: 'vulkan', api_name: 'Vulkan', name: 'spartan_linux_vulkan', ext: 'tar.gz', notes: 'x64' },
               { os: 'apple', os_name: 'macOS', api: 'metal', api_name: 'Metal', name: 'spartan_macos_metal', ext: 'tar.gz', notes: 'macOS 26+, Apple&nbsp;silicon' },
               { os: 'windows', os_name: 'Windows', api: 'webgpu', api_name: 'WebGPU', name: 'spartan_windows_webgpu', ext: 'zip', notes: '' },
@@ -634,7 +634,7 @@ jobs:
               ...rows,
               '',
               '> [!TIP]',
-              '> Not sure which one to pick? On Windows take **Vulkan**. Open the World Launcher to install the examples. If the asset download is unavailable, place the matching `project.7z` beside the executable.',
+              '> Not sure which one to pick? Take **DirectX 12** on Windows and **Vulkan** on Linux. Open the World Launcher to install the examples. If the asset download is unavailable, place the matching `project.7z` beside the executable.',
               '',
               '## Getting started',
               '',

@@ -15,7 +15,7 @@ For example, `mesh_generate` with `shape: "arc", radius: 3, inner_radius: 2.7, d
 
 `material_textured_create` supports layered color/normal/roughness/metalness textures together with glass, emission, clearcoat, anisotropy, sheen, subsurface scattering, flakes, pearl, coat tint, and texture transforms. Its `height` is texture resolution in pixels; `displacement_height` is the material displacement multiplier. Roughness and metalness go into the maps; finish controls apply after texture binding. Use `material_set_property` and `material_set_texture` for subsequent changes or imported textures.
 
-The shape inventory and textured-material property selection are shared in `building_blocks.mjs` by the MCP server and editor assistant. Native changes require rebuilding the engine and restarting the bridge.
+The shape inventory and textured-material property selection live in `building_blocks.mjs`. Native changes require rebuilding the engine and restarting the bridge.
 
 ## Temporal rendering diagnostics
 
@@ -34,16 +34,13 @@ Metrics use box-averaged images with a maximum dimension of 256 pixels: raw RGB 
 - `core/` holds what the tools share: `options.mjs` (flags and environment), `engine_session.mjs` (which engine a call talks to), `registry.mjs` (tools and resources) and `http_transport.mjs`.
 - `resources.mjs` lists the readable `spartan://` resources.
 - The engine side mirrors this: `source/mcp/mcp_commands_<group>.cpp` holds one group of commands and lists them in its `Register()`.
-- `assistant.mjs` is the local helper used by the in-editor Spartan AI widget.
-- `assistant/` runs its Cursor agent: `run.mjs` goes through the steps in `phases.mjs`, and `commands/` answers the agent's tool calls.
 - The engine bridge listens on `127.0.0.1:47777` and executes commands on the engine main thread.
 - Bridge commands include request ids so clients can correlate responses and debug logs.
-- The editor assistant helper listens on `127.0.0.1:47778`.
 - The optional development HTTP shim listens on `127.0.0.1:8765/mcp`.
 
 ## Cursor MCP Setup
 
-Start Spartan with the MCP bridge enabled or open the Spartan AI widget so it can start the bridge.
+Start Spartan with the MCP bridge enabled or press the MCP button in the editor toolbar to start the bridge.
 
 Example Cursor MCP entry:
 
@@ -103,9 +100,8 @@ Use read-only mode when an agent should inspect the engine and source without mu
 Environment variables also work:
 
 - `SPARTAN_MCP_READ_ONLY=1` for `server.mjs`.
-- `SPARTAN_ASSISTANT_READ_ONLY=1` for `assistant.mjs`.
 
-Mutating tools are not registered by `server.mjs` in read-only mode. The assistant fast path also refuses mutating engine tools.
+Mutating tools are not registered by `server.mjs` in read-only mode.
 
 ## Recommended Agent Flow
 
@@ -176,7 +172,7 @@ Use these first:
 - `entity_set_transform_batch` for repositioning many entities in one call.
 - `advice_to_maintainers_append` when an engine or tool bug, a missing tool, or an awkward workflow gets in the way.
 
-Live scene edits should route through deterministic tools when one matches. If no deterministic operation matches, the assistant falls back to the Cursor agent, which can perform the edit through the engine MCP tools. Recurring gaps worth a dedicated fast path should be reported with `advice_to_maintainers_append` (kind `ux`).
+Live scene edits should use a dedicated tool when one matches, and the general entity, component and Lua tools otherwise. Recurring gaps worth a dedicated fast path should be reported with `advice_to_maintainers_append` (kind `ux`).
 
 ## Profiler
 
@@ -234,6 +230,5 @@ It is not agent memory: lessons, how-tos and session notes do not belong in it. 
 
 - If tools report `engine_timeout`, retry once, then reduce the operation size or use a batch/Luau path.
 - If tools report `edit_mode_required`, switch the engine to edit mode before mutating.
-- If the assistant cannot start, ensure Node.js is on `PATH` and run `npm install` in this directory.
 - If the MCP port cannot bind, another Spartan instance or stale bridge may still be running.
 - If source search looks stale, the index refreshes changed files on search; restart the MCP server for a full rebuild.

@@ -37,7 +37,6 @@ All panels dock and are listed under **View**. They are registered in [`editor_w
 | **Mesh Doctor** | [Find meshes with more triangles than their size needs and make them lighter](#mesh-doctor) |
 | **Tree Creator** | Procedural tree species |
 | **Build Game** | The game builder |
-| **Spartan AI** | In-editor assistant over the [MCP bridge](mcp.md) |
 | **Documentation** | These docs inside the editor (**F1** or **Help > Documentation**): search, links between pages, back and forward |
 
 The **Documentation** panel reads the markdown in the repository's `docs/` folder, starting at `docs/readme.md` and following its links, plus the root `readme.md`. The sidebar lists the pages and the open page's sections. The search box (**Ctrl+F**) matches every word typed across all pages, lists each paragraph it finds and highlights the words on the page. Links to other markdown files open in the panel, `#anchor` links scroll to the heading, web links open in the browser, and links to source files open them with the system's default program. **Alt+Left** / **Alt+Right** or the mouse side buttons go back and forward, **Reload** picks up edits to the files, and code blocks have a **Copy** button. If local documentation is missing, the panel downloads the docs from GitHub in the background into `cache/docs/`, keeping the repository layout so links work the same. The saved copy opens instantly next time and is refreshed once per session (or with **Reload**). Pages linked from outside `docs/` download when opened, and links to source files open on GitHub.

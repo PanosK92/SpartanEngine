@@ -360,7 +360,7 @@ def engine_sources():
         rel = path.relative_to(source).as_posix()
         if rel.startswith("scripting/scripting"):
             return (0, rel)
-        if rel == "rendering/renderer.cpp" or rel.startswith("mcp/mcp_commands") or rel.startswith("editor/mcp/mcp_assistant"):
+        if rel == "rendering/renderer.cpp" or rel.startswith("mcp/mcp_commands"):
             return (1, rel)
         if rel.startswith("world/") or rel.startswith("editor/widgets/properties") or rel.startswith("editor/imgui/source/imgui"):
             return (2, rel)

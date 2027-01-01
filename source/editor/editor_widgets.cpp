@@ -32,7 +32,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "widgets/project_health_widget.h"
 #include "widgets/visual_script_editor.h"
 #include "widgets/documentation.h"
-#include "mcp/mcp_assistant.h"
 //===================================
 
 void Editor::RegisterWidgets()
@@ -63,5 +62,4 @@ void Editor::RegisterWidgets()
     AddWidget<VisualScriptEditor>();
     AddWidget<ProjectHealthWidget>();
     AddWidget<Documentation>();
-    AddWidget<McpAssistant>();
 }

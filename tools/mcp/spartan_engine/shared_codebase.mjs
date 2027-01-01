@@ -5,21 +5,10 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
-import path from "node:path";
 import { CodebaseIndex } from "./codebase_index.mjs";
-import { engine_root, project_root } from "./project_paths.mjs";
+import { engine_root } from "./project_paths.mjs";
 
 let shared_codebase = null;
-
-export function get_project_root() {
-  return project_root;
-}
-
-export async function resolve_readable_path(file_path)
-{
-  const raw = String(file_path ?? "").trim();
-  return raw ? path.resolve(project_root, raw) : "";
-}
 
 export function get_shared_codebase({ eager = false } = {})
 {

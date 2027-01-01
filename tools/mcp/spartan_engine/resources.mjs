@@ -102,7 +102,7 @@ register_text_resource(
   "debug_log",
   "spartan://agent/debug-log",
   "Spartan MCP Debug Log",
-  "Recent assistant prompts and engine command inputs/outputs for debugging MCP behavior.",
+  "Recent engine command inputs/outputs for debugging MCP behavior.",
   () => read_debug_log(120),
   "application/jsonl",
 );

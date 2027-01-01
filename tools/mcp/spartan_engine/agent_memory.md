@@ -49,7 +49,7 @@ This file is shared memory for agents working on Spartan Engine. Keep it short, 
 - For city massing: `city_blockout` / `district_blockout`. For city roads: scan `world_landmarks` and bounding boxes, invent an arterial that skirts large districts, spur to edges, `spline_junction`, then `spline_decorate`. Use `spline_reroute` to fix roads that cut through geometry while keeping lights/cameras. Never triangle center-to-center through an airway. Never hand-build `spline_point_*` children.
 - Use `camera_snapshot` before interpreting camera-relative placement.
 - Use `world_raycast` for ground or surface-relative placement when possible.
-- Simple live scene edits should use deterministic tools; anything unmatched falls back to the Cursor agent with the engine MCP tools.
+- Simple live scene edits should use a dedicated tool when one matches, and the general entity, component and Lua tools otherwise.
 - Scene construction prompts such as `build a level`, `make rooms`, `backrooms`, or `liminal space` are live scene edits, not source-code search requests.
 - Recurring gaps worth a dedicated fast path should be logged under Advice To Maintainers.
 - Do not route delete plus rebuild prompts to `entity_delete`; preserve materials first, then rebuild through a complex scene path.
@@ -76,7 +76,6 @@ This file is shared memory for agents working on Spartan Engine. Keep it short, 
 
 ## Verified Patterns
 - A parent entity plus a single batch or Lua script is usually better than many individual entity tool calls.
-- A small receipt after each meaningful engine action helps the editor assistant UI stay understandable.
 
 ## Corrections
 - Add corrections here when a previous note turns out to be wrong or incomplete.

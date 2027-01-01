@@ -29,7 +29,6 @@ Commercial use requires written permission and negotiated payment terms.
 #include "core/progress_tracker.h"
 #include "commands/command_stack.h"
 #include "mcp/mcp_server.h"
-#include "../mcp/mcp_assistant.h"
 #include "../world_previews.h"
 #include "../general_windows.h"
 #include "../windows/project_dialog.h"
@@ -736,8 +735,8 @@ namespace
         float panel_group_width(size_t visible_widget_count = widgets.size(), bool show_overflow = false)
         {
             float width = icon_group_width(1.0f + static_cast<float>(visible_widget_count));
-            if (show_overflow)
-                width += group_gap() + tool_button_width();
+            // the last slot is the overflow menu, or the mcp switch when every panel fits
+            width += (show_overflow ? group_gap() : button_gap()) + tool_button_width();
             for (size_t i = 0; i < visible_widget_count; ++i)
             {
                 if (starts_group(i))
@@ -954,37 +953,36 @@ namespace
             draw_snap_button(menubar_height, button_x);
         }
 
+        void toggle_mcp()
+        {
+            if (spartan::McpServer::IsRunning())
+            {
+                spartan::McpServer::Shutdown();
+            }
+            else
+            {
+                spartan::McpServer::Start(spartan::McpServer::GetPort());
+            }
+        }
+
         void draw_mcp_button(float menubar_height, float cursor_pos_x)
         {
             const bool is_running = spartan::McpServer::IsRunning();
-            McpAssistant* assistant = editor->GetWidget<McpAssistant>();
-            const bool is_visible = assistant ? assistant->GetVisible() : false;
 
-            if (cursor_pos_x >= 0.0f)
-            {
-                ImGui::SetCursorPosX(cursor_pos_x);
-            }
+            ImGui::SetCursorPosX(cursor_pos_x);
             ImGui::SetCursorPosY(tool_row_y(menubar_height));
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, tool_padding());
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, group_rounding());
-            push_button_colors(is_running || is_visible);
+            push_button_colors(is_running);
 
-            const ImVec4 tint = is_running || is_visible
-                ? active_tint()
-                : idle_tint();
+            const ImVec4 tint = is_running ? active_tint() : idle_tint();
             if (ImGuiSp::image_button(spartan::IconType::Mcp, spartan::math::Vector2(tool_icon_size(), tool_icon_size()), false, tint))
             {
-                if (assistant)
-                {
-                    assistant->SetVisible(!assistant->GetVisible());
-                }
+                toggle_mcp();
             }
 
-
-            string tooltip = is_visible ? "Close Spartan AI" : "Open Spartan AI";
-            tooltip += is_running ?
-                "\nMCP active on 127.0.0.1:" + to_string(spartan::McpServer::GetPort()) :
-                "\nMCP inactive";
+            const string address = "127.0.0.1:" + to_string(spartan::McpServer::GetPort());
+            const string tooltip = is_running ? "Stop MCP\nListening on " + address : "Start MCP on " + address + "\nLets AI agents control the editor";
             ImGuiSp::tooltip(tooltip.c_str());
 
             ImGui::PopStyleColor(3);
@@ -1106,6 +1104,10 @@ namespace
                 }
                 menu_entry(widgets[i]);
             }
+            if (ImGui::MenuItem("MCP server", nullptr, spartan::McpServer::IsRunning()))
+            {
+                toggle_mcp();
+            }
         }
 
         void draw_overflow_button(float menubar_height, size_t first_hidden_widget)
@@ -1210,11 +1212,6 @@ namespace
 
                     Widget* widget = widgets[i];
                     const auto icon = static_cast<spartan::IconType>(widget->GetToolbarIcon());
-                    if (icon == spartan::IconType::Mcp)
-                    {
-                        draw_mcp_button(menubar_height, x);
-                        continue;
-                    }
 
                     static auto is_visible = [](Widget* w) { return w->GetVisible(); };
                     static auto toggle     = [](Widget* w) { w->SetVisible(!w->GetVisible()); };
@@ -1222,6 +1219,12 @@ namespace
                 }
 
                 x += tool_button_width();
+                if (!show_overflow)
+                {
+                    x += button_gap();
+                    draw_mcp_button(menubar_height, x);
+                    x += tool_button_width();
+                }
                 draw_group_label(group_label(group), group_x, x - group_x, menubar_height);
                 if (show_overflow)
                 {

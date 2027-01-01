@@ -5,7 +5,7 @@ https://github.com/PanosK92/SpartanEngine/blob/master/license.md
 Commercial use requires written permission and negotiated payment terms.
 */
 
-// Shared by the public MCP server and the editor assistant bridge.
+// Shared by the MCP server's tools.
 export const parametric_shapes = [
   "box",
   "cube",

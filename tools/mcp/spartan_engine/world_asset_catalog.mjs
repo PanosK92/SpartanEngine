@@ -2221,18 +2221,6 @@ export async function resolve_world_resource_directory(_send_command, world = nu
   return default_blockout_root;
 }
 
-export async function world_asset_catalog_entries(
-  project_root,
-  resource_directory,
-)
-{
-  const { catalog } = await read_catalog(
-    project_root,
-    resource_directory,
-  );
-  return Object.values(catalog.assets).map(asset_summary);
-}
-
 export async function world_asset_search(
   project_root,
   resource_directory,
