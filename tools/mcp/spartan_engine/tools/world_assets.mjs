@@ -7,10 +7,10 @@ Commercial use requires written permission and negotiated payment terms.
 
 import { z } from "zod";
 import { acquire_resource_directory, send_engine_command } from "../core/engine_session.mjs";
-import { destructive_tool, edit_tool, read_only, register_local_tool, tool_result } from "../core/registry.mjs";
+import { edit_tool, read_only, register_local_tool, tool_result } from "../core/registry.mjs";
 import { project_root } from "../project_paths.mjs";
 import { output_schemas, structured_error } from "../schemas.mjs";
-import { world_asset_candidate_apply, world_asset_candidate_discard, world_asset_candidate_status, world_asset_fork, world_asset_inspect, world_asset_load, world_asset_register, world_asset_search, world_material_fork, world_material_inspect, world_material_publish } from "../world_asset_catalog.mjs";
+import { world_asset_fork, world_asset_inspect, world_asset_load, world_asset_register, world_asset_search, world_material_fork, world_material_inspect, world_material_publish } from "../world_asset_catalog.mjs";
 
 async function catalog_tool_result(operation)
 {
@@ -111,136 +111,6 @@ register_local_tool(
   },
   async (args) => catalog_tool_result(
     world_asset_load(project_root, await acquire_resource_directory(), args, send_engine_command),
-  ),
-);
-
-register_local_tool(
-  "world_asset_revision_status",
-  {
-    description:
-      "Read the persistent revision candidate for one registered asset without changing either copy.",
-    inputSchema: world_asset_identity_schema,
-    outputSchema: output_schemas.generic,
-    annotations: read_only,
-  },
-  async (args) => catalog_tool_result(
-    world_asset_candidate_status(project_root, await acquire_resource_directory(), args),
-  ),
-);
-
-register_local_tool(
-  "world_asset_revision_preview",
-  {
-    description:
-      "Load and preview a persistent revision candidate without changing the registered asset.",
-    inputSchema: world_asset_identity_schema,
-    outputSchema: output_schemas.generic,
-    annotations: edit_tool,
-  },
-  async (args) => catalog_tool_result(
-    (async () =>
-    {
-      const status = await world_asset_candidate_status(project_root, await acquire_resource_directory(), args);
-      if (!status.ok || !status.candidate_active)
-      {
-        return {
-          ...status,
-          ok: false,
-          error:
-            status.error ??
-            "asset has no pending revision candidate",
-        };
-      }
-      const asset_id = status.base_asset_id;
-      const type = status.candidate?.candidate_catalog_asset?.type;
-      if (type === "material" || type === "texture")
-      {
-        const preview = await send_engine_command("mesh_doctor_select", { path: status.candidate_path });
-        return {
-          ...status,
-          ok: preview.ok,
-          preview,
-        };
-      }
-      const created = await send_engine_command(
-        "entity_create_empty",
-        {
-          name: `${asset_id}_candidate_preview`,
-          active: false,
-          transient: true,
-          tags: ["revision_candidate_preview"],
-        },
-      );
-      if (!created.ok)
-      {
-        return created;
-      }
-      const loaded = type === "mesh"
-        ? await send_engine_command("render_set_mesh", { id: created.entity.id, mesh: status.candidate_path })
-        : await send_engine_command(
-            "prefab_load",
-            {
-              path: status.candidate_path,
-              parent_id: created.entity.id,
-              name: `${asset_id}_candidate_preview`,
-            },
-          );
-      if (!loaded.ok)
-      {
-        return loaded;
-      }
-      const preview = await send_engine_command("mesh_doctor_preview_entity", { id: created.entity.id });
-      return {
-        ...status,
-        ok: preview.ok,
-        preview,
-        preview_entity_id: created.entity.id,
-      };
-    })(),
-  ),
-);
-
-register_local_tool(
-  "world_asset_revision_apply",
-  {
-    description:
-      "Atomically replace a registered asset with its reviewed candidate. Requires the current generation and explicit confirmation.",
-    inputSchema: {
-      ...world_asset_identity_schema,
-      generation: z.number().int().min(1),
-      confirm: z.literal(true),
-    },
-    outputSchema: output_schemas.generic,
-    annotations: destructive_tool,
-  },
-  async (args) => catalog_tool_result(
-    (async () =>
-    {
-      const result = await world_asset_candidate_apply(project_root, await acquire_resource_directory(), args);
-      if (result.ok)
-      {
-        result.mesh_doctor = await send_engine_command("mesh_doctor_select", { asset_id: result.asset.id });
-      }
-      return result;
-    })(),
-  ),
-);
-
-register_local_tool(
-  "world_asset_revision_discard",
-  {
-    description:
-      "Delete only a pending revision candidate and keep the registered asset unchanged. Requires the current generation and explicit confirmation.",
-    inputSchema: {
-      ...world_asset_identity_schema,
-      generation: z.number().int().min(1),
-      confirm: z.literal(true),
-    },
-    outputSchema: output_schemas.generic,
-    annotations: destructive_tool,
-  },
-  async (args) => catalog_tool_result(
-    world_asset_candidate_discard(project_root, await acquire_resource_directory(), args),
   ),
 );
 
