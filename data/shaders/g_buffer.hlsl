@@ -961,40 +961,6 @@ void shade_meadow_scan(gbuffer_vertex vertex, MaterialParameters material, bool 
     normal = normalize(normal + (t * xy.x + b * xy.y) * (weight * saturate(material.normal)));
 }
 
-// Gravity-capillary waves from a small impact area around the mesh pivot.
-// Stagger the origins within the spray and filter each band by pixel size.
-float2 pool_slope(float2 p, float footprint, out float bubbles, out float curvature)
-{
-    const float4 waves[4] = // source xz (m), angular wavenumber (rad/m), peak slope
-    {
-        float4( 0.021f, -0.013f,  39.0f, 0.117f),
-        float4(-0.056f,  0.044f,  66.0f, 0.087f),
-        float4( 0.078f,  0.068f, 118.0f, 0.056f),
-        float4(-0.042f, -0.093f, 202.0f, 0.040f)
-    };
-    float time = (float)buffer_frame.time;
-    float2 slope = 0.0f;
-    curvature = 0.0f;
-    [unroll] for (uint i = 0u; i < 4u; ++i)
-    {
-        float2 radial = p - waves[i].xy;
-        float r = length(radial);
-        float k = waves[i].z;
-        float omega = sqrt(k * (9.81f + 0.000072f * k * k));
-        float phase = k * r - omega * time;
-        float response = waves[i].w * (1.0f - smoothstep(0.9f, PI, k * footprint)) * rsqrt(1.0f + 4.0f * r);
-        slope += radial / max(r, 0.012f) * (response * cos(phase));
-        // The shortest bands are blurred out by the finite solar disk.
-        curvature += k * response * sin(phase) / (1.0f + 0.00010f * k * k);
-    }
-    // Broad return waves break the symmetry of the outgoing rings.
-    float2 echo = cos(float2(dot(p, float2(22,-17)), dot(p, float2(9,40))) + time * float2(16.5f,20.1f));
-    slope += (float2(0.79,-0.61) * echo.x + float2(0.22,0.98) * echo.y) * (0.014f * saturate(1.0f - footprint * 16.0f));
-    float impact = 1.0f - smoothstep(0.10f, 0.24f, length(p));
-    bubbles = impact * (0.055f + 0.45f * smoothstep(0.12f, 0.23f, length(slope)));
-    return slope;
-}
-
 // Keep directional detail on baked crowns beyond the nearby shadow casters.
 // Both raster and visibility-buffer draws use the same depth atlas and fade.
 float canopy_sun_shadow(gbuffer_vertex vertex, float3 bitangent, float2 uv_frames, float depth_z, float camera_distance)
@@ -2328,32 +2294,21 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         float broken = smoothstep(lerp(0.80f, 0.52f, rapids), lerp(1.05f, 0.86f, rapids), water.z * 0.7f + water.w * 0.3f + bank);
         albedo.r     = lerp(0.5f, 1.0f, fade) * broken * saturate(0.03f + 0.85f * rapids + bank * smoothstep(0.004f, 0.05f, fall));
     }
-    else if (surface.is_pool())
+    // pools and fountains, the waves of the sea and the wake field at their own scale
+    else if (material.is_water_body())
     {
-        float bubbles, curvature;
-        float pixel_size = max(length(dpdx_world), length(dpdy_world));
-        float2 slope = pool_slope(vertex.ocean_world_xz, pixel_size, bubbles, curvature);
-        // The mesh pivot drives the steady jet, while the solver follows the feet in world space.
-        float4 basin = buffer_frame.pool_wake;
-        if (basin.w > 0.0f && abs(position_world.y - basin.y) < 0.02f &&
-            all(abs(position_world.xz - vertex.ocean_world_xz - basin.xz) < 0.02f))
-        {
-            float2 uv = 0.5f + vertex.ocean_world_xz * basin.w;
-            float4 wake = tex_pool_wake.SampleLevel(GET_SAMPLER(sampler_bilinear_clamp), uv, 0.0f);
-            float fade = 1.0f - smoothstep(0.03f, 0.12f, pixel_size);
-            slope += wake.xy * fade;
-            curvature += wake.z * fade;
-            bubbles = max(bubbles, wake.w * fade);
-        }
-        normal = normalize(normal - float3(slope.x, 0.0f, slope.y) * material.normal);
-        albedo.r = bubbles * saturate(material.normal);
+        float2 slope;
+        float curvature, foam;
+        sample_water_body(position_world, vertex.ocean_world_xz.x, distance, material, slope, curvature, foam);
+        normal   = normalize(float3(-slope.x, 1.0f, -slope.y));
+        albedo.r = foam;
         // Small-angle change in ray density at the floor, centred on
         // unity and stored at half scale beside the bubble coverage.
-        albedo.g = clamp(0.5f + 0.125f * curvature * material.normal * material.thickness, 0.28f, 0.90f);
-        roughness += 0.32f * albedo.r;
+        albedo.g   = clamp(0.5f + 0.125f * curvature * material.thickness, 0.28f, 0.90f);
+        roughness += 0.32f * foam;
     }
     // fft ocean shading, normal from the displaced surface so lighting follows the swell
-    else if (surface.is_water() && buffer_frame.ocean_enabled > 0.5f)
+    else if (surface.is_water() && !surface.is_pool() && buffer_frame.ocean_enabled > 0.5f)
     {
 #ifndef VISIBILITY_RESOLVE
         [loop] for (uint h = 0; h < buffer_frame.ocean_hull_count; ++h)
@@ -2382,32 +2337,6 @@ gbuffer main_ps(gbuffer_vertex vertex, bool is_front_face : SV_IsFrontFace)
         // foam reads as whitewater in the transparency pass, keep its roughness moderate here so its reflection stays bright enough to light the foam, a full rough surface collapses the reflection to black
         roughness  = lerp(roughness, 0.5f, foam);
     }
-    // enclosed water such as pools has no fft ocean, crossing wavelets keep the surface alive
-    else if (surface.is_water() && normal.y > 0.7f)
-    {
-        const float4 wavelets[5] =
-        {
-            float4( 0.82f,  0.57f, 3.1f, 1.9f),
-            float4(-0.47f,  0.88f, 4.7f, 2.3f),
-            float4( 0.13f, -0.99f, 6.9f, 2.9f),
-            float4(-0.91f, -0.41f, 9.8f, 3.6f),
-            float4( 0.64f, -0.77f, 14.3f, 4.4f)
-        };
-        float time  = fmod((float)buffer_frame.time, 3600.0f);
-        float2 slope = 0.0f;
-        [unroll]
-        for (uint i = 0; i < 5; i++)
-        {
-            float2 direction = wavelets[i].xy;
-            float k          = wavelets[i].z;
-            float amplitude  = 0.018f / k;
-            slope           += direction * k * amplitude * cos(dot(direction, position_world.xz) * k + time * wavelets[i].w);
-        }
-        // far wavelets alias into sparkle, let them settle into a flat mirror
-        slope  *= saturate(1.0f - distance / 80.0f);
-        normal  = normalize(normal + float3(-slope.x, 0.0f, -slope.y));
-    }
-
     // metallic paint, the platelet covering this pixel is picked here and shaded by the lighting passes,
     // uv space keeps both the platelets and the orange peel on the body while the car moves, world
     // positions this far from the origin are too coarse for sub millimetre detail

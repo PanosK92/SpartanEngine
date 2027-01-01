@@ -229,6 +229,16 @@ namespace spartan::scripting
             }
             return std::nullopt;
         };
+        // the surface of the pool or the sea at a position, nil when it is dry there
+        WorldTable["GetWaterHeight"]            = [](const Vector3& position) -> std::optional<float>
+        {
+            float height = 0.0f;
+            if (Renderer::GetWaterHeight(position, height))
+            {
+                return height;
+            }
+            return std::nullopt;
+        };
         WorldTable["GetCameraEntity"]           = []() -> Entity*
         {
             Camera* camera = World::GetCamera();

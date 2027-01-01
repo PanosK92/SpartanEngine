@@ -112,6 +112,25 @@ Editable fields are registered as **attributes** (`SP_REGISTER_ATTRIBUTE_*` macr
 | `CarService` | `car_service` | Service bay and car wash volume |
 | `SkidMarks` | `skid_marks` | Tire marks from wheel slip |
 
+### Water
+
+There is one water, the [`Water`](../source/world/components/water.h) component. The same simulation runs in a fountain, a pool and the sea: FFT waves, wakes and foam from whatever moves through it, refraction, caustics, depth and buoyancy.
+
+| Water | How |
+| ----- | --- |
+| Sea | Leave the size at 0. It fills everything below `sea_level`, a world has one at most |
+| Basin | Give it a size, a depth and optionally a round shape. The entity sits in the middle of the surface |
+| River | Made by the [terrain](terrain.md) |
+| Fountain jet | A `ParticleSystem` with the `WaterJet` render mode above or in a basin, it makes rings where it lands |
+
+```lua
+local pool = entity:AddComponent(ComponentType.Water)
+pool:SetSize(10.0, 4.5) -- metres along x and z
+pool:SetDepth(1.4)
+```
+
+Agents use `entity_create_water` over [MCP](mcp.md). A plane with a blue or glass material is never water: a material file that claims to be water is drawn as plain glass and logs a warning.
+
 ## The `.world` file
 
 [`worlds/empty_example.world`](../worlds/empty_example.world) is the smallest complete example: a camera on a character body, a sun with a script, and a floor.

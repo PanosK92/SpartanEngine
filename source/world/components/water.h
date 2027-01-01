@@ -19,7 +19,9 @@ namespace spartan
     class Mesh;
     class Material;
 
-    // fft ocean surface, simulates the spectrum on the gpu and renders a camera-centered clipmap
+    // all still and wind driven water, one fft spectrum simulated on the gpu and one interactive wake field
+    // without a size it is the open sea, a clipmap that follows the camera at sea level
+    // with a size it is a pool, a tank or a pond, a surface that stays at the entity and stops at its walls
     class Water : public Component
     {
     public:
@@ -54,7 +56,26 @@ namespace spartan
         {
             m_turbidity = (1.0f - Sanitize(clarity, 0.0f, 1.0f, 0.75f)) * 4.0f;
             m_caustics_intensity = 1.0f;
+            m_surface_dirty |= IsBounded();
         }
+
+        // Bounded water, metres along the local x and z of the entity, which sits at the centre of the calm surface.
+        // Zero on either axis is the open sea.
+        bool IsBounded() const { return m_size_x > 0.0f && m_size_z > 0.0f; }
+        float GetSizeX() const { return m_size_x; }
+        float GetSizeZ() const { return m_size_z; }
+        void SetSize(float x, float z);
+        void SetSizeX(float x) { SetSize(x, m_size_z); }
+        void SetSizeZ(float z) { SetSize(m_size_x, z); }
+        // Metres from the calm surface to the floor.
+        float GetDepth() const { return m_depth; }
+        void SetDepth(float depth);
+        // An ellipse inside the size instead of a rectangle.
+        bool GetRound() const { return m_round; }
+        void SetRound(bool round);
+        // What white light turns into on its way through the water.
+        const math::Vector3& GetTint() const { return m_tint; }
+        void SetTint(const math::Vector3& tint);
 
         enum Biome : uint32_t { None, Coastal, OpenOcean };
         enum Species : uint32_t { Fish, Shark, Jellyfish, Whale, Crab, SeaTurtle, SpeciesCount };
@@ -68,6 +89,11 @@ namespace spartan
         void SetSpeciesMask(uint32_t mask) { m_species_mask = mask & all_species; }
         float GetPopulation() const { return m_population; }
         void SetPopulation(float value) { m_population = Sanitize(value, 0.0f, 1.0f, 0.65f); }
+
+        // the spectrum pools use in a world without a sea
+        static constexpr uint32_t cascade_max = 4;
+        static constexpr float cascade_length_default[cascade_max] = { 1000.0f, 250.0f, 62.5f, 15.625f };
+        static constexpr float choppiness_default = 1.2f;
 
         // simulation parameters
         uint32_t GetCascadeCount() const
@@ -137,10 +163,7 @@ namespace spartan
             PushToRenderer(false);
         }
 
-        float GetSeaLevel() const
-        {
-            return m_sea_level;
-        }
+        float GetSeaLevel() const;
 
         void SetSeaLevel(float level)
         {
@@ -169,7 +192,6 @@ namespace spartan
         }
 
     private:
-        static constexpr uint32_t cascade_max = 4;
 
         static float Sanitize(float value, float low, float high, float fallback)
         {
@@ -177,7 +199,10 @@ namespace spartan
         }
 
         void BuildSurface();
+        void BuildSea();
+        void BuildBody();
         void PushToRenderer(bool spectrum_dirty);
+        void PushBody();
 
         // four cascades from swells to microwaves, the spectrum is normalized so wind speed alone dictates the sea state
         uint32_t m_cascade_count              = cascade_max;
@@ -197,6 +222,18 @@ namespace spartan
         // water body optics, read by the renderer each frame, they do not touch the spectrum
         float m_turbidity           = 1.0f; // suspended particles, affects transmission and underwater lighting
         float m_caustics_intensity  = 1.0f; // brightness of the sun caustics on submerged geometry
+
+        // bounded water
+        float m_size_x          = 0.0f;
+        float m_size_z          = 0.0f;
+        float m_depth           = 1.2f;
+        bool m_round            = false;
+        math::Vector3 m_tint    = math::Vector3(0.10f, 0.62f, 0.66f);
+        bool m_surface_dirty    = true;
+
+        // where the entity stood before the sea started to follow the camera
+        math::Vector3 m_rest_position = math::Vector3::Zero;
+        bool m_follows_camera         = false;
 
         // clipmap geometry
         uint32_t m_clipmap_resolution = 128; // outer rings, the two innermost use twice this resolution

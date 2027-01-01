@@ -14,6 +14,25 @@ Commercial use requires written permission and negotiated payment terms.
 
 namespace spartan
 {
+    class Water;
+
+    // a pool, a tank, a pond or a fountain in world space, as the solver, the physics and the renderer see it
+    struct WaterBody
+    {
+        const Water* owner   = nullptr;
+        math::Vector2 centre = math::Vector2::Zero;
+        math::Vector2 axis_x = math::Vector2(1.0f, 0.0f);
+        math::Vector2 half   = math::Vector2::Zero;
+        float level          = 0.0f;
+        float depth          = 0.0f;
+        float fetch          = 0.0f; // m, distance between the closest walls
+        float wave_size      = 0.0f;
+        bool round           = false;
+
+        bool Contains(float x, float z, float margin = 0.0f) const;
+        bool operator==(const WaterBody&) const = default;
+    };
+
     // a vertical wetted slice of a body interacting with the sea, world space
     struct OceanWakeColumn
     {
@@ -39,7 +58,8 @@ namespace spartan
         bool is_circle = false;
     };
 
-    // unified interactive fluid dynamics on top of the fft ocean, a camera-centered toroidal dispersive
+    // the one interactive simulation for the sea, pools and fountains, its cells shrink with the water it is in
+    // unified interactive fluid dynamics on top of the fft waves, a camera-centered toroidal dispersive
     // wave field shared by boats, floating rigid bodies, the swimming player, vehicles, marine life,
     // and static waterline obstacles
     //
@@ -51,7 +71,8 @@ namespace spartan
     public:
         static constexpr uint32_t resolution = 512;
         static constexpr float cell_size     = 0.25f;
-        static constexpr float window_size   = resolution * cell_size;
+        // m, in shallower water the feet make the waves, in deeper water the body does
+        static constexpr float wade_depth    = 0.5f;
 
         // approximate the exponential decay of a submerged disturbance with depth, using its footprint as wavelength
         static float SurfaceInfluence(float water_above_top, float footprint);
@@ -67,13 +88,14 @@ namespace spartan
         static void UnregisterObstacle(uint64_t id);
 
         // recenters the toroidal window on the focus and steps the dispersive fluid solver once per frame
-        static void Tick(float dt, const math::Vector3& focus, float sea_level);
+        // enclosed holds the pools at this level, waves reflect off their edges, empty is the open sea
+        static void Tick(float dt, const math::Vector3& focus, float sea_level, const std::vector<WaterBody>& enclosed);
 
-        // A small enclosed surface uses the same solver at boot scale, with its own bed and reflecting rim.
-        // basin.xyz is the surface centre and basin.w the inside radius, in metres.
-        static constexpr uint32_t pool_resolution = 64;
+        // a fountain jet landing on the water, report it every frame it runs
+        static void Pour(uint64_t id, const math::Vector3& position, float strength);
+
+        // the soles of a walking character, they move the water of a basin too shallow to swim in
         static void DisplaceFoot(const math::Vector3& previous, const math::Vector3& sole);
-        static bool TickPool(float dt, const math::Vector4& basin, float depth, std::vector<uint16_t>& texels, math::Vector4& mapping);
 
         // metres the interactive fluid lifts the ocean surface at world xz, bilinear like the gpu
         static float SampleHeight(float world_x, float world_z);

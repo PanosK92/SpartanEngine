@@ -1240,6 +1240,16 @@ namespace spartan
                 m_properties[i] = property_node.text().as_float();
             }
         }
+
+        // only the Water component and the rivers of a terrain make water, a material file that claims to be water is a flat
+        // imitation without waves, wakes or depth. Both build their material in code and never read one
+        float& is_water = m_properties[static_cast<uint32_t>(MaterialProperty::IsWater)];
+        if (is_water != 0.0f)
+        {
+            SP_LOG_WARNING("\"%s\" imitates water and is drawn as plain glass, use an entity with a Water component instead", file_path.c_str());
+            is_water = 0.0f;
+        }
+
         // Preserve the former thin/thick convention only for files without an explicit classification.
         // Thickness alone cannot distinguish a thin pane from a small closed dielectric volume.
         if (!node_material.child("thin_walled"))

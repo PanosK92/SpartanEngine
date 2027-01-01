@@ -346,10 +346,11 @@ float ocean_cascade_depth_scale(float depth, float wavelength)
 // the interactive fluid dynamics field on top of the fft ocean, see ocean_wake.h
 // r = height (m), g = surface whitewater foam, b = subsurface aerated bubbles, a = wake turbulence
 // fast 1-tap bilinear lookup with immediate AABB early-out (0 taps outside the 128 m active wake window)
-float4 sample_ocean_wake_fast(float2 world_xz, bool previous = false)
+// enclosed asks for the waves of a pool, the field is in one water at a time and the other one reads calm
+float4 sample_ocean_wake_fast(float2 world_xz, bool previous = false, bool enclosed = false)
 {
     float4 mapping = previous ? buffer_frame.ocean_wake_previous : buffer_frame.ocean_wake;
-    if (mapping.w < 0.5f)
+    if (mapping.w < 0.5f || (buffer_frame.water_body.x > 0.5f) != enclosed)
     {
         return 0.0f;
     }
@@ -372,11 +373,11 @@ float4 sample_ocean_wake_fast(float2 world_xz, bool previous = false)
 // combined 4-tap surface query returning (height, foam, bubbles, turbulence) AND C0-continuous central-difference slope;
 // using e >= 1 texel with hardware bilinear equals bilinear interpolation of the cell-centered normal map (zero grid facets,
 // 4 taps inside the wake window vs 25-30 taps previously, and 0 taps outside the 128 m wake window)
-float4 sample_ocean_wake_surface(float2 world_xz, float pixel_footprint, out float2 wake_slope)
+float4 sample_ocean_wake_surface(float2 world_xz, float pixel_footprint, out float2 wake_slope, bool enclosed = false)
 {
     wake_slope = 0.0f;
     float4 mapping = buffer_frame.ocean_wake;
-    if (mapping.w < 0.5f)
+    if (mapping.w < 0.5f || (buffer_frame.water_body.x > 0.5f) != enclosed)
     {
         return 0.0f;
     }
@@ -777,6 +778,114 @@ void sample_ocean_surface(float2 grid_xz, float3 water_position, float view_dist
     // recover from its position, foam looked up that way steps along the mesh rows
     surf = float3(ocean_shore_foam_shape(shore, water_position.xz, footprint), shore.crest * smoothstep(0.35f, 1.1f, shore.height), shore.steepness);
     foam = saturate(max(foam, surf.x));
+}
+
+// walls stop the waves that are longer than the water is wide, the same spectrum as the sea in a smaller box.
+// The shortest cascade shrinks with the box instead, a fountain then has the steepness of a pool with waves of its own size.
+// length is what the cascade spans there, x scales its height and y its slope, the same as GetWaterHeight in ocean.cpp
+float2 water_body_cascade(uint cascade, float fetch, out float length)
+{
+    length  = buffer_frame.ocean_cascade_length[cascade];
+    float s = saturate(2.0f * fetch / length);
+    if (cascade + 1u == buffer_frame.ocean_cascade_count)
+    {
+        length *= max(s, 0.02f);
+        return float2(s, 1.0f);
+    }
+    return s * s;
+}
+
+bool water_body_has_wake(float level)
+{
+    return buffer_frame.water_body.x > 0.5f && abs(level - buffer_frame.water_body.y) < 0.06f;
+}
+
+// metres the fft and everything that moves in the water lift a pool, its walls keep it from moving sideways
+float water_body_height(float2 world_xz, float level, MaterialParameters material, bool previous)
+{
+    float height = 0.0f;
+    if (buffer_frame.water_body.z > 0.5f)
+    {
+        [loop] for (uint c = 0; c < buffer_frame.ocean_cascade_count; ++c)
+        {
+            float L;
+            float scale = water_body_cascade(c, material.height, L).x;
+            if (scale <= 0.01f)
+            {
+                continue;
+            }
+            float3 uv = float3(world_xz / L, (float)c);
+            height   += scale * (previous
+                ? tex_ocean_displacement_previous.SampleLevel(samplers[sampler_bilinear_wrap], uv, 0.0f).y
+                : tex_ocean_displacement.SampleLevel(samplers[sampler_bilinear_wrap], uv, 0.0f).y);
+        }
+        float limit = min(material.thickness * 0.09f, 0.25f);
+        height      = limit * tanh(height * material.normal / max(limit, 1e-4f));
+    }
+    if (water_body_has_wake(level))
+    {
+        height += sample_ocean_wake_fast(world_xz, previous, true).x;
+    }
+    return height;
+}
+
+float2 water_body_wave_slope(float2 world_xz, float slope_width, float fetch)
+{
+    float2 slope  = 0.0f;
+    uint cascades = buffer_frame.ocean_cascade_count;
+    [loop] for (uint c = 0; c < cascades; ++c)
+    {
+        float L;
+        float scale = water_body_cascade(c, fetch, L).y;
+        // the same hand over to the pixel footprint as sample_ocean_surface
+        float low      = c == 0u ? 1.0f : 3.5f;
+        float high     = c + 1u == cascades ? 192.0f : 14.0f;
+        float limit    = L / max(2.0f * slope_width, 1e-5f);
+        float fraction = saturate(log2(max(limit / low, 1.0f)) / log2(high / low));
+        float fade     = sqrt(fraction) * smoothstep(0.0f, 0.25f, fraction) * scale;
+        if (fade <= 0.01f)
+        {
+            continue;
+        }
+        slope += tex_ocean_normal.SampleLevel(samplers[sampler_bilinear_wrap], float3(world_xz / L, (float)c), 0.0f).xy * fade;
+    }
+    return slope;
+}
+
+// slope and minus the laplacian of a pool surface, the curvature is what focuses sunlight on its floor
+void sample_water_body(float3 water_position, float level, float view_distance, MaterialParameters material, out float2 slope, out float curvature, out float foam)
+{
+    slope     = 0.0f;
+    curvature = 0.0f;
+    foam      = 0.0f;
+    float2 p          = water_position.xz;
+    float footprint   = ocean_foam_footprint(view_distance, water_position);
+    float slope_width = sqrt(footprint * ocean_foam_footprint(view_distance));
+    if (buffer_frame.water_body.z > 0.5f && material.normal > 0.0f)
+    {
+        float e   = max(0.04f, footprint);
+        float2 s0 = water_body_wave_slope(p, slope_width, material.height);
+        float2 sx = water_body_wave_slope(p + float2(e, 0.0f), slope_width, material.height);
+        float2 sz = water_body_wave_slope(p + float2(0.0f, e), slope_width, material.height);
+        slope     = s0 * material.normal;
+        curvature = -((sx.x - s0.x) + (sz.y - s0.y)) * material.normal / e;
+    }
+    if (water_body_has_wake(level))
+    {
+        float2 wake_slope;
+        float4 wake = sample_ocean_wake_surface(p, footprint, wake_slope, true);
+        float cell  = 1.0f / (buffer_frame.ocean_wake.z * 512.0f);
+        float e     = max(1.5f * cell, footprint);
+        float h     = sample_ocean_wake_fast(p, false, true).x;
+        float sum   = sample_ocean_wake_fast(p + float2(e, 0.0f), false, true).x + sample_ocean_wake_fast(p - float2(e, 0.0f), false, true).x
+                    + sample_ocean_wake_fast(p + float2(0.0f, e), false, true).x + sample_ocean_wake_fast(p - float2(0.0f, e), false, true).x;
+        float fade  = 1.0f - smoothstep(4.0f * cell, 16.0f * cell, footprint);
+        slope      += wake_slope * fade;
+        curvature  += (4.0f * h - sum) / (e * e) * fade;
+        // the froth a boat leaves at sea, its rafts shrink with the cells of the field so a jet gets palm wide ones
+        float size  = 4.0f * cell;
+        foam        = ocean_wake_foam(float4(wake.x / size, wake.yzw), p / size, footprint / size);
+    }
 }
 
 // chromaticity preserving hdr clamp, the engine sky panorama is clamped to keep huge sun

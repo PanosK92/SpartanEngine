@@ -27,6 +27,8 @@ Commercial use requires written permission and negotiated payment terms.
 #include <initializer_list>
 #include <future>
 #include <unordered_map>
+#include <mutex>
+#include <atomic>
 #include <type_traits>
 #include <tuple>
 //==============================================
@@ -222,6 +224,12 @@ namespace spartan
         {
             uint32_t tile_size = 0;
         };
+
+        // pools and fountains, they share the spectrum and the wake field of the sea
+        // the world owns them, so they live outside the pass state that a reset wipes
+        inline std::vector<WaterBody> m_water_bodies;
+        inline std::mutex m_water_bodies_mutex;
+        inline std::atomic<uint32_t> m_water_body_count = 0;
 
         struct PassState
         {
@@ -425,12 +433,9 @@ namespace spartan
                 uint32_t upload_row_count = 0;
                 bool upload_pending       = false;
                 bool was_simulating       = false;
-                std::shared_ptr<RHI_Texture> pool_texture;
-                std::vector<uint16_t> pool_texels;
-                math::Vector4 pool_basin;
-                math::Vector4 pool_mapping;
-                float pool_depth = 0.0f;
-                bool pool_pending = false;
+                // the water the field is in, kept until another level is closer
+                float level   = 0.0f;
+                bool enclosed = false;
             } ocean_wake;
 
             bool          terrain_enabled = false;

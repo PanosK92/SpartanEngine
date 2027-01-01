@@ -1034,6 +1034,13 @@ struct vertex_processing
         float3 grass_press = grass_root_pressure(surface, instance_pos, time_offset);
 #endif
 
+        // pools and fountains, the waves of the sea that fit between their walls
+        if (surface.is_water() && GetMaterial().is_water_body())
+        {
+            position_world.y += water_body_height(position_world.xz, instance_pos.y, GetMaterial(), time_offset < 0.0f);
+            return;
+        }
+
         // fft ocean, displace the camera-centered clipmap by the summed cascade displacement
         if (surface.is_water() && !surface.is_river() && !surface.is_pool() && buffer_frame.ocean_enabled > 0.5f)
         {
@@ -1902,9 +1909,8 @@ gbuffer_vertex transform_to_world_space(Vertex_PosUvNorTan input, uint instance_
 #endif
 
     // capture the undisplaced world xz before the ocean displacement shifts it, the fft normal and foam are indexed in this domain
-    // For a bounded surface, measure metres from its pivot without adding a
-    // kilometre-scale world translation. This keeps small ripples stable.
-    vertex.ocean_world_xz = surface.is_pool() ? mul(position_local.xyz, (float3x3)transform).xz : position.xz;
+    // bounded water only moves up and down, its pixels need the calm level to know which wake field is theirs
+    vertex.ocean_world_xz = material.is_water_body() ? float2(transform[3].y, 0.0f) : position.xz;
 
 #ifdef RASTER_INTERIORS
     // The raster fallback has no triangle corners in the pixel shader.

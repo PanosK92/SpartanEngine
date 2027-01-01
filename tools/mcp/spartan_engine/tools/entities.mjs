@@ -9,7 +9,7 @@ import { z } from "zod";
 import { send_engine_command } from "../core/engine_session.mjs";
 import { destructive_tool, edit_tool, read_only, register_local_tool, register_tool, tool_result } from "../core/registry.mjs";
 import { output_schemas } from "../schemas.mjs";
-import { component_type, entity_identity_args, quaternion, transform_space, vector3 } from "./shapes.mjs";
+import { component_type, entity_identity_args, quaternion, transform_space, vector2, vector3 } from "./shapes.mjs";
 
 const mesh_type = z.enum(["cube", "quad", "plane", "sphere", "cylinder", "cone"]);
 const body_type = z.enum(["box", "sphere", "plane", "capsule", "mesh", "mesh_convex", "controller", "vehicle", "cloth"]);
@@ -187,6 +187,31 @@ register_tool("primitive_types", "List valid Spartan built-in primitive mesh nam
   annotations: read_only,
   outputSchema: output_schemas.primitive_types,
 });
+
+register_tool(
+  "entity_create_water",
+  [
+    "Create water: a fountain basin, a pool, a flooded room, a pond or the open sea. This is the only way to make water, a plane or mesh with a blue or glass material is never water.",
+    "The surface has FFT waves, wakes and foam from whatever moves through it, refraction, caustics and depth. Things float in it and the player swims in it.",
+    "Give size for bounded water. The position is the middle of the surface, not of the bed. Leave size out for the endless sea, a world has one sea at most.",
+    "Make the basin and its bed yourself, the surface should reach slightly into the walls. Aim WaterJet particle emitters at it for a fountain, they make rings where they land.",
+  ].join(" "),
+  {
+    name: z.string().optional(),
+    parent_id: z.string().optional(),
+    position: vector3.optional().describe("middle of the surface, in the space of the parent"),
+    yaw_degrees: z.number().optional(),
+    size: vector2.optional().describe("metres along x and z, leave out for the sea"),
+    round: z.boolean().optional().describe("an ellipse instead of a rectangle"),
+    depth: z.number().positive().optional().describe("metres from the surface to the bed"),
+    tint: vector3.optional().describe("linear color, 0 to 1"),
+    wave_size: z.number().min(0).optional().describe("about 0.2 to 0.45 indoors, leave out for the default"),
+    clarity: z.number().min(0).max(1).optional(),
+    ...entity_identity_args,
+  },
+  "entity_create_water",
+  { annotations: edit_tool, outputSchema: output_schemas.entity },
+);
 
 register_tool(
   "entity_create_empty",

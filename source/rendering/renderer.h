@@ -37,6 +37,7 @@ namespace spartan
     class Light;
     class Render;
     class Water;
+    struct WaterBody;
     class Font;
     class RHI_Texture;
     class RHI_Shader;
@@ -345,6 +346,7 @@ namespace spartan
         void ResetWorldGeometry();
         void ResetSceneChanges();
         void InvalidateMaterialList();
+        bool OwnsMaterialSlot(const Material* material);
         bool HaveMaterialsChangedThisFrame();
         bool HaveLightsChanged();
         bool HavePathTracingLightsChanged();
@@ -430,6 +432,15 @@ namespace spartan
         );
         void DisableOcean(Water* water);
         bool IsOceanEnabled();
+        // bounded water, pools and tanks that share the spectrum and the wake field of the sea
+        void SetWaterBody(const WaterBody& body);
+        void RemoveWaterBody(const Water* owner);
+        // the sea or any bounded water, a cheap test before the queries below
+        bool HasWater();
+        // the calm surface and the moving one above or below a world position, a pool wins over the sea around it
+        // depth is the one of the pool, the sea reports a large one
+        bool GetWaterLevel(const math::Vector3& position, float& level);
+        bool GetWaterHeight(const math::Vector3& position, float& height, float* depth = nullptr);
         const Water* GetActiveOcean();
         // world space wave height at (x, z) from the readback of the gpu displacement, false when no ocean is active
         bool GetOceanHeight(const float x, const float z, float& height);

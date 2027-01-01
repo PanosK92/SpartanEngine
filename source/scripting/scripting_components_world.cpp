@@ -134,6 +134,16 @@ namespace spartan::scripting
         void register_water(lua_State* state)
         {
             visual::usertype<Water, Component>(state, "Water",
+                // a pool, a tank or a fountain, without a size the water is the open sea
+                "SetSize",              &Water::SetSize,
+                "GetSizeX",             &Water::GetSizeX,
+                "GetSizeZ",             &Water::GetSizeZ,
+                "GetDepth",             &Water::GetDepth,
+                "SetDepth",             &Water::SetDepth,
+                "GetRound",             &Water::GetRound,
+                "SetRound",             &Water::SetRound,
+                "GetTint",              [](Water& self) { return self.GetTint(); },
+                "SetTint",              &Water::SetTint,
                 "GetWaveSize",          &Water::GetWaveSize,
                 "SetWaveSize",          &Water::SetWaveSize,
                 "GetSurfSize",          &Water::GetSurfSize,

@@ -95,7 +95,7 @@ namespace spartan::project_health::detail
                     if (key == "mesh_name" && (value == "standard_cube" || value == "standard_quad" ||
                         value == "standard_cone" || value == "standard_cylinder" || value == "standard_sphere" || value == "ocean"))
                         continue;
-                    if (key == "material_name" && value == "water_fft") continue; // created by Water
+                    if (key == "material_name" && (value == "water_fft" || value.starts_with("water_body"))) continue; // created by Water
                     const char* path = key == "mesh_name" ? "mesh_path" : key == "texture_name" ? "texture_path" : "material_path";
                     // Render::Load retries by name when the path cannot be loaded. Only worlds
                     // have a native search scope for this fallback, unlike a shared prefab.

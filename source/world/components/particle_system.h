@@ -183,6 +183,7 @@ namespace spartan
         float GetVelocityInheritance() const;
         void SetVelocityInheritance(float inheritance);
         float GetVelocityStretch() const;
+        float GetJetWaterline() const; // where a water jet lands, the water under it or its own height without any
         void SetVelocityStretch(float stretch);
 
         // wheel vortex, particles orbit an axle so smoke leaves the contact patch backwards and curls up

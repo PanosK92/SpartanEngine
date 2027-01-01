@@ -3522,7 +3522,14 @@ void Properties::ShowWater(spartan::Water* water) const
 
     {
         char summary[96];
-        snprintf(summary, sizeof(summary), "%s \xC2\xB7 sea at %.1f m", wave_word(water->GetWaveSize()), water->GetSeaLevel());
+        if (water->IsBounded())
+        {
+            snprintf(summary, sizeof(summary), "%s \xC2\xB7 %.1f by %.1f m", wave_word(water->GetWaveSize()), water->GetSizeX(), water->GetSizeZ());
+        }
+        else
+        {
+            snprintf(summary, sizeof(summary), "%s \xC2\xB7 sea at %.1f m", wave_word(water->GetWaveSize()), water->GetSeaLevel());
+        }
         component_summary(summary);
     }
 
@@ -3539,6 +3546,54 @@ void Properties::ShowWater(spartan::Water* water) const
         const char* clarity_word = clarity < 30.0f ? "murky" : (clarity < 70.0f ? "clear" : "crystal");
         snprintf(format, sizeof(format), "%%.0f%%%%  \xC2\xB7  %s", clarity_word);
         property_slider("Clarity", &clarity, 0.0f, 100.0f, format, "Higher values let you see farther through the water. Lower values add suspended particles and soften underwater sunlight.");
+
+        bool bounded = water->IsBounded();
+        if (property_toggle("Pool", &bounded, "A pool, tank or fountain that ends at its walls. Off is the open sea around the camera."))
+        {
+            water->SetSize(bounded ? 8.0f : 0.0f, bounded ? 8.0f : 0.0f);
+        }
+        if (water->IsBounded())
+        {
+            float size[2] = { water->GetSizeX(), water->GetSizeZ() };
+            layout::begin_property("Size", "Width and length between the walls. The entity sits at the centre of the calm surface.");
+            if (ImGui::DragFloat2("##water_size", size, 0.05f, 0.1f, 1000.0f, "%.2f m"))
+            {
+                water->SetSize(max(size[0], 0.1f), max(size[1], 0.1f));
+            }
+            ImGui::EditorUi::decorate_field();
+
+            float depth = water->GetDepth();
+            layout::begin_property("Depth", "From the calm surface to the floor.");
+            if (ImGui::DragFloat("##water_depth", &depth, 0.02f, 0.02f, 100.0f, "%.2f m"))
+            {
+                water->SetDepth(depth);
+            }
+            ImGui::EditorUi::decorate_field();
+
+            bool round = water->GetRound();
+            if (property_toggle("Round", &round, "An ellipse inside the size instead of a rectangle."))
+            {
+                water->SetRound(round);
+            }
+
+            float tint[3] = { water->GetTint().x, water->GetTint().y, water->GetTint().z };
+            layout::begin_property("Tint", "What white light turns into on its way through the water.");
+            if (ImGui::ColorEdit3("##water_tint", tint, ImGuiColorEditFlags_Float))
+            {
+                water->SetTint(Vector3(tint[0], tint[1], tint[2]));
+            }
+
+            if (wave_size != water->GetWaveSize())
+            {
+                water->SetWaveSize(wave_size);
+            }
+            if (clarity != water->GetClarity() * 100.0f)
+            {
+                water->SetClarity(clarity / 100.0f);
+            }
+            component_end();
+            return;
+        }
 
         layout::begin_property("Sea level", "Height of the still water surface in world meters.");
         ImGui::DragFloat("##sea_level", &sea_level, 0.1f, -1000.0f, 1000.0f, "%.1f m");

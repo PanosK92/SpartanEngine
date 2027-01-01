@@ -134,6 +134,10 @@ namespace spartan::mcp_components
             {
                 return std::to_string(static_cast<uint32_t>(std::any_cast<ParticleLightingMode>(value)));
             }
+            if (type == typeid(ParticleRenderMode))
+            {
+                return std::to_string(static_cast<uint32_t>(std::any_cast<ParticleRenderMode>(value)));
+            }
             if (type == typeid(Material*))
             {
                 Material* material = std::any_cast<Material*>(value);
@@ -177,7 +181,9 @@ namespace spartan::mcp_components
                 type == typeid(SplineFollowMode) ||
                 type == typeid(Text3DAlignment) ||
                 type == typeid(ParticlePreset) ||
-                type == typeid(ParticleBlendMode) || type == typeid(ParticleLightingMode);
+                type == typeid(ParticleBlendMode) ||
+                type == typeid(ParticleLightingMode) ||
+                type == typeid(ParticleRenderMode);
         }
 
         bool parse_attribute_value(const Attribute& attribute, const std::string& value, std::any& parsed, std::string& error)
@@ -429,6 +435,17 @@ namespace spartan::mcp_components
                     return false;
                 }
                 parsed = static_cast<ParticleLightingMode>(result);
+                return true;
+            }
+            if (type == typeid(ParticleRenderMode))
+            {
+                uint32_t result = 0;
+                if (!parse_uint32(value, result) || result >= static_cast<uint32_t>(ParticleRenderMode::Count))
+                {
+                    error = "invalid particle_render_mode";
+                    return false;
+                }
+                parsed = static_cast<ParticleRenderMode>(result);
                 return true;
             }
 

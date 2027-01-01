@@ -56,12 +56,28 @@ namespace spartan
         constexpr int32_t tile_mask      = tile_res - 1;
         constexpr int32_t tile_count     = tile_res * tile_res;
         static_assert((1 << tile_res_shift) == tile_res, "tile_res_shift must match log2(tile_res)");
-        constexpr float cell_size        = OceanWake::cell_size;
-        constexpr float inv_cell         = 1.0f / cell_size;
-        constexpr float step_dt          = 1.0f / 45.0f; // CFL = sqrt(g*1.8) * (1/45) / 0.25 = 0.373 (1.9x below 0.707 2D limit)
-        constexpr uint32_t steps_max     = 3;
         constexpr float gravity          = 9.81f;
         constexpr float inv_gravity      = 1.0f / gravity;
+
+        // one solver for every size of water, the cells and the timestep shrink together so it stays as stable in a fountain as at sea
+        struct Scale
+        {
+            float cell_size    = OceanWake::cell_size;
+            float step_dt      = 1.0f / 45.0f; // CFL = sqrt(g*1.8) * (1/45) / 0.25 = 0.373 (1.9x below 0.707 2D limit)
+            uint32_t steps_max = 3;
+            float absorption   = 0.0f;         // per second, what the walls take out of the waves they return
+
+            float inv_cell() const     { return 1.0f / cell_size; }
+            float window() const       { return cell_size * res; }
+            float stable_depth() const { return 0.42f * cell_size * cell_size / (gravity * step_dt * step_dt); }
+            // thresholds tuned at sea, a ripple in a fountain is a fraction of one there
+            float relative() const     { return cell_size / OceanWake::cell_size; }
+        };
+        constexpr Scale scale_sea      = {};
+        constexpr Scale scale_pool     = { 1.0f / 16.0f, 1.0f / 90.0f,  6,  0.25f };
+        constexpr Scale scale_fountain = { 1.0f / 64.0f, 1.0f / 180.0f, 10, 1.35f };
+        constexpr float fountain_size  = 4.0f; // m, water narrower than this gets the finest cells
+
         constexpr float depth_dry        = 0.03f;  // m, shallower cells are beach that reflects waves
         constexpr int32_t sponge_cells   = 32;     // 8 m absorbing border around the 128 m window
         constexpr float sponge_rate      = 5.5f;   // per second at the outer rim
@@ -187,6 +203,7 @@ namespace spartan
             float* __restrict flux_z_out,
             float damping,
             float dt_dx,
+            float step_dt,
             int32_t x0,
             int32_t z0)
         {
@@ -274,6 +291,8 @@ namespace spartan
             float* __restrict bub_out,
             float* __restrict turb_out,
             float dt_dx,
+            float step_dt,
+            float inv_cell,
             int32_t x0,
             int32_t z0,
             float& out_peak,
@@ -409,6 +428,8 @@ namespace spartan
             float decay_foam,
             float decay_bubble,
             float decay_turb,
+            float step_dt,
+            float inv_cell,
             int32_t x0,
             int32_t z0,
             float& out_peak,
@@ -592,9 +613,22 @@ namespace spartan
             bool reported     = false;
         };
 
+        // a jet falling back into the water, it stirs the surface where it lands for as long as it is reported
+        struct Jet
+        {
+            Vector3 position = Vector3::Zero;
+            float strength   = 0.0f;
+            uint32_t idle    = 0;
+        };
+
         struct State
         {
             mutex lock;
+            Scale scale;
+            vector<WaterBody> enclosed; // the pools the field is in, empty at sea
+            bool enclosed_dirty = false;
+            unordered_map<uint64_t, Jet> jets;
+            uint32_t jet_seed   = 1u;
             vector<float> height;
             vector<float> height_next;
             vector<float> eta_eff;    // dispersive pressure potential
@@ -717,11 +751,11 @@ namespace spartan
             return h < 0.0f ? -capped : capped;
         }
 
-        void ensure_cells(State& s, int32_t side = res)
+        void ensure_cells(State& s)
         {
             if (s.height.empty())
             {
-                const size_t count = static_cast<size_t>(side) * side;
+                const size_t count = static_cast<size_t>(res) * res;
                 s.height.assign(count, 0.0f);
                 s.height_next.assign(count, 0.0f);
                 s.eta_eff.assign(count, 0.0f);
@@ -753,8 +787,8 @@ namespace spartan
                 return 0.0f;
             }
 
-            const float gx   = world_x * inv_cell - 0.5f;
-            const float gz   = world_z * inv_cell - 0.5f;
+            const float gx   = world_x * s.scale.inv_cell() - 0.5f;
+            const float gz   = world_z * s.scale.inv_cell() - 0.5f;
             const float fx0  = floorf(gx);
             const float fz0  = floorf(gz);
             const int32_t x0 = static_cast<int32_t>(fx0);
@@ -773,8 +807,8 @@ namespace spartan
                 return Vector2::Zero;
             }
 
-            const int32_t cx = static_cast<int32_t>(floorf(world_x * inv_cell));
-            const int32_t cz = static_cast<int32_t>(floorf(world_z * inv_cell));
+            const int32_t cx = static_cast<int32_t>(floorf(world_x * s.scale.inv_cell()));
+            const int32_t cz = static_cast<int32_t>(floorf(world_z * s.scale.inv_cell()));
             if (!in_window(s, cx, cz))
             {
                 return Vector2::Zero;
@@ -867,12 +901,16 @@ namespace spartan
                 }
             }
 
+            const float cell_size = s.scale.cell_size;
+            const float inv_cell  = s.scale.inv_cell();
             const float win_min_x = s.origin_x * cell_size;
             const float win_min_z = s.origin_z * cell_size;
-            const float win_max_x = win_min_x + OceanWake::window_size;
-            const float win_max_z = win_min_z + OceanWake::window_size;
-            const float sea_lo    = s.sea_level - 0.6f;
-            const float sea_hi    = s.sea_level + 1.2f;
+            const float win_max_x = win_min_x + s.scale.window();
+            const float win_max_z = win_min_z + s.scale.window();
+            // at sea the margin covers the swell, in a pool only what really stands in the water counts, not the spout above it
+            const float sea_lo    = s.sea_level - (s.enclosed.empty() ? 0.6f : 0.02f);
+            const float sea_hi    = s.sea_level + (s.enclosed.empty() ? 1.2f : 0.02f);
+            const float thinnest  = 0.6f * cell_size;
 
             for (const auto& entry : s.obstacles)
             {
@@ -880,6 +918,15 @@ namespace spartan
                 if (obs.max_y < sea_lo || obs.min_y > sea_hi)
                 {
                     continue;
+                }
+                // the basin itself pierces the surface as well, only what stands inside the water is an obstacle
+                if (!s.enclosed.empty())
+                {
+                    const WaterBody& body = s.enclosed.front();
+                    if (max(obs.max_x - obs.min_x, obs.max_z - obs.min_z) > 0.5f * body.fetch)
+                    {
+                        continue;
+                    }
                 }
                 if (obs.max_x < win_min_x || obs.min_x > win_max_x || obs.max_z < win_min_z || obs.min_z > win_max_z)
                 {
@@ -892,8 +939,8 @@ namespace spartan
                 const int32_t cz1 = min(s.origin_z + res - 1, static_cast<int32_t>(floorf(obs.max_z * inv_cell)));
                 const float mid_x = 0.5f * (obs.min_x + obs.max_x);
                 const float mid_z = 0.5f * (obs.min_z + obs.max_z);
-                const float rx    = max(0.5f * (obs.max_x - obs.min_x), 0.15f);
-                const float rz    = max(0.5f * (obs.max_z - obs.min_z), 0.15f);
+                const float rx    = max(0.5f * (obs.max_x - obs.min_x), thinnest);
+                const float rz    = max(0.5f * (obs.max_z - obs.min_z), thinnest);
 
                 for (int32_t cz = cz0; cz <= cz1; cz++)
                 {
@@ -948,14 +995,58 @@ namespace spartan
             s.turbulence[i]     = 0.0f;
             s.turb_next[i]      = 0.0f;
 
-            const float spd = depth > depth_dry ? gravity * min(depth, s.depth_key) : 0.0f;
+            // a beach reflects before it is dry, a basin says itself where it ends
+            const float spd = depth > (s.enclosed.empty() ? depth_dry : 0.0f) ? gravity * min(depth, s.depth_key) : 0.0f;
             s.bed_speed2[i] = spd;
             s.speed2[i]     = spd;
             s.obstacle[i]   = spd > 0.0f ? 0u : 1u;
         }
 
+        float enclosed_depth(const State& s, float x, float z)
+        {
+            float depth = 0.0f;
+            for (const WaterBody& body : s.enclosed)
+            {
+                if (body.Contains(x, z))
+                {
+                    depth = max(depth, body.depth);
+                }
+            }
+            return depth;
+        }
+
+        // pools stream in and out around the camera, the walls move but the waves still between them stay
+        void refresh_enclosed_bed(State& s)
+        {
+            const float cell_size = s.scale.cell_size;
+            ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
+            {
+                for (uint32_t row = first; row < last; ++row)
+                {
+                    const int32_t cz = s.origin_z + static_cast<int32_t>(row);
+                    for (int32_t cx = s.origin_x; cx < s.origin_x + res; ++cx)
+                    {
+                        const float speed2 = gravity * min(enclosed_depth(s, (cx + 0.5f) * cell_size, (cz + 0.5f) * cell_size), s.depth_key);
+                        const size_t i     = cell_index(cx, cz);
+                        if (speed2 == s.bed_speed2[i])
+                        {
+                            continue;
+                        }
+                        s.bed_speed2[i] = speed2;
+                        if (speed2 <= 0.0f)
+                        {
+                            s.height[i] = s.height_next[i] = s.eta_eff[i] = 0.0f;
+                            s.flux_x[i] = s.flux_x_next[i] = s.flux_z[i] = s.flux_z_next[i] = 0.0f;
+                        }
+                    }
+                }
+            }, static_cast<uint32_t>(res));
+        }
+
         void reset_region(State& s, Terrain* terrain, int32_t x0, int32_t z0, int32_t width, int32_t height)
         {
+            const float cell_size = s.scale.cell_size;
+            const bool enclosed   = !s.enclosed.empty();
             // Each worker owns whole rows, including the positive face of each cell.
             ThreadPool::ParallelLoop([&](uint32_t first, uint32_t last)
             {
@@ -967,7 +1058,10 @@ namespace spartan
                         (x0 + 0.5f) * cell_size, (z + 0.5f) * cell_size, cell_size,
                         std::span<float>(bed, static_cast<size_t>(width)));
                     for (int32_t x = 0; x < width; ++x)
-                        reset_cell_depth(s, x0 + x, z, sampled ? s.sea_level - bed[x] : s.depth_key);
+                    {
+                        const float depth = enclosed ? enclosed_depth(s, (x0 + x + 0.5f) * cell_size, (z + 0.5f) * cell_size) : sampled ? s.sea_level - bed[x] : s.depth_key;
+                        reset_cell_depth(s, x0 + x, z, depth);
+                    }
                 }
             }, static_cast<uint32_t>(height));
 
@@ -1033,11 +1127,12 @@ namespace spartan
 
         void move_window(State& s, const Vector3& focus, float sea_level)
         {
-            const int32_t target_x       = static_cast<int32_t>(floorf(focus.x * inv_cell)) - res / 2;
-            const int32_t target_z       = static_cast<int32_t>(floorf(focus.z * inv_cell)) - res / 2;
-            constexpr float stable_depth = 0.42f * cell_size * cell_size / (gravity * step_dt * step_dt);
-            const float depth            = clamp(cvar_depth.GetValue(), 0.2f, stable_depth);
-            Terrain* terrain             = Terrain::FindActive();
+            const int32_t target_x       = static_cast<int32_t>(floorf(focus.x * s.scale.inv_cell())) - res / 2;
+            const int32_t target_z       = static_cast<int32_t>(floorf(focus.z * s.scale.inv_cell())) - res / 2;
+            const bool enclosed          = !s.enclosed.empty();
+            const float stable_depth     = s.scale.stable_depth();
+            const float depth            = enclosed ? stable_depth : clamp(cvar_depth.GetValue(), 0.2f, stable_depth);
+            Terrain* terrain             = enclosed ? nullptr : Terrain::FindActive();
 
             const bool rebuild = !s.origin_valid || sea_level != s.sea_level || depth != s.depth_key || abs(target_x - s.origin_x) >= res || abs(target_z - s.origin_z) >= res;
             if (rebuild)
@@ -1049,7 +1144,8 @@ namespace spartan
                 s.origin_valid = true;
                 memset(s.tile_active,   0, sizeof(s.tile_active));
                 memset(s.tile_aeration, 0, sizeof(s.tile_aeration));
-                if (!terrain)
+                s.enclosed_dirty = false;
+                if (!terrain && !enclosed)
                 {
                     const float spd = depth > depth_dry ? gravity * depth : 0.0f;
                     fill(s.height.begin(), s.height.end(), 0.0f);
@@ -1076,7 +1172,7 @@ namespace spartan
                 memset(s.tile_dirty_pack, 1u, sizeof(s.tile_dirty_pack));
                 memset(s.tile_dirty_gpu,  3u, sizeof(s.tile_dirty_gpu));
                 s.needs_upload = true;
-                stamp_obstacles_locked(s, terrain != nullptr);
+                stamp_obstacles_locked(s, terrain || enclosed);
                 update_sponge(s);
                 return;
             }
@@ -1120,53 +1216,36 @@ namespace spartan
             {
                 update_sponge(s);
             }
-            if (shifted || s.obstacles_dirty)
+            const bool walls_moved = s.enclosed_dirty;
+            if (walls_moved)
             {
-                stamp_obstacles_locked(s, terrain != nullptr);
+                refresh_enclosed_bed(s);
+                s.enclosed_dirty = false;
+            }
+            if (shifted || walls_moved || s.obstacles_dirty)
+            {
+                stamp_obstacles_locked(s, terrain || enclosed);
             }
         }
 
-        // Keep the offshore SIMD kernels specialised for their fixed row pitch and timestep.
-        // Smaller domains use the same scalar pressure, flux and surface passes.
-        template<int32_t side, int32_t hz>
-        struct WaveGrid
-        {
-            static_assert(std::has_single_bit(static_cast<uint32_t>(side)) && side >= tile_size && side <= static_cast<int32_t>(OceanWake::resolution));
-            static constexpr int32_t res            = side;
-            static constexpr int32_t mask           = res - 1;
-            static constexpr int32_t tile_res       = res >> tile_shift;
-            static constexpr int32_t tile_res_shift = std::countr_zero(static_cast<uint32_t>(tile_res));
-            static constexpr int32_t tile_mask      = tile_res - 1;
-            static constexpr int32_t tile_count     = tile_res * tile_res;
-            static constexpr float step_dt          = 1.0f / hz;
-            static constexpr bool offshore          = side == static_cast<int32_t>(OceanWake::resolution);
-            const float cell_size;
-            const float inv_cell = 1.0f / cell_size;
-
-            void splat_gaussian_volume(State& s, float x, float z, float signed_volume, float radius) const;
-            float step(State& s) const;
-        };
-        constexpr WaveGrid<res, 45> ocean_grid{cell_size};
-        static_assert(ocean_grid.step_dt == step_dt);
-        using PoolGrid = WaveGrid<OceanWake::pool_resolution, 90>;
-
         // band-limited Gaussian volume footprint: exact volume conservation with zero grid-aliasing spikes
-        template<int32_t side, int32_t hz>
-        void WaveGrid<side, hz>::splat_gaussian_volume(State& s, float x, float z, float signed_volume, float radius) const
+        void splat_gaussian_volume(State& s, float x, float z, float signed_volume, float radius)
         {
-            if (fabsf(signed_volume) < 1e-6f || !isfinite(x) || !isfinite(z) || !isfinite(signed_volume))
+            const float cell_size = s.scale.cell_size;
+            const float inv_cell  = s.scale.inv_cell();
+            if (fabsf(signed_volume) < 1e-6f * s.scale.relative() * s.scale.relative() * s.scale.relative() || !isfinite(x) || !isfinite(z) || !isfinite(signed_volume))
             {
                 return;
             }
 
-            const float sigma       = offshore ? clamp(radius * 0.95f, 0.38f, 2.2f) : max(radius * 0.95f, 1.5f * cell_size);
+            const float sigma       = clamp(radius * 0.95f, 1.5f * cell_size, 2.2f);
             const float sigma2      = sigma * sigma;
             const float inv_2sigma2 = 0.5f / sigma2;
             const float amp         = signed_volume / (two_pi * sigma2); // integral over dA == signed_volume
 
             const int32_t center_x = static_cast<int32_t>(floorf(x * inv_cell));
             const int32_t center_z = static_cast<int32_t>(floorf(z * inv_cell));
-            const int32_t r_cells  = min(static_cast<int32_t>(ceilf(2.5f * sigma * inv_cell)), 11);
+            const int32_t r_cells  = min(static_cast<int32_t>(ceilf(2.5f * sigma * inv_cell)), 32);
 
             if (center_x + r_cells < s.origin_x || center_x - r_cells >= s.origin_x + res ||
                 center_z + r_cells < s.origin_z || center_z - r_cells >= s.origin_z + res)
@@ -1206,10 +1285,7 @@ namespace spartan
             }
             if (touched)
             {
-                if constexpr (offshore)
-                    mark_rect_tiles_active(s, cx_lo, cx_hi, cz_lo, cz_hi);
-                else
-                    memset(s.tile_active, 1u, tile_count);
+                mark_rect_tiles_active(s, cx_lo, cx_hi, cz_lo, cz_hi);
                 s.needs_upload = true;
             }
         }
@@ -1242,7 +1318,10 @@ namespace spartan
                 return;
             }
 
-            const float abs_vy = max(-bk.vy_min, bk.vy_max);
+            const float cell_size = s.scale.cell_size;
+            const float inv_cell  = s.scale.inv_cell();
+            const float step_dt   = s.scale.step_dt;
+            const float abs_vy    = max(-bk.vy_min, bk.vy_max);
             if (bk.speed_h < 0.08f && abs_vy < 0.08f && bk.max_aeration < 0.01f && !entry_impact)
             {
                 return;
@@ -1457,11 +1536,11 @@ namespace spartan
                             {
                                 if (v1 > 1e-5f)
                                 {
-                                    ocean_grid.splat_gaussian_volume(s, x1, z1,  v1 * dv_scale, r1);
+                                    splat_gaussian_volume(s, x1, z1,  v1 * dv_scale, r1);
                                 }
                                 if (v0 > 1e-5f)
                                 {
-                                    ocean_grid.splat_gaussian_volume(s, x0, z0, -v0 * dv_scale, r0);
+                                    splat_gaussian_volume(s, x0, z0, -v0 * dv_scale, r0);
                                 }
                             }
                         }
@@ -1505,7 +1584,7 @@ namespace spartan
                             cx -= clamp(curr.vx * back, -2.5f, 2.5f);
                             cz -= clamp(curr.vz * back, -2.5f, 2.5f);
                         }
-                        ocean_grid.splat_gaussian_volume(s, cx, cz, curr.volume * dv_scale, curr.radius);
+                        splat_gaussian_volume(s, cx, cz, curr.volume * dv_scale, curr.radius);
 
                         bk.cx           += cx * curr.volume;
                         bk.cz           += cz * curr.volume;
@@ -1524,7 +1603,7 @@ namespace spartan
                         {
                             if (prev.volume > 1e-5f)
                             {
-                                ocean_grid.splat_gaussian_volume(s, prev.x, prev.z, -prev.volume * dv_scale, prev.radius);
+                                splat_gaussian_volume(s, prev.x, prev.z, -prev.volume * dv_scale, prev.radius);
                             }
                         }
                     }
@@ -1604,8 +1683,8 @@ namespace spartan
                 const float fx   = ex < sponge_cells ? 1.0f - static_cast<float>(ex) / sponge_cells : 0.0f;
                 const float fz   = ez < sponge_cells ? 1.0f - static_cast<float>(ez) / sponge_cells : 0.0f;
                 // cubic sponge profile absorbs outgoing waves smoothly with zero reflection
-                s.sponge_x[i]    = sponge_rate * fx * fx * fx;
-                s.sponge_z[i]    = sponge_rate * fz * fz * fz;
+                s.sponge_x[i]    = sponge_rate * fx * fx * fx + s.scale.absorption;
+                s.sponge_z[i]    = sponge_rate * fz * fz * fz + s.scale.absorption;
             }
         }
 
@@ -1613,9 +1692,12 @@ namespace spartan
         // Neumann reflection on obstacles, and two-timescale turbulent foam/bubble transport.
         // Uses 32x32 active tiles, a separate aeration mask (skipping foam/bubble/turbulence work on ~85% wave-only tiles),
         // zero-copyback O(1) buffer swaps, and AVX2+FMA interior SIMD kernels.
-        template<int32_t side, int32_t hz>
-        float WaveGrid<side, hz>::step(State& s) const
+        float step(State& s)
         {
+            const float step_dt   = s.scale.step_dt;
+            const float inv_cell  = s.scale.inv_cell();
+            const float sleep_eps = tile_sleep_eps * s.scale.relative();
+
             // dilate active wave tiles and active aeration tiles by Chebyshev radius 1
             uint16_t work_tiles[tile_count];
             uint8_t aer_work[tile_count];
@@ -1694,7 +1776,7 @@ namespace spartan
                     if (tx > 0 && tx < tile_res - 1 && tz > 0 && tz < tile_res - 1 && !s.tile_has_obstacle[t])
                     {
 #if defined(SP_OCEAN_WAKE_X64_SIMD)
-                        if (offshore && g_has_avx2_f16c)
+                        if (g_has_avx2_f16c)
                         {
                             avx2_pass1_tile(height_in, eta_buf, x0, z0);
                             continue;
@@ -1756,9 +1838,9 @@ namespace spartan
                     if (tx > 0 && tx < tile_res - 1 && tz > 0 && tz < tile_res - 1 && !s.tile_has_obstacle[t] && tx != seam_tx && tz != seam_tz)
                     {
 #if defined(SP_OCEAN_WAKE_X64_SIMD)
-                        if (offshore && g_has_avx2_f16c)
+                        if (g_has_avx2_f16c)
                         {
-                            avx2_pass2_tile(eta_buf, flux_x_buf, flux_z_buf, speed2_in, s.sponge_x, s.sponge_z, flux_x_out, flux_z_out, damping, dt_dx, x0, z0);
+                            avx2_pass2_tile(eta_buf, flux_x_buf, flux_z_buf, speed2_in, s.sponge_x, s.sponge_z, flux_x_out, flux_z_out, damping, dt_dx, step_dt, x0, z0);
                             continue;
                         }
 #endif
@@ -1862,14 +1944,14 @@ namespace spartan
                     if (tx > 0 && tx < tile_res - 1 && tz > 0 && tz < tile_res - 1 && !s.tile_has_obstacle[t])
                     {
 #if defined(SP_OCEAN_WAKE_X64_SIMD)
-                        if (offshore && g_has_avx2_f16c)
+                        if (g_has_avx2_f16c)
                         {
                             if (do_aer)
                             {
                                 avx2_pass3_full_tile(
                                     height_in, flux_x_buf, flux_z_buf, speed2_in, foam_in, bub_in, turb_in, s.sponge_x, s.sponge_z,
                                     height_out, foam_out, bub_out, turb_out,
-                                    dt_dx, decay_foam, decay_bubble, decay_turb, x0, z0, local_peak, local_energy, local_aer_peak
+                                    dt_dx, decay_foam, decay_bubble, decay_turb, step_dt, inv_cell, x0, z0, local_peak, local_energy, local_aer_peak
                                 );
                             }
                             else
@@ -1877,7 +1959,7 @@ namespace spartan
                                 avx2_pass3_wave_only_tile(
                                     height_in, flux_x_buf, flux_z_buf, s.sponge_x, s.sponge_z,
                                     height_out, foam_out, bub_out, turb_out,
-                                    dt_dx, x0, z0, local_peak, local_energy, local_aer_peak
+                                    dt_dx, step_dt, inv_cell, x0, z0, local_peak, local_energy, local_aer_peak
                                 );
                             }
                             tile_peaks[idx]    = local_peak;
@@ -2164,8 +2246,8 @@ namespace spartan
             for (uint32_t idx = 0; idx < work_count; idx++)
             {
                 const int32_t t      = static_cast<int32_t>(work_tiles[idx]);
-                const bool keep_live = tile_energy[idx] >= tile_sleep_eps;
-                const bool keep_aer  = tile_aer_peak[idx] >= tile_sleep_eps;
+                const bool keep_live = tile_energy[idx] >= sleep_eps;
+                const bool keep_aer  = tile_aer_peak[idx] >= sleep_eps;
                 peak                 = max(peak, tile_peaks[idx]);
 
                 if (keep_live)
@@ -2267,129 +2349,99 @@ namespace spartan
             s.active        = false;
         }
 
-        struct PoolState : State
+        // falling water lands as separate drops, each one digs a hole and raises what it pushed out beside it
+        void inject_jets(State& s)
         {
-            Vector4 basin; // centre, radius
-            float depth = 0.0f;
-
-            // Leave at least one dry cell around the rim for reflecting boundary conditions.
-            float width() const { return max(2.0f, 2.0f * basin.w * PoolGrid::res / (PoolGrid::res - 2)); }
-
-            void prepare(const PoolGrid& grid)
+            const float strength = max(cvar_strength.GetValue(), 0.0f);
+            const auto random    = [&s]()
             {
-                ensure_cells(*this, PoolGrid::res);
-                // CFL^2 < 0.5 even for basins deeper than the shallow-water model resolves.
-                const float c_max = 0.65f * grid.cell_size / grid.step_dt;
-                const float c2 = min(gravity * depth, c_max * c_max);
-                for (int32_t z = 0; z < grid.res; ++z)
+                s.jet_seed = s.jet_seed * 1664525u + 1013904223u;
+                return static_cast<float>(s.jet_seed >> 8) / 16777216.0f;
+            };
+            for (const auto& entry : s.jets)
+            {
+                const Jet& jet = entry.second;
+                if (fabsf(jet.position.y - s.sea_level) > 0.3f)
                 {
-                    const float dz = (z + 0.5f - grid.res / 2) * grid.cell_size;
-                    for (int32_t x = 0; x < grid.res; ++x)
-                    {
-                        const float dx = (x + 0.5f - grid.res / 2) * grid.cell_size;
-                        const int32_t i = z * grid.res + x;
-                        obstacle[i] = dx * dx + dz * dz >= basin.w * basin.w;
-                        speed2[i]   = obstacle[i] ? 0.0f : c2;
-                    }
+                    continue;
                 }
-                // Rough stone absorbs returned waves much faster than the open sea.
-                fill_n(sponge_x, grid.res, 1.35f);
-                memset(tile_has_obstacle, 1u, grid.tile_count);
-                active = true;
-            }
-        };
+                // about 60 ml at a time in any water, finer steps pour more often so each one brings less
+                const float drop   = 1.5f * s.scale.cell_size;
+                const float volume = jet.strength * strength * 6.1e-5f * sqrtf(s.scale.step_dt * 90.0f) * (0.4f + random());
+                const float angle  = random() * two_pi;
+                const float reach  = 0.11f * sqrtf(random());
+                const float side   = random() * two_pi;
+                const float x      = jet.position.x + cosf(angle) * reach;
+                const float z      = jet.position.z + sinf(angle) * reach;
+                splat_gaussian_volume(s, x, z, -volume, drop);
+                splat_gaussian_volume(s, x + cosf(side) * drop * 2.0f, z + sinf(side) * drop * 2.0f, volume, drop);
 
-        PoolState& pool_state()
-        {
-            static PoolState pool;
-            return pool;
+                const int32_t cx = static_cast<int32_t>(floorf(x * s.scale.inv_cell()));
+                const int32_t cz = static_cast<int32_t>(floorf(z * s.scale.inv_cell()));
+                if (in_window(s, cx, cz) && !s.obstacle[cell_index(cx, cz)])
+                {
+                    add_asymptotic(s.foam[cell_index(cx, cz)], 0.30f * jet.strength);
+                    mark_rect_tiles_active(s, cx, cx, cz, cz, true);
+                }
+            }
         }
+    }
+
+    bool WaterBody::Contains(float x, float z, float margin) const
+    {
+        const float dx = x - centre.x;
+        const float dz = z - centre.y;
+        const float u  = fabsf(dx * axis_x.x + dz * axis_x.y);
+        const float v  = fabsf(dz * axis_x.x - dx * axis_x.y);
+        const float hx = half.x + margin;
+        const float hz = half.y + margin;
+        if (hx <= 0.0f || hz <= 0.0f)
+        {
+            return false;
+        }
+        return round ? (u * u) / (hx * hx) + (v * v) / (hz * hz) <= 1.0f : u <= hx && v <= hz;
     }
 
     void OceanWake::DisplaceFoot(const Vector3& previous, const Vector3& sole)
     {
-        PoolState& pool = pool_state();
-        lock_guard<mutex> guard(pool.lock);
-        const Vector4& basin = pool.basin;
-        if (basin.w <= 0.0f || (previous.y >= basin.y && sole.y >= basin.y) || previous == sole)
+        State& s = state();
+        lock_guard<mutex> guard(s.lock);
+        if (s.enclosed.empty() || !s.origin_valid || s.height.empty() || previous == sole || !IsEnabled())
+        {
             return;
+        }
 
-        // Move the wetted volume with each sole. A planted foot displaces nothing further.
-        const PoolGrid grid{pool.width() / pool_resolution};
         const auto displace = [&](const Vector3& foot, float sign)
         {
-            const float x = foot.x - basin.x;
-            const float z = foot.z - basin.z;
-            const float immersion = basin.y - foot.y;
-            if (immersion <= 0.0f || immersion > pool.depth + 0.12f || x * x + z * z >= basin.w * basin.w)
+            const float depth     = enclosed_depth(s, foot.x, foot.z);
+            const float immersion = s.sea_level - foot.y;
+            // deeper water is pushed by the whole body, not by its feet
+            if (depth <= 0.0f || depth > wade_depth || immersion <= 0.0f || immersion > depth + 0.12f)
+            {
                 return;
-
-            if (!pool.active)
-                pool.prepare(grid);
-
-            // A boot and lower leg have a wetted cross-section of about 150 cm².
-            const float volume = sign * 0.015f * min(immersion, min(pool.depth, 0.35f));
-            const float offset = 0.5f * pool.width();
-            grid.splat_gaussian_volume(pool, x + offset, z + offset, 0.65f * volume * max(cvar_strength.GetValue(), 0.0f), 0.09f);
+            }
+            // a boot and lower leg have a wetted cross-section of about 150 cm2
+            s.active = true;
+            splat_gaussian_volume(s, foot.x, foot.z, sign * 0.65f * 0.015f * min(immersion, 0.35f) * max(cvar_strength.GetValue(), 0.0f), 0.09f);
         };
         displace(previous, -1.0f);
-        displace(sole,      1.0f);
+        displace(sole, 1.0f);
     }
 
-    bool OceanWake::TickPool(float dt, const Vector4& basin, float depth, vector<uint16_t>& texels, Vector4& mapping)
+    void OceanWake::Pour(uint64_t id, const Vector3& position, float strength)
     {
-        PoolState& pool = pool_state();
-        lock_guard<mutex> guard(pool.lock);
-        if (pool.basin != basin || pool.depth != depth)
+        if (!IsEnabled())
         {
-            clear_locked(pool);
-            pool.basin = basin;
-            pool.depth = depth;
+            return;
         }
-        mapping = Vector4::Zero;
-        if (!pool.active)
-            return false;
-
-        const PoolGrid grid{pool.width() / pool_resolution};
-        pool.accumulator = min(pool.accumulator + dt, 6.0f * grid.step_dt);
-        while (pool.accumulator >= grid.step_dt)
-        {
-            pool.accumulator -= grid.step_dt;
-            grid.step(pool);
-        }
-        if (none_of(pool.tile_active, pool.tile_active + grid.tile_count, [](uint8_t active) { return active != 0; }))
-        {
-            clear_locked(pool);
-            return false;
-        }
-
-        mapping = Vector4(basin.x, basin.y, basin.z, 1.0f / pool.width());
-        if (!pool.needs_upload)
-            return false;
-
-        // A compact slope and curvature map gives the pool the same continuous normals as the
-        // ocean's four-tap query, including the zero normal derivative across a solid boundary.
-        texels.resize(grid.res * grid.res * 4);
-        for (int32_t i = 0; i < grid.res * grid.res; ++i)
-        {
-            const float h = pool.height[i];
-            const auto neighbour = [&](int32_t offset) { return pool.obstacle[i] || pool.obstacle[i + offset] ? h : pool.height[i + offset]; };
-            const float l = neighbour(-1);
-            const float r = neighbour(1);
-            const float d = neighbour(-grid.res);
-            const float u = neighbour(grid.res);
-            texels[i * 4 + 0] = vertex_pack::float_to_half((r - l) * (0.5f * grid.inv_cell));
-            texels[i * 4 + 1] = vertex_pack::float_to_half((u - d) * (0.5f * grid.inv_cell));
-            texels[i * 4 + 2] = vertex_pack::float_to_half((4.0f * h - l - r - d - u) * grid.inv_cell * grid.inv_cell);
-            texels[i * 4 + 3] = vertex_pack::float_to_half(pool.foam[i]);
-        }
-        pool.needs_upload = false;
-        return true;
+        State& s = state();
+        lock_guard<mutex> guard(s.lock);
+        s.jets[id] = { position, clamp(strength, 0.0f, 4.0f), 0u };
     }
 
     float OceanWake::SurfaceInfluence(float water_above_top, float footprint)
     {
-        return water_above_top > 0.0f ? expf(-two_pi * water_above_top / max(footprint, cell_size)) : 1.0f;
+        return water_above_top > 0.0f ? expf(-two_pi * water_above_top / max(footprint, OceanWake::cell_size)) : 1.0f;
     }
 
     bool OceanWake::IsEnabled()
@@ -2460,7 +2512,7 @@ namespace spartan
         }
     }
 
-    void OceanWake::Tick(float dt, const Vector3& focus, float sea_level)
+    void OceanWake::Tick(float dt, const Vector3& focus, float sea_level, const vector<WaterBody>& enclosed)
     {
         State& s = state();
         lock_guard<mutex> guard(s.lock);
@@ -2470,7 +2522,26 @@ namespace spartan
             return;
         }
 
-        const float radius = (res / 2 + 6) * cell_size;
+        float fetch = 0.0f;
+        for (const WaterBody& body : enclosed)
+        {
+            fetch = max(fetch, body.fetch);
+        }
+        const Scale& scale = enclosed.empty() ? scale_sea : fetch < fountain_size ? scale_fountain : scale_pool;
+        if (scale.cell_size != s.scale.cell_size)
+        {
+            clear_locked(s);
+            s.scale = scale;
+        }
+        if (enclosed != s.enclosed)
+        {
+            s.enclosed       = enclosed;
+            s.enclosed_dirty = true;
+        }
+
+        const float step_dt      = s.scale.step_dt;
+        const uint32_t steps_max = s.scale.steps_max;
+        const float radius       = (res / 2 + 6) * s.scale.cell_size;
         bool local_source  = false;
         for (auto it = s.bodies.begin(); it != s.bodies.end();)
         {
@@ -2494,14 +2565,31 @@ namespace spartan
             ++it;
         }
 
+        for (auto it = s.jets.begin(); it != s.jets.end();)
+        {
+            if (++it->second.idle > stale_ticks)
+            {
+                it = s.jets.erase(it);
+                continue;
+            }
+            const Vector3& p = it->second.position;
+            local_source    |= fabsf(p.y - sea_level) < 0.3f && fabsf(p.x - focus.x) <= radius && fabsf(p.z - focus.z) <= radius;
+            ++it;
+        }
+
         s.active |= local_source;
-        if (!s.active)
+        // the walls of a pool stay ready while it is calm, so the first step into it already leaves a ring
+        if (!s.active && enclosed.empty())
         {
             return;
         }
 
         ensure_cells(s);
         move_window(s, focus, sea_level);
+        if (!s.active)
+        {
+            return;
+        }
 
         s.accumulator = min(s.accumulator + max(dt, 0.0f), step_dt * steps_max);
         uint32_t substeps = 0;
@@ -2522,7 +2610,8 @@ namespace spartan
             {
                 s.accumulator -= step_dt;
                 inject_bodies_substep(s, k, substeps, sim_dt);
-                peak = max(peak, ocean_grid.step(s));
+                inject_jets(s);
+                peak = max(peak, step(s));
             }
 
             // only advance previous snapshots after substeps actually consumed the motion delta
@@ -2539,7 +2628,7 @@ namespace spartan
         }
 
         // a calm sea with nothing disturbing it stops simulating and uploading
-        s.quiet_time = (s.bodies.empty() && peak < 0.0015f) ? s.quiet_time + dt : 0.0f;
+        s.quiet_time = (s.bodies.empty() && peak < 0.0015f * s.scale.relative()) ? s.quiet_time + dt : 0.0f;
         if (s.quiet_time > 2.5f)
         {
             clear_locked(s);
@@ -2728,6 +2817,6 @@ namespace spartan
     {
         State& s = state();
         lock_guard<mutex> guard(s.lock);
-        return Vector4(s.origin_x * cell_size, s.origin_z * cell_size, 1.0f / window_size, s.active && s.origin_valid ? 1.0f : 0.0f);
+        return Vector4(s.origin_x * s.scale.cell_size, s.origin_z * s.scale.cell_size, 1.0f / s.scale.window(), s.active && s.origin_valid ? 1.0f : 0.0f);
     }
 }

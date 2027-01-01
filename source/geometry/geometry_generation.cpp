@@ -220,6 +220,41 @@ namespace spartan::geometry_generation
 
 
     // camera centered ocean clipmap, each outer level doubles the cell size and skips the inner block so the rings tile
+    void generate_water_surface(std::vector<RHI_Vertex_PosTexNorTan>* vertices, std::vector<uint32_t>* indices, float size_x, float size_z, uint32_t cells_x, uint32_t cells_z, bool round)
+    {
+        using namespace math;
+
+        vertices->reserve(static_cast<size_t>(cells_x + 1) * (cells_z + 1));
+        indices->reserve(static_cast<size_t>(cells_x) * cells_z * 6);
+        for (uint32_t i = 0; i <= cells_x; ++i)
+        {
+            for (uint32_t j = 0; j <= cells_z; ++j)
+            {
+                const Vector2 uv(static_cast<float>(i) / cells_x, static_cast<float>(j) / cells_z);
+                const float u = uv.x * 2.0f - 1.0f;
+                const float v = uv.y * 2.0f - 1.0f;
+                // the elliptical map keeps every cell of the grid close to its square shape
+                const float x = round ? u * sqrtf(1.0f - 0.5f * v * v) : u;
+                const float z = round ? v * sqrtf(1.0f - 0.5f * u * u) : v;
+                vertices->emplace_back(Vector3(x * size_x * 0.5f, 0.0f, z * size_z * 0.5f), uv, Vector3(0, 1, 0), Vector3(1, 0, 0));
+            }
+        }
+
+        const uint32_t stride = cells_z + 1;
+        for (uint32_t i = 0; i < cells_x; ++i)
+        {
+            for (uint32_t j = 0; j < cells_z; ++j)
+            {
+                const uint32_t a = i * stride + j;
+                const uint32_t b = a + stride;
+                for (uint32_t index : { a, b + 1, b, a, a + 1, b + 1 })
+                {
+                    indices->emplace_back(index);
+                }
+            }
+        }
+    }
+
     void generate_ocean_clipmap(std::vector<RHI_Vertex_PosTexNorTan>* vertices, std::vector<uint32_t>* indices, uint32_t outer_resolution, uint32_t levels, float base_cell_size)
     {
 

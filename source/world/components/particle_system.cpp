@@ -12,6 +12,9 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../../rhi/texture.h"
 #include "../../resource/resource_cache.h"
 #include "../../file_system/file_system.h"
+#include "../../core/engine.h"
+#include "../environment/ocean_wake.h"
+#include "../../rendering/renderer.h"
 SP_WARNINGS_OFF
 #include "../../../third_party/pugixml/pugixml.hpp"
 SP_WARNINGS_ON
@@ -72,8 +75,17 @@ namespace spartan
 
     void ParticleSystem::Tick()
     {
-        // nothing to do on the cpu side; the gpu handles emission, simulation, and rendering
-        // the renderer reads the component properties directly when building the emitter params buffer
+        // the gpu handles emission, simulation, and rendering, the renderer reads the component properties directly
+        // a jet also lands in the water simulation, which lives on the cpu
+        if (GetRenderMode() == ParticleRenderMode::WaterJet && m_emission_rate > 0.0f && Engine::IsPlayingUnpaused())
+        {
+            // droplets times their speed is the momentum that reaches the surface, 1 is a 40 cm fountain jet
+            Vector3 landing    = GetEntity()->GetPosition();
+            const float fall   = max(landing.y - GetJetWaterline(), 0.0f);
+            const float speed  = sqrtf(m_start_speed * m_start_speed + 2.0f * 9.81f * fall);
+            landing.y         -= fall;
+            OceanWake::Pour(GetEntity()->GetObjectId(), landing, sqrtf(m_emission_rate / 770.0f) * speed / 3.35f);
+        }
     }
 
     void ParticleSystem::ApplyPreset(ParticlePreset preset)
@@ -637,6 +649,13 @@ namespace spartan
     {
         m_velocity_inheritance = clamp(inheritance, 0.0f, 2.0f);
         MarkCustom();
+    }
+
+    float ParticleSystem::GetJetWaterline() const
+    {
+        const float height = GetEntity()->GetPosition().y;
+        float level        = height;
+        return Renderer::GetWaterLevel(GetEntity()->GetPosition(), level) && fabsf(height - level) < 3.0f ? level : height;
     }
 
     float ParticleSystem::GetVelocityStretch() const

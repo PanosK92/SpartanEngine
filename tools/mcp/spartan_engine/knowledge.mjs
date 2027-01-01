@@ -47,8 +47,12 @@ export const component_property_catalog = {
     notes: "controls volume bounds and audio reverb behavior",
   },
   particle_system: {
-    properties: ["preset", "max_particles", "emission_rate", "lifetime", "start_speed", "start_size", "end_size", "start_color", "end_color", "gravity_modifier", "emission_radius", "emission_direction", "emission_cone_angle", "directional_blend", "blend_mode", "lighting_mode", "emissive_strength", "soft_depth_scale", "drag", "turbulence_strength", "wind_influence", "velocity_inheritance", "velocity_stretch", "vortex_strength", "vortex_radius", "thermal_strength", "thermal_decay", "rollup_strength", "wake_strength", "churn_strength", "collision_clearance", "spawn_burst", "flipbook_rows", "flipbook_columns", "flipbook_fps", "effect_path"],
-    notes: "controls emitter simulation, colors, motion, rendering, bursts, and flipbook playback",
+    properties: ["preset", "max_particles", "emission_rate", "lifetime", "start_speed", "start_size", "end_size", "start_color", "end_color", "gravity_modifier", "emission_radius", "emission_direction", "emission_cone_angle", "directional_blend", "blend_mode", "lighting_mode", "render_mode", "emissive_strength", "soft_depth_scale", "drag", "turbulence_strength", "wind_influence", "velocity_inheritance", "velocity_stretch", "vortex_strength", "vortex_radius", "thermal_strength", "thermal_decay", "rollup_strength", "wake_strength", "churn_strength", "collision_clearance", "spawn_burst", "flipbook_rows", "flipbook_columns", "flipbook_fps", "effect_path"],
+    notes: "controls emitter simulation, colors, motion, rendering, bursts, and flipbook playback; render_mode 8 (water_jet) is the stream of a fountain or a tap, it makes rings and foam where it lands in water",
+  },
+  water: {
+    properties: ["size_x", "size_z", "depth", "round", "tint", "wave_size", "clarity", "sea_level"],
+    notes: "the one water of the engine, size 0 is the open sea, any other size is a basin whose surface is at the entity; create it with entity_create_water",
   },
   skid_marks: {
     properties: ["slip_threshold", "min_segment_distance", "max_segments", "opacity", "z_offset", "uv_tiling", "fade_distance", "center_smoothing"],
@@ -96,6 +100,7 @@ export const engine_overview = [
   "Use selection_update, entity_clone, entity_move_index, prefab_types, prefab_save, and prefab_load before Lua for common editor hierarchy and prefab workflows.",
   "Use scene_visual_review for visual verification. It captures perspective and top views by default; add a front or side view when checking facades, support, or alignment.",
   "Before destructive rebuilds that should preserve appearance, call entity_render_materials and reuse the returned material names on new render geometry.",
+  "Use entity_create_water for all water: a fountain, a pool, a flooded room, a pond or the sea. It is one simulation with FFT waves, wakes, foam, refraction, caustics and buoyancy. Never fake water with a plane, a mesh or a blue glass material, the engine refuses water materials. A falling stream is a particle_system with render_mode 8, never a cylinder. In Lua add ComponentType.Water and call SetSize, SetDepth and SetRound.",
   "Use entity_create_light for every light; it fully initializes type, color, temperature, intensity, range, angle, area size, shadows, and distances. Never hand-roll lights with empty + add component + component_set.",
   "Add collision where gameplay needs it. Prefer simplified colliders on functional roots, structural surfaces, and traversable geometry instead of attaching physics to every decorative render part.",
   "Light intensity is lux for directional and lumens otherwise. Visible blockout defaults: point/spot 8500, area 12000, directional 120000. Values like 25-100 are invisible and get replaced by calibrated defaults.",

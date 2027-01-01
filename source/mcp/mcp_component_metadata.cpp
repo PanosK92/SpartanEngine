@@ -183,6 +183,11 @@ namespace spartan::mcp_components
         {
             return enum_values_json({ { "lit", "0" }, { "unlit", "1" }, { "emissive", "2" } });
         }
+
+        std::string particle_render_mode_enum_values_json()
+        {
+            return enum_values_json({ { "billboard", "0" }, { "volumetric", "1" }, { "leaf", "2" }, { "seed", "3" }, { "firefly", "4" }, { "leaf_litter", "5" }, { "vapor", "6" }, { "grass_clipping", "7" }, { "water_jet", "8" }, { "water_spray", "9" }, { "dirt_spray", "10" }, { "clod", "11" } });
+        }
     }
 
     std::string component_types_json()
@@ -307,6 +312,11 @@ namespace spartan::mcp_components
             metadata.type = "enum";
             metadata.enum_values = particle_lighting_mode_enum_values_json();
             metadata.side_effects.emplace_back("changes particle lighting path");
+        }
+        else if (property == "render_mode")
+        {
+            metadata.type = "enum";
+            metadata.enum_values = particle_render_mode_enum_values_json();
         }
 
         if (property.find("path") != std::string::npos || property.find("mesh") != std::string::npos || property.find("material") != std::string::npos)

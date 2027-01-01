@@ -710,6 +710,11 @@ namespace spartan::mcp_materials
                 value = std::clamp(1.0f - value, 0.0f, 1.0f);
             }
 
+            if (*property == MaterialProperty::IsWater)
+            {
+                return json_error("a material cannot be made into water, use entity_create_water, it works for a fountain, a pool and the sea");
+            }
+
             material->SetProperty(*property, value);
             std::string json = "{\"ok\":true,\"applied_property\":";
             json += json_string(material_property_to_name(*property));

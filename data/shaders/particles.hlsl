@@ -1607,10 +1607,11 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
 
     if (jet)
     {
-        // The waterline is the emitter height at birth. Integrate gravity
+        // The waterline was captured at birth. Integrate gravity
         // at mid-step and split the flight at contact, even off screen.
+        const float waterline = p.ground_plane.w;
         new_pos.y -= 0.5 * emitter.gravity_modifier * 9.81 * dt * dt;
-        if (new_pos.y < p.wake_origin.y && p.velocity.y < 0.0)
+        if (new_pos.y < waterline && p.velocity.y < 0.0)
         {
             uint seed = index * 7919u + emitter.frame * 104729u;
             float speed = -p.velocity.y;
@@ -1621,7 +1622,7 @@ void main_cs(uint3 dispatch_thread_id : SV_DispatchThreadID)
                 write_dead(p, index);
                 return;
             }
-            float fraction = saturate((p.position.y - p.wake_origin.y) / max(p.position.y - new_pos.y, 1e-5));
+            float fraction = saturate((p.position.y - waterline) / max(p.position.y - new_pos.y, 1e-5));
             float remaining = (1.0 - fraction) * dt;
             float3 splash = random_in_cone(seed + 71u, float3(0,1,0), 1.12);
             p.velocity = splash * (speed * lerp(0.19, 0.38, rng(seed + 79u)));

@@ -16,6 +16,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../world/components/light.h"
 #include "../world/components/physics.h"
 #include "../world/components/render.h"
+#include "../world/components/water.h"
 #include "../world/entity.h"
 #include "../world/world.h"
 #include <array>
@@ -773,6 +774,94 @@ namespace spartan::mcp_creation
                 "{\"ok\":true,\"entity\":" + entity_to_json_compact(entity) + "}";
         }
 
+        // the one way to make water, without a size it is the open sea
+        std::string command_entity_create_water(const McpRequest& request)
+        {
+            if (ProgressTracker::IsLoading())
+            {
+                return json_error("world is loading");
+            }
+            if (!is_edit_mode())
+            {
+                return json_error("water creation requires edit mode");
+            }
+
+            Entity* parent = nullptr;
+            if (const std::optional<std::string> value = get_argument(request, "parent_id"))
+            {
+                uint64_t parent_id = 0;
+                parent = parse_uint64(*value, parent_id) ? World::GetEntityById(parent_id) : nullptr;
+                if (parent == nullptr)
+                {
+                    return json_error("parent entity not found");
+                }
+            }
+
+            math::Vector3 position = math::Vector3::Zero;
+            math::Vector3 tint;
+            math::Vector2 size     = math::Vector2(0.0f, 0.0f);
+            float yaw              = 0.0f;
+            float depth            = 0.0f;
+            float wave_size        = 0.0f;
+            float clarity          = 0.0f;
+            bool round             = false;
+            const auto read = [&request](const char* name, auto parse, auto& result)
+            {
+                const std::optional<std::string> value = get_argument(request, name);
+                return !value || parse(*value, result);
+            };
+            if (!read("position", parse_vector3, position) || !read("tint", parse_vector3, tint) || !read("size", parse_vector2, size) ||
+                !read("yaw_degrees", parse_float, yaw) || !read("depth", parse_float, depth) || !read("wave_size", parse_float, wave_size) ||
+                !read("clarity", parse_float, clarity) || !read("round", parse_bool, round))
+            {
+                return json_error("invalid position, tint, size, yaw_degrees, depth, wave_size, clarity or round");
+            }
+            const bool bounded = get_argument(request, "size").has_value();
+            if (bounded && (size.x <= 0.0f || size.y <= 0.0f))
+            {
+                return json_error("size must be positive, leave it out for the open sea");
+            }
+
+            Entity* entity = World::CreateEntity();
+            entity->SetObjectName(get_argument(request, "name").value_or(bounded ? "water" : "sea"));
+            if (parent != nullptr)
+            {
+                entity->SetParent(parent);
+            }
+            entity->SetPositionLocal(position);
+            entity->SetRotationLocal(math::Quaternion::FromEulerAngles(math::Vector3(0.0f, yaw, 0.0f)));
+            apply_entity_identity(entity, request);
+
+            Water* water = entity->AddComponent<Water>();
+            if (bounded)
+            {
+                water->SetSize(size.x, size.y);
+                water->SetRound(round);
+            }
+            else
+            {
+                water->SetSeaLevel(entity->GetPosition().y);
+            }
+            if (get_argument(request, "depth"))
+            {
+                water->SetDepth(depth);
+            }
+            if (get_argument(request, "tint"))
+            {
+                water->SetTint(tint);
+            }
+            if (get_argument(request, "wave_size"))
+            {
+                water->SetWaveSize(wave_size);
+            }
+            if (get_argument(request, "clarity"))
+            {
+                water->SetClarity(clarity);
+            }
+
+            return "{\"ok\":true,\"entity\":" + entity_to_json_compact(entity) + "}";
+        }
+
         std::string command_entity_create_light_batch(const McpRequest& request)
         {
             const std::optional<std::string> count_arg = get_argument(request, "count");
@@ -861,5 +950,6 @@ namespace spartan::mcp_creation
         RegisterMcpCommand("entity_create_primitive_batch", command_entity_create_primitive_batch);
         RegisterMcpCommand("entity_create_light", command_entity_create_light);
         RegisterMcpCommand("entity_create_light_batch", command_entity_create_light_batch);
+        RegisterMcpCommand("entity_create_water", command_entity_create_water);
     }
 }

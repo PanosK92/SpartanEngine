@@ -1723,6 +1723,10 @@ namespace spartan
             params.flipbook_fps         = emitter->GetFlipbookFps();
             params.emitter_velocity     = emitter->GetEmitterVelocity();
             params.ground_plane         = emitter->GetGroundPlane();
+            if (emitter->GetRenderMode() == ParticleRenderMode::WaterJet)
+            {
+                params.ground_plane = math::Vector4(0.0f, 0.0f, 0.0f, emitter->GetJetWaterline());
+            }
             params.rain_occluded        = emitter->GetRainOccluded() ? 1u : 0u;
             params.leaf_material        = emitter->GetLeafMaterial();
             params.leaf_instance        = emitter->GetLeafInstance();

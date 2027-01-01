@@ -862,7 +862,8 @@ namespace spartan
                 PxExtendedVec3 position      = controller->getPosition();
                 const Vector3 world_position = PhysicsWorld::ToWorldPosition(Vector3(static_cast<float>(position.x), static_cast<float>(position.y), static_cast<float>(position.z)));
                 float water_height           = 0.0f;
-                if (Renderer::GetOceanHeight(world_position.x, world_position.z, water_height))
+                float water_depth            = 0.0f;
+                if (Renderer::GetWaterHeight(world_position, water_height, &water_depth))
                 {
                     // body wading or swimming through the sea parts the water smoothly using real velocity and torso radius
                     const float radius = controller->getRadius();
@@ -870,7 +871,8 @@ namespace spartan
                     const float height = shaft + 2.0f * radius;
                     const float feet   = world_position.y - 0.5f * height;
                     const float wading = clamp(water_height - feet, 0.0f, height);
-                    if (wading > 0.0f)
+                    // in a shallow basin the feet make the waves, see OceanWake::DisplaceFoot
+                    if (wading > 0.0f && water_depth > OceanWake::wade_depth)
                     {
                         // integrate the two spherical caps and the straight section at the current waterline
                         const auto cap = [radius](float h) { return math::pi * h * h * (radius - h / 3.0f); };
@@ -1103,8 +1105,7 @@ namespace spartan
     void Physics::TickBuoyancy(float step_dt)
     {
         // Called from the fixed step loop which already holds the PhysX mutex.
-        float sea_level;
-        if (buoyancy::floating_bodies.empty() || !Renderer::GetOceanSeaLevel(sea_level))
+        if (buoyancy::floating_bodies.empty() || !Renderer::HasWater())
             return;
 
         for (Physics* body : buoyancy::floating_bodies)
@@ -1332,7 +1333,7 @@ namespace spartan
                 sample_xz[s_idx * 2 + 1]     = world.z;
 
                 float sea = 0.0f;
-                if (!Renderer::GetOceanHeight(world.x, world.z, sea))
+                if (!Renderer::GetWaterHeight(world, sea))
                 {
                     sample_spans[s_idx]  = 0.0f;
                     sample_depths[s_idx] = -1e6f;

@@ -16,6 +16,8 @@ const feature_aliases = {
   lighting: ["light", "lamp", "flood"],
 };
 
+const water_words = new Set(["water", "sea", "ocean", "pond", "lake"]);
+
 const primitive_mesh_names = new Set([
   "cube",
   "quad",
@@ -565,6 +567,22 @@ export async function audit_scene_quality(
     ? largest_entity_volume / scene_volume
     : 0;
 
+  // a flat sheet that is called water but has no Water component
+  const fake_water = materials.filter((entry) => {
+    const components = entity_by_id.get(String(entry.id))?.components ?? spatial_by_id.get(String(entry.id))?.components ?? [];
+    if (components.some((component) => normalized(component) === "water"))
+    {
+      return false;
+    }
+    const words = `${normalized(entry.name)}_${normalized(entry.material)}`.split("_");
+    if (!words.some((word) => water_words.has(word)) || words.includes("river"))
+    {
+      return false;
+    }
+    const size = spatial_by_id.get(String(entry.id))?.bounding_box?.size;
+    return size ? Math.min(size[0], size[2]) > 0.2 && size[1] < 0.1 : !is_prop_profile;
+  });
+
   const required_renderables =
     min_renderables ??
     Math.ceil(min_entities * 0.6);
@@ -692,6 +710,16 @@ export async function audit_scene_quality(
       required_max: max_dominant_geometry_ratio,
     });
   }
+  if (fake_water.length > 0)
+  {
+    checks.push({
+      name: "fake_water",
+      pass: false,
+      actual: fake_water.length,
+      required_max: 0,
+      entities: fake_water.slice(0, 64).map((entry) => ({ id: entry.id, name: entry.name, material: entry.material })),
+    });
+  }
   checks.push(
     ...feature_results.map((entry) => ({
       name: `feature_${entry.feature}`,
@@ -810,6 +838,10 @@ export async function audit_scene_quality(
     failed_checks,
     issues,
     recommendations: failed_checks.map((check) => {
+      if (check.name === "fake_water")
+      {
+        return "delete the flat sheets and make the water with entity_create_water";
+      }
       if (check.name === "default_material_ratio")
       {
         return "create a semantic palette and replace default materials";

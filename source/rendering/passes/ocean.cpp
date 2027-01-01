@@ -724,12 +724,15 @@ namespace spartan
         }
 
         const Water* water = m_pass_state.ocean;
-        if (!water)
+        if (!HasWater())
         {
             return;
         }
 
-        ocean_shore::tick(water);
+        if (water)
+        {
+            ocean_shore::tick(water);
+        }
 
         RHI_Shader* shader_init     = GetShader(Renderer_Shader::ocean_spectrum_init_c);
         RHI_Shader* shader_update   = GetShader(Renderer_Shader::ocean_spectrum_update_c);
@@ -775,14 +778,21 @@ namespace spartan
         RHI_Texture* tex_fft_a    = GetRenderTarget(Renderer_RenderTarget::ocean_fft_a);
         RHI_Texture* tex_fft_b    = GetRenderTarget(Renderer_RenderTarget::ocean_fft_b);
 
-        const float* lengths = water->GetCascadeLengths();
+        // pools scale the waves in their shader, without a sea they get the plain spectrum
+        const float* lengths = water ? water->GetCascadeLengths() : Water::cascade_length_default;
         const uint32_t n     = renderer_ocean_resolution;
-        uint32_t cascades    = water->GetCascadeCount();
+        uint32_t cascades    = water ? water->GetCascadeCount() : Water::cascade_max;
         cascades             = cascades < 1 ? 1 : cascades;
         cascades             = cascades > renderer_ocean_max_cascades ? renderer_ocean_max_cascades : cascades;
 
         // wind comes from the world, re-seed the spectrum whenever it changes
-        const Vector3 wind = Renderer::view().frame.wind;
+        Vector3 wind = Renderer::view().frame.wind;
+        // pumps and draughts keep a pool indoors moving when the world has no wind
+        const float wind_floor = 3.0f;
+        if (!water && wind.x * wind.x + wind.z * wind.z < wind_floor * wind_floor)
+        {
+            wind = Vector3(0.8f * wind_floor, 0.0f, 0.6f * wind_floor);
+        }
         const float len_xz = sqrtf(
             wind.x * wind.x +
             wind.z * wind.z
@@ -807,8 +817,8 @@ namespace spartan
         // History is left untouched on skipped frames so displacement/normal maps stay stable with zero flicker.
         if (!m_pass_state.ocean_spectrum_dirty && m_pass_state.ocean_displacement_produced)
         {
-            Render* water_render           = water->GetEntity() ? water->GetEntity()->GetComponent<Render>() : nullptr;
-            const bool water_visible       = !water_render || water_render->IsVisible();
+            Render* water_render           = water && water->GetEntity() ? water->GetEntity()->GetComponent<Render>() : nullptr;
+            const bool water_visible       = !water_render || water_render->IsVisible() || m_pass_state.ocean_wake.enclosed;
             const uint32_t ocean_step_mask = water_visible ? 1u : 3u;
             if ((m_frame_num & ocean_step_mask) != 0u)
             {
@@ -847,9 +857,9 @@ namespace spartan
         pass.Set(pass_ocean::wind_speed, wind_speed);
         pass.Set(pass_ocean::reset_history, reset_history);
         pass.Set(pass_ocean::cascade_lengths, Vector4(lengths[0], lengths[1], lengths[2], lengths[3]));
-        pass.Set(pass_ocean::amplitude, water->GetAmplitude());
-        pass.Set(pass_ocean::choppiness, water->GetChoppiness());
-        pass.Set(pass_ocean::displacement_scale, water->GetDisplacementScale());
+        pass.Set(pass_ocean::amplitude, water ? water->GetAmplitude() : 1.0f);
+        pass.Set(pass_ocean::choppiness, water ? water->GetChoppiness() : Water::choppiness_default);
+        pass.Set(pass_ocean::displacement_scale, water ? water->GetDisplacementScale() : 1.0f);
         // Foam evolves on the same clock as the spectrum, including skipped dispatches.
         const double now = Timer::GetSimTimeSec();
         const float elapsed = reset_history ? 0.0f : static_cast<float>(now - m_pass_state.ocean_update_time);
@@ -1041,6 +1051,50 @@ namespace spartan
         return max(floor_y - bed, 0.0f);
     }
 
+    static Vector3 sample_ocean_cascade(const vector<Vector4>& heights, const float* lengths, const uint32_t cascade, const float sample_x, const float sample_z)
+    {
+        const int n = static_cast<int>(renderer_ocean_heights_resolution);
+        const Vector4* slice =
+            heights.data() +
+            cascade * n * n;
+        // samples come from full resolution texels zero four eight
+        const float fx =
+            sample_x / lengths[cascade] * n -
+            0.125f;
+        const float fz =
+            sample_z / lengths[cascade] * n -
+            0.125f;
+        const int x0   = static_cast<int>(floorf(fx));
+        const int z0   = static_cast<int>(floorf(fz));
+        const float tx = fx - x0;
+        const float tz = fz - z0;
+        const int x0w  = x0 & (n - 1);
+        const int x1w  = (x0 + 1) & (n - 1);
+        const int z0w  = z0 & (n - 1);
+        const int z1w  = (z0 + 1) & (n - 1);
+
+        const Vector4& d00 = slice[z0w * n + x0w];
+        const Vector4& d10 = slice[z0w * n + x1w];
+        const Vector4& d01 = slice[z1w * n + x0w];
+        const Vector4& d11 = slice[z1w * n + x1w];
+
+        auto bilinear =
+            [&](const float v00, const float v10, const float v01, const float v11)
+            {
+                return
+                    (v00 * (1.0f - tx) + v10 * tx) *
+                    (1.0f - tz) +
+                    (v01 * (1.0f - tx) + v11 * tx) *
+                    tz;
+            };
+
+        return Vector3(
+            bilinear(d00.x, d10.x, d01.x, d11.x),
+            bilinear(d00.y, d10.y, d01.y, d11.y),
+            bilinear(d00.z, d10.z, d01.z, d11.z)
+        );
+    }
+
     bool Renderer::GetOceanHeight(const float x, const float z, float& height)
     {
         const Water* water = m_pass_state.ocean;
@@ -1053,57 +1107,16 @@ namespace spartan
             return false;
         }
 
-        const int n = static_cast<int>(renderer_ocean_heights_resolution);
-
         // mirror the gpu sampler, uv = world_xz / cascade_length with wrap addressing and bilinear filtering
         const float* lengths = water->GetCascadeLengths();
         uint32_t cascades    = water->GetCascadeCount();
         cascades             = cascades < 1 ? 1 : cascades;
         cascades             = cascades > renderer_ocean_max_cascades ? renderer_ocean_max_cascades : cascades;
 
-        auto sample_displacement =
-            [&](const uint32_t cascade, const float sample_x, const float sample_z)
-            {
-                const Vector4* slice =
-                    height_cache->data() +
-                    cascade * n * n;
-                // samples come from full resolution texels zero four eight
-                const float fx =
-                    sample_x / lengths[cascade] * n -
-                    0.125f;
-                const float fz =
-                    sample_z / lengths[cascade] * n -
-                    0.125f;
-                const int x0   = static_cast<int>(floorf(fx));
-                const int z0   = static_cast<int>(floorf(fz));
-                const float tx = fx - x0;
-                const float tz = fz - z0;
-                const int x0w  = x0 & (n - 1);
-                const int x1w  = (x0 + 1) & (n - 1);
-                const int z0w  = z0 & (n - 1);
-                const int z1w  = (z0 + 1) & (n - 1);
-
-                const Vector4& d00 = slice[z0w * n + x0w];
-                const Vector4& d10 = slice[z0w * n + x1w];
-                const Vector4& d01 = slice[z1w * n + x0w];
-                const Vector4& d11 = slice[z1w * n + x1w];
-
-                auto bilinear =
-                    [&](const float v00, const float v10, const float v01, const float v11)
-                    {
-                        return
-                            (v00 * (1.0f - tx) + v10 * tx) *
-                            (1.0f - tz) +
-                            (v01 * (1.0f - tx) + v11 * tx) *
-                            tz;
-                    };
-
-                return Vector3(
-                    bilinear(d00.x, d10.x, d01.x, d11.x),
-                    bilinear(d00.y, d10.y, d01.y, d11.y),
-                    bilinear(d00.z, d10.z, d01.z, d11.z)
-                );
-            };
+        auto sample_displacement = [&](const uint32_t cascade, const float sample_x, const float sample_z)
+        {
+            return sample_ocean_cascade(*height_cache, lengths, cascade, sample_x, sample_z);
+        };
 
         const float sea_level = water->GetSeaLevel();
         Vector3 shore_displacement = Vector3::Zero;
@@ -1184,6 +1197,79 @@ namespace spartan
         return true;
     }
 
+    namespace
+    {
+        // the water a position is in, above or standing under, bodies never overlap in height
+        bool find_water_body(const vector<WaterBody>& bodies, const Vector3& position, WaterBody& found)
+        {
+            for (const WaterBody& body : bodies)
+            {
+                if (position.y < body.level + 3.0f && position.y > body.level - body.depth - 1.0f && body.Contains(position.x, position.z))
+                {
+                    found = body;
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    bool Renderer::GetWaterLevel(const Vector3& position, float& level)
+    {
+        if (m_water_body_count.load(memory_order_relaxed) > 0)
+        {
+            WaterBody body;
+            lock_guard<mutex> lock(m_water_bodies_mutex);
+            if (find_water_body(m_water_bodies, position, body))
+            {
+                level = body.level;
+                return true;
+            }
+        }
+        return GetOceanSeaLevel(level);
+    }
+
+    bool Renderer::GetWaterHeight(const Vector3& position, float& height, float* depth)
+    {
+        if (m_water_body_count.load(memory_order_relaxed) > 0)
+        {
+            WaterBody body;
+            bool found = false;
+            {
+                lock_guard<mutex> lock(m_water_bodies_mutex);
+                found = find_water_body(m_water_bodies, position, body);
+            }
+            if (found)
+            {
+                // the same sum as water_body_height in common.hlsl, the shortest cascade shrinks with the water
+                const Water* water   = m_pass_state.ocean;
+                const uint32_t count = min(water ? water->GetCascadeCount() : Water::cascade_max, renderer_ocean_max_cascades);
+                const auto heights   = ocean_heights_cache.load(memory_order_acquire);
+                const float* lengths = water ? water->GetCascadeLengths() : Water::cascade_length_default;
+                float waves          = 0.0f;
+                for (uint32_t cascade = 0; heights && !heights->empty() && cascade < count; cascade++)
+                {
+                    const float scale = min(2.0f * body.fetch / lengths[cascade], 1.0f);
+                    const bool shrink = cascade + 1 == count;
+                    const float grid  = shrink ? 1.0f / max(scale, 0.02f) : 1.0f;
+                    waves            += (shrink ? scale : scale * scale) * sample_ocean_cascade(*heights, lengths, cascade, position.x * grid, position.z * grid).y;
+                }
+                const float limit = min(body.depth * 0.09f, 0.25f);
+                height            = body.level + limit * tanhf(waves * body.wave_size / max(limit, 1e-4f));
+                if (depth)
+                {
+                    *depth = body.depth;
+                }
+                return true;
+            }
+        }
+        if (depth)
+        {
+            *depth = numeric_limits<float>::max();
+        }
+        return GetOceanHeight(position.x, position.z, height);
+    }
+
     bool Renderer::IsOceanWakeReady()
     {
         const auto& state = m_pass_state.ocean_wake;
@@ -1208,25 +1294,60 @@ namespace spartan
             const bool simulating = Engine::IsFlagSet(EngineMode::Playing);
             const bool paused     = Engine::IsFlagSet(EngineMode::Paused);
             const Water* water    = m_pass_state.ocean;
-            if ((simulating && !state.was_simulating) || !OceanWake::IsEnabled() || !water)
+            const Vector3 focus   = m_frame_packet.valid ? m_frame_packet.camera_position : Renderer::view().frame.camera_position;
+
+            // the field follows the camera into the closest water, pools at one level share it so a wave can cross between them
+            static vector<WaterBody> enclosed;
+            enclosed.clear();
+            if (m_water_body_count.load(memory_order_relaxed) > 0)
+            {
+                constexpr float same_level    = 0.06f;
+                constexpr float fountain_size = 4.0f;
+                const float reach             = water ? 12.0f : 24.0f;
+                const auto distance           = [&](const WaterBody& body)
+                {
+                    const float across = max(Vector2::Distance(Vector2(focus.x, focus.z), body.centre) - max(body.half.x, body.half.y), 0.0f);
+                    return across + fabsf(focus.y - body.level);
+                };
+                lock_guard<mutex> lock(m_water_bodies_mutex);
+                const WaterBody* closest = nullptr;
+                float closest_distance   = reach;
+                for (const WaterBody& body : m_water_bodies)
+                {
+                    const float d = distance(body);
+                    if (d < closest_distance)
+                    {
+                        closest          = &body;
+                        closest_distance = d;
+                    }
+                }
+                if (closest)
+                {
+                    if (!state.enclosed || fabsf(closest->level - state.level) > same_level)
+                    {
+                        state.level = closest->level;
+                    }
+                    for (const WaterBody& body : m_water_bodies)
+                    {
+                        if (fabsf(body.level - state.level) <= same_level && (body.fetch < fountain_size) == (closest->fetch < fountain_size) && distance(body) < 24.0f)
+                        {
+                            enclosed.push_back(body);
+                        }
+                    }
+                }
+            }
+            state.enclosed = !enclosed.empty();
+
+            if ((simulating && !state.was_simulating) || !OceanWake::IsEnabled() || (!water && !state.enclosed))
             {
                 OceanWake::Clear();
             }
             state.was_simulating = simulating;
 
-            // Enclosed water can be well above the sea, or in a world with no ocean at all.
-            const bool pool_active = simulating && OceanWake::IsEnabled() && state.pool_basin.w > 0.0f;
-            if (!pool_active || !paused)
+            if ((water || state.enclosed) && simulating && !paused)
             {
-                state.pool_pending |= OceanWake::TickPool(static_cast<float>(Timer::GetDeltaTimeSec()),
-                    pool_active ? state.pool_basin : Vector4::Zero, state.pool_depth, state.pool_texels, state.pool_mapping);
-            }
-
-            if (water && simulating && !paused)
-            {
-                const Vector3 focus = m_frame_packet.valid ? m_frame_packet.camera_position : Renderer::view().frame.camera_position;
                 SP_PROFILE_CPU_START("ocean_wake_tick");
-                OceanWake::Tick(static_cast<float>(Timer::GetDeltaTimeSec()), focus, water->GetSeaLevel());
+                OceanWake::Tick(static_cast<float>(Timer::GetDeltaTimeSec()), focus, state.enclosed ? state.level : water->GetSeaLevel(), enclosed);
                 SP_PROFILE_CPU_END();
             }
 
@@ -1243,33 +1364,13 @@ namespace spartan
         const bool ready = IsOceanWakeReady();
         Renderer::view().frame.ocean_wake          = ready ? state.mapping : Vector4::Zero;
         Renderer::view().frame.ocean_wake_previous = ready ? state.mapping_previous : Vector4::Zero;
-        const bool pool_ready = state.pool_texture && state.pool_texture->GetResourceState() == ResourceState::PreparedForGpu && state.pool_texture->GetRhiSrv();
-        Renderer::view().frame.pool_wake = pool_ready ? state.pool_mapping : Vector4::Zero;
+        Renderer::view().frame.water_body.x = state.enclosed ? 1.0f : 0.0f;
+        Renderer::view().frame.water_body.y = state.level;
     }
 
     void Renderer::Pass_OceanWake()
     {
         auto& state = m_pass_state.ocean_wake;
-        if (state.pool_pending)
-        {
-            constexpr uint32_t side = OceanWake::pool_resolution;
-            if (!state.pool_texture)
-            {
-                vector<RHI_Texture_Slice> slices(1);
-                slices[0].mips.resize(1);
-                slices[0].mips[0].bytes.resize(side * side * 4 * sizeof(uint16_t));
-                state.pool_texture = make_shared<RHI_Texture>(RHI_Texture_Type::Type2D, side, side, 1, 1,
-                    RHI_Format::R16G16B16A16_Float, RHI_Texture_Srv, "pool_wake", move(slices));
-            }
-            if (state.pool_texture->GetResourceState() == ResourceState::PreparedForGpu && state.pool_texture->GetRhiSrv())
-            {
-                if (state.pool_texture->HasData())
-                    state.pool_texture->ClearData();
-                RenderPass pass("pool_wake");
-                state.pool_texture->UpdateRegion(0, 0, side, side, state.pool_texels.data(), true);
-                state.pool_pending = false;
-            }
-        }
         if (!state.textures[0])
         {
             // a texture only gets an image once it has data, a calm sea is all zeros

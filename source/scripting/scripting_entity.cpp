@@ -213,7 +213,6 @@ namespace spartan::scripting
             {"IsFlower",                   MaterialProperty::IsFlower},
             {"WindAnimation",              MaterialProperty::WindAnimation},
             {"ColorVariationFromInstance", MaterialProperty::ColorVariationFromInstance},
-            {"IsWater",                    MaterialProperty::IsWater},
             {"MotionBlurRadial",           MaterialProperty::MotionBlurRadial},
             {"IsSkidMark",                 MaterialProperty::IsSkidMark},
             {"TerrainBlend",               MaterialProperty::TerrainBlend},

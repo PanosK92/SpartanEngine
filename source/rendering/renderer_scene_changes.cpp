@@ -215,6 +215,11 @@ namespace spartan
                     it->second.revision = material->GetRevision();
                     slots_changed = true;
                 }
+                else if (!OwnsMaterialSlot(material))
+                {
+                    // it left the scene and came back within the grace window, another material took its slot meanwhile
+                    slots_changed = true;
+                }
             };
             for (const RenderSceneData* data : World::GetRenderSceneData())
             {

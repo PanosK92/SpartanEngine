@@ -307,7 +307,7 @@ struct FrameBufferData
     // xy = world xz of the window min, z = 1 / window size, w = 1 while waves are running
     SHARED_FLOAT4 ocean_wake;
     SHARED_FLOAT4 ocean_wake_previous;
-    SHARED_FLOAT4 pool_wake; // xyz = active basin centre, w = inverse field width, zero at rest
+    SHARED_FLOAT4 water_body; // x = 1 while the wake field is inside bounded water instead of the sea, y = the level of that water, z = 1 once the fft waves are ready
     SHARED_MATRIX ocean_hull[OCEAN_HULL_COUNT];
     SHARED_MATRIX ocean_hull_previous[OCEAN_HULL_COUNT];
     SHARED_UINT ocean_hull_count;
@@ -1150,6 +1150,8 @@ struct MaterialParameters
     // the left handed import mirrors the tangent frame, so the bitangent rebuilt from cross(n, t) points down the texture
     bool is_normal_green_up()    { return (surface_flags & 2u) != 0; }
     bool has_stem_wind()         { return (surface_flags & 4u) != 0; }
+    // the surface of a Water component with a size, thickness = depth, normal = wave size, height = metres between the closest walls
+    bool is_water_body()         { return (surface_flags & 8u) != 0; }
     float retroreflection()      { return float((surface_flags >> 8) & 0xFFu) * 4.0f; } // cd/lx/m2, white sheeting at 0.2 degrees
     bool has_texture_albedo()    { return (flags & (1 << 2))  != 0; }
     bool has_texture_normal()    { return (flags & (1 << 1))  != 0; }

@@ -148,7 +148,7 @@ namespace spartan
     {
         PxRigidDynamic* body = simulation.get_body();
         float sea_level      = 0.0f;
-        if (!body || dt <= 0.0f || (body->getRigidBodyFlags() & PxRigidBodyFlag::eKINEMATIC) || !Renderer::GetOceanSeaLevel(sea_level))
+        if (!body || dt <= 0.0f || (body->getRigidBodyFlags() & PxRigidBodyFlag::eKINEMATIC) || !Renderer::HasWater())
         {
             leave_water(simulation, state, id, dt);
             return;
@@ -164,6 +164,12 @@ namespace spartan
         // physics positions plus the scene origin are map positions, the ocean lives in map space
         const PxTransform pose = body->getGlobalPose();
         const PxVec3 origin    = simulation.get_scene_origin();
+        const PxVec3 centre    = pose.p + origin;
+        if (!Renderer::GetWaterLevel(Vector3(centre.x, centre.y, centre.z), sea_level))
+        {
+            leave_water(simulation, state, id, dt);
+            return;
+        }
         const float radius     = PxVec3(state.half_x, (state.top - state.bottom) * 0.5f, state.half_z).magnitude() + PxAbs(state.center_x) + PxAbs(state.center_z);
         if (pose.p.y + origin.y - radius > sea_level + wave_reach)
         {
@@ -179,10 +185,10 @@ namespace spartan
         {
             const PxVec3 local((i & 1) ? state.center_x + state.half_x : x0, state.bottom, (i >> 1) ? state.center_z + state.half_z : z0);
             const PxVec3 world = pose.transform(local) + origin;
-            if (!Renderer::GetOceanHeight(world.x, world.z, corner_heights[i]))
+            if (!Renderer::GetWaterHeight(Vector3(world.x, world.y, world.z), corner_heights[i]))
             {
-                leave_water(simulation, state, id, dt);
-                return;
+                // this corner hangs over the edge of a pool
+                corner_heights[i] = sea_level;
             }
         }
 

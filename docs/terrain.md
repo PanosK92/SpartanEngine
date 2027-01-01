@@ -34,7 +34,7 @@ The brush settings:
 - **The new ground is not visible.** A flat terrain is centered on the world origin at height 0. A floor at that height covers it, delete the floor.
 - **The brush does nothing.** Check that the Sculpt button reads **Sculpting**, that the engine is in edit mode and that the mouse is over the ground. A brush smaller than one terrain cell moves nothing, the panel warns when the radius is too small.
 - **The ground is bare.** Grass, flowers and trees only grow above sea level, each layer has its own minimum altitude. Flat ground at height 0 stays bare, raise it a meter or more or lower **Sea Level** in the Shape tab. The flat ground keeps its height when the sea moves.
-- **There is no water.** The ocean is a separate entity with a [`Water`](../source/world/components/water.h) component. It fills everything below sea level, ponds dug with Lower included.
+- **There is no water.** The ocean is a separate entity with a [`Water`](../source/world/components/water.h) component. It fills everything below sea level, ponds dug with Lower included. Water above sea level is the same component [with a size](world.md#water).
 
 ## The panel
 

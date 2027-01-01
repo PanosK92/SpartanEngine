@@ -286,10 +286,10 @@ namespace spartan
             // on the sea bed the tire stands in the ocean, any depth past a flooded tread grips the same, the
             // hull and tire drag in CarWater carry the rest of what deep water does to the car
             float sea_level = 0.0f;
-            if (Renderer::GetOceanSeaLevel(sea_level) && map.y < sea_level + 6.0f)
+            if (Renderer::HasWater() && Renderer::GetWaterLevel(map, sea_level) && map.y < sea_level + 6.0f)
             {
                 float water = 0.0f;
-                if (Renderer::GetOceanHeight(map.x, map.z, water))
+                if (Renderer::GetWaterHeight(map, water))
                 {
                     depth = max(depth, min(water + OceanWake::SampleHeight(map.x, map.z) - map.y, 0.01f));
                 }
