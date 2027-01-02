@@ -147,6 +147,7 @@ namespace spartan::road_traffic
                     Entity* instance = prototype->Clone();
                     instance->SetParent(root);
                     instance->SetObjectName(names[model]);
+                    if (model >= colors) instance->AddTag("traffic_signs");
                     std::vector<Entity*> parts{instance};
                     instance->GetDescendants(&parts);
                     for (Entity* part : parts)

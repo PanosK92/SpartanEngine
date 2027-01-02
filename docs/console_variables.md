@@ -167,6 +167,7 @@ Hover over the full performance overlay and click **%** to toggle CPU and GPU sa
 | `car.dirt`, `car.dirt_moisture`, `car.dirt_airspeed`, `car.scratch` | `car/car_dirt.cpp`, `car/car_weather.cpp` |
 | `car.brake_glow` | `car/car.cpp` |
 | `game.tree_respawn_distance`, `game.tree_strength_scale` | `world/environment/breakable_trees.h` |
+| `game.sign_respawn_distance` | `world/roads/breakable_signs.h`. Knocked down signs and delineators reset when both the original site and the loose sign are this far from the driver and camera. Default 150 metres, minimum 50. |
 | `showroom.turntable_speed` | `car/car_hud.cpp` |
 
 To list every registered cvar with its current value, use the MCP `cvar_list` command or search the source for `TConsoleVar`.

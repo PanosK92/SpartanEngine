@@ -18,7 +18,11 @@ namespace spartan
             PhysicsCollisionResponse result;
             const bool vehicle      = a == physics_collision_vehicle || b == physics_collision_vehicle;
             const bool destructible = a == physics_collision_destructible || b == physics_collision_destructible;
+            // Planted posts can overlap the shoulder or a barrier. Only a vehicle
+            // loads their mounts. Once loose they use ordinary dynamic collision.
+            const bool mounted = a == physics_collision_sign_mount || b == physics_collision_sign_mount;
             result.suppress =
+                (mounted && !vehicle) ||
                 (a == physics_collision_character && b == physics_collision_vehicle) ||
                 (b == physics_collision_character && a == physics_collision_vehicle) ||
                 (a == physics_collision_vehicle && b == physics_collision_vehicle && group_a != 0 && group_a == group_b) ||

@@ -61,6 +61,8 @@ WorldSystems.SetRoadDetails(true)
 - `SetLayeredRoads` takes the name of the parent, a folder of road materials and a name prefix. It applies to splines directly under that parent and replaces their material.
 - `SetRoadDetails` places guardrails, studs and warning signs from the shape of the road.
 
+In play, vehicle impacts can uproot white delineator posts, chevrons, bend warnings and junction signs. The face and post fall together. Guardrails and traffic lights stay fixed. A sign returns when both its original spot and the fallen sign are at least 150 metres from both the player and the camera. Adjust this distance with `game.sign_respawn_distance` (minimum 50 metres).
+
 To repeat props such as lamps or posts along a road, use the **Instancing** section: pick a template entity, set the spacing and the sideways offset, then press **Spawn**. A spline can also follow another one through **Source Spline**, for example a fence along the edge of a road.
 
 Two tags control plants: `terrain_lawn` on a road's entity lets only grass grow there, and `terrain_no_scatter` keeps all plants off a mesh.
@@ -88,3 +90,4 @@ The [MCP bridge](mcp.md) builds roads without the editor: `spline_create_road` m
 - [`source/world/components/spline.h`](../source/world/components/spline.h): the curve, the profiles, terrain fitting, junctions and instancing.
 - [`source/world/roads/road_surface_layers.h`](../source/world/roads/road_surface_layers.h): layered asphalt, paint and shoulders.
 - [`source/world/roads/road_details.h`](../source/world/roads/road_details.h): guardrails, studs and signs.
+- [`source/world/roads/breakable_signs.h`](../source/world/roads/breakable_signs.h) handles vehicle impacts and resets.

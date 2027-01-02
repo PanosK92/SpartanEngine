@@ -34,6 +34,7 @@ namespace spartan
     constexpr uint32_t physics_collision_pedestrian   = 3;
     constexpr uint32_t physics_collision_ragdoll      = 4;
     constexpr uint32_t physics_collision_destructible = 5;
+    constexpr uint32_t physics_collision_sign_mount   = 6;
 
     // Application policy; filter tags/groups are opaque to the physics backend.
     struct PhysicsCollisionResponse

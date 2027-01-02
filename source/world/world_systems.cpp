@@ -36,6 +36,7 @@ Commercial use requires written permission and negotiated payment terms.
 #include "../scripting/scripting.h"
 #include "../ui/world_map.h"
 #include "environment/breakable_trees.h"
+#include "roads/breakable_signs.h"
 #include "../car/car_physics_types.h"
 #include "components/spline_road_surface.h"
 #include "roads/road_surface_layers.h"
@@ -165,6 +166,9 @@ namespace spartan::world_systems
             SP_PROFILE_CPU_START("breakable_trees_tick");
             breakable_trees::Tick(static_cast<float>(Timer::GetDeltaTimeSec()));
             SP_PROFILE_CPU_END();
+            SP_PROFILE_CPU_START("breakable_signs_tick");
+            breakable_signs::Tick();
+            SP_PROFILE_CPU_END();
             // after the world ticked and before rendering, and also during the play boot frames, so a script that
             // takes the camera on Start owns the very first frame of play
             const float dt = static_cast<float>(Timer::GetDeltaTimeSec());
@@ -221,7 +225,7 @@ namespace spartan::world_systems
             progress.SetDetail("Preparing player animation");
             return player_body::FinishPreparation();
         };
-        callbacks.before_entities_destroyed = [] { world_map::Clear(); road_race::Clear(); companion_clear(); player_body::Clear(); Car::ShutdownAll(); };
+        callbacks.before_entities_destroyed = [] { breakable_signs::Clear(false); world_map::Clear(); road_race::Clear(); companion_clear(); player_body::Clear(); Car::ShutdownAll(); };
         callbacks.after_entities_destroyed = [] {
             vehicle_particle_wake::Clear();
             vehicle_particle_fluid::Clear();
@@ -243,6 +247,7 @@ namespace spartan::world_systems
             road_race::Clear();
             player_body::Stop();
             scripting::companion_stop();
+            breakable_signs::Clear(true);
             breakable_trees::RestoreAll();
             vegetation_interaction::Clear();
             vehicle_particle_wake::Clear();
