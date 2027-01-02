@@ -1918,7 +1918,7 @@ namespace spartan
         pass.ResolutionScale(true);
         pass.Bind("distant_cars", Renderer_Buffer::DistantCars);
         pass.Set(pass_distant_car::tan_half_fov, tanf(m_frame_packet.camera_fov_vertical * 0.5f));
-        pass.Draw(12 * distant_cars::frame_count); // a beam and a point for each
+        pass.Draw(5 * 6 * distant_cars::frame_count); // road beam, two headlights and two tail lights
     }
 
     void Renderer::Pass_Fog(uint32_t eye)
