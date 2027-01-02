@@ -272,6 +272,12 @@ namespace spartan
 
         using Target = Renderer_RenderTarget;
         Denoiser requested = cvar_reflection_denoiser.GetValueAs<Denoiser>();
+        // Ray Reconstruction traces every pixel and mixes the rays with what NRD makes of them.
+        if (RayReconstruction_IsActive())
+        {
+            requested = Denoiser::Nrd;
+            checkerboard = false;
+        }
         // NRD's guides are shared with the ray traced shadows, screen space reflections alone use FidelityFX
         if (requested == Denoiser::Nrd && !RHI_Device::Caps().ray_tracing)
             requested = Denoiser::FidelityFx;
@@ -280,16 +286,6 @@ namespace spartan
 
         filter.input = output;
         filter.denoiser = Denoiser::Off;
-
-        // Ray Reconstruction needs a ray in every pixel, its noise must not be spread over neighbours first.
-        if (RayReconstruction_IsActive())
-        {
-            filter.checkerboard = false;
-            RHI_Texture* unfiltered = GetRenderTarget(Target::nrd_out_spec_radiance);
-            if (unfiltered && ready(Renderer_Shader::ray_reconstruction_reflections_c))
-                filter.input = unfiltered;
-            return;
-        }
 
         // Shading can run before the shadow denoiser, which overwrites nrd_in_spec_radiance
         // and the nrd_screen guides. Only the reflection filters write nrd_out_spec_radiance.
@@ -372,6 +368,7 @@ namespace spartan
                 pass.Bind(Renderer_BindingsUav::tex, tex_reflections);
                 pass.Set(pass_nrd_reflections::checkerboard, !denoised);
                 pass.Set(pass_nrd_reflections::packed_input, checkerboard);
+                pass.Set(pass_nrd_reflections::mix_rays, RayReconstruction_IsActive());
                 pass.Dispatch(tex_reflections, GetResolutionScale());
             }
             RHI_CommandList::EndMarker();
@@ -489,14 +486,6 @@ namespace spartan
         if (filter.checkerboard && filter.denoiser != Denoiser::Nrd)
         {
             RenderPass pass("reflections_checkerboard", Renderer_Shader::reflections_prepare_c);
-            pass.CommonTextures(request.eye_layer, false);
-            pass.Bind(Renderer_BindingsSrv::tex, request.input);
-            pass.Bind(Renderer_BindingsUav::tex, request.output);
-            pass.Dispatch(request.output, GetResolutionScale());
-        }
-        else if (filter.denoiser == Denoiser::Off && request.input != request.output)
-        {
-            RenderPass pass("ray_reconstruction_reflections", Renderer_Shader::ray_reconstruction_reflections_c);
             pass.CommonTextures(request.eye_layer, false);
             pass.Bind(Renderer_BindingsSrv::tex, request.input);
             pass.Bind(Renderer_BindingsUav::tex, request.output);

@@ -581,6 +581,7 @@ namespace pass_nrd_reflections
 {
     static const SHARED_UINT checkerboard = 0; // bool, the radiance holds one pixel of each horizontal pair, packed to the left half
     static const SHARED_UINT packed_input = 1; // bool, unpack only, the same for the input the denoiser read
+    static const SHARED_UINT mix_rays     = 2; // bool, unpack only, the output still holds the traced rays and ray reconstruction gets both
 }
 
 namespace pass_reflections_apply

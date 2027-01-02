@@ -22,6 +22,8 @@ static const float k_fog_miss_distance      = 256.0f;
 static const float k_ray_limit_whites       = 1.1f;
 static const float k_ray_limit_alpha_start  = 0.001f;
 static const float k_ray_limit_alpha_end    = 0.025f;
+// how nrd normalizes hit distances, the same numbers as fill_preset_reflections in nrd_integration.h
+static const float3 k_reblur_hit_dist_params = float3(3.0f, 0.1f, 20.0f);
 
 // Hash-based Owen-scrambled 2D Sobol (Burley 2020 JCGT / Laine-Karras permutation):
 // per-pixel independent seed eliminates diagonal wave scrolling ("river" drift) while

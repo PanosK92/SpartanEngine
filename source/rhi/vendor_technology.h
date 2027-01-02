@@ -111,8 +111,8 @@ namespace spartan
         // False when no real filter exists for the signal, so guides are not worth rendering.
         static bool Denoise_IsSupported(Denoise_Signal signal);
 
-        // DLSS Ray Reconstruction denoises and upscales in one pass. While it is active, reflections and
-        // shadows reach it noisy. Needs the DLSS upscaler, D3D12 and ray traced reflections or shadows, ReSTIR keeps NRD.
+        // DLSS Ray Reconstruction denoises and upscales in one pass. While it is active, shadows
+        // reach it noisy, reflections only where they hold still on screen, NRD cleans the rest. Needs the DLSS upscaler, D3D12 and ray traced reflections or shadows, ReSTIR keeps NRD.
         static bool RayReconstruction_IsSupported();
         static bool RayReconstruction_IsActive();
         static bool RayReconstruction_PrepareGuides();

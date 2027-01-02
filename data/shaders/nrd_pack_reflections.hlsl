@@ -17,8 +17,6 @@ Commercial use requires written permission and negotiated payment terms.
 // tex_uav3  = in_viewz
 // tex_uav4  = in_spec_radiance_hitdist
 
-static const float3 k_reblur_hit_dist_params = float3(3.0f, 0.1f, 20.0f);
-
 // NRD assumes alpha = roughness squared. Convert our specular remap so its
 // filtering and virtual-image reprojection follow the lobe actually traced.
 float get_nrd_roughness(float2 uv)

@@ -1890,7 +1890,6 @@ namespace spartan
             { Renderer_Shader::dlss_reactivity_c,                      RHI_Shader_Type::Compute, "dlss_reactivity.hlsl"                                                     },
             { Renderer_Shader::upscaler_exposure_c,                   RHI_Shader_Type::Compute, "upscaler_exposure.hlsl"                                                     },
             { Renderer_Shader::ray_reconstruction_guides_c,           RHI_Shader_Type::Compute, "ray_reconstruction_guides.hlsl"                                             },
-            { Renderer_Shader::ray_reconstruction_reflections_c,      RHI_Shader_Type::Compute, "ray_reconstruction_reflections.hlsl"                                        },
             // synchronous so the shader compilation progress can be drawn while everything else compiles
             { Renderer_Shader::font_v,                                RHI_Shader_Type::Vertex,  "font.hlsl",                                  RHI_Vertex_Type::Pos2dUvCol8, nullptr, false },
             { Renderer_Shader::font_p,                                RHI_Shader_Type::Pixel,   "font.hlsl",                                  RHI_Vertex_Type::Max,         nullptr, false },

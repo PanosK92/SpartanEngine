@@ -6,25 +6,30 @@ Commercial use requires written permission and negotiated payment terms.
 */
 
 //= INCLUDES ====================
-#include "common.hlsl"
+#include "common_reflections.hlsl"
 #include "nrd/NRD.hlsli"
 //===============================
 
 // unpacks nrd reblur specular into reflections
 // tex     = out_spec_radiance_hitdist, or the packed input when nrd could not run
 // tex2    = the packed input
-// tex_uav = reflections
+// tex_uav = reflections, with mix_rays it holds the traced rays when this starts, hit distance in alpha
 
 float3 unpack_radiance(float4 packed)
 {
     return max(REBLUR_BackEnd_UnpackRadianceAndNormHitDist(packed).xyz, 0.0f);
 }
 
-bool is_perfect_mirror(uint2 pixel, uint2 resolution)
+float get_reflection_alpha(uint2 pixel, uint2 resolution)
 {
     float coat, alpha;
     get_rt_reflection_roughness((pixel + 0.5f) / float2(resolution), coat, alpha);
-    return alpha <= 0.0f;
+    return alpha;
+}
+
+bool is_perfect_mirror(uint2 pixel, uint2 resolution)
+{
+    return get_reflection_alpha(pixel, resolution) <= 0.0f;
 }
 
 // the traced radiance of a perfect mirror, it has no noise and the denoiser would only smear it, a pixel
@@ -77,24 +82,29 @@ float3 mirror_radiance(uint2 pixel, uint2 resolution, uint2 active_resolution, b
     return count > 0.0f ? max(sum, 0.0f) / count : fallback;
 }
 
+// pixels the surface moved on screen since the last frame, and the pixels it would have moved if it stood still in the world
+void get_motion(uint2 pixel, uint2 resolution, uint2 active_resolution, float depth, out float2 moved, out float2 moved_static)
+{
+    float2 uv          = (pixel + 0.5f) / float2(resolution);
+    float2 screen_uv   = render_uv_to_screen_uv(uv);
+    float4 velocity    = tex_velocity.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0);
+    moved              = velocity.xy * float2(-0.5f, 0.5f) * float2(active_resolution);
+    moved_static       = moved;
+    float4 prev_clip   = mul(float4(get_position(depth, screen_uv), 1.0f), get_view_projection_previous_unjittered());
+    if (prev_clip.w <= 1e-4f)
+        return;
+
+    float2 prev_uv_static = prev_clip.xy / prev_clip.w * float2(0.5f, -0.5f) + 0.5f;
+    moved_static          = (prev_uv_static - (screen_uv - buffer_frame.taa_jitter_current * float2(0.5f, -0.5f))) * float2(active_resolution);
+}
+
 // A driven car or a cabin sits still on screen while the light around it changes, so the denoiser keeps averaging
 // light that is long gone. nrd_pack_reflections.hlsl marks the same pixels as camera attached.
 bool rides_with_camera(uint2 pixel, uint2 resolution, uint2 active_resolution, float depth)
 {
-    float2 uv          = (pixel + 0.5f) / float2(resolution);
-    float2 screen_uv   = render_uv_to_screen_uv(uv);
-    float3 position_ws = get_position(depth, screen_uv);
-    float4 prev_clip   = mul(float4(position_ws, 1.0f), get_view_projection_previous_unjittered());
-    if (prev_clip.w <= 1e-4f)
-        return false;
-
-    float4 velocity       = tex_velocity.SampleLevel(GET_SAMPLER(sampler_point_clamp), uv, 0);
-    float2 mv             = velocity.xy * float2(-0.5f, 0.5f);
-    float2 prev_uv_static = prev_clip.xy / prev_clip.w * float2(0.5f, -0.5f) + 0.5f;
-    float2 mv_static      = prev_uv_static - (screen_uv - buffer_frame.taa_jitter_current * float2(0.5f, -0.5f));
-    float  dyn_px         = length((mv - mv_static) * float2(active_resolution));
-    float  attached_px    = length(mv * float2(active_resolution));
-    return dyn_px > 0.6f && attached_px < 2.0f;
+    float2 moved, moved_static;
+    get_motion(pixel, resolution, active_resolution, depth, moved, moved_static);
+    return length(moved - moved_static) > 0.6f && length(moved) < 2.0f;
 }
 
 // limits the denoised radiance to the range of the rays traced around the pixel this frame, steady light stays
@@ -144,6 +154,35 @@ float3 limit_to_current_rays(uint2 pixel, uint2 resolution, uint2 active_resolut
     return clamp(radiance, max(mean - range, 0.0f), mean + range);
 }
 
+// Ray Reconstruction averages the traced rays into more detail than nrd keeps, but only where the image holds still.
+// In motion it has no time to average and draws the noise as detail, so there it gets the denoised light instead.
+// Both have the same average, the mix never changes how bright a reflection is.
+float4 mix_traced_rays(uint2 pixel, uint2 resolution, uint2 active_resolution, float3 denoised, float normalized_distance)
+{
+    float4 traced = tex_uav[pixel];
+    float3 rays   = max(traced.rgb, 0.0f);
+    float  depth  = tex_depth.SampleLevel(GET_SAMPLER(sampler_point_clamp), (pixel + 0.5f) / float2(resolution), 0).r;
+    float  alpha  = get_reflection_alpha(pixel, resolution);
+    if (depth <= 0.0f || alpha <= 0.0f)
+        return validate_output(float4(rays, abs(traced.a)));
+
+    // a cabin holds still on screen while the world it reflects streams past, so either motion counts
+    float2 moved, moved_static;
+    get_motion(pixel, resolution, active_resolution, depth, moved, moved_static);
+    float motion = smoothstep(0.05f, 0.5f, max(length(moved), length(moved_static)));
+    // the rays of water, glazed tiles and polished stone barely scatter, they have little noise and nrd would smear their glints
+    float noise  = smoothstep(0.005f, 0.0095f, alpha);
+
+    // a ray that met a lamp the rays around it missed stays a white dot for many frames
+    float limit = luminance(denoised) * 8.0f;
+    rays        = lerp(rays, reflections_compress_luminance(rays, limit, limit), noise);
+
+    // the distance of a single ray is as noisy as its light and would scatter the motion of the reflection
+    float hit_distance = REBLUR_GetHitDist(normalized_distance, linearize_depth(depth), k_reblur_hit_dist_params, sqrt(alpha));
+    hit_distance       = lerp(abs(traced.a), hit_distance, noise);
+    return validate_output(float4(lerp(rays, denoised, motion * noise), hit_distance));
+}
+
 [numthreads(8, 8, 1)]
 void main_cs(uint3 thread_id : SV_DispatchThreadID)
 {
@@ -162,5 +201,9 @@ void main_cs(uint3 thread_id : SV_DispatchThreadID)
         radiance = mirror_radiance(thread_id.xy, resolution, active_resolution, pass_bool(pass_nrd_reflections::packed_input), radiance);
     else if (!pass_bool(pass_nrd_reflections::checkerboard))
         radiance = limit_to_current_rays(thread_id.xy, resolution, active_resolution, pass_bool(pass_nrd_reflections::packed_input), radiance);
-    tex_uav[thread_id.xy] = float4(radiance, 1.0f);
+
+    if (pass_bool(pass_nrd_reflections::mix_rays))
+        tex_uav[thread_id.xy] = mix_traced_rays(thread_id.xy, resolution, active_resolution, radiance, tex[source].a);
+    else
+        tex_uav[thread_id.xy] = float4(radiance, 1.0f);
 }
