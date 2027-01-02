@@ -332,7 +332,7 @@ namespace spartan::scripting
         map["SetRoadOverlay"]   = &world_map::SetRoadOverlay;
         map["SetRoadHighlight"] = &world_map::SetRoadHighlight;
         map["GetNearestRoad"]   = &world_map::GetNearestRoad;
-        map["SetOpen"]          = &world_map::SetOpen;
+        map["SetOpen"]          = [](bool enabled, std::optional<bool> pause) { world_map::SetOpen(enabled, pause.value_or(true)); };
         map["GetFocus"]         = &world_map::GetFocus;
         map["GetBounds"]        = &world_map::GetBounds;
         map["GetTitle"]         = []() { return world_systems::GetConfig().map_title; };

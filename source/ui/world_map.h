@@ -29,7 +29,7 @@ namespace spartan::world_map
     };
 
     bool IsOpen();
-    void SetOpen(bool enabled);
+    void SetOpen(bool enabled, bool pause = true);
     std::tuple<Entity*, bool> GetFocus();
     std::tuple<float, float, float, float> GetBounds();
 

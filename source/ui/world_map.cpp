@@ -38,6 +38,7 @@ namespace spartan::world_map
     namespace
     {
         bool open = false;
+        bool owns_pause = false;
         bool cursor_visible = false;
 
         ImU32 color_of(const Vector4& c) { return ImGui::ColorConvertFloat4ToU32({c.x, c.y, c.z, c.w}); }
@@ -620,16 +621,19 @@ namespace spartan::world_map
 
     bool IsOpen() { return open; }
 
-    void SetOpen(bool enabled)
+    void SetOpen(bool enabled, bool pause)
     {
         if (enabled == open) return;
         if (enabled)
         {
             if (!Engine::IsPlayingUnpaused()) return;
+            owns_pause = pause;
             cursor_visible = Input::GetMouseCursorVisible() || (!Window::IsFullScreen() && Input::GetKey(KeyCode::Click_Right));
         }
         if (!Engine::IsHeadless()) Input::SetMouseCursorVisible(enabled || cursor_visible);
-        Engine::SetFlag(EngineMode::Paused, enabled);
+        // A live overlay takes the cursor and input, never an unrelated pause.
+        if (owns_pause) Engine::SetFlag(EngineMode::Paused, enabled);
+        if (!enabled) owns_pause = false;
         open = enabled;
     }
 

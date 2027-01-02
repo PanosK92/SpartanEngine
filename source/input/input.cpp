@@ -31,6 +31,8 @@ namespace spartan
         // GetKeyDown and GetKeyUp compare against this
         array<bool, Input::key_count> keys_previous_frame;
         array<bool, Input::key_count> keys_pressed_this_frame;
+        array<bool, Input::key_count> consumed;
+        array<uint32_t, Input::key_count> key_sources;
 
         // injected holds, release is in seconds on the injection clock
         array<bool, Input::key_count>   injected_active;
@@ -65,6 +67,7 @@ namespace spartan
 
     void Input::Initialize()
     {
+        for (uint32_t i = 0; i < key_count; ++i) key_sources[i] = i;
         m_keys.fill(false);
         m_keys_pressed_event.fill(false);
         keys_previous_frame.fill(false);
@@ -79,6 +82,8 @@ namespace spartan
 
     void Input::Tick()
     {
+        consumed.fill(false);
+        for (uint32_t i = 0; i < key_count; ++i) key_sources[i] = i;
         keys_previous_frame = m_keys;
         keys_pressed_this_frame = m_keys_pressed_event;
         m_keys_pressed_event.fill(false);
@@ -208,25 +213,29 @@ namespace spartan
         OnEventSteeringWheel(event_sdl);
     }
 
+    void Input::ConsumeKey(KeyCode key)
+    {
+        const auto index = static_cast<uint32_t>(key);
+        if (index < key_count) consumed[index] = true;
+    }
+
+    void Input::RemapKey(KeyCode key, KeyCode physical)
+    {
+        const auto index  = static_cast<uint32_t>(key);
+        const auto source = static_cast<uint32_t>(physical);
+        if (index < key_count && source < key_count) key_sources[index] = source;
+    }
+
     bool Input::GetKey(const KeyCode key)
     {
-        if (m_blocked_by_ui)
-        {
-            return false;
-        }
-
-        return m_keys[static_cast<uint32_t>(key)];
+        const uint32_t index = key_sources[static_cast<uint32_t>(key)];
+        return !m_blocked_by_ui && !consumed[index] && m_keys[index];
     }
 
     bool Input::GetKeyDown(const KeyCode key)
     {
-        if (m_blocked_by_ui)
-        {
-            return false;
-        }
-
-        const uint32_t index = static_cast<uint32_t>(key);
-        return (m_keys[index] || keys_pressed_this_frame[index]) && !keys_previous_frame[index];
+        const uint32_t index = key_sources[static_cast<uint32_t>(key)];
+        return !m_blocked_by_ui && !consumed[index] && (m_keys[index] || keys_pressed_this_frame[index]) && !keys_previous_frame[index];
     }
 
     bool Input::GetKeyDownUnblocked(const KeyCode key)
@@ -237,12 +246,8 @@ namespace spartan
 
     bool Input::GetKeyUp(const KeyCode key)
     {
-        if (m_blocked_by_ui)
-        {
-            return false;
-        }
-
-        return !GetKey(key) && keys_previous_frame[static_cast<uint32_t>(key)];
+        const uint32_t index = key_sources[static_cast<uint32_t>(key)];
+        return !m_blocked_by_ui && !consumed[index] && !m_keys[index] && keys_previous_frame[index];
     }
 
     bool Input::IsAnyKeyHeldUnblocked()

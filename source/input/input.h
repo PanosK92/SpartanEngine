@@ -120,6 +120,10 @@ namespace spartan
         static bool GetKeyUp(const KeyCode key);
         // returns true while any key or button is held, whether the ui takes it or not.
         static bool IsAnyKeyHeldUnblocked();
+        // Hide one button from subsequent gameplay queries for this frame.
+        static void ConsumeKey(KeyCode key);
+        // Map a gameplay query to a physical key until the next input tick.
+        static void RemapKey(KeyCode key, KeyCode physical);
         static void SetBlockedByUi(bool blocked);
         static bool IsBlockedByUi();
 

@@ -402,6 +402,8 @@ namespace spartan::scripting
         InputTable["GetKey"]         = &Input::GetKey;
         InputTable["GetKeyDown"]     = &Input::GetKeyDown;
         InputTable["GetKeyUp"]       = &Input::GetKeyUp;
+        InputTable["ConsumeKey"]     = &Input::ConsumeKey;
+        InputTable["RemapKey"]       = &Input::RemapKey;
         InputTable["GetMouseDelta"]  = &Input::GetMouseDelta;
         InputTable["GetMouseWheelDelta"] = &Input::GetMouseWheelDelta;
         InputTable["GetMouseCursorVisible"] = &Input::GetMouseCursorVisible;

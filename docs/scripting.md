@@ -170,7 +170,7 @@ For engine calls use Spartan's `Vector3(x, y, z)`. Luau's built-in `vector.creat
 | `World` (environment) | `GetTimeOfDay(real_time)` (defaults to world time), `SetTimeOfDay`, `Get/SetWind`, `Get/SetPuddliness`, `Get/SetRain`, `Get/SetCloudCoverage`, `SetDateUtc`, `GetAirTemperature`, `GetRoadTemperature` |
 | `WorldSystems` | [World configuration](#world-configuration) for populations, roads, traffic and materials |
 | `WorldMap`, `RoadRace` | [World maps and road races](#world-maps-and-road-races) |
-| `Input` | `GetKey(key)`, `GetKeyDown(key)`, `GetKeyUp(key)`, `GetMouseDelta`, `GetMouseWheelDelta`, `GetGamepadThumbStickLeft`, `GetGamepadThumbStickRight`, `GetGamepadTriggerLeft`, `GetGamepadTriggerRight` |
+| `Input` | `GetKey(key)`, `GetKeyDown(key)`, `GetKeyUp(key)`, `ConsumeKey(physical)`, `RemapKey(logical, physical)`, `GetMouseDelta`, `GetMouseWheelDelta`, `GetGamepadThumbStickLeft`, `GetGamepadThumbStickRight`, `GetGamepadTriggerLeft`, `GetGamepadTriggerRight` |
 | `Timer` | `GetDeltaTimeSec`, `GetDeltaTimeMs`, `GetDeltaTimeRealSec`, `GetDeltaTimeSmoothedSec`, `GetTimeSec`, `GetTimeMs`, `GetSimTimeSec`, `Get/SetTimeScale`, `Get/SetFPSLimit` |
 | `Engine` | `IsEditorVisible`, `IsPlaying`, `IsPaused`, `Quit` |
 | `Console` | `Set(name, value)` with the value as a string, `Get(name)`, for [console variables](console_variables.md) |
@@ -257,7 +257,9 @@ Call these `WorldSystems` functions at the top level of the companion script. Ea
 
 ### World maps and road races
 
-Use `WorldMap.GetTitle()` for the optional world title and `GetFocus()` for the viewed entity and a driving flag. `GetBounds()` returns minimum and maximum XZ coordinates, all zero until terrain is ready. `SetOpen(bool)` manages pause and cursor capture. Check `IsOpen()` before drawing a full-screen view.
+Use `WorldMap.GetTitle()` for the optional world title and `GetFocus()` for the viewed entity and a driving flag. `GetBounds()` returns minimum and maximum XZ coordinates, all zero until terrain is ready. `SetOpen(true)` takes the cursor and pauses the world. `SetOpen(true, false)` takes the same input while simulation continues. `SetOpen(false)` releases the cursor and any pause the map owns. Check `IsOpen()` before drawing a full-screen view.
+
+For a smaller overlay, read buttons in the companion's `Input` callback, then call `Input.ConsumeKey(physical)` for each button the overlay uses. `Input.RemapKey(logical, physical)` routes held, pressed and released queries straight to the physical key, so two remaps can swap buttons. Consumption follows the physical key. Both operations last until the next input tick.
 
 In `Draw`, call `WorldMap.DrawSurface(rect, center, up, scale, ui_scale, palette, fade)`. A `fade` above 0 draws a round map whose edge dissolves over that share of its radius. Supply a HUD rectangle as `Vector4(x, y, width, height)`, two XZ vectors for the centre and up direction, and a scale in pixels per metre. The palette contains `Vector4` colours named `ocean`, `building`, `outline`, `main`, `road`, `muted` and `highlight`, and an optional `terrain` tint. After a successful draw, `Project(x,z)` and `Unproject(x,y)` use that projection. `DrawRoute(from, to, arrival_radius, ui_scale, colour)` takes two XZ vectors and returns the distance and whether a connected route was found.
 
